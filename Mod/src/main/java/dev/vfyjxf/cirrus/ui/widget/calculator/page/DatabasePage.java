@@ -864,11 +864,13 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         sourcesButton.useStyle(sizeOf(sourcesButtonWidth, sourcesButtonHeight), flexShrink(0), UIStyles.zIndex(20));
         toolbar.addWidget(sourcesButton);
 
-        viewButton = new CirrusButtonWidget(viewButtonWidth, viewButtonHeight).iconSupplier(
-            () -> viewMode == ViewMode.grid
-                    ? CirrusTextures.Toggle.Switch.Calc.gridOn
-                    : CirrusTextures.Toggle.Switch.Calc.listOn
-        ).tooltip(this::viewTooltip).clickSound(true).onPress(this::toggleViewMode);
+        viewButton = new CirrusButtonWidget(viewButtonWidth, viewButtonHeight).iconSupplier(() -> {
+            boolean dark = CirrusUiTheme.isDark(this);
+            if (viewMode == ViewMode.grid) {
+                return dark ? CirrusTextures.Toggle.Switch.Calc.gridOn : CirrusTextures.Toggle.Switch.Calc.gridOff;
+            }
+            return dark ? CirrusTextures.Toggle.Switch.Calc.listOn : CirrusTextures.Toggle.Switch.Calc.listOff;
+        }).tooltip(this::viewTooltip).clickSound(true).onPress(this::toggleViewMode);
         viewButton.useStyle(sizeOf(viewButtonWidth, viewButtonHeight), flexShrink(0), UIStyles.zIndex(20));
         toolbar.addWidget(viewButton);
 
@@ -4046,9 +4048,11 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                 hovered,
                 true
             );
-            SizedTexture icon = selected
-                    ? hovered ? CirrusTextures.Icon.Small.minusSelected : CirrusTextures.Icon.Small.minus
-                    : hovered ? CirrusTextures.Icon.Small.plusSelected : CirrusTextures.Icon.Small.plus;
+            boolean dark = CirrusUiTheme.isDark(this);
+            SizedTexture rawIcon = selected
+                    ? (dark && hovered ? CirrusTextures.Icon.Small.minusSelected : CirrusTextures.Icon.Small.minus)
+                    : (dark && hovered ? CirrusTextures.Icon.Small.plusSelected : CirrusTextures.Icon.Small.plus);
+            SizedTexture icon = CirrusThemeIcons.resolveSized(rawIcon, this);
             int iconX = x + CirrusControlChrome.centeredIconX(systemRecipeActionButtonWidth, icon.width());
             int iconY = y + CirrusControlChrome.centeredIconY(controlHeight, icon.height(), false);
             canvas.texture(icon, iconX, iconY, icon.width(), icon.height());
@@ -5136,9 +5140,10 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                 hovered,
                 true
             );
+            boolean dark = CirrusUiTheme.isDark(this);
             SizedTexture rawIcon = category.collapsed()
-                    ? hovered ? CirrusTextures.Icon.Small.arrowRightSelected : CirrusTextures.Icon.Small.arrowRight
-                    : hovered ? CirrusTextures.Icon.arrowDownSelected : CirrusTextures.Icon.arrowDown;
+                    ? (dark && hovered ? CirrusTextures.Icon.Small.arrowRightSelected : CirrusTextures.Icon.Small.arrowRight)
+                    : (dark && hovered ? CirrusTextures.Icon.arrowDownSelected : CirrusTextures.Icon.arrowDown);
             SizedTexture icon = CirrusThemeIcons.resolveSized(rawIcon, this);
             canvas.texture(
                 icon,
@@ -5587,7 +5592,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                     hovered,
                     true
                 );
-                SizedTexture icon = action.icon();
+                SizedTexture icon = CirrusThemeIcons.resolveSized(action.icon(), this);
                 int iconX = actionX + CirrusControlChrome.centeredIconX(resultCardActionButtonSize, icon.width());
                 int iconY = card.actionY()
                         + CirrusControlChrome.centeredIconY(resultCardActionButtonSize, icon.height(), down);
@@ -9799,14 +9804,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             SizedTexture resolved = CirrusThemeIcons.resolveSized(icon, this);
             int x = Math.max(0, (width() - resolved.width()) / 2);
             int y = Math.max(0, (height() - resolved.height()) / 2);
-            CirrusPalette palette = CirrusUiTheme.palette(this);
-            if (!OreUiPaint.isDark(palette)) {
-                canvas.color(OreUiPaint.lighten(palette.textSecondary(), 0.08f))
-                        .texture(resolved, x, y, resolved.width(), resolved.height());
-                canvas.resetColor();
-            } else {
-                canvas.texture(resolved, x, y, resolved.width(), resolved.height());
-            }
+            canvas.texture(resolved, x, y, resolved.width(), resolved.height());
         }
     }
 

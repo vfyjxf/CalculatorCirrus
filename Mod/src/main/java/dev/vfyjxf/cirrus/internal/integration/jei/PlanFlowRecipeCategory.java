@@ -610,7 +610,9 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                 minusHov,
                 false,
                 false,
-                minusHov ? CirrusTextures.Icon.Small.minusSelected : CirrusTextures.Icon.Small.minus,
+                theme == WorkbenchThemeMode.obsidianBlueprint && minusHov
+                        ? CirrusTextures.Icon.Small.minusSelected
+                        : CirrusTextures.Icon.Small.minus,
                 5,
                 6,
                 theme,
@@ -668,7 +670,9 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                 plusHov,
                 false,
                 false,
-                plusHov ? CirrusTextures.Icon.Small.plusSelected : CirrusTextures.Icon.Small.plus,
+                theme == WorkbenchThemeMode.obsidianBlueprint && plusHov
+                        ? CirrusTextures.Icon.Small.plusSelected
+                        : CirrusTextures.Icon.Small.plus,
                 5,
                 6,
                 theme,
@@ -690,7 +694,9 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                 calcHov,
                 false,
                 false,
-                calcHov ? CirrusTextures.Icon.calculatorTargetPressed : CirrusTextures.Icon.calculatorTarget,
+                theme == WorkbenchThemeMode.obsidianBlueprint && calcHov
+                        ? CirrusTextures.Icon.calculatorTargetPressed
+                        : CirrusTextures.Icon.calculatorTarget,
                 12,
                 12,
                 theme,
@@ -934,7 +940,9 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
 
             boolean dirHov = hit(mouseX, mouseY, dirX, ctrlY, ctrlSize, ctrlSize);
             ImageTexture dirIcon = dagVertical
-                    ? (dirHov ? CirrusTextures.Icon.arrowDownSelected : CirrusTextures.Icon.arrowDown)
+                    ? (theme == WorkbenchThemeMode.obsidianBlueprint && dirHov
+                            ? CirrusTextures.Icon.arrowDownSelected
+                            : CirrusTextures.Icon.arrowDown)
                     : CirrusTextures.Icon.arrowRight;
             PlanFlowRenderHelper.drawIconButton(
                 g,
@@ -974,7 +982,9 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                 minusHov,
                 false,
                 false,
-                minusHov ? CirrusTextures.Icon.Small.minusSelected : CirrusTextures.Icon.Small.minus,
+                theme == WorkbenchThemeMode.obsidianBlueprint && minusHov
+                        ? CirrusTextures.Icon.Small.minusSelected
+                        : CirrusTextures.Icon.Small.minus,
                 5,
                 6,
                 theme,
@@ -1003,7 +1013,9 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                 fitHov,
                 false,
                 false,
-                fitHov ? CirrusTextures.Icon.searchSelected : CirrusTextures.Icon.search,
+                theme == WorkbenchThemeMode.obsidianBlueprint && fitHov
+                        ? CirrusTextures.Icon.searchSelected
+                        : CirrusTextures.Icon.search,
                 10,
                 10,
                 theme,
@@ -1030,7 +1042,9 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                 plusHov,
                 false,
                 false,
-                plusHov ? CirrusTextures.Icon.Small.plusSelected : CirrusTextures.Icon.Small.plus,
+                theme == WorkbenchThemeMode.obsidianBlueprint && plusHov
+                        ? CirrusTextures.Icon.Small.plusSelected
+                        : CirrusTextures.Icon.Small.plus,
                 5,
                 6,
                 theme,
@@ -1261,8 +1275,12 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                 if (isProvisionMachine && !done) {
                     g.pose().pushPose();
                     g.pose().translate(0f, 0f, 208f);
-                    CirrusThemeIcons.resolve(CirrusTextures.Icon.Small.plusSelected, theme)
-                            .render(g, nx + nw - 7, ny + 2, 5, 6);
+                    CirrusThemeIcons.resolve(
+                        theme == WorkbenchThemeMode.obsidianBlueprint
+                                ? CirrusTextures.Icon.Small.plusSelected
+                                : CirrusTextures.Icon.Small.plus,
+                        theme
+                    ).render(g, nx + nw - 7, ny + 2, 5, 6);
                     g.pose().popPose();
                 } else if (!isMachinePod && step.machine() != null && !step.machine().isEmpty()) {
                     PlanFlowRenderHelper.renderContent(
@@ -1793,7 +1811,12 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
             }));
 
             int leftX = dockX + 5;
-            CirrusThemeIcons.resolve(CirrusTextures.Icon.databaseSelect, theme).render(g, leftX, dockY + 5, 10, 10);
+            CirrusThemeIcons.resolve(
+                theme == WorkbenchThemeMode.obsidianBlueprint
+                        ? CirrusTextures.Icon.databaseSelect
+                        : CirrusTextures.Icon.databaseUnselect,
+                theme
+            ).render(g, leftX, dockY + 5, 10, 10);
             String titleStr = dockFilter == PlanFlowViewModel.MaterialFilter.steps
                     ? CirrusLangs.Calculator.Jei.PlanFlow.dockFilterSteps.get().getString()
                     : CirrusLangs.Calculator.Jei.PlanFlow.dockTitle.get().getString();
@@ -2466,7 +2489,9 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                     innerW,
                     iconBtnH,
                     CirrusLangs.Calculator.Jei.PlanFlow.dockResetSteps.get().getString(),
-                    resetHov ? CirrusTextures.Icon.deleteSelected : CirrusTextures.Icon.delete,
+                    theme == WorkbenchThemeMode.obsidianBlueprint && resetHov
+                            ? CirrusTextures.Icon.deleteSelected
+                            : CirrusTextures.Icon.delete,
                     9,
                     9,
                     resetHov,
@@ -2505,7 +2530,7 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                         hov,
                         active,
                         false,
-                        PlanFlowRenderHelper.sortIcon(s, active || hov),
+                        PlanFlowRenderHelper.sortIcon(s, active || (theme == WorkbenchThemeMode.obsidianBlueprint && hov)),
                         12,
                         12,
                         theme,
@@ -2612,7 +2637,7 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                 countHov,
                 countActive,
                 false,
-                PlanFlowRenderHelper.unitIcon(false, countActive || countHov),
+                PlanFlowRenderHelper.unitIcon(false, countActive || (theme == WorkbenchThemeMode.obsidianBlueprint && countHov)),
                 12,
                 12,
                 theme,
@@ -2644,7 +2669,7 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                 stkHov,
                 stkActive,
                 false,
-                PlanFlowRenderHelper.unitIcon(true, stkActive || stkHov),
+                PlanFlowRenderHelper.unitIcon(true, stkActive || (theme == WorkbenchThemeMode.obsidianBlueprint && stkHov)),
                 12,
                 12,
                 theme,

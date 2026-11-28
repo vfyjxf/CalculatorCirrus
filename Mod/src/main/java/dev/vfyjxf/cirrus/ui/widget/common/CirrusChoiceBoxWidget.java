@@ -325,7 +325,8 @@ public class CirrusChoiceBoxWidget<T> extends Widget {
         CirrusPalette palette = CirrusUiTheme.palette(this);
         CirrusControlChrome.renderButtonBackground(canvas, this, 0, 0, width(), height(), down, hovered(), true);
 
-        var rawArrow = down || hovered() ? CirrusTextures.Icon.arrowDownSelected : CirrusTextures.Icon.arrowDown;
+        boolean dark = CirrusUiTheme.isDark(this);
+        var rawArrow = dark && (down || hovered()) ? CirrusTextures.Icon.arrowDownSelected : CirrusTextures.Icon.arrowDown;
         var arrow = CirrusThemeIcons.resolve(rawArrow, this);
         int arrowX = Math.max(0, width() - arrow.width() - 2);
         int arrowY = CirrusControlChrome.centeredIconY(height(), arrow.height(), down);

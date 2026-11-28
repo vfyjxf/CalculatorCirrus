@@ -4,6 +4,7 @@ import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusThemeIcons;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
+import dev.vfyjxf.cirrus.ui.OreUiTextures;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cloudlib.api.event.EventDispatch;
 import dev.vfyjxf.cloudlib.api.ui.InputContext;
@@ -117,7 +118,13 @@ public class CirrusButtonWidget extends Widget {
         if (!enabled) {
             return palette.textDisabled();
         }
-        return explicitTextColor != null ? explicitTextColor : palette.textPrimary();
+        if (explicitTextColor != null) {
+            return explicitTextColor;
+        }
+        if (!OreUiPaint.isDark(palette) && selectedSupplier.getAsBoolean()) {
+            return palette.textOnAccent();
+        }
+        return palette.textPrimary();
     }
 
     public CirrusButtonWidget selected(BooleanSupplier selectedSupplier) {
@@ -173,34 +180,38 @@ public class CirrusButtonWidget extends Widget {
     @Override
     protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
         super.renderInternal(canvas, mouseX, mouseY, partialTicks);
+        CirrusPalette palette = CirrusUiTheme.palette(this);
+        boolean light = !OreUiPaint.isDark(palette);
         boolean selected = selectedSupplier.getAsBoolean();
         boolean down = pressed || selected;
-        CirrusControlChrome.renderButtonBackground(canvas, this, 0, 0, width(), height(), down, hovered(), enabled);
+        if (light && selected) {
+            canvas.texture(
+                enabled && hovered() ? OreUiTextures.Light.railActiveHover : OreUiTextures.Light.railActive,
+                0,
+                0,
+                Math.max(0, width()),
+                Math.max(0, height())
+            );
+        } else {
+            CirrusControlChrome.renderButtonBackground(canvas, this, 0, 0, width(), height(), down, hovered(), enabled);
+        }
 
-        SizedTexture rawIcon = currentIcon();
+        SizedTexture rawIcon = currentIcon(light, selected);
         SizedTexture icon = rawIcon == null ? null : CirrusThemeIcons.resolveSized(rawIcon, this);
         int iconOffset = 0;
         if (icon != null) {
             int iconX;
-            int iconY = CirrusControlChrome.centeredIconY(height(), icon.height(), down);
+            int iconY = CirrusControlChrome.centeredIconY(height(), icon.height(), down && !(light && selected));
             if (label == null) {
                 iconX = CirrusControlChrome.centeredIconX(width(), icon.width());
             } else {
                 iconX = 4;
                 iconOffset = icon.width() + iconLabelGap;
             }
-            CirrusPalette palette = CirrusUiTheme.palette(this);
-            boolean light = !OreUiPaint.isDark(palette);
             if (enabled) {
-                if (light) {
-                    canvas.color(OreUiPaint.lighten(palette.textSecondary(), 0.08f))
-                            .texture(icon, iconX, iconY, icon.width(), icon.height());
-                    canvas.resetColor();
-                } else {
-                    canvas.texture(icon, iconX, iconY, icon.width(), icon.height());
-                }
+                canvas.texture(icon, iconX, iconY, icon.width(), icon.height());
             } else {
-                int disabledTint = light ? OreUiPaint.withAlpha(palette.textMuted(), 0.58f) : 0xAA_FFFFFF;
+                int disabledTint = light ? OreUiPaint.withAlpha(0xFFFFFFFF, 0.45f) : 0xAA_FFFFFF;
                 canvas.color(disabledTint).texture(icon, iconX, iconY, icon.width(), icon.height());
                 canvas.resetColor();
             }
@@ -266,11 +277,21 @@ public class CirrusButtonWidget extends Widget {
     }
 
     private @Nullable SizedTexture currentIcon() {
+        return currentIcon(!OreUiPaint.isDark(CirrusUiTheme.palette(this)), selectedSupplier.getAsBoolean());
+    }
+
+    private @Nullable SizedTexture currentIcon(boolean light, boolean selected) {
         if (iconSupplier == null) {
             return null;
         }
-        if (enabled && hovered() && hoverIconSupplier != null) {
-            return hoverIconSupplier.get();
+        if (hoverIconSupplier != null) {
+            if (light) {
+                if (selected) {
+                    return hoverIconSupplier.get();
+                }
+            } else if (enabled && hovered()) {
+                return hoverIconSupplier.get();
+            }
         }
         return iconSupplier.get();
     }

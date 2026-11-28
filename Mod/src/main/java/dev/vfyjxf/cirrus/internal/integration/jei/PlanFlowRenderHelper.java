@@ -9,6 +9,7 @@ import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.CirrusThemeIcons;
+import dev.vfyjxf.cirrus.ui.OreUiTextures;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.workbench.flow.DagEdgeRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.flow.DagHitTester;
@@ -183,7 +184,11 @@ final class PlanFlowRenderHelper {
         CirrusPalette p
     ) {
         if (selected) {
-            drawSelectedPlate(g, x, y, w, h, p, hovered);
+            if (theme == WorkbenchThemeMode.atelierStone) {
+                (hovered ? OreUiTextures.Light.railActiveHover : OreUiTextures.Light.railActive).render(g, x, y, w, h);
+            } else {
+                drawSelectedPlate(g, x, y, w, h, p, hovered);
+            }
         } else if (primary && hovered) {
             CirrusTextures.Workbench.ctaPrimary(theme).render(g, x, y, w, h);
         } else {
@@ -234,18 +239,23 @@ final class PlanFlowRenderHelper {
         WorkbenchThemeMode theme,
         CirrusPalette p
     ) {
+        boolean dark = theme == WorkbenchThemeMode.obsidianBlueprint;
         if (open) {
-            drawSelectedPlate(g, x, y, w, h, p, hovered);
+            if (dark) {
+                drawSelectedPlate(g, x, y, w, h, p, hovered);
+            } else {
+                (hovered ? OreUiTextures.Light.railActiveHover : OreUiTextures.Light.railActive).render(g, x, y, w, h);
+            }
         } else {
             VisualTexture bg = hovered
                     ? CirrusTextures.Workbench.buttonHover(theme)
                     : CirrusTextures.Workbench.buttonUp(theme);
             bg.render(g, x, y, w, h);
         }
-        ImageTexture gear = (open || hovered) ? CirrusTextures.Icon.settingSelected : CirrusTextures.Icon.setting;
+        ImageTexture gear = (open || (dark && hovered)) ? CirrusTextures.Icon.settingSelected : CirrusTextures.Icon.setting;
         ImageTexture caret = open
                 ? CirrusTextures.Icon.arrowDownSelected
-                : (hovered ? CirrusTextures.Icon.arrowUpSelected : CirrusTextures.Icon.arrowUp);
+                : (dark && hovered ? CirrusTextures.Icon.arrowUpSelected : CirrusTextures.Icon.arrowUp);
         int topInset = 2;
         int botInset = open ? 2 : 4;
         int faceH = Math.max(1, h - topInset - botInset);
