@@ -7,7 +7,6 @@ import dev.vfyjxf.cirrus.content.ClientContentApiImpl;
 import dev.vfyjxf.cirrus.content.ClientContentRegistryBuilder;
 import dev.vfyjxf.cirrus.content.ContentApiImpl;
 import dev.vfyjxf.cirrus.event.EventListeners;
-import dev.vfyjxf.cirrus.internal.integration.jei.JeiBookmarkOverlayButtons;
 import dev.vfyjxf.cirrus.internal.integration.jei.JeiFallbackRecipeSystemPlugin;
 import dev.vfyjxf.cirrus.internal.integration.jei.PlanFlowRecipeCategory;
 import dev.vfyjxf.cirrus.internal.lifecycle.CirrusClientRuntime;
@@ -16,6 +15,10 @@ import dev.vfyjxf.cirrus.internal.lifecycle.CirrusLifecycleStates;
 import dev.vfyjxf.cirrus.recipe.execution.ExecutionDriverRegistry;
 import dev.vfyjxf.cirrus.ui.execution.tooltip.ExecutionRecipeLayoutTooltipComponent;
 import dev.vfyjxf.cirrus.ui.execution.tooltip.JeiRecipeTooltipComponent;
+import dev.vfyjxf.cirrus.ui.launcher.CirrusEdgeDockOverlay;
+import dev.vfyjxf.cirrus.ui.launcher.CirrusHoldProgressTooltipComponent;
+import dev.vfyjxf.cirrus.ui.launcher.CirrusQuickLaunchHandler;
+import dev.vfyjxf.cirrus.ui.launcher.CirrusQuickToastOverlay;
 import dev.vfyjxf.cirrus.ui.tooltip.RichTooltipComponent;
 import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorInputKeyMappings;
 import dev.vfyjxf.cirrus.ui.widget.calculator.RecipeDatabaseKeyMappings;
@@ -32,6 +35,7 @@ import net.neoforged.fml.ModContainer;
 import net.neoforged.fml.common.Mod;
 import net.neoforged.neoforge.client.event.RegisterClientTooltipComponentFactoriesEvent;
 import net.neoforged.neoforge.client.event.RegisterKeyMappingsEvent;
+import net.neoforged.neoforge.client.event.RenderTooltipEvent;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import org.eclipse.collections.api.list.MutableList;
 import org.slf4j.Logger;
@@ -59,9 +63,15 @@ public final class CirrusClient extends Cirrus {
     }
 
     private void registerJeiBookmarkOverlayButtons() {
-        EventListeners.register(ScreenEvent.Render.Post.class, JeiBookmarkOverlayButtons::render);
-        EventListeners.register(ScreenEvent.MouseButtonPressed.Pre.class, JeiBookmarkOverlayButtons::mousePressed);
-        EventListeners.register(ScreenEvent.MouseButtonReleased.Pre.class, JeiBookmarkOverlayButtons::mouseReleased);
+        EventListeners.register(ScreenEvent.Render.Post.class, CirrusEdgeDockOverlay::render);
+        EventListeners.register(ScreenEvent.MouseButtonPressed.Pre.class, CirrusEdgeDockOverlay::mousePressed);
+        EventListeners.register(ScreenEvent.MouseDragged.Pre.class, CirrusEdgeDockOverlay::mouseDragged);
+        EventListeners.register(ScreenEvent.MouseButtonReleased.Pre.class, CirrusEdgeDockOverlay::mouseReleased);
+        EventListeners.register(ScreenEvent.Closing.class, CirrusEdgeDockOverlay::onScreenClosing);
+        EventListeners.register(RenderTooltipEvent.GatherComponents.class, CirrusQuickLaunchHandler::onGatherTooltipComponents);
+        EventListeners.register(ScreenEvent.Render.Post.class, CirrusQuickLaunchHandler::onScreenRenderPost);
+        EventListeners.register(ScreenEvent.Render.Post.class, CirrusQuickToastOverlay::render);
+        EventListeners.register(ScreenEvent.Closing.class, CirrusQuickLaunchHandler::onScreenClosing);
         EventListeners.register(
             ScreenEvent.MouseButtonPressed.Pre.class,
             EventPriority.HIGH,
@@ -105,6 +115,7 @@ public final class CirrusClient extends Cirrus {
         event.register(RichTooltipComponent.class, RichTooltipComponent::toClient);
         event.register(ExecutionRecipeLayoutTooltipComponent.class, ExecutionRecipeLayoutTooltipComponent::toClient);
         event.register(JeiRecipeTooltipComponent.class, JeiRecipeTooltipComponent::toClient);
+        event.register(CirrusHoldProgressTooltipComponent.class, CirrusHoldProgressTooltipComponent::toClient);
     }
 
     private void registerKeyMappings(RegisterKeyMappingsEvent event) {
