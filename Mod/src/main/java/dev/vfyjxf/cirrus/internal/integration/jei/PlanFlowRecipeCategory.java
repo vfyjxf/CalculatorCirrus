@@ -18,8 +18,10 @@ import dev.vfyjxf.cirrus.ui.workbench.copilot.CoPilotPaint;
 import dev.vfyjxf.cirrus.ui.workbench.flow.MacTrackpadPinchBridge;
 import dev.vfyjxf.cirrus.ui.workbench.flow.SpatialDagCanvasWidget;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
+import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiSlotAmount;
 import dev.vfyjxf.cloudlib.api.ui.texture.ImageTexture;
 import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
+import mezz.jei.api.constants.VanillaTypes;
 import mezz.jei.api.gui.builder.IRecipeLayoutBuilder;
 import mezz.jei.api.gui.builder.ITooltipBuilder;
 import mezz.jei.api.gui.drawable.IDrawable;
@@ -30,6 +32,7 @@ import mezz.jei.api.gui.widgets.IRecipeExtrasBuilder;
 import mezz.jei.api.gui.widgets.IRecipeWidget;
 import mezz.jei.api.helpers.ICodecHelper;
 import mezz.jei.api.helpers.IGuiHelper;
+import mezz.jei.api.ingredients.IIngredientRenderer;
 import mezz.jei.api.recipe.IFocusGroup;
 import mezz.jei.api.recipe.IRecipeManager;
 import mezz.jei.api.recipe.RecipeIngredientRole;
@@ -44,8 +47,10 @@ import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.TooltipFlag;
 import net.neoforged.neoforge.client.event.ScreenEvent;
 import org.joml.Matrix4f;
 import org.jspecify.annotations.Nullable;
@@ -269,14 +274,29 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
         return CirrusLangs.Calculator.Jei.PlanFlow.title.get();
     }
 
+    /**
+     * Stable compact category scale (0.75x -> 207x159 vanilla px) so JEI's cached bookmark PreviewTooltipComponent
+     * rect NEVER desyncs from draw()/drawWidget() when guiScale changes, while fitting comfortably inside
+     * high-guiScale viewports (e.g. 480x270 / 490x266) without overflowing.
+     */
+    static final float compactCategoryScale = 0.75f;
+
+    static float resolvedCategoryScale() {
+        return compactCategoryScale;
+    }
+
+    static float computeCategoryScale(float renderScale, int vanillaGuiWidth, int vanillaGuiHeight) {
+        return compactCategoryScale;
+    }
+
     @Override
     public int getWidth() {
-        return width;
+        return Math.max(1, Math.round(width * resolvedCategoryScale()));
     }
 
     @Override
     public int getHeight() {
-        return height;
+        return Math.max(1, Math.round(height * resolvedCategoryScale()));
     }
 
     @Override
@@ -299,7 +319,16 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
         CirrusPlanBookmarkStore.PlanBookmarkEntry entry = recipe.latestEntry();
         ItemStack outStack = JeiPlanBookmarkBridge.resolveDisplayStack(entry.primaryResource());
         outStack.setCount(1);
-        builder.addSlot(RecipeIngredientRole.OUTPUT, targetSlotX + 1, targetSlotY + 1).addItemStack(outStack)
+        float catScale = resolvedCategoryScale();
+        var outSlot = builder.addSlot(
+            RecipeIngredientRole.OUTPUT,
+            Math.round((targetSlotX + 1) * catScale),
+            Math.round((targetSlotY + 1) * catScale)
+        ).addItemStack(outStack);
+        if (catScale < 0.999f) {
+            outSlot.setCustomRenderer(VanillaTypes.ITEM_STACK, new ScaledTargetItemRenderer(catScale));
+        }
+        outSlot
                 .addRichTooltipCallback((slotView, tooltip) -> {
                     tooltip.add(
                         Component.literal("\u00d7" + WorkbenchFormatters.formatAmount(entry.primaryAmount()))
@@ -334,6 +363,39 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
         builder.addInputHandler(interactive);
     }
 
+    private record ScaledTargetItemRenderer(float scale) implements IIngredientRenderer<ItemStack> {
+        @Override
+        public void render(GuiGraphics g, ItemStack ingredient) {
+            g.pose().pushPose();
+            g.pose().scale(scale, scale, 1.0f);
+            try {
+                g.renderFakeItem(ingredient, 0, 0);
+            } finally {
+                g.pose().popPose();
+            }
+        }
+
+        @Override
+        public List<Component> getTooltip(ItemStack ingredient, TooltipFlag tooltipFlag) {
+            Minecraft mc = Minecraft.getInstance();
+            return ingredient.getTooltipLines(
+                Item.TooltipContext.of(mc.level),
+                mc.player,
+                tooltipFlag
+            );
+        }
+
+        @Override
+        public int getWidth() {
+            return Math.max(1, Math.round(16 * scale));
+        }
+
+        @Override
+        public int getHeight() {
+            return Math.max(1, Math.round(16 * scale));
+        }
+    }
+
     @Override
     public void draw(
         PlanFlowRecipe recipe,
@@ -342,22 +404,36 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
         double mouseX,
         double mouseY
     ) {
+        float catScale = resolvedCategoryScale();
         WorkbenchThemeMode theme = PlanFlowRenderHelper.activeThemeMode();
         CirrusPalette p = PlanFlowRenderHelper.activePalette(theme);
-        int bgX = -jeiBorderCover;
-        int bgY = -jeiBorderCover;
-        int bgW = width + jeiBorderCover * 2;
-        int bgH = height + jeiBorderCover * 2;
-        CirrusTextures.Workbench.dockIsland(theme).render(g, bgX, bgY, bgW, bgH);
-        PlanFlowRenderHelper.drawHeaderBand(
-            g,
-            bgX + frameInset,
-            bgY + frameInset,
-            bgW - frameInset * 2,
-            headerH,
-            p
-        );
-        PlanFlowRenderHelper.drawOreSlot(g, targetSlotX, targetSlotY, targetSlotSize, false, theme, p);
+        // JEI draws recipePreviewBackground at area.expandBy(4) in unscaled vanilla pixels,
+        // so divide the cover margin by catScale to fully hide JEI's grey frame at every scale.
+        int cover = (int) Math.ceil((jeiBorderCover + 1.5f) / Math.max(0.25f, catScale));
+        int bgX = -cover;
+        int bgY = -cover;
+        int bgW = width + cover * 2;
+        int bgH = height + cover * 2;
+        g.pose().pushPose();
+        if (catScale < 0.999f) {
+            g.pose().scale(catScale, catScale, 1.0f);
+        }
+        try {
+            CirrusTextures.Workbench.dockIsland(theme).render(g, bgX, bgY, bgW, bgH);
+            int headerTop = bgY + frameInset;
+            int headerBottom = headerH - 2;
+            PlanFlowRenderHelper.drawHeaderBand(
+                g,
+                bgX + frameInset,
+                headerTop,
+                bgW - frameInset * 2,
+                Math.max(1, headerBottom - headerTop),
+                p
+            );
+            PlanFlowRenderHelper.drawOreSlot(g, targetSlotX, targetSlotY, targetSlotSize, false, theme, p);
+        } finally {
+            g.pose().popPose();
+        }
     }
 
     private static final class PlanFlowInteractiveWidget implements IRecipeWidget, IJeiInputHandler {
@@ -422,12 +498,13 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
 
         @Override
         public ScreenRectangle getScreenRectangle() {
-            return new ScreenRectangle(0, 0, width, height);
+            float s = resolvedCategoryScale();
+            return new ScreenRectangle(0, 0, Math.max(1, Math.round(width * s)), Math.max(1, Math.round(height * s)));
         }
 
         @Override
         public ScreenRectangle getArea() {
-            return new ScreenRectangle(0, 0, width, height);
+            return getScreenRectangle();
         }
 
         private PlanFlowViewModel.DagLayout dagLayoutFor(CirrusPlanBookmarkStore.PlanBookmarkEntry entry) {
@@ -522,6 +599,21 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
 
         @Override
         public void drawWidget(GuiGraphics g, double mouseX, double mouseY) {
+            float catScale = resolvedCategoryScale();
+            if (catScale >= 0.999f) {
+                drawWidgetUnscaled(g, mouseX, mouseY);
+                return;
+            }
+            g.pose().pushPose();
+            g.pose().scale(catScale, catScale, 1.0f);
+            try {
+                drawWidgetUnscaled(g, mouseX / catScale, mouseY / catScale);
+            } finally {
+                g.pose().popPose();
+            }
+        }
+
+        private void drawWidgetUnscaled(GuiGraphics g, double mouseX, double mouseY) {
             Matrix4f pose = g.pose().last().pose();
             int originX = Math.round(pose.m30());
             int originY = Math.round(pose.m31());
@@ -1958,6 +2050,7 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                     gridTileW,
                     gridTileH,
                     m.resource(),
+                    m.needed(),
                     expectedText,
                     missingText,
                     m.ratio(),
@@ -2073,7 +2166,7 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                 String pillTxt = m.ready()
                         ? "\u2713"
                         : ("-" + PlanFlowViewModel.formatSlotQuantity(m.missing(), unitSpec, stackUnitMode, stackSuffix));
-                int pillColor = m.ready() ? p.costS() : p.ruleHardBan();
+                int pillColor = m.ready() ? OreUiSlotAmount.readyCountColor(p) : OreUiSlotAmount.missingCountColor(p);
                 int pillW = PlanFlowRenderHelper.measureTagPillWidth(font, pillTxt);
                 int pillX = innerX + innerW - 4 - pillW;
                 PlanFlowRenderHelper.drawTagPill(g, font, pillX, ry + 2, 11, pillTxt, pillColor, p);
@@ -2081,7 +2174,7 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                 String qtyTxt = PlanFlowViewModel.formatSlotQuantity(m.have(), unitSpec, stackUnitMode, stackSuffix) + "/"
                         + PlanFlowViewModel.formatSlotQuantity(m.needed(), unitSpec, stackUnitMode, stackSuffix);
                 int qtyX = pillX - 5 - font.width(qtyTxt);
-                g.drawString(font, qtyTxt, qtyX, ry + 3, m.ready() ? p.costS() : p.textSecondary(), false);
+                g.drawString(font, qtyTxt, qtyX, ry + 3, m.ready() ? OreUiSlotAmount.readyCountColor(p) : OreUiSlotAmount.tierColor(m.needed(), p), false);
 
                 String name = CoPilotPaint.resourceName(m.resource()).getString();
                 int textX = innerX + 25;
@@ -2808,7 +2901,10 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
         }
 
         @Override
-        public boolean handleInput(double mouseX, double mouseY, IJeiUserInput input) {
+        public boolean handleInput(double rawMouseX, double rawMouseY, IJeiUserInput input) {
+            float catScale = resolvedCategoryScale();
+            double mouseX = catScale < 0.999f ? rawMouseX / catScale : rawMouseX;
+            double mouseY = catScale < 0.999f ? rawMouseY / catScale : rawMouseY;
             int val = input.getKey().getValue();
             if (val != GLFW.GLFW_MOUSE_BUTTON_LEFT && val != GLFW.GLFW_MOUSE_BUTTON_RIGHT) {
                 return false;
@@ -2922,7 +3018,10 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
         }
 
         @Override
-        public void getTooltip(ITooltipBuilder tooltip, double mouseX, double mouseY) {
+        public void getTooltip(ITooltipBuilder tooltip, double rawMouseX, double rawMouseY) {
+            float catScale = resolvedCategoryScale();
+            double mouseX = catScale < 0.999f ? rawMouseX / catScale : rawMouseX;
+            double mouseY = catScale < 0.999f ? rawMouseY / catScale : rawMouseY;
             if (dockMenuOpen && isOverDockPopover(mouseX, mouseY)) {
                 for (int i = popoverTipHits.size() - 1; i >= 0; i--) {
                     TipHit tipHit = popoverTipHits.get(i);

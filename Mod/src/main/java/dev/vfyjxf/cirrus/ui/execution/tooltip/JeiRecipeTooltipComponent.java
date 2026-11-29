@@ -11,6 +11,8 @@ import dev.vfyjxf.cirrus.recipe.system.jei.JeiRecipeLayoutResolver;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
+import dev.vfyjxf.cloudlib.api.ui.base.UiScaleScope;
+import dev.vfyjxf.cloudlib.api.ui.base.UiViewportScale;
 import mezz.jei.api.constants.RecipeTypes;
 import mezz.jei.api.gui.IRecipeLayoutDrawable;
 import mezz.jei.api.gui.drawable.IScalableDrawable;
@@ -20,6 +22,7 @@ import mezz.jei.api.recipe.RecipeType;
 import mezz.jei.api.recipe.category.IRecipeCategory;
 import mezz.jei.api.recipe.vanilla.IJeiBrewingRecipe;
 import net.minecraft.Util;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent;
@@ -372,28 +375,70 @@ public record JeiRecipeTooltipComponent(
     }
 
     private static final class Client implements ClientTooltipComponent {
+        private static final int maxTooltipPreviewWidth = 220;
+        private static final int maxTooltipPreviewHeight = 136;
+        private static final int minTooltipPreviewWidth = 96;
+        private static final int minTooltipPreviewHeight = 64;
+
         private final JeiRecipeTooltipComponent data;
 
         private Client(JeiRecipeTooltipComponent data) {
             this.data = data;
         }
 
+        private float previewScale() {
+            int rawW = Math.max(1, data.width());
+            int rawH = Math.max(1, data.height());
+            int viewW = 640;
+            int viewH = 360;
+            UiViewportScale active = UiScaleScope.current();
+            if (active != null) {
+                viewW = active.logicalWidth();
+                viewH = active.logicalHeight();
+            } else {
+                Minecraft mc = Minecraft.getInstance();
+                if (mc != null && mc.getWindow() != null) {
+                    viewW = Math.max(1, mc.getWindow().getGuiScaledWidth());
+                    viewH = Math.max(1, mc.getWindow().getGuiScaledHeight());
+                }
+            }
+            int budgetW = Math.max(minTooltipPreviewWidth, Math.min(maxTooltipPreviewWidth, Math.round(viewW * 0.45f)));
+            int budgetH = Math.max(minTooltipPreviewHeight, Math.min(maxTooltipPreviewHeight, Math.round(viewH * 0.40f)));
+            return Math.min(1.0f, Math.min(budgetW / (float) rawW, budgetH / (float) rawH));
+        }
+
         @Override
         public int getWidth(Font font) {
-            return data.width() + data.leftPadding();
+            float scale = previewScale();
+            return Math.max(1, Math.round(data.width() * scale)) + data.leftPadding();
         }
 
         @Override
         public int getHeight() {
-            return data.height();
+            float scale = previewScale();
+            return Math.max(1, Math.round(data.height() * scale));
         }
 
         @Override
         public void renderImage(Font font, int x, int y, GuiGraphics graphics) {
             IRecipeLayoutDrawable<?> layout = data.layout();
-            layout.setPosition(x + data.leftPadding() - data.borderOffsetX(), y - data.borderOffsetY());
-            tickLayoutOncePerClientTick(layout);
-            layout.drawRecipe(graphics, -1, -1);
+            float scale = previewScale();
+            if (scale >= 0.999f) {
+                layout.setPosition(x + data.leftPadding() - data.borderOffsetX(), y - data.borderOffsetY());
+                tickLayoutOncePerClientTick(layout);
+                layout.drawRecipe(graphics, -1, -1);
+                return;
+            }
+            graphics.pose().pushPose();
+            graphics.pose().translate(x + data.leftPadding(), y, 0.0f);
+            graphics.pose().scale(scale, scale, 1.0f);
+            try {
+                layout.setPosition(-data.borderOffsetX(), -data.borderOffsetY());
+                tickLayoutOncePerClientTick(layout);
+                layout.drawRecipe(graphics, -1, -1);
+            } finally {
+                graphics.pose().popPose();
+            }
         }
     }
 }

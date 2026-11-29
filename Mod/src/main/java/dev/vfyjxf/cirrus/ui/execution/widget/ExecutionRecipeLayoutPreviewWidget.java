@@ -18,10 +18,10 @@ import dev.vfyjxf.cirrus.ui.widget.calculator.calc.RecipeContentSlotWidget;
 import dev.vfyjxf.cirrus.ui.widget.common.CirrusSlotGroupRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiRecipeGrid;
+import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiSlotAmount;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiTooltipProvider;
 import dev.vfyjxf.cirrus.ui.workbench.value.ValueTypeGaugeRenderer;
-import dev.vfyjxf.cirrus.util.NumberUtils;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
@@ -250,17 +250,16 @@ public final class ExecutionRecipeLayoutPreviewWidget extends Widget implements 
         if (amount <= 1) {
             return;
         }
-        String text = NumberUtils.toSuffix(amount);
+        CirrusPalette palette = CirrusUiTheme.palette(this);
+        String text = OreUiSlotAmount.format(amount);
+        if (text.isEmpty()) {
+            return;
+        }
+        int tx = slotX + ExecutionRecipePreviewLayout.slotSize - 1 - font.width(text);
+        int ty = slotY + ExecutionRecipePreviewLayout.slotSize - 9;
         graphics.pose().pushPose();
-        graphics.pose().translate(0, 0, 200);
-        graphics.drawString(
-            font,
-            text,
-            slotX + ExecutionRecipePreviewLayout.slotSize - 1 - font.width(text),
-            slotY + ExecutionRecipePreviewLayout.slotSize - 9,
-            0xFFFFFFFF,
-            true
-        );
+        graphics.pose().translate(tx, ty, 200);
+        OreUiSlotAmount.drawAdaptiveText(graphics, font, text, OreUiSlotAmount.tierColor(amount, palette), palette);
         graphics.pose().popPose();
     }
 

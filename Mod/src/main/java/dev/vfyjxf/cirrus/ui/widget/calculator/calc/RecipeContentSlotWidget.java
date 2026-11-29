@@ -77,31 +77,36 @@ public class RecipeContentSlotWidget extends Widget implements OreUiTooltipProvi
     }
 
     public static @Nullable ContentStack<?, ?> previewStack(@Nullable RecipeContent content) {
+        int visualIdx = content == null ? 0 : ExecutionOverlayContentHelper.currentVisualIndex(content);
+        return previewStack(content, visualIdx);
+    }
+
+    public static @Nullable ContentStack<?, ?> previewStack(@Nullable RecipeContent content, int visualIndex) {
         if (content == null || content.isEmpty()) {
             return null;
         }
         if (content instanceof DurabilityContent durability) {
-            return previewStack(durability.ingredient());
+            return previewStack(durability.ingredient(), visualIndex);
         }
         if (content instanceof StackContent<?, ?> stackContent) {
             ContentStack<?, ?> stack = stackContent.content();
             return stack.isEmpty() ? null : stack;
         }
-        if (content instanceof StackListContent listContent) {
-            for (ContentStack<?, ?> stack : listContent.stacks()) {
-                if (!stack.isEmpty()) {
-                    return stack;
-                }
+        if (content instanceof StackListContent listContent && !listContent.stacks().isEmpty()) {
+            int idx = Math.floorMod(visualIndex, listContent.stacks().size());
+            ContentStack<?, ?> stack = listContent.stacks().get(idx);
+            if (!stack.isEmpty()) {
+                return stack;
             }
         }
-        if (content instanceof TypedStackListContent<?, ?> typedList) {
-            for (ContentStack<?, ?> stack : typedList.stacks()) {
-                if (!stack.isEmpty()) {
-                    return stack;
-                }
+        if (content instanceof TypedStackListContent<?, ?> typedList && !typedList.stacks().isEmpty()) {
+            int idx = Math.floorMod(visualIndex, typedList.stacks().size());
+            ContentStack<?, ?> stack = typedList.stacks().get(idx);
+            if (!stack.isEmpty()) {
+                return stack;
             }
         }
-        TooltipStack<?> tipStack = ExecutionOverlayContentHelper.tooltipStack(content);
+        TooltipStack<?> tipStack = ExecutionOverlayContentHelper.tooltipStack(content, visualIndex);
         if (tipStack != null && tipStack.value() instanceof ItemStack itemStack && !itemStack.isEmpty()) {
             return ContentStack.fromContent(itemStack.getItem(), Math.max(1L, itemStack.getCount()));
         }

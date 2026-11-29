@@ -425,6 +425,7 @@ final class PlanFlowRenderHelper {
         int w,
         int h,
         @Nullable ComponentStackKey resource,
+        long neededAmount,
         String expectedText,
         String missingText,
         double haveRatio,
@@ -446,12 +447,10 @@ final class PlanFlowRenderHelper {
         int itemY = y + Math.max(1, (slotH - itemSize) / 2);
         renderContent(g, resource, itemX, itemY, itemSize, p, theme);
 
-        boolean dark = OreUiPaint.isDark(p);
-        int expectedInk = ready ? OreUiPaint.lighten(p.costS(), dark ? 0.22f : 0.10f) : p.textOnAccent();
+        int expectedInk = ready ? OreUiSlotAmount.readyCountColor(p) : OreUiSlotAmount.tierColor(neededAmount, p);
         drawSlotCornerLabel(g, font, x, y, w, slotH, expectedText, false, expectedInk, p, 215f);
         if (!ready && !missingText.isEmpty()) {
-            int missingInk = OreUiPaint.lighten(p.ruleHardBan(), dark ? 0.34f : 0.22f);
-            drawSlotCornerLabel(g, font, x, y, w, slotH, missingText, true, missingInk, p, 217f);
+            drawSlotCornerLabel(g, font, x, y, w, slotH, missingText, true, OreUiSlotAmount.missingCountColor(p), p, 217f);
         }
 
         drawSplitProgressBar(g, x, y + slotH, w, barH, haveRatio, p);
@@ -490,7 +489,7 @@ final class PlanFlowRenderHelper {
         int itemSize = 16;
         renderContent(g, resource, x + (w - itemSize) / 2, y + Math.max(1, (slotH - itemSize) / 2), itemSize, p, theme);
         drawSmallCheckbox(g, x + 1, y + 1, done, hovered, 220f);
-        drawSlotCornerLabel(g, font, x, y, w, slotH, amountText, false, done ? p.costS() : p.textOnAccent(), p, 215f);
+        drawSlotCornerLabel(g, font, x, y, w, slotH, amountText, false, done ? OreUiSlotAmount.readyCountColor(p) : OreUiSlotAmount.tierColor(1L, p), p, 215f);
         drawFlatMeter(g, x, y + slotH, w, barH, done ? 1.0 : 0.25, done ? p.costS() : accent, p);
     }
 
@@ -521,19 +520,10 @@ final class PlanFlowRenderHelper {
         float tx = slotX + slotW - 1.5f - scaledW;
         float ty = topRight ? (slotY + marginY) : (slotY + slotH - marginY - scaledH);
 
-        int bgX = Math.max(slotX + 1, (int) Math.floor(tx - 1.0f));
-        int bgY = Math.max(slotY + 1, (int) Math.floor(ty - 0.5f));
-        int bgRight = Math.min(slotX + slotW - 1, (int) Math.ceil(tx + scaledW + 1.0f));
-        int bgBot = Math.min(slotY + slotH - 1, (int) Math.ceil(ty + scaledH + 0.5f));
-
         g.pose().pushPose();
-        g.pose().translate(0f, 0f, zOffset);
-        if (bgRight > bgX && bgBot > bgY) {
-            g.fill(bgX, bgY, bgRight, bgBot, OreUiPaint.withAlpha(OreUiPaint.outerInk(p), 0.72f));
-        }
-        g.pose().translate(tx, ty, 1f);
+        g.pose().translate(tx, ty, zOffset + 1f);
         g.pose().scale(scale, scale, 1f);
-        g.drawString(font, text, 0, 0, ink, true);
+        OreUiSlotAmount.drawAdaptiveText(g, font, text, ink, p);
         g.pose().popPose();
     }
 
@@ -550,7 +540,7 @@ final class PlanFlowRenderHelper {
                 ? accent
                 : (dark ? OreUiPaint.lighten(p.textMuted(), 0.26f) : p.textSecondary());
         int shadow = dark
-                ? OreUiPaint.withAlpha(OreUiPaint.outerInk(p), 0.72f)
+                ? OreUiSlotAmount.slotScrimColor(0.84f)
                 : OreUiPaint.withAlpha(p.hairlineBorder(), 0.50f);
         int headLen = Math.min(4, Math.max(3, span / 3));
         int stemEnd = Math.max(x0 + 2, x1 - headLen);
@@ -664,20 +654,11 @@ final class PlanFlowRenderHelper {
         float tx = slotX + slotW - 1.5f - scaledW;
         float ty = slotY + slotH - 1.5f - scaledH;
 
-        int bgX = Math.max(slotX + 1, (int) Math.floor(tx - 1.0f));
-        int bgY = Math.max(slotY + 1, (int) Math.floor(ty - 0.5f));
-        int bgRight = Math.min(slotX + slotW - 1, (int) Math.ceil(tx + scaledW + 1.0f));
-        int bgBot = Math.min(slotY + slotH - 1, (int) Math.ceil(ty + scaledH + 1.0f));
-
         g.pose().pushPose();
-        g.pose().translate(0f, 0f, zOffset);
-        if (bgRight > bgX && bgBot > bgY) {
-            g.fill(bgX, bgY, bgRight, bgBot, OreUiPaint.withAlpha(OreUiPaint.outerInk(p), 0.68f));
-        }
-        g.pose().translate(tx, ty, 1f);
+        g.pose().translate(tx, ty, zOffset + 1f);
         g.pose().scale(scale, scale, 1f);
-        int ink = tierCountColor(amount, p);
-        g.drawString(font, text, 0, 0, ink, true);
+        int ink = OreUiSlotAmount.tierColor(amount, p);
+        OreUiSlotAmount.drawAdaptiveText(g, font, text, ink, p);
         g.pose().popPose();
     }
 

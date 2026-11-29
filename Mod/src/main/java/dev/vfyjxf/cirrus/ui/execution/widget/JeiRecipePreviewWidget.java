@@ -1,7 +1,12 @@
 package dev.vfyjxf.cirrus.ui.execution.widget;
 
 import com.mojang.datafixers.util.Either;
+import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
+import dev.vfyjxf.cirrus.api.recipe.render.RecipeContentDisplay;
+import dev.vfyjxf.cirrus.api.recipe.render.RecipeDisplayLayout;
+import dev.vfyjxf.cirrus.api.recipe.render.RecipeDisplayResolver;
+import dev.vfyjxf.cirrus.api.recipe.render.RecipeDisplaySlot;
 import dev.vfyjxf.cirrus.internal.integration.jei.CirrusJeiPlugin;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
@@ -11,6 +16,9 @@ import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiRecipeGrid;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiSlotAmount;
+import dev.vfyjxf.cirrus.ui.workbench.paint.RecipeDisplayRenderer;
+import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
+import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiTooltipProvider;
 import dev.vfyjxf.cloudlib.api.event.EventDispatch;
 import dev.vfyjxf.cloudlib.api.math.FloatPos;
 import dev.vfyjxf.cloudlib.api.math.Rect;
@@ -61,7 +69,7 @@ import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.sizeOf;
 /**
  * Renders a JEI recipe layout in our OreUI theme using JEI's live {@link IRecipeLayoutDrawable} slot/category APIs, with a one-click toggle to the native JEI canvas.
  */
-public final class JeiRecipePreviewWidget extends Widget {
+public final class JeiRecipePreviewWidget extends Widget implements OreUiTooltipProvider {
 
     private static final int headerH = 20;
     private static final int pad = 6;
@@ -82,10 +90,11 @@ public final class JeiRecipePreviewWidget extends Widget {
     private final List<IRecipeSlotView> catalystSlots;
     private final boolean canRenderOreUi;
     private final List<SlotHit> renderedSlots = new ArrayList<>();
+    private final RecipeDisplayLayout resolvedDisplayLayout;
     private @Nullable Rect modeToggleRect;
     private boolean nativeMode;
 
-    private record SlotHit(Rect rect, IRecipeSlotView view) {}
+    private record SlotHit(Rect rect, IRecipeSlotView view, int slotIndex, boolean outputSide) {}
 
     public static @Nullable JeiRecipePreviewWidget create(@Nullable RecipeEntry<?> recipe) {
         IRecipeLayoutDrawable<?> layout = JeiRecipeTooltipComponent.createIndependentLayoutDrawable(recipe);
@@ -102,29 +111,38 @@ public final class JeiRecipePreviewWidget extends Widget {
         this.borderOffsetX = rect.getX();
         this.borderOffsetY = rect.getY();
 
-        List<IRecipeSlotView> ins = new ArrayList<>();
+        List<IRecipeSlotView> allInputs = new ArrayList<>();
+        List<IRecipeSlotView> nonEmptyInputs = new ArrayList<>();
         List<IRecipeSlotView> outs = new ArrayList<>();
         List<IRecipeSlotView> cats = new ArrayList<>();
         try {
             for (IRecipeSlotView slotView : layout.getRecipeSlotsView().getSlotViews()) {
-                if (slotView == null || slotView.isEmpty()) {
+                if (slotView == null) {
                     continue;
                 }
                 RecipeIngredientRole role = slotView.getRole();
                 if (role == RecipeIngredientRole.INPUT) {
-                    ins.add(slotView);
-                } else if (role == RecipeIngredientRole.OUTPUT) {
+                    allInputs.add(slotView);
+                    if (!slotView.isEmpty()) {
+                        nonEmptyInputs.add(slotView);
+                    }
+                } else if (role == RecipeIngredientRole.OUTPUT && !slotView.isEmpty()) {
                     outs.add(slotView);
-                } else if (role == RecipeIngredientRole.CATALYST) {
+                } else if (role == RecipeIngredientRole.CATALYST && !slotView.isEmpty()) {
                     cats.add(slotView);
                 }
             }
         } catch (RuntimeException | LinkageError ignored) {}
+        // Preserve empty spatial slots for 3x3 crafting grids (and any exact 9-slot grid) so shaped recipes stay aligned!
+        boolean preserveSpatialGrid = allInputs.size() == 9
+                || (RecipeDisplayResolver.isVanillaCraftingRecipe(recipe) && !allInputs.isEmpty() && allInputs.size() <= 9);
+        List<IRecipeSlotView> ins = preserveSpatialGrid ? allInputs : nonEmptyInputs;
         this.inputSlots = List.copyOf(ins);
         this.outputSlots = List.copyOf(outs);
         this.catalystSlots = List.copyOf(cats);
         this.canRenderOreUi = !this.inputSlots.isEmpty() || !this.outputSlots.isEmpty();
         this.nativeMode = !this.canRenderOreUi;
+        this.resolvedDisplayLayout = RecipeContentDisplay.resolve(recipe);
 
         int inCols = inputColumns(inputSlots.size());
         int inRows = inCols == 0 ? 0 : (inputSlots.size() + inCols - 1) / inCols;
@@ -381,8 +399,11 @@ public final class JeiRecipePreviewWidget extends Widget {
             int sx = x + col * slotStride;
             int sy = y + row * slotStride;
             IRecipeSlotView view = slots.get(i);
+            if (view == null || view.isEmpty()) {
+                continue;
+            }
             Rect rect = new Rect(sx, sy, slotSize, slotSize);
-            renderedSlots.add(new SlotHit(rect, view));
+            renderedSlots.add(new SlotHit(rect, view, i, outputSide));
             Optional<ITypedIngredient<?>> displayed = view.getDisplayedIngredient();
             if (displayed.isPresent()) {
                 renderTypedIngredient(canvas, graphics, manager, displayed.get(), sx, sy, palette);
@@ -520,22 +541,87 @@ public final class JeiRecipePreviewWidget extends Widget {
         return Math.min(3, count);
     }
 
-    private @Nullable Tooltip tooltipAt(double localMouseX, double localMouseY) {
-        if (modeToggleRect != null && modeToggleRect.contains(localMouseX, localMouseY)) {
-            Tooltip tip = Tooltip.create();
-            tip.add(
-                Component.literal(
-                    nativeMode ? "Switch to OreUI styled recipe view" : "Switch to native JEI recipe canvas"
-                )
-            );
-            return tip;
+    @Override
+    public @Nullable OreUiRichTooltip richTooltipAt(double localX, double localY) {
+        if (modeToggleRect != null && modeToggleRect.contains(localX, localY)) {
+            return OreUiRichTooltip.builder(
+                nativeMode ? "Switch to OreUI recipe view" : "Switch to native JEI recipe canvas"
+            ).badge(nativeMode ? "OREUI" : "JEI", OreUiRichTooltip.Tone.accent).build();
         }
-        if (!nativeMode && canRenderOreUi) {
-            for (SlotHit hit : renderedSlots) {
-                if (hit.rect().contains(localMouseX, localMouseY)) {
-                    return slotViewTooltip(hit.view());
+        if (nativeMode || !canRenderOreUi) {
+            return null;
+        }
+        for (SlotHit hit : renderedSlots) {
+            if (hit.rect().contains(localX, localY)) {
+                return buildOreUiSlotTooltip(hit);
+            }
+        }
+        return null;
+    }
+
+    private @Nullable OreUiRichTooltip buildOreUiSlotTooltip(SlotHit hit) {
+        IRecipeSlotView view = hit.view();
+        List<ContentStack<?, ?>> candidates = new ArrayList<>();
+        ItemStack displayedItem = view.getDisplayedIngredient(VanillaTypes.ITEM_STACK).orElse(ItemStack.EMPTY);
+        int activeIdx = 0;
+        long amount = displayedItem.isEmpty() ? 1L : Math.max(1L, displayedItem.getCount());
+
+        try {
+            List<ItemStack> allItems = view.getIngredients(VanillaTypes.ITEM_STACK).toList();
+            for (int i = 0; i < allItems.size(); i++) {
+                ItemStack stack = allItems.get(i);
+                if (stack != null && !stack.isEmpty()) {
+                    if (!displayedItem.isEmpty() && ItemStack.isSameItemSameComponents(stack, displayedItem)) {
+                        activeIdx = candidates.size();
+                    }
+                    candidates.add(ContentStack.fromContent(stack.getItem(), Math.max(1L, stack.getCount())));
                 }
             }
+        } catch (RuntimeException | LinkageError ignored) {
+            // Fallback to displayed ingredient only
+        }
+
+        if (candidates.isEmpty() && !displayedItem.isEmpty()) {
+            candidates.add(ContentStack.fromContent(displayedItem.getItem(), Math.max(1L, displayedItem.getCount())));
+        }
+        if (candidates.isEmpty()) {
+            return null;
+        }
+
+        ContentStack<?, ?> activeStack = candidates.get(Math.floorMod(activeIdx, candidates.size()));
+        String tagLabel = resolveTagLabelForSlot(hit);
+        String roleBadge = hit.outputSide() ? "OUTPUT" : (view.getRole() == RecipeIngredientRole.CATALYST ? "CATALYST" : "INPUT");
+        OreUiRichTooltip.Tone tone = hit.outputSide() ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.accent;
+        return RecipeDisplayRenderer.buildCandidateTooltip(
+            activeStack,
+            candidates,
+            activeIdx,
+            tagLabel,
+            amount,
+            roleBadge,
+            tone,
+            displayedItem.isEmpty() ? "" : displayedItem.getHoverName().getString(),
+            null,
+            null
+        );
+    }
+
+    private @Nullable String resolveTagLabelForSlot(SlotHit hit) {
+        if (!hit.outputSide() && resolvedDisplayLayout != null) {
+            RecipeDisplaySlot ds = resolvedDisplayLayout.inputSlotAt(hit.slotIndex());
+            if (ds != null && ds.tagDisplayLabel() != null) {
+                return ds.tagDisplayLabel();
+            }
+        }
+        return null;
+    }
+
+    private @Nullable Tooltip tooltipAt(double localMouseX, double localMouseY) {
+        if (!nativeMode && canRenderOreUi) {
+            // Handled natively by OreUiTooltipProvider (richTooltipAt) with Shift-pinnable interactive ItemGrid!
+            return null;
+        }
+        if (modeToggleRect != null && modeToggleRect.contains(localMouseX, localMouseY)) {
             return null;
         }
         LayoutMouse mouse = layoutMouse(localMouseX, localMouseY);
