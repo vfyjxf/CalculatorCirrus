@@ -380,6 +380,10 @@
         {
           "do": "tag",
           "tag": "cirrus:feat/jei_vanilla_mirrors"
+        },
+        {
+          "do": "tag",
+          "tag": "cirrus:quality/duplicate"
         }
       ]
     },
