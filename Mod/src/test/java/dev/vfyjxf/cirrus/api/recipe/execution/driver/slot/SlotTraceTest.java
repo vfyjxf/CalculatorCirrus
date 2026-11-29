@@ -206,6 +206,47 @@ class SlotTraceTest {
         assertEquals(invA, collectTrace.moves().getFirst().to());
     }
 
+    @Test
+    void nonAtomicExecuteFlowOmitsInventoryCollectionAndEmptyCollectFlowWaitsWithoutFakeMove() {
+        FakeAccess access = new FakeAccess(true);
+        SlotLayout.Reference output = new SlotLayout.Reference.Index(0);
+        SlotLayout.Reference input = new SlotLayout.Reference.Index(1);
+        SlotLayout.Reference invA = new SlotLayout.Reference.Index(10);
+        access.put(input, stack(Items.RAW_IRON, 4));
+        access.put(invA, stack(Items.IRON_INGOT, 8));
+        SlotFlow.Context context = new SlotFlow.Context(layout(), access, null, null);
+
+        ExecutionOverlayTraceSnapshot nonAtomicExec = SlotTrace.executeFlow(
+            context,
+            "iron_ingot",
+            stack(Items.IRON_INGOT, 1),
+            stack(Items.IRON_INGOT, 1),
+            Lists.immutable.of(new SlotFlow.Placement(input, stack(Items.RAW_IRON, 1), 4)),
+            palette()
+        );
+        assertTrue(nonAtomicExec.available());
+        assertEquals(1, nonAtomicExec.moves().size());
+        assertEquals(input, nonAtomicExec.moves().getFirst().from());
+        assertEquals(output, nonAtomicExec.moves().getFirst().to());
+        assertFalse(
+            nonAtomicExec.highlights().anySatisfy(h -> SlotTrace.Roles.inventoryTarget.equals(h.role()))
+        );
+
+        ExecutionOverlayTraceSnapshot waitingCollect = SlotTrace.collectFlow(
+            context,
+            "iron_ingot",
+            stack(Items.IRON_INGOT, 1),
+            stack(Items.IRON_INGOT, 1),
+            palette(),
+            SlotTrace.InventoryTargetSelector.moveItemStackTo(true)
+        );
+        assertTrue(waitingCollect.available());
+        assertTrue(waitingCollect.moves().isEmpty());
+        assertEquals(1, waitingCollect.highlights().size());
+        assertEquals(SlotTrace.Roles.outputPreview, waitingCollect.highlights().getFirst().role());
+        assertEquals(output, waitingCollect.highlights().getFirst().slot());
+    }
+
     private static SlotLayout layout() {
         return SlotLayout.builder()
                 .add(

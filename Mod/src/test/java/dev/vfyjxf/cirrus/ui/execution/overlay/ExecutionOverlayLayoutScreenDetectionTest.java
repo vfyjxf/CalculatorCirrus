@@ -28,7 +28,7 @@ class ExecutionOverlayLayoutScreenDetectionTest {
         assertTrue(ExecutionOverlayLayout.usesCompactInsets(FakeContainerScreen.class));
         assertEquals(6, bounds.getX());
         assertEquals(6, bounds.getY());
-        assertEquals(734, bounds.getHeight());
+        assertEquals(768 - ExecutionOverlayLayout.jeiTopInset - ExecutionOverlayLayout.jeiBottomInset, bounds.getHeight());
     }
 
     @Test

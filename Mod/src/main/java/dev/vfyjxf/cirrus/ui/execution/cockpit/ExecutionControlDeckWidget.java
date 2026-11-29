@@ -4,8 +4,9 @@ import dev.vfyjxf.cirrus.api.recipe.execution.driver.ExecutionDriverSnapshot;
 import dev.vfyjxf.cirrus.recipe.execution.ExecutionCheckpointStore;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
+import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
-import dev.vfyjxf.cirrus.ui.UiScaleMetrics;
+import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.execution.MainPanel;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
@@ -23,13 +24,16 @@ import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexShrink;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.heightOf;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.minWidth;
 
+/**
+ * Compact single-row OreUI icon control bar for execution transport, inline speed cycling,
+ * opening the active path in Calculator, and checkpoint save/resume.
+ */
 public final class ExecutionControlDeckWidget extends Widget implements OreUiTooltipProvider {
 
-    public static final int preferredHeight = 44;
-    public static final int compactHeight = 38;
+    public static final int preferredHeight = 28;
+    public static final int compactHeight = 26;
     private static final int pad = 6;
-    private static final int rowH = 17;
-    private static final int gap = 3;
+    private static final int gap = 2;
 
     public static final double[] speedRates = {1.0d, 2.0d, 5.0d, 12.0d, 40.0d};
     public static final String[] speedLabels = {"0.5\u00d7", "1\u00d7", "2\u00d7", "4\u00d7", "MAX"};
@@ -39,24 +43,41 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
     private @Nullable Rect stepRect;
     private @Nullable Rect skipRect;
     private @Nullable Rect resetRect;
-    private final Rect[] speedRects = new Rect[speedRates.length];
-    private boolean compactSpeedCycle;
-    private int appliedDeckHeight = -1;
+    private @Nullable Rect speedRect;
+    private @Nullable Rect editPathRect;
     private @Nullable Rect saveCpRect;
     private @Nullable Rect resumeCpRect;
+    private int divider1X = -1;
+    private int divider2X = -1;
+    private int appliedDeckHeight = -1;
 
     public ExecutionControlDeckWidget(MainPanel cockpit) {
         this.cockpit = cockpit;
         setInteractive(true);
         useStyle(heightOf(preferredHeight), flexShrink(0), minWidth(0));
+
         onMouseClick((input, clickCount, ctx) -> {
-            if (!input.isLeftClick()) {
-                return EventDispatch.pass;
-            }
             FloatPos local = input.mouseRelative(this);
             int lx = (int) Math.round(local.x());
             int ly = (int) Math.round(local.y());
             computeLayout(width());
+
+            if (speedRect != null && speedRect.contains(lx, ly)) {
+                if (input.isLeftClick()) {
+                    stepSpeed(1);
+                    ctx.consume();
+                    return EventDispatch.consumed;
+                }
+                if (input.isRightClick()) {
+                    stepSpeed(-1);
+                    ctx.consume();
+                    return EventDispatch.consumed;
+                }
+            }
+
+            if (!input.isLeftClick()) {
+                return EventDispatch.pass;
+            }
             if (playRect != null && playRect.contains(lx, ly)) {
                 if (cockpit.canControlExecution()) {
                     cockpit.toggleAutoExecute();
@@ -89,25 +110,13 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
                 ctx.consume();
                 return EventDispatch.consumed;
             }
-            if (compactSpeedCycle) {
-                if (speedRects[0] != null && speedRects[0].contains(lx, ly)) {
-                    ExecutionDriverSnapshot snap = cockpit.snapshot();
-                    double currentRate = snap == null ? cockpit.currentSpeedRate() : snap.ratePerSecond();
-                    int nextIdx = (activeSpeedIndex(currentRate) + 1) % speedRates.length;
-                    cockpit.setSpeedRate(speedRates[nextIdx]);
+            if (editPathRect != null && editPathRect.contains(lx, ly)) {
+                if (cockpit.canEditCurrentPath()) {
+                    cockpit.openCurrentPathInCalculator();
                     CirrusUiSound.playClickSound();
-                    ctx.consume();
-                    return EventDispatch.consumed;
                 }
-            } else {
-                for (int i = 0; i < speedRects.length; i++) {
-                    if (speedRects[i] != null && speedRects[i].contains(lx, ly)) {
-                        cockpit.setSpeedRate(speedRates[i]);
-                        CirrusUiSound.playClickSound();
-                        ctx.consume();
-                        return EventDispatch.consumed;
-                    }
-                }
+                ctx.consume();
+                return EventDispatch.consumed;
             }
             if (saveCpRect != null && saveCpRect.contains(lx, ly)) {
                 if (cockpit.canControlExecution()) {
@@ -127,6 +136,25 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
             }
             return EventDispatch.pass;
         });
+
+        onMouseScrolled((mouseX, mouseY, scrollX, scrollYDelta, ctx) -> {
+            computeLayout(width());
+            if (speedRect != null && speedRect.contains(mouseX, mouseY) && scrollYDelta != 0.0) {
+                stepSpeed(scrollYDelta > 0.0 ? 1 : -1);
+                ctx.consume();
+                return EventDispatch.consumed;
+            }
+            return EventDispatch.pass;
+        });
+    }
+
+    private void stepSpeed(int delta) {
+        ExecutionDriverSnapshot snap = cockpit.snapshot();
+        double currentRate = snap == null ? cockpit.currentSpeedRate() : snap.ratePerSecond();
+        int curIdx = activeSpeedIndex(currentRate);
+        int nextIdx = Math.floorMod(curIdx + delta, speedRates.length);
+        cockpit.setSpeedRate(speedRates[nextIdx]);
+        CirrusUiSound.playClickSound();
     }
 
     public void syncHeight() {
@@ -138,57 +166,55 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
     }
 
     private void computeLayout(int w) {
-        int innerW = Math.max(32, w - pad * 2);
-        int activeRowH = cockpit.isCompactHeight() ? 15 : rowH;
-        int rowGap = cockpit.isCompactHeight() ? 2 : 3;
-        int y1 = 3;
-        boolean wide = innerW >= 210;
-        int[] row1 = UiScaleMetrics.distributeRow(
-            innerW,
-            gap,
-            new int[]{wide ? 42 : 34, 22, 22, 18},
-            new int[]{24, 16, 16, 14},
-            new int[]{innerW, wide ? 44 : 30, wide ? 44 : 30, wide ? 38 : 26}
-        );
+        int h = height() > 0 ? height() : preferredHeight;
+        int btnH = Math.min(18, Math.max(16, h - 8));
+        int y = (h - btnH) / 2;
+        int innerRight = Math.max(pad + 40, w - pad);
+        boolean tight = w < 214;
+        int playW = tight ? 20 : 22;
+        int iconW = tight ? 17 : 18;
+        int speedW = tight ? 28 : 32;
+        int sepSpace = tight ? 5 : 7;
+
+        // Left transport group: Play/Pause, Step, Skip, Reset
         int x = pad;
-        playRect = new Rect(x, y1, row1[0], activeRowH);
-        x += row1[0] + gap;
-        stepRect = new Rect(x, y1, row1[1], activeRowH);
-        x += row1[1] + gap;
-        skipRect = new Rect(x, y1, row1[2], activeRowH);
-        x += row1[2] + gap;
-        resetRect = new Rect(x, y1, Math.max(12, pad + innerW - x), activeRowH);
+        playRect = new Rect(x, y, playW, btnH);
+        x += playW + gap;
+        stepRect = new Rect(x, y, iconW, btnH);
+        x += iconW + gap;
+        skipRect = new Rect(x, y, iconW, btnH);
+        x += iconW + gap;
+        resetRect = new Rect(x, y, iconW, btnH);
+        x += iconW;
 
-        int y2 = y1 + activeRowH + rowGap;
+        // Compact speed pill separated by a subtle vertical hairline
+        divider1X = x + sepSpace / 2;
+        x += sepSpace;
+        speedRect = new Rect(x, y, speedW, btnH);
+        int leftEnd = speedRect.right();
+
+        // Right utility group: Edit Path in Calculator, Save Checkpoint, Resume Checkpoint (when available)
         boolean hasCp = cockpit.hasResumableCheckpoint();
-        int saveW = wide ? 32 : Math.min(24, Math.max(16, innerW / 5));
-        int resumeW = hasCp ? (wide ? 46 : Math.min(26, Math.max(16, innerW / 5))) : 0;
-        int rightReserve = hasCp ? saveW + resumeW + gap + 4 : saveW + 4;
-        int speedSpan = Math.max(24, innerW - rightReserve);
-
-        compactSpeedCycle = speedSpan < 105;
-        for (int i = 0; i < speedRects.length; i++) {
-            speedRects[i] = null;
-        }
-        if (compactSpeedCycle) {
-            speedRects[0] = new Rect(pad, y2, speedSpan, activeRowH);
-        } else {
-            int[] speedWidths = UiScaleMetrics
-                    .distributeRow(speedSpan, gap, new int[]{1, 1, 1, 1, 1}, new int[]{14, 14, 14, 14, 16}, null);
-            int sx = pad;
-            for (int i = 0; i < speedRates.length; i++) {
-                speedRects[i] = new Rect(sx, y2, speedWidths[i], activeRowH);
-                sx += speedWidths[i] + gap;
-            }
-        }
-        int cx = pad + innerW;
-        if (hasCp) {
-            resumeCpRect = new Rect(Math.max(pad, cx - resumeW), y2, resumeW, activeRowH);
-            cx = resumeCpRect.x() - gap;
+        int rx = innerRight;
+        if (hasCp && rx - iconW >= leftEnd + 4) {
+            resumeCpRect = new Rect(rx - iconW, y, iconW, btnH);
+            rx = resumeCpRect.x() - gap;
         } else {
             resumeCpRect = null;
         }
-        saveCpRect = new Rect(Math.max(pad, cx - saveW), y2, saveW, activeRowH);
+        if (rx - iconW >= leftEnd + 4) {
+            saveCpRect = new Rect(rx - iconW, y, iconW, btnH);
+            rx = saveCpRect.x() - gap;
+        } else {
+            saveCpRect = null;
+        }
+        if (rx - iconW >= leftEnd + 4) {
+            editPathRect = new Rect(rx - iconW, y, iconW, btnH);
+            divider2X = editPathRect.x() - Math.max(3, Math.min(sepSpace / 2, (editPathRect.x() - leftEnd) / 2));
+        } else {
+            editPathRect = null;
+            divider2X = -1;
+        }
     }
 
     public static int activeSpeedIndex(double currentRate) {
@@ -238,13 +264,19 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
                     .badge("RESET", OreUiRichTooltip.Tone.muted)
                     .text(CirrusLangs.Execution.Cockpit.tipResetDesc.get(), OreUiRichTooltip.Tone.secondary).build();
         }
-        for (int i = 0; i < speedRects.length; i++) {
-            if (speedRects[i] != null && speedRects[i].contains(localX, localY)) {
-                return OreUiRichTooltip.builder(CirrusLangs.Execution.Cockpit.tipSpeedTitle.get(speedLabels[i]))
-                        .badge(String.format("%.1f ops/s", speedRates[i]), OreUiRichTooltip.Tone.accent)
-                        .text(CirrusLangs.Execution.Cockpit.tipSpeedDesc.get(), OreUiRichTooltip.Tone.secondary)
-                        .build();
-            }
+        if (speedRect != null && speedRect.contains(localX, localY)) {
+            ExecutionDriverSnapshot snap = cockpit.snapshot();
+            double currentRate = snap == null ? cockpit.currentSpeedRate() : snap.ratePerSecond();
+            int idx = activeSpeedIndex(currentRate);
+            return OreUiRichTooltip.builder(CirrusLangs.Execution.Cockpit.tipSpeedTitle.get(speedLabels[idx]))
+                    .badge(String.format("%.1f ops/s", speedRates[idx]), OreUiRichTooltip.Tone.accent)
+                    .text(CirrusLangs.Execution.Cockpit.tipSpeedCycleDesc.get(), OreUiRichTooltip.Tone.secondary)
+                    .build();
+        }
+        if (editPathRect != null && editPathRect.contains(localX, localY)) {
+            return OreUiRichTooltip.builder(CirrusLangs.Execution.Cockpit.editPathTitle.get())
+                    .badge("PLANNER", OreUiRichTooltip.Tone.accent)
+                    .text(CirrusLangs.Execution.Cockpit.editPathDesc.get(), OreUiRichTooltip.Tone.secondary).build();
         }
         if (saveCpRect != null && saveCpRect.contains(localX, localY)) {
             return OreUiRichTooltip.builder(CirrusLangs.Execution.Cockpit.tipSaveCpTitle.get())
@@ -270,6 +302,7 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
         if (w <= 0 || h <= 0) {
             return;
         }
+        WorkbenchThemeMode mode = ExecutionCockpitTheme.mode(this);
         CirrusPalette p = ExecutionCockpitTheme.palette(this);
         canvas.fill(0, 0, w, h, p.dockSurface());
         canvas.fill(0, h - 1, w, 1, OreUiPaint.cardDivider(p));
@@ -277,182 +310,183 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
 
         boolean canRun = cockpit.canControlExecution();
         boolean running = cockpit.isAutoRunning();
-        boolean paused = cockpit.stageModel().paused();
-        boolean wide = w >= 220;
 
-        // Primary CTA: Auto / Pause / Resume
+        // 1. Primary Auto-Run / Pause icon button (official 11x11 play / pause sprite)
         if (playRect != null) {
-            boolean hov = canRun && playRect.contains(mouseX, mouseY);
-            if (canRun && !running) {
-                OreUiPaint.raisedButton(
-                    canvas,
-                    playRect.x(),
-                    playRect.y(),
-                    playRect.width(),
-                    playRect.height(),
-                    p,
-                    false,
-                    hov,
-                    true,
-                    false
-                );
-            } else {
-                OreUiPaint.raisedButton(
-                    canvas,
-                    playRect.x(),
-                    playRect.y(),
-                    playRect.width(),
-                    playRect.height(),
-                    p,
-                    running,
-                    hov,
-                    false,
-                    false
-                );
-            }
-            Component txt = running
-                    ? (wide ? CirrusLangs.Execution.Cockpit.btnPause.get() : Component.literal("\u23f8"))
-                    : (paused
-                            ? (wide ? CirrusLangs.Execution.Cockpit.btnResume.get() : Component.literal("\u25b6"))
-                            : (wide
-                                    ? CirrusLangs.Execution.Cockpit.btnAuto.get()
-                                    : CirrusLangs.Execution.Cockpit.btnAutoShort.get()));
-            int ink = !canRun ? p.textDisabled() : (!running ? p.textOnAccent() : p.focusRing());
-            drawCentered(canvas, playRect, txt, ink);
+            ExecutionCockpitTheme.drawIconButton(
+                canvas,
+                playRect,
+                mode,
+                p,
+                running ? CirrusTextures.Icon.pause : CirrusTextures.Icon.play,
+                11,
+                11,
+                running,
+                !running,
+                canRun,
+                mouseX,
+                mouseY
+            );
         }
 
+        // 2. Step one stage (official 12x12 next sprite)
         if (stepRect != null) {
-            drawBtn(
+            boolean hov = canRun && stepRect.contains(mouseX, mouseY);
+            ExecutionCockpitTheme.drawIconButton(
                 canvas,
-                p,
                 stepRect,
-                wide ? CirrusLangs.Execution.Cockpit.btnStep.get() : Component.literal("\u23ed"),
+                mode,
+                p,
+                hov ? CirrusTextures.Icon.startPressed : CirrusTextures.Icon.start,
+                11,
+                11,
+                false,
                 false,
                 canRun,
                 mouseX,
                 mouseY
             );
         }
+
+        // 3. Skip current stage (official 12x12 start/fast-forward sprite)
         if (skipRect != null) {
-            drawBtn(
+            boolean canSkip = cockpit.canSkipStage();
+            boolean hov = canSkip && skipRect.contains(mouseX, mouseY);
+            ExecutionCockpitTheme.drawIconButton(
                 canvas,
-                p,
                 skipRect,
-                wide ? CirrusLangs.Execution.Cockpit.btnSkip.get() : Component.literal("\u23e9"),
+                mode,
+                p,
+                hov ? CirrusTextures.Icon.nextPressed : CirrusTextures.Icon.next,
+                11,
+                11,
                 false,
-                cockpit.canSkipStage(),
+                false,
+                canSkip,
                 mouseX,
                 mouseY
             );
         }
+
+        // 4. Reset execution (crisp 9x9 circular arrow glyph)
         if (resetRect != null) {
-            drawBtn(
-                canvas,
-                p,
-                resetRect,
-                wide ? CirrusLangs.Execution.Cockpit.btnReset.get() : Component.literal("\u21ba"),
-                false,
-                canRun,
-                mouseX,
-                mouseY
-            );
-        }
-
-        // Row 2: Speed selector
-        ExecutionDriverSnapshot snap = cockpit.snapshot();
-        double currentRate = snap == null ? cockpit.currentSpeedRate() : snap.ratePerSecond();
-        int activeIdx = activeSpeedIndex(currentRate);
-        if (compactSpeedCycle) {
-            Rect r = speedRects[0];
-            if (r != null) {
-                boolean hov = r.contains(mouseX, mouseY);
-                OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), p, true, hov, false, false);
-                drawCentered(
-                    canvas,
-                    r,
-                    Component.literal(speedLabels[activeIdx] + " \u25b8"),
-                    hov ? p.textPrimary() : p.focusRing()
-                );
-            }
-        } else {
-            for (int i = 0; i < speedRects.length; i++) {
-                Rect r = speedRects[i];
-                if (r == null) {
-                    continue;
-                }
-                boolean sel = i == activeIdx;
-                boolean hov = r.contains(mouseX, mouseY);
-                OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), p, sel, hov, false, false);
-                drawCentered(
-                    canvas,
-                    r,
-                    Component.literal(speedLabels[i]),
-                    sel ? p.focusRing() : (hov ? p.textPrimary() : p.textSecondary())
-                );
-            }
-        }
-
-        // Save Checkpoint & Resume Checkpoint
-        if (saveCpRect != null) {
-            drawBtn(
-                canvas,
-                p,
-                saveCpRect,
-                wide ? CirrusLangs.Execution.Cockpit.btnSaveCp.get() : Component.literal("\u25c9"),
-                false,
-                canRun,
-                mouseX,
-                mouseY
-            );
-        }
-        if (resumeCpRect != null) {
-            boolean hov = resumeCpRect.contains(mouseX, mouseY);
+            boolean hov = canRun && resetRect.contains(mouseX, mouseY);
             OreUiPaint.raisedButton(
                 canvas,
-                resumeCpRect.x(),
-                resumeCpRect.y(),
-                resumeCpRect.width(),
-                resumeCpRect.height(),
+                resetRect.x(),
+                resetRect.y(),
+                resetRect.width(),
+                resetRect.height(),
+                p,
+                false,
+                hov,
+                false,
+                false
+            );
+            int ink = !canRun ? p.textDisabled() : (hov ? p.textPrimary() : p.textSecondary());
+            ExecutionCockpitTheme.drawResetGlyph(
+                canvas,
+                resetRect.x() + resetRect.width() / 2,
+                resetRect.y() + resetRect.height() / 2,
+                ink
+            );
+        }
+
+        // Subtle vertical divider before speed pill
+        if (divider1X > 0) {
+            canvas.fill(divider1X, 5, 1, Math.max(4, h - 10), OreUiPaint.cardDivider(p));
+        }
+
+        // 5. Compact inline speed pill (click / right-click / scroll)
+        if (speedRect != null) {
+            ExecutionDriverSnapshot snap = cockpit.snapshot();
+            double currentRate = snap == null ? cockpit.currentSpeedRate() : snap.ratePerSecond();
+            int activeIdx = activeSpeedIndex(currentRate);
+            boolean hov = speedRect.contains(mouseX, mouseY);
+            OreUiPaint.raisedButton(
+                canvas,
+                speedRect.x(),
+                speedRect.y(),
+                speedRect.width(),
+                speedRect.height(),
                 p,
                 true,
                 hov,
                 false,
                 false
             );
-            drawCentered(
+            Component spd = Component.literal(speedLabels[activeIdx]);
+            int tw = ChromeText.width(canvas, spd);
+            ChromeText.drawFitted(
                 canvas,
-                resumeCpRect,
-                wide ? CirrusLangs.Execution.Cockpit.btnResumeCp.get() : Component.literal("\u21a9"),
-                OreUiPaint.isDark(p) ? p.costH() : p.costK()
+                spd,
+                speedRect.x() + Math.max(2, (speedRect.width() - tw) / 2),
+                ChromeText.centeredY(speedRect.y(), speedRect.height(), canvas),
+                Math.max(8, speedRect.width() - 4),
+                hov ? p.textPrimary() : p.focusRing()
             );
         }
-    }
 
-    private static void drawBtn(
-        SceneCanvas canvas,
-        CirrusPalette p,
-        Rect r,
-        Component label,
-        boolean active,
-        boolean enabled,
-        int mouseX,
-        int mouseY
-    ) {
-        boolean hov = enabled && r.contains(mouseX, mouseY);
-        OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), p, active, hov, false, false);
-        int ink = !enabled ? p.textDisabled() : (active ? p.focusRing() : (hov ? p.textPrimary() : p.textSecondary()));
-        drawCentered(canvas, r, label, ink);
-    }
+        // Subtle vertical divider before path/checkpoint group
+        if (divider2X > 0 && speedRect != null && divider2X > speedRect.right() + 1) {
+            canvas.fill(divider2X, 5, 1, Math.max(4, h - 10), OreUiPaint.cardDivider(p));
+        }
 
-    private static void drawCentered(SceneCanvas canvas, Rect r, Component comp, int ink) {
-        int tw = ChromeText.width(canvas, comp);
-        ChromeText.drawFitted(
-            canvas,
-            comp,
-            r.x() + Math.max(2, (r.width() - tw) / 2),
-            ChromeText.centeredY(r.y(), r.height(), canvas),
-            Math.max(8, r.width() - 4),
-            ink
-        );
+        // 6. Edit Current Path in Calculator (official 16x16 calculator icon)
+        if (editPathRect != null) {
+            boolean canEdit = cockpit.canEditCurrentPath();
+            boolean hov = canEdit && editPathRect.contains(mouseX, mouseY);
+            ExecutionCockpitTheme.drawIconButton(
+                canvas,
+                editPathRect,
+                mode,
+                p,
+                hov ? CirrusTextures.Icon.calculatorHover : CirrusTextures.Icon.calculatorUnselect,
+                12,
+                12,
+                false,
+                false,
+                canEdit,
+                mouseX,
+                mouseY
+            );
+        }
+
+        // 7. Save Checkpoint (official 13x13 track/bookmark icon)
+        if (saveCpRect != null) {
+            boolean hov = canRun && saveCpRect.contains(mouseX, mouseY);
+            ExecutionCockpitTheme.drawIconButton(
+                canvas,
+                saveCpRect,
+                mode,
+                p,
+                hov ? CirrusTextures.Icon.Calc.Task.trackSelected : CirrusTextures.Icon.Calc.Task.track,
+                11,
+                11,
+                false,
+                false,
+                canRun,
+                mouseX,
+                mouseY
+            );
+        }
+
+        // 8. Resume Checkpoint (official 11x11 finished/resume badge icon, highlighted active)
+        if (resumeCpRect != null) {
+            ExecutionCockpitTheme.drawIconButton(
+                canvas,
+                resumeCpRect,
+                mode,
+                p,
+                CirrusTextures.Icon.finished,
+                11,
+                11,
+                true,
+                false,
+                true,
+                mouseX,
+                mouseY
+            );
+        }
     }
 }

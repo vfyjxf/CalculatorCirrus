@@ -1555,15 +1555,10 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
         int bgH = Math.min(sy + slotSize - 1 - bgY, (int) Math.ceil(scaledH + 1.5f));
         graphics.pose().pushPose();
         graphics.pose().translate(0f, 0f, 200f);
-        if (bgW > 0 && bgH > 0) {
-            graphics.fill(bgX, bgY, bgX + bgW, bgY + bgH, OreUiPaint.withAlpha(OreUiPaint.outerInk(palette), 0.66f));
-        }
-        int ink = amount >= 1_000_000L
-                ? OreUiPaint.lighten(palette.focusRing(), 0.25f)
-                : amount >= 1_000L ? OreUiPaint.lighten(palette.costH(), 0.25f) : palette.textOnAccent();
+        int ink = OreUiSlotAmount.tierColor(amount, palette);
         graphics.pose().translate(tx, ty, 0f);
         graphics.pose().scale(scale, scale, 1f);
-        graphics.drawString(font, text, 0, 0, ink, true);
+        OreUiSlotAmount.drawAdaptiveText(graphics, font, text, ink, palette);
         graphics.pose().popPose();
     }
 }

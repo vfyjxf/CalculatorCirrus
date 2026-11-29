@@ -32,6 +32,23 @@ public final class CirrusLangs {
 
     private static void include(LangEntry... ignored) {}
 
+    public static final class Launcher {
+        public static final LangEntry holdToPlanHint = ui("launcher.hold_to_plan.hint");
+        public static final LangEntry holdToPlanCharging = ui("launcher.hold_to_plan.charging");
+        public static final LangEntry dockCalculatorHint = ui("launcher.dock.calculator_hint");
+        public static final LangEntry dockDragHint = ui("launcher.dock.drag_hint");
+        public static final LangEntry focusRoleOutput = ui("launcher.focus.role_output");
+        public static final LangEntry focusRoleInput = ui("launcher.focus.role_input");
+        public static final LangEntry focusRoleAny = ui("launcher.focus.role_any");
+        public static final LangEntry focusPlanAction = ui("launcher.focus.plan_action");
+        public static final LangEntry toastExecutionOpened = ui("launcher.toast.execution_opened");
+        public static final LangEntry toastExecutionClosed = ui("launcher.toast.execution_closed");
+        public static final LangEntry toastExecutionNoDriverOpen = ui("launcher.toast.execution_no_driver_open");
+        public static final LangEntry toastExecutionNoDriverClosed = ui("launcher.toast.execution_no_driver_closed");
+
+        private Launcher() {}
+    }
+
     public static final class Calc {
         public static final LangEntry setValue = key("cirrus.calculator.set_value");
         public static final LangEntry calculate = ui("calc.calculate");
@@ -807,6 +824,8 @@ public final class CirrusLangs {
             public static final LangEntry database = ui("workbench.settings.database");
             public static final LangEntry diagnostics = ui("workbench.settings.diagnostics");
             public static final LangEntry reducedMotion = ui("workbench.settings.reduced_motion");
+            public static final LangEntry edgeDockEnabled = ui("workbench.settings.edge_dock_enabled");
+            public static final LangEntry executionAutoPeekEnabled = ui("workbench.settings.execution_auto_peek_enabled");
             public static final LangEntry gridSnap = ui("workbench.settings.grid_snap");
             public static final LangEntry softBudget = ui("workbench.settings.soft_budget");
             public static final LangEntry hardBudget = ui("workbench.settings.hard_budget");
@@ -815,6 +834,11 @@ public final class CirrusLangs {
             public static final LangEntry recompile = ui("workbench.settings.recompile");
             public static final LangEntry exportStats = ui("workbench.settings.export_stats");
             public static final LangEntry theme = ui("workbench.settings.theme");
+            public static final LangEntry uiScaleMode = ui("workbench.settings.ui_scale_mode");
+            public static final LangEntry uiScaleModeAdaptive = ui("workbench.settings.ui_scale_mode.adaptive");
+            public static final LangEntry uiScaleModeFixed = ui("workbench.settings.ui_scale_mode.fixed");
+            public static final LangEntry uiScaleModeVanilla = ui("workbench.settings.ui_scale_mode.vanilla");
+            public static final LangEntry uiScaleFactor = ui("workbench.settings.ui_scale_factor");
             public static final LangEntry dagLayout = ui("workbench.settings.dag_layout");
             public static final LangEntry dagEdgeStyle = ui("workbench.settings.dag_edge_style");
             public static final LangEntry defaultPreset = ui("workbench.settings.default_preset");
@@ -1543,6 +1567,11 @@ public final class CirrusLangs {
             public static final LangEntry tipResumeCpTitle = ui("execution.cockpit.tip_resume_cp_title");
             public static final LangEntry tipResumeCpDesc = ui("execution.cockpit.tip_resume_cp_desc");
             public static final LangEntry tipResumeCpStage = ui("execution.cockpit.tip_resume_cp_stage");
+            public static final LangEntry tipSpeedCycleDesc = ui("execution.cockpit.tip_speed_cycle_desc");
+            public static final LangEntry editPathTitle = ui("execution.cockpit.edit_path_title");
+            public static final LangEntry editPathDesc = ui("execution.cockpit.edit_path_desc");
+            public static final LangEntry graphTipExpand = ui("execution.cockpit.graph_tip_expand");
+            public static final LangEntry graphTipFold = ui("execution.cockpit.graph_tip_fold");
             public static final LangEntry matTitle = ui("execution.cockpit.mat_title");
             public static final LangEntry matFilterMissing = ui("execution.cockpit.mat_filter_missing");
             public static final LangEntry matFilterAll = ui("execution.cockpit.mat_filter_all");
@@ -1679,6 +1708,7 @@ public final class CirrusLangs {
             public static final LangEntry diagGridBlockedTitle = ui("execution.cockpit.diag_grid_blocked_title");
             public static final LangEntry flowFeeding = ui("execution.cockpit.flow_feeding");
             public static final LangEntry flowReadyCraft = ui("execution.cockpit.flow_ready_craft");
+            public static final LangEntry flowCraftAndCollect = ui("execution.cockpit.flow_craft_collect");
             public static final LangEntry flowCollecting = ui("execution.cockpit.flow_collecting");
             public static final LangEntry flowMissing = ui("execution.cockpit.flow_missing");
             public static final LangEntry flowWaitingOutput = ui("execution.cockpit.flow_waiting_output");
@@ -2195,7 +2225,8 @@ public final class CirrusLangs {
             Workbench.Action.replaceRecipe,
             Workbench.Facilities.floorMachines,
             Workbench.Settings.appearance,
-            Calculator.Jei.PlanFlow.title
+            Calculator.Jei.PlanFlow.title,
+            Launcher.holdToPlanHint
         );
     }
 }

@@ -153,6 +153,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
     private DagLayoutMode layoutMode = DagLayoutMode.horizontalLr;
     private @Nullable DagLayoutMode lastFittedLayoutMode;
     private DagEdgeStyle edgeStyle = ExecutionOverlayClientConfig.workbenchDefaultDagEdgeStyle();
+    private int observedDefaultEdgeStyleVersion = ExecutionOverlayClientConfig.workbenchDefaultDagEdgeStyleVersion();
     private @Nullable Set<String> previewStepIds;
     private @Nullable PreviewKind previewKindValue;
     private @Nullable String autoFittedPlanId;
@@ -1780,8 +1781,17 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
 
     //region render
 
+    private void syncConfiguredDefaultEdgeStyle() {
+        int currentVersion = ExecutionOverlayClientConfig.workbenchDefaultDagEdgeStyleVersion();
+        if (currentVersion != observedDefaultEdgeStyleVersion) {
+            observedDefaultEdgeStyleVersion = currentVersion;
+            setEdgeStyle(ExecutionOverlayClientConfig.workbenchDefaultDagEdgeStyle());
+        }
+    }
+
     @Override
     protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
+        syncConfiguredDefaultEdgeStyle();
         stepCameraAnimation(currentAnimNanos());
         PlanDagLayoutResult result = dagLayoutInternal();
         CirrusPalette palette = palette();

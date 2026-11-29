@@ -303,6 +303,11 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
     }
 
     @Override
+    protected boolean executeCollectsOutputAtomically() {
+        return true;
+    }
+
+    @Override
     protected SlotFlow.Tracking customizeTracking(@Nullable ExecutionSession session, SlotFlow.Tracking tracking) {
         if (session == null) {
             return tracking;
@@ -548,7 +553,7 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
             case InteractionStep.PrepareInputsStep prepareInputsStep -> tracePrepareInputs(prepareInputsStep, context);
             case InteractionStep.ExecuteRecipeStep executeRecipeStep -> traceExecuteRecipe(executeRecipeStep, context);
             case InteractionStep.CollectOutputsStep collectOutputsStep ->
-                traceCollectOutputs(collectOutputsStep, context);
+                traceCollectOutputs(session, collectOutputsStep, context);
             default -> ExecutionOverlayTraceSnapshot.empty();
         };
     }
@@ -617,10 +622,41 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
     }
 
     private static ExecutionOverlayTraceSnapshot traceCollectOutputs(
+        ExecutionSession session,
         InteractionStep.CollectOutputsStep step,
         SlotFlow.Context context
     ) {
+        // In a crafting table, taking the output slot crafts and collects atomically.
+        // If no output remains in the output slot, collection is already done — do not show a phantom trace.
+        ImmutableList<SlotLayout.Reference> outputSlots = SlotTrace.orderedSlotReferences(context, SlotLayout.Role.output);
+        boolean hasLiveOutput = false;
+        for (SlotLayout.Reference outputSlot : outputSlots) {
+            if (!context.access().stack(outputSlot).isEmpty()) {
+                hasLiveOutput = true;
+                break;
+            }
+        }
+        if (!hasLiveOutput) {
+            return ExecutionOverlayTraceSnapshot.empty();
+        }
         ItemStack output = firstOutputStack(step.recipe(), Lists.immutable.empty(), step.expectedOutputs());
+        // If manual polling advanced to CollectOutputsStep while the player still hasn't clicked the
+        // crafting table result slot (live inputs remain in the grid), show the combined Craft & Collect flow.
+        InteractionStep.ExecuteRecipeStep precedingExecute = findPrecedingExecuteStep(session, step);
+        if (precedingExecute != null && hasAnyLiveInput(context)) {
+            ImmutableList<SlotFlow.Placement> placements = resolveTracePlacements(precedingExecute.recipe(), precedingExecute.inputs(), context);
+            if (!placements.isEmpty()) {
+                return SlotTrace.executeFlow(
+                    context,
+                    traceRecipeLabel(step.recipe()),
+                    output,
+                    output,
+                    placements,
+                    tracePalette,
+                    SlotTrace.InventoryTargetSelector.moveItemStackTo(true)
+                );
+            }
+        }
         return SlotTrace.collectFlow(
             context,
             traceRecipeLabel(step.recipe()),
@@ -629,6 +665,34 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
             tracePalette,
             SlotTrace.InventoryTargetSelector.moveItemStackTo(true)
         );
+    }
+
+    private static InteractionStep.@Nullable ExecuteRecipeStep findPrecedingExecuteStep(
+        ExecutionSession session,
+        InteractionStep.CollectOutputsStep collectStep
+    ) {
+        ImmutableList<InteractionStep> steps = session.plan().steps();
+        int prevIndex = session.nextStepIndex() - 1;
+        for (int i = Math.min(prevIndex, steps.size() - 1); i >= 0; i--) {
+            InteractionStep candidate = steps.get(i);
+            if (candidate instanceof InteractionStep.ExecuteRecipeStep exec
+                    && Objects.equals(exec.recipe(), collectStep.recipe())) {
+                return exec;
+            }
+            if (candidate instanceof InteractionStep.OpenInteractionStep) {
+                break;
+            }
+        }
+        return null;
+    }
+
+    private static boolean hasAnyLiveInput(SlotFlow.Context context) {
+        for (SlotLayout.Reference inputSlot : SlotTrace.orderedSlotReferences(context, SlotLayout.Role.input)) {
+            if (!context.access().stack(inputSlot).isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String traceRecipeLabel(@Nullable RecipeEntry<?> recipe) {

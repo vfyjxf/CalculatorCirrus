@@ -7,6 +7,7 @@ import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.workbench.settings.ProgressionPreset;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagEdgeStyle;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagLayoutMode;
+import dev.vfyjxf.cloudlib.api.ui.base.UiDensityPolicy;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
 import net.neoforged.fml.ModContainer;
@@ -48,7 +49,18 @@ public final class ExecutionOverlayClientConfig {
     public static final int workbenchHardBudgetMsMax = 5000;
     public static final boolean workbenchDefaultPersistWorldDefault = false;
     public static final ProgressionPreset workbenchProgressionPresetDefault = ProgressionPreset.overworld;
+    public enum WorkbenchUiScaleMode {
+        adaptive, fixed, vanilla
+    }
+
     public static final boolean workbenchGridSnapDefault = true;
+    public static final WorkbenchUiScaleMode workbenchUiScaleModeDefault = WorkbenchUiScaleMode.adaptive;
+    public static final double workbenchUiScaleFactorDefault = 1.25;
+    public static final double workbenchUiScaleFactorMin = 0.5;
+    public static final double workbenchUiScaleFactorMax = 4.0;
+    public static final boolean edgeDockEnabledDefault = true;
+    public static final boolean holdToPlanEnabledDefault = true;
+    public static final boolean executionAutoPeekEnabledDefault = true;
 
     private static final ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
 
@@ -75,6 +87,11 @@ public final class ExecutionOverlayClientConfig {
     private static final ModConfigSpec.BooleanValue workbenchDefaultPersistWorldValue;
     private static final ModConfigSpec.EnumValue<ProgressionPreset> workbenchProgressionPresetValue;
     private static final ModConfigSpec.BooleanValue workbenchGridSnapValue;
+    private static final ModConfigSpec.EnumValue<WorkbenchUiScaleMode> workbenchUiScaleModeValue;
+    private static final ModConfigSpec.DoubleValue workbenchUiScaleFactorValue;
+    private static final ModConfigSpec.BooleanValue edgeDockEnabledValue;
+    private static final ModConfigSpec.BooleanValue holdToPlanEnabledValue;
+    private static final ModConfigSpec.BooleanValue executionAutoPeekEnabledValue;
     public static final ModConfigSpec spec;
 
     private static volatile int overlayRate = overlayRateDefault;
@@ -94,12 +111,18 @@ public final class ExecutionOverlayClientConfig {
     private static volatile boolean workbenchReducedMotion = workbenchReducedMotionDefault;
     private static volatile DagLayoutMode workbenchDefaultDagLayout = workbenchDefaultDagLayoutDefault;
     private static volatile DagEdgeStyle workbenchDefaultDagEdgeStyle = workbenchDefaultDagEdgeStyleDefault;
+    private static volatile int workbenchDefaultDagEdgeStyleVersion = 0;
     private static volatile ObjectivePreset workbenchDefaultPreset = workbenchDefaultPresetDefault;
     private static volatile int workbenchSoftBudgetMs = workbenchSoftBudgetMsDefault;
     private static volatile int workbenchHardBudgetMs = workbenchHardBudgetMsDefault;
     private static volatile boolean workbenchDefaultPersistWorld = workbenchDefaultPersistWorldDefault;
     private static volatile ProgressionPreset workbenchProgressionPreset = workbenchProgressionPresetDefault;
     private static volatile boolean workbenchGridSnap = workbenchGridSnapDefault;
+    private static volatile WorkbenchUiScaleMode workbenchUiScaleMode = workbenchUiScaleModeDefault;
+    private static volatile double workbenchUiScaleFactor = workbenchUiScaleFactorDefault;
+    private static volatile boolean edgeDockEnabled = edgeDockEnabledDefault;
+    private static volatile boolean holdToPlanEnabled = holdToPlanEnabledDefault;
+    private static volatile boolean executionAutoPeekEnabled = executionAutoPeekEnabledDefault;
 
     static {
         builder.push("execution");
@@ -191,6 +214,26 @@ public final class ExecutionOverlayClientConfig {
         workbenchGridSnapValue = builder
                 .comment("Whether the DAG canvas snaps dragged nodes to the 8px grid by default.")
                 .define("workbench_grid_snap", workbenchGridSnapDefault);
+        workbenchUiScaleModeValue = builder
+                .comment("Workbench UI density mode: adaptive (crisp GUI-scale-independent), fixed (explicit physical density), or vanilla (follow Minecraft guiScale).")
+                .defineEnum("workbench_ui_scale_mode", workbenchUiScaleModeDefault);
+        workbenchUiScaleFactorValue = builder
+                .comment("Scale multiplier in adaptive mode (default 1.0) or target physical pixel density in fixed mode.")
+                .defineInRange(
+                    "workbench_ui_scale_factor",
+                    workbenchUiScaleFactorDefault,
+                    workbenchUiScaleFactorMin,
+                    workbenchUiScaleFactorMax
+                );
+        edgeDockEnabledValue = builder
+                .comment("Whether the collapsible OreUI edge dock handle is shown on container/JEI screens.")
+                .define("edge_dock_enabled", edgeDockEnabledDefault);
+        holdToPlanEnabledValue = builder
+                .comment("Whether holding the workbench hotkey over a hovered item charges a Ponder-style tooltip bar to plan it directly.")
+                .define("hold_to_plan_enabled", holdToPlanEnabledDefault);
+        executionAutoPeekEnabledValue = builder
+                .comment("Whether the Execution Overlay automatically opens on matching container screens when an active plan exists.")
+                .define("execution_auto_peek_enabled", executionAutoPeekEnabledDefault);
         builder.pop();
         builder.pop();
         builder.pop();
@@ -364,8 +407,17 @@ public final class ExecutionOverlayClientConfig {
         return workbenchDefaultDagEdgeStyle;
     }
 
+    public static int workbenchDefaultDagEdgeStyleVersion() {
+        return workbenchDefaultDagEdgeStyleVersion;
+    }
+
     public static void setWorkbenchDefaultDagEdgeStyle(DagEdgeStyle style) {
-        workbenchDefaultDagEdgeStyle = style == null ? workbenchDefaultDagEdgeStyleDefault : style;
+        DagEdgeStyle next = style == null ? workbenchDefaultDagEdgeStyleDefault : style;
+        boolean changed = next != workbenchDefaultDagEdgeStyle;
+        workbenchDefaultDagEdgeStyle = next;
+        if (changed) {
+            workbenchDefaultDagEdgeStyleVersion++;
+        }
         workbenchDefaultDagEdgeStyleValue.set(workbenchDefaultDagEdgeStyle);
         workbenchDefaultDagEdgeStyleValue.save();
     }
@@ -432,6 +484,72 @@ public final class ExecutionOverlayClientConfig {
         workbenchGridSnapValue.save();
     }
 
+    public static WorkbenchUiScaleMode workbenchUiScaleMode() {
+        return workbenchUiScaleMode;
+    }
+
+    public static void setWorkbenchUiScaleMode(WorkbenchUiScaleMode mode) {
+        workbenchUiScaleMode = mode == null ? workbenchUiScaleModeDefault : mode;
+        workbenchUiScaleModeValue.set(workbenchUiScaleMode);
+        workbenchUiScaleModeValue.save();
+    }
+
+    public static double workbenchUiScaleFactor() {
+        return workbenchUiScaleFactor;
+    }
+
+    public static void setWorkbenchUiScaleFactor(double factor) {
+        double clamped = clampUiScaleFactor(factor);
+        workbenchUiScaleFactor = clamped;
+        workbenchUiScaleFactorValue.set(clamped);
+        workbenchUiScaleFactorValue.save();
+    }
+
+    public static UiDensityPolicy workbenchUiDensityPolicy() {
+        return switch (workbenchUiScaleMode) {
+            case vanilla -> UiDensityPolicy.followVanilla();
+            case fixed -> UiDensityPolicy.fixed((float) clampUiScaleFactor(workbenchUiScaleFactor));
+            case adaptive -> UiDensityPolicy.adaptive((float) clampUiScaleFactor(workbenchUiScaleFactor));
+        };
+    }
+
+    private static double clampUiScaleFactor(double value) {
+        if (!Double.isFinite(value)) {
+            return workbenchUiScaleFactorDefault;
+        }
+        return Math.max(workbenchUiScaleFactorMin, Math.min(workbenchUiScaleFactorMax, value));
+    }
+
+    public static boolean edgeDockEnabled() {
+        return edgeDockEnabled;
+    }
+
+    public static void setEdgeDockEnabled(boolean enabled) {
+        edgeDockEnabled = enabled;
+        edgeDockEnabledValue.set(enabled);
+        edgeDockEnabledValue.save();
+    }
+
+    public static boolean holdToPlanEnabled() {
+        return holdToPlanEnabled;
+    }
+
+    public static boolean executionAutoPeekEnabled() {
+        return executionAutoPeekEnabled;
+    }
+
+    public static void setExecutionAutoPeekEnabled(boolean enabled) {
+        executionAutoPeekEnabled = enabled;
+        executionAutoPeekEnabledValue.set(enabled);
+        executionAutoPeekEnabledValue.save();
+    }
+
+    public static void setHoldToPlanEnabled(boolean enabled) {
+        holdToPlanEnabled = enabled;
+        holdToPlanEnabledValue.set(enabled);
+        holdToPlanEnabledValue.save();
+    }
+
     public static void setObservedStockPolicy(ExecutionObservedStockPolicy policy) {
         observedStockPolicy = policy == null ? observedStockPolicyDefault : policy;
         observedStockPolicyValue.set(observedStockPolicy);
@@ -461,7 +579,11 @@ public final class ExecutionOverlayClientConfig {
         workbenchTheme = workbenchThemeValue.get();
         workbenchReducedMotion = workbenchReducedMotionValue.get();
         workbenchDefaultDagLayout = workbenchDefaultDagLayoutValue.get();
-        workbenchDefaultDagEdgeStyle = workbenchDefaultDagEdgeStyleValue.get();
+        DagEdgeStyle loadedEdgeStyle = workbenchDefaultDagEdgeStyleValue.get();
+        if (loadedEdgeStyle != workbenchDefaultDagEdgeStyle) {
+            workbenchDefaultDagEdgeStyle = loadedEdgeStyle;
+            workbenchDefaultDagEdgeStyleVersion++;
+        }
         workbenchDefaultPreset = workbenchDefaultPresetValue.get();
         workbenchSoftBudgetMs = Math
                 .max(workbenchSoftBudgetMsMin, Math.min(workbenchSoftBudgetMsMax, workbenchSoftBudgetMsValue.get()));
@@ -470,6 +592,11 @@ public final class ExecutionOverlayClientConfig {
         workbenchDefaultPersistWorld = workbenchDefaultPersistWorldValue.get();
         workbenchProgressionPreset = workbenchProgressionPresetValue.get();
         workbenchGridSnap = workbenchGridSnapValue.get();
+        workbenchUiScaleMode = workbenchUiScaleModeValue.get();
+        workbenchUiScaleFactor = clampUiScaleFactor(workbenchUiScaleFactorValue.get());
+        edgeDockEnabled = edgeDockEnabledValue.get();
+        holdToPlanEnabled = holdToPlanEnabledValue.get();
+        executionAutoPeekEnabled = executionAutoPeekEnabledValue.get();
     }
 
     private static int clamp(int value) {

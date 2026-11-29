@@ -25,6 +25,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.insetZero;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.positionAbsolute;
@@ -64,7 +65,8 @@ public class OreUiRichTooltipOverlayWidget extends Widget {
         }
     }
 
-    private final WorkbenchShellContext shellContext;
+    private final Supplier<CirrusPalette> paletteSupplier;
+    private final BooleanSupplier suppressedSupplier;
     private BooleanSupplier shiftHeldSupplier = OreUiRichTooltipOverlayWidget::defaultShiftHeld;
     private @Nullable OreUiRichTooltip pinnedTooltip;
     private int pinnedAnchorX;
@@ -83,7 +85,18 @@ public class OreUiRichTooltipOverlayWidget extends Widget {
     private final OreUiMotion.SmoothValue smoothAnchorY = new OreUiMotion.SmoothValue();
 
     public OreUiRichTooltipOverlayWidget(WorkbenchShellContext shellContext) {
-        this.shellContext = Objects.requireNonNull(shellContext, "shellContext");
+        this(
+            Objects.requireNonNull(shellContext, "shellContext")::palette,
+            shellContext::commandPaletteOpen
+        );
+    }
+
+    public OreUiRichTooltipOverlayWidget(
+        Supplier<CirrusPalette> paletteSupplier,
+        BooleanSupplier suppressedSupplier
+    ) {
+        this.paletteSupplier = Objects.requireNonNull(paletteSupplier, "paletteSupplier");
+        this.suppressedSupplier = Objects.requireNonNull(suppressedSupplier, "suppressedSupplier");
         addStyleClass("workbench-tooltip-overlay");
         useStyle(sizeFull(), positionAbsolute(), insetZero());
         setInteractive(false);
@@ -291,12 +304,12 @@ public class OreUiRichTooltipOverlayWidget extends Widget {
             return;
         }
         if (pinnedSession != null) {
-            if (shellContext.commandPaletteOpen() || !lifecycle().mounted()) {
+            if (suppressedSupplier.getAsBoolean() || !lifecycle().mounted()) {
                 unpinInteractiveTooltip();
             }
             return;
         }
-        if (!lifecycle().mounted() || shellContext.commandPaletteOpen() || isTextInputFocused(scene())) {
+        if (!lifecycle().mounted() || suppressedSupplier.getAsBoolean() || isTextInputFocused(scene())) {
             return;
         }
         int viewW = width();
@@ -408,7 +421,7 @@ public class OreUiRichTooltipOverlayWidget extends Widget {
         hasPointerPosition = true;
         syncPinnedState(mouseX, mouseY, ChromeText.font(canvas), true);
 
-        CirrusPalette palette = shellContext.palette();
+        CirrusPalette palette = paletteSupplier.get();
         PinnedSession session = pinnedSession;
         if (session != null) {
             renderPinnedSession(canvas, session, mouseX, mouseY, viewW, viewH, palette);

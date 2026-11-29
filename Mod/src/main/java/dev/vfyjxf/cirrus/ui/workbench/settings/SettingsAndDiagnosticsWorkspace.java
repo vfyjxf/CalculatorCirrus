@@ -157,6 +157,56 @@ public class SettingsAndDiagnosticsWorkspace extends CompositeWidget<Widget> {
                 : CirrusPalette.of(fallbackTheme);
     }
 
+    private static final double[] uiScalePresets = {0.75, 1.0, 1.25, 1.5, 2.0, 2.5, 3.0};
+
+    private CirrusChoiceBoxWidget<Double> uiScaleFactorChoice() {
+        CirrusChoiceBoxWidget<Double> choice = new CirrusChoiceBoxWidget<>(choiceWidth);
+        for (double preset : uiScalePresets) {
+            String label = preset == Math.rint(preset)
+                    ? String.format("%.1fx", preset)
+                    : String.format("%sx", Double.toString(preset));
+            choice.option(preset, Component.literal(label));
+        }
+        choice.value(nearestScalePreset(ExecutionOverlayClientConfig.workbenchUiScaleFactor()))
+                .onChanged(this::applySelectedUiScaleFactor);
+        return choice;
+    }
+
+    private static double nearestScalePreset(double current) {
+        double best = uiScalePresets[0];
+        double bestDiff = Math.abs(current - best);
+        for (int i = 1; i < uiScalePresets.length; i++) {
+            double diff = Math.abs(current - uiScalePresets[i]);
+            if (diff < bestDiff) {
+                best = uiScalePresets[i];
+                bestDiff = diff;
+            }
+        }
+        return best;
+    }
+
+    private void applySelectedUiScaleMode(ExecutionOverlayClientConfig.@Nullable WorkbenchUiScaleMode mode) {
+        if (mode == null) {
+            return;
+        }
+        try {
+            ExecutionOverlayClientConfig.setWorkbenchUiScaleMode(mode);
+        } catch (RuntimeException | LinkageError ignored) {
+            // Headless unit tests run without a loaded NeoForge ModConfigSpec.
+        }
+    }
+
+    private void applySelectedUiScaleFactor(@Nullable Double factor) {
+        if (factor == null) {
+            return;
+        }
+        try {
+            ExecutionOverlayClientConfig.setWorkbenchUiScaleFactor(factor);
+        } catch (RuntimeException | LinkageError ignored) {
+            // Headless unit tests run without a loaded NeoForge ModConfigSpec.
+        }
+    }
+
     private void applySelectedTheme(@Nullable WorkbenchThemeMode selected) {
         if (selected == null) {
             return;
@@ -203,10 +253,50 @@ public class SettingsAndDiagnosticsWorkspace extends CompositeWidget<Widget> {
                 .onChanged(this::applySelectedTheme);
         appearance.addContent(labelRow(tr("theme"), themeChoice));
         appearance.addContent(
+            labelRow(
+                CirrusLangs.Workbench.Settings.uiScaleMode.component(),
+                new CirrusChoiceBoxWidget<ExecutionOverlayClientConfig.WorkbenchUiScaleMode>(choiceWidth)
+                        .option(
+                            ExecutionOverlayClientConfig.WorkbenchUiScaleMode.adaptive,
+                            CirrusLangs.Workbench.Settings.uiScaleModeAdaptive
+                        )
+                        .option(
+                            ExecutionOverlayClientConfig.WorkbenchUiScaleMode.fixed,
+                            CirrusLangs.Workbench.Settings.uiScaleModeFixed
+                        )
+                        .option(
+                            ExecutionOverlayClientConfig.WorkbenchUiScaleMode.vanilla,
+                            CirrusLangs.Workbench.Settings.uiScaleModeVanilla
+                        )
+                        .value(ExecutionOverlayClientConfig.workbenchUiScaleMode())
+                        .onChanged(this::applySelectedUiScaleMode)
+            )
+        );
+        appearance.addContent(
+            labelRow(
+                CirrusLangs.Workbench.Settings.uiScaleFactor.component(),
+                uiScaleFactorChoice()
+            )
+        );
+        appearance.addContent(
             switchRow(
                 CirrusLangs.Workbench.Settings.reducedMotion,
                 ExecutionOverlayClientConfig::workbenchReducedMotion,
                 ExecutionOverlayClientConfig::setWorkbenchReducedMotion
+            )
+        );
+        appearance.addContent(
+            switchRow(
+                CirrusLangs.Workbench.Settings.edgeDockEnabled,
+                ExecutionOverlayClientConfig::edgeDockEnabled,
+                ExecutionOverlayClientConfig::setEdgeDockEnabled
+            )
+        );
+        appearance.addContent(
+            switchRow(
+                CirrusLangs.Workbench.Settings.executionAutoPeekEnabled,
+                ExecutionOverlayClientConfig::executionAutoPeekEnabled,
+                ExecutionOverlayClientConfig::setExecutionAutoPeekEnabled
             )
         );
         appearance.addContent(

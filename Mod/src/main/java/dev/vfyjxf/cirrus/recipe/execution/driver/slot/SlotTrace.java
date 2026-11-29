@@ -370,6 +370,26 @@ public final class SlotTrace {
         );
     }
 
+    /**
+     * Builds an execution trace for non-atomic stations where executing the recipe produces into
+     * the output slot without immediately moving the result into player inventory.
+     */
+    public static ExecutionOverlayTraceSnapshot executeFlow(
+        SlotFlow.Context context,
+        String recipeLabel,
+        ItemStack recipeIcon,
+        ItemStack outputStack,
+        ImmutableList<SlotFlow.Placement> placements,
+        Palette palette
+    ) {
+        return executeFlow(context, recipeLabel, recipeIcon, outputStack, placements, palette, null);
+    }
+
+    /**
+     * Builds an execution trace. When {@code targetSelector} is non-null (atomic craft-and-collect
+     * stations such as the vanilla crafting table), also emits the output-to-inventory collection
+     * flow. When {@code targetSelector} is null, only the input-to-output crafting flow is emitted.
+     */
     public static ExecutionOverlayTraceSnapshot executeFlow(
         SlotFlow.Context context,
         String recipeLabel,
@@ -377,7 +397,7 @@ public final class SlotTrace {
         ItemStack outputStack,
         ImmutableList<SlotFlow.Placement> placements,
         Palette palette,
-        InventoryTargetSelector targetSelector
+        @Nullable InventoryTargetSelector targetSelector
     ) {
         ArrayList<ExecutionOverlayTraceSnapshot.SlotHighlight> highlights = new ArrayList<>();
         ArrayList<ExecutionOverlayTraceSnapshot.SlotMove> moves = new ArrayList<>();
@@ -385,10 +405,8 @@ public final class SlotTrace {
         if (outputSlot == null) {
             return ExecutionOverlayTraceSnapshot.empty();
         }
-        ItemStack normalizedOutput = normalize(outputStack);
-        if (normalizedOutput.isEmpty()) {
-            normalizedOutput = normalize(context.access().stack(outputSlot));
-        }
+        ItemStack liveOutput = context.access().stack(outputSlot);
+        ItemStack normalizedOutput = !liveOutput.isEmpty() ? normalize(liveOutput) : normalize(outputStack);
         if (normalizedOutput.isEmpty()) {
             return ExecutionOverlayTraceSnapshot.empty();
         }
@@ -430,32 +448,34 @@ public final class SlotTrace {
             )
         );
 
-        ImmutableList<SlotLayout.Reference> inventorySlots = orderedSlotReferences(context, SlotLayout.Role.inventory);
-        SlotLayout.Reference target = targetSelector.select(context, inventorySlots, normalizedOutput);
-        if (target != null) {
-            ItemStack inventoryDisplay = normalize(context.access().stack(target));
-            if (inventoryDisplay.isEmpty()) {
-                inventoryDisplay = normalizedOutput;
+        if (targetSelector != null) {
+            ImmutableList<SlotLayout.Reference> inventorySlots = orderedSlotReferences(context, SlotLayout.Role.inventory);
+            SlotLayout.Reference target = targetSelector.select(context, inventorySlots, normalizedOutput);
+            if (target != null) {
+                ItemStack inventoryDisplay = normalize(context.access().stack(target));
+                if (inventoryDisplay.isEmpty()) {
+                    inventoryDisplay = normalizedOutput;
+                }
+                long outCount = Math.max(1L, normalizedOutput.getCount());
+                highlights.add(
+                    new ExecutionOverlayTraceSnapshot.SlotHighlight(
+                        target,
+                        Roles.inventoryTarget,
+                        "+" + outCount,
+                        inventoryDisplay,
+                        palette.inventoryColor()
+                    )
+                );
+                moves.add(
+                    new ExecutionOverlayTraceSnapshot.SlotMove(
+                        outputSlot,
+                        target,
+                        normalizedOutput,
+                        outCount,
+                        palette.moveColor()
+                    )
+                );
             }
-            long outCount = Math.max(1L, normalizedOutput.getCount());
-            highlights.add(
-                new ExecutionOverlayTraceSnapshot.SlotHighlight(
-                    target,
-                    Roles.inventoryTarget,
-                    "+" + outCount,
-                    inventoryDisplay,
-                    palette.inventoryColor()
-                )
-            );
-            moves.add(
-                new ExecutionOverlayTraceSnapshot.SlotMove(
-                    outputSlot,
-                    target,
-                    normalizedOutput,
-                    outCount,
-                    palette.moveColor()
-                )
-            );
         }
 
         return new ExecutionOverlayTraceSnapshot(
@@ -467,6 +487,12 @@ public final class SlotTrace {
         );
     }
 
+    /**
+     * Builds a collection trace for an output slot. When the output slot currently holds an item,
+     * emits the live output-to-inventory transfer flow. When the output slot is still empty (e.g.,
+     * a non-atomic machine waiting for processing to finish), emits only an {@link Roles#outputPreview}
+     * highlight with no fabricated inventory move.
+     */
     public static ExecutionOverlayTraceSnapshot collectFlow(
         SlotFlow.Context context,
         String recipeLabel,
@@ -480,15 +506,31 @@ public final class SlotTrace {
             return ExecutionOverlayTraceSnapshot.empty();
         }
         ItemStack liveOutput = context.access().stack(outputSlot);
-        if (liveOutput.isEmpty() && outputStack.isEmpty()) {
-            return ExecutionOverlayTraceSnapshot.empty();
+        if (liveOutput.isEmpty()) {
+            ItemStack preview = normalize(outputStack);
+            if (preview.isEmpty()) {
+                return ExecutionOverlayTraceSnapshot.empty();
+            }
+            ExecutionOverlayTraceSnapshot.SlotHighlight waitingHighlight = new ExecutionOverlayTraceSnapshot.SlotHighlight(
+                outputSlot,
+                Roles.outputPreview,
+                "x" + Math.max(1, preview.getCount()),
+                preview,
+                palette.outputColor()
+            );
+            return new ExecutionOverlayTraceSnapshot(
+                true,
+                recipeLabel,
+                normalize(recipeIcon),
+                Lists.immutable.of(waitingHighlight),
+                Lists.immutable.empty()
+            );
         }
-        ItemStack effective = liveOutput.isEmpty() ? normalize(outputStack) : normalize(liveOutput);
         return executeFlow(
             context,
             recipeLabel,
             recipeIcon,
-            effective,
+            normalize(liveOutput),
             Lists.immutable.empty(),
             palette,
             targetSelector

@@ -2,13 +2,17 @@ package dev.vfyjxf.cirrus.ui.workbench.database;
 
 import dev.vfyjxf.cirrus.api.content.render.StackRenderer;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.recipe.RecipeApi;
 import dev.vfyjxf.cirrus.api.recipe.database.DatabaseCategoryTree;
 import dev.vfyjxf.cirrus.api.recipe.machine.ItemMachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystem;
+import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
+import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
+import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorTargetRecipeState;
 import dev.vfyjxf.cirrus.ui.widget.calculator.page.DatabasePage;
 import dev.vfyjxf.cirrus.ui.widget.calculator.search.SearchBoxWidget;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchMode;
@@ -16,6 +20,7 @@ import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellContext;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeButtons;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
+import dev.vfyjxf.cirrus.ui.workbench.copilot.CoPilotPaint;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiMotion;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
@@ -27,6 +32,7 @@ import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
+import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -85,6 +91,9 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
     private final DatabasePage databasePage;
     private final CategorySidebar sidebar;
     private final FilterStrip filterStrip;
+    private final ContentFocusBanner contentFocusBanner;
+    private static final int contentFocusBannerHeight = 26;
+    private boolean lastHasContentFocus;
 
     private final WidgetGroup<Widget> mainColumn;
 
@@ -125,6 +134,11 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
         filterStrip.useStyle(heightOf(filterStripHeight), flexShrink(0), alignSelfStretch(), minWidth(0));
         mainColumn.addWidget(filterStrip);
 
+        this.contentFocusBanner = new ContentFocusBanner();
+        contentFocusBanner.setVisible(false);
+        contentFocusBanner.useStyle(displayNone(), heightOf(0), flexShrink(0), alignSelfStretch(), minWidth(0));
+        mainColumn.addWidget(contentFocusBanner);
+
         WidgetGroup<Widget> pageHost = new WidgetGroup<>();
         pageHost.useStyle(
             flexColumn(),
@@ -149,12 +163,32 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
 
     @Override
     protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
+        consumePendingContentFocus();
         syncSubPageChrome();
         super.renderInternal(canvas, mouseX, mouseY, partialTicks);
     }
 
+    private void consumePendingContentFocus() {
+        TargetDemand pending = CalculatorTargetRecipeState.consumePendingDatabaseContent();
+        if (pending != null) {
+            databasePage.setContentFocus(pending, DatabasePage.ContentFocusRole.output);
+        }
+    }
+
     private void syncSubPageChrome() {
         boolean inSub = databasePage.inSubPage();
+        boolean hasFocus = !inSub && databasePage.contentFocus() != null;
+        if (hasFocus != lastHasContentFocus) {
+            lastHasContentFocus = hasFocus;
+            contentFocusBanner.setVisible(hasFocus);
+            contentFocusBanner.useStyle(
+                hasFocus ? displayFlex() : displayNone(),
+                heightOf(hasFocus ? contentFocusBannerHeight : 0),
+                flexShrink(0),
+                alignSelfStretch(),
+                minWidth(0)
+            );
+        }
         if (inSub == lastInSubPage) {
             return;
         }
@@ -1319,6 +1353,151 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
                 );
                 cx += fw + 3;
             }
+        }
+    }
+
+    private final class ContentFocusBanner extends Widget {
+        private int roleOutX, roleOutW;
+        private int roleInX, roleInW;
+        private int roleAnyX, roleAnyW;
+        private int planX, planW;
+        private int clearX, clearW;
+
+        ContentFocusBanner() {
+            onMouseClick((input, clickCount, ctx) -> {
+                if (!input.isLeftClick()) {
+                    return EventDispatch.pass;
+                }
+                TargetDemand focus = databasePage.contentFocus();
+                if (focus == null) {
+                    return EventDispatch.pass;
+                }
+                FloatPos local = input.mouseRelative(this);
+                double mx = local.x();
+                double my = local.y();
+                if (my < 2 || my >= height() - 2) {
+                    return EventDispatch.pass;
+                }
+                if (mx >= roleOutX && mx < roleOutX + roleOutW) {
+                    CirrusUiSound.playClickSound();
+                    databasePage.setContentFocusRole(DatabasePage.ContentFocusRole.output);
+                    ctx.consume();
+                    return EventDispatch.consumed;
+                }
+                if (mx >= roleInX && mx < roleInX + roleInW) {
+                    CirrusUiSound.playClickSound();
+                    databasePage.setContentFocusRole(DatabasePage.ContentFocusRole.input);
+                    ctx.consume();
+                    return EventDispatch.consumed;
+                }
+                if (mx >= roleAnyX && mx < roleAnyX + roleAnyW) {
+                    CirrusUiSound.playClickSound();
+                    databasePage.setContentFocusRole(DatabasePage.ContentFocusRole.any);
+                    ctx.consume();
+                    return EventDispatch.consumed;
+                }
+                if (mx >= planX && mx < planX + planW) {
+                    CirrusUiSound.playClickSound();
+                    shellContext.openTab(List.of(focus), null);
+                    shellContext.setMode(WorkbenchMode.planner);
+                    ctx.consume();
+                    return EventDispatch.consumed;
+                }
+                if (mx >= clearX && mx < clearX + clearW) {
+                    CirrusUiSound.playClickSound();
+                    databasePage.clearContentFocus();
+                    ctx.consume();
+                    return EventDispatch.consumed;
+                }
+                return EventDispatch.pass;
+            });
+        }
+
+        @Override
+        protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
+            TargetDemand focus = databasePage.contentFocus();
+            if (focus == null) {
+                return;
+            }
+            CirrusPalette palette = CirrusUiTheme.palette(this);
+            Font font = canvas.font();
+            int w = width();
+            int h = height();
+
+            OreUiPaint.raisedCard(canvas, 0, 0, w, h, palette, false, true);
+            canvas.fill(1, 2, 2, Math.max(0, h - 4), palette.focusRing());
+
+            int slotSize = 18;
+            int slotX = 6;
+            int slotY = (h - slotSize) / 2;
+            OreUiPaint.slot(canvas, slotX, slotY, slotSize, palette);
+            var stack = CoPilotPaint.stackOf(focus.resource(), 1L);
+            if (stack != null && !stack.isEmpty()) {
+                CoPilotPaint.renderStack(canvas, stack, slotX + 1, slotY + 1, 16);
+            }
+
+            // Right-side action buttons: Clear [x] and Plan
+            int btnH = 18;
+            int btnY = (h - btnH) / 2;
+            String planLabel = CirrusLangs.Launcher.focusPlanAction.string();
+            clearW = 18;
+            clearX = w - 5 - clearW;
+            planW = Math.max(42, font.width(planLabel) + 14);
+            planX = clearX - 4 - planW;
+
+            // Role toggle pills: Recipes (Output) | Uses (Input) | All
+            String outLabel = CirrusLangs.Launcher.focusRoleOutput.string();
+            String inLabel = CirrusLangs.Launcher.focusRoleInput.string();
+            String anyLabel = CirrusLangs.Launcher.focusRoleAny.string();
+            roleAnyW = Math.max(30, font.width(anyLabel) + 10);
+            roleInW = Math.max(34, font.width(inLabel) + 10);
+            roleOutW = Math.max(34, font.width(outLabel) + 10);
+            roleAnyX = planX - 8 - roleAnyW;
+            roleInX = roleAnyX - 2 - roleInW;
+            roleOutX = roleInX - 2 - roleOutW;
+
+            int textX = slotX + slotSize + 6;
+            int textMaxW = Math.max(24, roleOutX - textX - 6);
+            String title = CoPilotPaint.resourceName(focus.resource()).getString();
+            String clipped = font.plainSubstrByWidth(title, textMaxW);
+            canvas.drawString(clipped, textX, (h - font.lineHeight) / 2, palette.textPrimary(), false);
+
+            DatabasePage.ContentFocusRole activeRole = databasePage.contentFocusRole();
+            drawRolePill(canvas, font, roleOutX, btnY, roleOutW, btnH, outLabel, activeRole == DatabasePage.ContentFocusRole.output, mouseX, mouseY, palette);
+            drawRolePill(canvas, font, roleInX, btnY, roleInW, btnH, inLabel, activeRole == DatabasePage.ContentFocusRole.input, mouseX, mouseY, palette);
+            drawRolePill(canvas, font, roleAnyX, btnY, roleAnyW, btnH, anyLabel, activeRole == DatabasePage.ContentFocusRole.any, mouseX, mouseY, palette);
+
+            boolean planHov = mouseX >= planX && mouseX < planX + planW && mouseY >= btnY && mouseY < btnY + btnH;
+            OreUiPaint.raisedButton(canvas, planX, btnY, planW, btnH, palette, false, planHov, true, false);
+            canvas.drawString(planLabel, planX + (planW - font.width(planLabel)) / 2, btnY + (btnH - font.lineHeight) / 2, palette.textOnAccent(), true);
+
+            boolean clearHov = mouseX >= clearX && mouseX < clearX + clearW && mouseY >= btnY && mouseY < btnY + btnH;
+            OreUiPaint.raisedButton(canvas, clearX, btnY, clearW, btnH, palette, false, clearHov, false, false);
+            String xLbl = "×";
+            canvas.drawString(xLbl, clearX + (clearW - font.width(xLbl)) / 2, btnY + (btnH - font.lineHeight) / 2, clearHov ? palette.diffRemoved() : palette.textSecondary(), false);
+        }
+
+        private void drawRolePill(
+            SceneCanvas canvas,
+            Font font,
+            int x,
+            int y,
+            int w,
+            int h,
+            String label,
+            boolean selected,
+            int mouseX,
+            int mouseY,
+            CirrusPalette palette
+        ) {
+            boolean hovered = mouseX >= x && mouseX < x + w && mouseY >= y && mouseY < y + h;
+            if (selected) {
+                OreUiPaint.selectedToggle(canvas, x, y, w, h, palette, hovered);
+            } else {
+                OreUiPaint.raisedButton(canvas, x, y, w, h, palette, false, hovered, false, false);
+            }
+            int ink = selected ? palette.focusRing() : palette.textSecondary();
+            canvas.drawString(label, x + (w - font.width(label)) / 2, y + (h - font.lineHeight) / 2, ink, false);
         }
     }
 }

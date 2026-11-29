@@ -644,6 +644,16 @@ public class SlotExecutionDriver implements ExecutionDriver {
         return SlotFlow.StepResult.blocked();
     }
 
+    /**
+     * Returns whether performing an {@link InteractionStep.ExecuteRecipeStep} atomically moves the
+     * crafted output into the player's inventory in the same interaction (such as quick-moving a
+     * vanilla crafting table result slot), rather than leaving output in the station for a separate
+     * {@link InteractionStep.CollectOutputsStep}.
+     */
+    protected boolean executeCollectsOutputAtomically() {
+        return false;
+    }
+
     protected SlotFlow.StepResult pollCollectProgress(
         SlotFlow.Context context,
         InteractionStep.CollectOutputsStep step
@@ -949,7 +959,16 @@ public class SlotExecutionDriver implements ExecutionDriver {
             case InteractionStep.ExecuteRecipeStep executeRecipeStep -> {
                 InteractionPerformResult result = flow.execute(context, executeRecipeStep);
                 return switch (result) {
-                    case InteractionPerformResult.Performed performed -> completeStep(current, step);
+                    case InteractionPerformResult.Performed performed -> {
+                        ExecutionSession afterExecute = completeStep(current, step);
+                        if (executeCollectsOutputAtomically()
+                                && afterExecute.currentStep() instanceof InteractionStep.CollectOutputsStep collectStep
+                                && Objects.equals(collectStep.recipe(), executeRecipeStep.recipe())
+                                && pollCollectProgress(context, collectStep).completed()) {
+                            yield completeStep(afterExecute, collectStep);
+                        }
+                        yield afterExecute;
+                    }
                     case InteractionPerformResult.ReTranslationRequired reTranslationRequired ->
                         requestReTranslation(current, reTranslationRequired.hint());
                     case InteractionPerformResult.ManualRequired manualRequired -> pause(

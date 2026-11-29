@@ -16,8 +16,8 @@ class ExecutionOverlayLayoutTest {
         assertEquals(6, bounds.getX());
         assertEquals(6, bounds.getY());
         assertEquals(220, bounds.getWidth());
-        assertEquals(326, bounds.getHeight());
-        assertEquals(332, bounds.getY() + bounds.getHeight());
+        assertEquals(320, bounds.getHeight());
+        assertEquals(326, bounds.getY() + bounds.getHeight());
     }
 
     @Test

@@ -125,6 +125,22 @@ public final class ShellSettingsHost implements SettingsHost {
         ExecutionOverlayClientConfig.setWorkbenchTheme(theme);
     }
 
+    public ExecutionOverlayClientConfig.WorkbenchUiScaleMode uiScaleMode() {
+        return ExecutionOverlayClientConfig.workbenchUiScaleMode();
+    }
+
+    public void uiScaleMode(ExecutionOverlayClientConfig.WorkbenchUiScaleMode mode) {
+        ExecutionOverlayClientConfig.setWorkbenchUiScaleMode(mode);
+    }
+
+    public double uiScaleFactor() {
+        return ExecutionOverlayClientConfig.workbenchUiScaleFactor();
+    }
+
+    public void uiScaleFactor(double factor) {
+        ExecutionOverlayClientConfig.setWorkbenchUiScaleFactor(factor);
+    }
+
     public boolean reducedMotion() {
         return ExecutionOverlayClientConfig.workbenchReducedMotion();
     }

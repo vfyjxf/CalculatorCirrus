@@ -40,6 +40,7 @@ public final class CalculatorTargetRecipeState {
     private static final AtomicLong versionCounter = new AtomicLong(0L);
     private static volatile @Nullable Selection selection;
     private static volatile boolean pending;
+    private static volatile @Nullable TargetDemand pendingDatabaseContent;
 
     private CalculatorTargetRecipeState() {}
 
@@ -95,9 +96,20 @@ public final class CalculatorTargetRecipeState {
         return versionCounter.get();
     }
 
+    public static void setDatabaseContentFilter(@Nullable TargetDemand demand) {
+        pendingDatabaseContent = demand;
+    }
+
+    public static @Nullable TargetDemand consumePendingDatabaseContent() {
+        TargetDemand next = pendingDatabaseContent;
+        pendingDatabaseContent = null;
+        return next;
+    }
+
     public static void clear() {
         selection = null;
         pending = false;
+        pendingDatabaseContent = null;
         versionCounter.incrementAndGet();
     }
 

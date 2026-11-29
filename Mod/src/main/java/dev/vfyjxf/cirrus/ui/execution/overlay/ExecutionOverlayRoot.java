@@ -2,22 +2,20 @@ package dev.vfyjxf.cirrus.ui.execution.overlay;
 
 import dev.vfyjxf.cirrus.api.recipe.execution.driver.ExecutionDriverHandle;
 import dev.vfyjxf.cirrus.api.recipe.execution.overlay.ExecutionOverlayTraceSnapshot;
-import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.execution.MainPanel;
 import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionCockpitTheme;
 import dev.vfyjxf.cirrus.ui.execution.layout.ExecutionOverlayLayout;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiMotion;
-import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
-import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltipRenderer;
-import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiTooltipProvider;
-import dev.vfyjxf.cloudlib.api.math.FloatPos;
+import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltipOverlayWidget;
 import dev.vfyjxf.cloudlib.api.ui.base.CompositeWidget;
 import dev.vfyjxf.cloudlib.api.ui.base.CoordinateSpace;
-import dev.vfyjxf.cloudlib.api.ui.base.Scene;
 import dev.vfyjxf.cloudlib.api.ui.base.SceneLayer;
+import dev.vfyjxf.cloudlib.api.ui.base.UiScaleScope;
+import dev.vfyjxf.cloudlib.api.ui.base.UiViewportScale;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.renderer.Rect2i;
 
@@ -39,7 +37,7 @@ public class ExecutionOverlayRoot extends CompositeWidget<Widget> {
     //region state
 
     private final TraceLayerWidget traceLayer;
-    private final CockpitTooltipLayer tooltipLayer;
+    private final OreUiRichTooltipOverlayWidget tooltipLayer;
     private final MainPanel panel;
     private final Runnable openStateListener = this::applyOpenState;
     private Rect2i panelBounds;
@@ -77,14 +75,13 @@ public class ExecutionOverlayRoot extends CompositeWidget<Widget> {
 
         panel = addWidget(new MainPanel(driverHandle));
 
-        tooltipLayer = addWidget(new CockpitTooltipLayer());
+        tooltipLayer = addWidget(new OreUiRichTooltipOverlayWidget(() -> ExecutionCockpitTheme.palette(panel), () -> !ExecutionOverlayOpenState.open()));
         tooltipLayer.setSceneLayer(SceneLayer.overlay);
         tooltipLayer.setCoordinateSpace(CoordinateSpace.scene);
         tooltipLayer.useStyle(
             UIStyle.of(positionAbsolute(), inset(0), sizeOf(Math.max(0, sceneWidth), Math.max(0, sceneHeight)))
         );
         tooltipLayer.setInteractive(false);
-        tooltipLayer.setActive(false);
 
         ExecutionOverlayOpenState.addListener(openStateListener);
         onUnmount(() -> {
@@ -120,10 +117,19 @@ public class ExecutionOverlayRoot extends CompositeWidget<Widget> {
     }
 
     public List<Rect2i> exclusionBounds() {
-        if (!ExecutionOverlayOpenState.open() || panelBounds.getWidth() <= 0 || panelBounds.getHeight() <= 0) {
+        if (!ExecutionOverlayOpenState.open()
+                || !visible()
+                || panelBounds.getWidth() <= 0
+                || panelBounds.getHeight() <= 0) {
             return List.of();
         }
-        var screen = lifecycle().mounted() ? context().currentScreen() : null;
+        Screen screen = null;
+        if (lifecycle().mounted()) {
+            screen = context().currentScreen();
+            if (!(screen instanceof AbstractContainerScreen<?>)) {
+                return List.of();
+            }
+        }
         return List.of(ExecutionOverlayLayout.jeiExclusionBounds(screen, panelBounds));
     }
     //endregion
@@ -151,8 +157,9 @@ public class ExecutionOverlayRoot extends CompositeWidget<Widget> {
         if (!(screen instanceof AbstractContainerScreen<?> containerScreen)) {
             return;
         }
-        int screenW = containerScreen.width;
-        int screenH = containerScreen.height;
+        UiViewportScale scale = scene().viewportScale();
+        int screenW = scale.isIdentity() ? containerScreen.width : scale.logicalWidth();
+        int screenH = scale.isIdentity() ? containerScreen.height : scale.logicalHeight();
         if (screenW <= 0 || screenH <= 0) {
             return;
         }
@@ -271,44 +278,20 @@ public class ExecutionOverlayRoot extends CompositeWidget<Widget> {
             if (!(screen instanceof AbstractContainerScreen<?> containerScreen)) {
                 return;
             }
-            flowTraceRenderer.render(canvas, containerScreen, panel, trace, ExecutionCockpitTheme.palette(panel));
+            UiViewportScale activeScale = UiScaleScope.current();
+            if (activeScale != null && !activeScale.isIdentity()) {
+                canvas.pushTransform();
+                canvas.scale(1.0f / activeScale.renderScale());
+                try {
+                    flowTraceRenderer.render(canvas, containerScreen, panel, trace, ExecutionCockpitTheme.palette(panel));
+                } finally {
+                    canvas.popTransform();
+                }
+            } else {
+                flowTraceRenderer.render(canvas, containerScreen, panel, trace, ExecutionCockpitTheme.palette(panel));
+            }
         }
     }
     //endregion
 
-    private final class CockpitTooltipLayer extends Widget {
-
-        @Override
-        protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
-            if (!ExecutionOverlayOpenState.open() || !lifecycle().mounted()) {
-                return;
-            }
-            int viewW = width();
-            int viewH = height();
-            if (viewW <= 0 || viewH <= 0) {
-                return;
-            }
-            Scene currentScene = scene();
-            Widget hit = currentScene.hitTest(mouseX, mouseY);
-            OreUiRichTooltip tooltip = null;
-            for (Widget cursor = hit; cursor != null; cursor = cursor.parent()) {
-                if (cursor == this) {
-                    continue;
-                }
-                if (cursor instanceof OreUiTooltipProvider provider) {
-                    FloatPos local = cursor.sceneToLocal(mouseX, mouseY);
-                    OreUiRichTooltip resolved = provider.richTooltipAt(local.x, local.y);
-                    if (resolved != null && !resolved.isEmpty()) {
-                        tooltip = resolved;
-                        break;
-                    }
-                }
-            }
-            if (tooltip == null) {
-                return;
-            }
-            CirrusPalette palette = ExecutionCockpitTheme.palette(panel);
-            OreUiRichTooltipRenderer.render(canvas, tooltip, mouseX, mouseY, viewW, viewH, palette);
-        }
-    }
 }

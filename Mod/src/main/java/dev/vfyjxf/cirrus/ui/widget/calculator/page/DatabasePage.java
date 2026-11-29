@@ -2,6 +2,8 @@ package dev.vfyjxf.cirrus.ui.widget.calculator.page;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.vfyjxf.cirrus.api.CirrusTypes;
+import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.recipe.RecipeApi;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.api.recipe.classify.ClassificationTags;
@@ -11,6 +13,7 @@ import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentVisual;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentVisualCache;
+import dev.vfyjxf.cirrus.api.recipe.content.StackContent;
 import dev.vfyjxf.cirrus.api.recipe.content.ValueContent;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
 import dev.vfyjxf.cirrus.api.recipe.database.CustomRecipeDatabase;
@@ -59,6 +62,7 @@ import dev.vfyjxf.cirrus.api.search.SearchOperator;
 import dev.vfyjxf.cirrus.api.search.SearchParseException;
 import dev.vfyjxf.cirrus.api.search.SearchTerm;
 import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
+import dev.vfyjxf.cirrus.planning.bridge.CirrusContentBridge;
 import dev.vfyjxf.cirrus.recipe.execution.ExecutionTargetRecipeState;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
@@ -406,6 +410,12 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
     private Map<Namespace, List<ProjectionContextOption<?>>> visibleProjectionOptionsByPlugin = Map.of();
     private @Nullable String activeCategoryFilter;
     private QuickFeatureFilter quickFeatureFilter = QuickFeatureFilter.all;
+    private @Nullable TargetDemand contentFocus;
+    private ContentFocusRole contentFocusRole = ContentFocusRole.output;
+
+    public enum ContentFocusRole {
+        output, input, any
+    }
     private final List<Runnable> explorerListeners = new ArrayList<>();
     private @Nullable RecipeDatabaseIndex cachedTreeIndex;
     private List<DatabaseCategoryTree.CategoryNode> cachedSystemTree = List.of();
@@ -443,6 +453,45 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             selectedSystemRecipeSource = null;
             sourcesPageOpen = false;
         }
+        applyQuery();
+        notifyExplorerListeners();
+    }
+
+    public @Nullable TargetDemand contentFocus() {
+        return contentFocus;
+    }
+
+    public ContentFocusRole contentFocusRole() {
+        return contentFocusRole;
+    }
+
+    public void setContentFocus(@Nullable TargetDemand demand, ContentFocusRole role) {
+        this.contentFocus = demand;
+        this.contentFocusRole = role == null ? ContentFocusRole.output : role;
+        if (demand != null) {
+            this.selectedRecipeDetail = null;
+            this.selectedSystemRecipeSource = null;
+            this.sourcesPageOpen = false;
+        }
+        applyQuery();
+        notifyExplorerListeners();
+    }
+
+    public void setContentFocusRole(ContentFocusRole role) {
+        ContentFocusRole next = role == null ? ContentFocusRole.output : role;
+        if (this.contentFocusRole == next) {
+            return;
+        }
+        this.contentFocusRole = next;
+        applyQuery();
+        notifyExplorerListeners();
+    }
+
+    public void clearContentFocus() {
+        if (this.contentFocus == null) {
+            return;
+        }
+        this.contentFocus = null;
         applyQuery();
         notifyExplorerListeners();
     }
@@ -651,6 +700,55 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                 yield special;
             }
         };
+    }
+
+    private static boolean matchesContentFocus(
+        RecipeDatabaseRecord record,
+        @Nullable TargetDemand focus,
+        ContentFocusRole role
+    ) {
+        if (focus == null || focus.resource() == null) {
+            return true;
+        }
+        RecipeProjection projection = record.projection();
+        if (projection == null) {
+            return false;
+        }
+        ComponentStackKey targetKey = focus.resource();
+        ContentFocusRole effectiveRole = role == null ? ContentFocusRole.output : role;
+        boolean checkOut = effectiveRole == ContentFocusRole.output || effectiveRole == ContentFocusRole.any;
+        boolean checkIn = effectiveRole == ContentFocusRole.input || effectiveRole == ContentFocusRole.any;
+        if (checkOut) {
+            for (ProjectionSlot<OutputContent> slot : projection.outputs()) {
+                if (contentMatchesKey(slot.content(), targetKey)) {
+                    return true;
+                }
+            }
+        }
+        if (checkIn) {
+            for (ProjectionSlot<InputContent> slot : projection.inputs()) {
+                if (contentMatchesKey(slot.content(), targetKey)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean contentMatchesKey(@Nullable RecipeContent content, ComponentStackKey targetKey) {
+        if (content == null || content.isEmpty()) {
+            return false;
+        }
+        if (content instanceof StackContent<?, ?> stackContent) {
+            var stack = stackContent.content();
+            if (stack != null && !stack.isEmpty()) {
+                var key = CirrusContentBridge.toConcreteKey(stack);
+                if (key.isPresent() && key.get().equals(targetKey)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static int toolbarButtonWidth(SizedTexture... textures) {
@@ -1807,6 +1905,8 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             sortDirection,
             activeCategoryFilter,
             quickFeatureFilter,
+            contentFocus,
+            contentFocusRole,
             scrollToRestore
         );
         applyQueryResult(queryResult);
@@ -1823,6 +1923,8 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         SortDirection sortDirectionSnapshot = sortDirection;
         String categorySnapshot = activeCategoryFilter;
         QuickFeatureFilter featureSnapshot = quickFeatureFilter;
+        TargetDemand contentFocusSnapshot = contentFocus;
+        ContentFocusRole contentRoleSnapshot = contentFocusRole;
         pendingQueryBuild = CirrusUiAsync.recipeTask(
             () -> buildQueryResult(
                 requestId,
@@ -1832,6 +1934,8 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                 sortDirectionSnapshot,
                 categorySnapshot,
                 featureSnapshot,
+                contentFocusSnapshot,
+                contentRoleSnapshot,
                 scrollToRestore
             )
         );
@@ -1848,6 +1952,8 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         SortDirection sortDirection,
         @Nullable String categoryFilter,
         QuickFeatureFilter featureFilter,
+        @Nullable TargetDemand focusFilter,
+        ContentFocusRole focusRole,
         @Nullable ScrollSnapshot scrollToRestore
     ) {
         if (shouldWaitForMoreSearchInput(query)) {
@@ -1857,13 +1963,15 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             List<RecipeDatabaseResult> raw = index.search(query);
             List<RecipeDatabaseResult> filtered;
             if ((categoryFilter == null || categoryFilter.isBlank())
-                    && (featureFilter == null || featureFilter == QuickFeatureFilter.all)) {
+                    && (featureFilter == null || featureFilter == QuickFeatureFilter.all)
+                    && focusFilter == null) {
                 filtered = raw;
             } else {
                 filtered = new ArrayList<>(raw.size());
                 for (RecipeDatabaseResult item : raw) {
                     if (matchesCategoryFilter(item.record(), categoryFilter)
-                            && matchesFeatureFilter(item.record(), featureFilter)) {
+                            && matchesFeatureFilter(item.record(), featureFilter)
+                            && matchesContentFocus(item.record(), focusFilter, focusRole)) {
                         filtered.add(item);
                     }
                 }
@@ -2319,7 +2427,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         RecipeProjection projected = result.projected();
         ExecutionRecipeLayoutPreviewWidget originalPreview = ExecutionRecipeLayoutPreviewWidget
                 .create(record.recipe(), original, null);
-        ProjectionRecipeViewWidget projectedPreview = ProjectionRecipeViewWidget.create(result);
+        ProjectionRecipeViewWidget projectedPreview = ProjectionRecipeViewWidget.create(record.recipe(), result);
         if (originalPreview == null && projectedPreview == null) {
             return null;
         }
@@ -2533,6 +2641,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                     - detailProjectionControlMarginLeft
         );
         Widget overview = projectionOverviewPanel(
+            selectedRecipeDetail == null ? null : selectedRecipeDetail.recipe(),
             projection,
             result,
             detailPlugins,
@@ -2564,6 +2673,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
     }
 
     private Widget projectionOverviewPanel(
+        @Nullable RecipeEntry<?> recipe,
         @Nullable RecipeProjection projection,
         @Nullable ProjectionResult result,
         List<ProjectionPlugin> detailPlugins,
@@ -2593,8 +2703,8 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         }
 
         ProjectionRecipeViewWidget projectionView = result != null
-                ? ProjectionRecipeViewWidget.create(result)
-                : ProjectionRecipeViewWidget.create(projection);
+                ? ProjectionRecipeViewWidget.create(recipe, result)
+                : ProjectionRecipeViewWidget.create(recipe, projection);
         if (projectionView != null) {
             panel.addWidget(projectionView);
         }
@@ -5162,12 +5272,27 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                 PlannedCard card = plan.card(i);
                 List<RecipeContent> outputs = card.outputs();
                 int visibleOut = Math.min(outputs.size(), card.slotLimit());
+                int hiddenOut = !card.hasFormula() ? Math.max(0, outputs.size() - visibleOut) : 0;
                 int outStride = slotDim + Math.max(0, card.slotGap());
                 for (int k = 0; k < visibleOut; k++) {
+                    int sx = card.slotX() + k * outStride;
+                    boolean showOverflowBadge = hiddenOut > 0 && k == visibleOut - 1;
+                    if (showOverflowBadge) {
+                        OreUiSlotAmount.drawCornerBadge(
+                            canvas,
+                            sx,
+                            card.slotY(),
+                            slotDim,
+                            "+" + NumberUtils.toSuffix(hiddenOut),
+                            OreUiSlotAmount.overflowBadgeColor(palette),
+                            false,
+                            palette
+                        );
+                        continue;
+                    }
                     long amt = outputs.get(k).amount();
                     if (amt > 1L) {
-                        OreUiSlotAmount
-                                .drawInSlot(canvas, card.slotX() + k * outStride, card.slotY(), slotDim, amt, palette);
+                        OreUiSlotAmount.drawInSlot(canvas, sx, card.slotY(), slotDim, amt, palette);
                     }
                 }
                 if (card.hasFormula()) {
@@ -5480,19 +5605,8 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                 }
                 return;
             }
-            List<RecipeContent> outputs = card.outputs();
-            int visible = Math.min(outputs.size(), card.slotLimit());
-            int hidden = Math.max(0, outputs.size() - visible);
-            if (visible <= 0 || hidden <= 0) {
-                return;
-            }
-            int slotX = card.slotX() + Math.max(0, visible - 1) * (slotDim + Math.max(0, card.slotGap()));
-            int slotY = card.slotY();
-            String label = "+" + NumberUtils.toSuffix(hidden);
-            int textY = slotY + slotDim - 9;
-            if (intersects(clip, textY, font.lineHeight)) {
-                text.drawString(label, slotX + slotDim - 1 - font.width(label), textY, palette.focusRing(), true);
-            }
+            // Non-formula card "+N" extra-output badges are rendered with a dark corner scrim
+            // inside renderVisibleSlotAmounts(...) so they stay legible over bright/colorful sprites.
         }
 
         private void drawVisibleText(
@@ -5773,6 +5887,8 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                                 sortDirection,
                                 activeCategoryFilter,
                                 quickFeatureFilter,
+                                contentFocus,
+                                contentFocusRole,
                                 anchor
                             );
             applyQueryResult(queryResult, false);
@@ -6688,7 +6804,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                 for (int i = 0; i < visible; i++) {
                     RecipeContentVisual visual = slotVisuals[i];
                     if (visual != null && visual.notEmpty() && intersects(clip, y, RecipeContentSlotWidget.slotSize)) {
-                        batch.addVisual(
+                        batch.addBaseVisual(
                             visual,
                             x + i * stride + RecipeContentSlotsWidget.slotBorder,
                             y + RecipeContentSlotsWidget.slotBorder,
@@ -6729,7 +6845,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                     }
                     RecipeContentVisual visual = formulaInVisuals[i];
                     if (visual != null && visual.notEmpty()) {
-                        batch.addVisual(
+                        batch.addBaseVisual(
                             visual,
                             inX + i * stride + RecipeContentSlotsWidget.slotBorder,
                             y + RecipeContentSlotsWidget.slotBorder,
@@ -6742,7 +6858,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                 for (int i = 0; i < outVis; i++) {
                     RecipeContentVisual visual = formulaOutVisuals[i];
                     if (visual != null && visual.notEmpty()) {
-                        batch.addVisual(
+                        batch.addBaseVisual(
                             visual,
                             outX + i * stride + RecipeContentSlotsWidget.slotBorder,
                             y + RecipeContentSlotsWidget.slotBorder,

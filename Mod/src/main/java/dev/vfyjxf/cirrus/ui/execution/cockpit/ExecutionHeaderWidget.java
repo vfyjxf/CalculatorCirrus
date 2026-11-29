@@ -7,6 +7,7 @@ import dev.vfyjxf.cirrus.recipe.execution.ExecutionQueueStore;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
+import dev.vfyjxf.cirrus.ui.execution.ExecutionOverlay;
 import dev.vfyjxf.cirrus.ui.execution.MainPanel;
 import dev.vfyjxf.cirrus.ui.execution.overlay.ExecutionOverlayOpenState;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
@@ -92,7 +93,7 @@ public final class ExecutionHeaderWidget extends Widget implements OreUiTooltipP
                 return EventDispatch.consumed;
             }
             if (closeRect != null && closeRect.contains(lx, ly)) {
-                ExecutionOverlayOpenState.setOpen(false);
+                ExecutionOverlayOpenState.setOpen(false, ExecutionOverlay.activePlanVersion());
                 CirrusUiSound.playClickSound();
                 ctx.consume();
                 return EventDispatch.consumed;
@@ -132,10 +133,9 @@ public final class ExecutionHeaderWidget extends Widget implements OreUiTooltipP
     private void computeButtons(int w) {
         int y = 4;
         int rx = w - pad;
-        boolean tight = w < 165;
-        int closeW = tight ? 14 : 16;
-        int iconBtnW = tight ? 14 : 18;
-        int btnGap = tight ? 2 : 3;
+        int closeW = 16;
+        int iconBtnW = 18;
+        int btnGap = 3;
         int minLeft = pad + slotSize + 20;
 
         closeRect = new Rect(Math.max(pad, rx - closeW), y, closeW, btnH);
@@ -156,7 +156,7 @@ public final class ExecutionHeaderWidget extends Widget implements OreUiTooltipP
         if (cockpit.hasTarget()) {
             String countStr = "\u00d7" + cockpit.targetTimes();
             int cw = Math.max(20, Math.min(44, countStr.length() * 6 + 6));
-            int stepW = tight ? 12 : 14;
+            int stepW = 14;
             int stepperTotal = stepW * 2 + cw + 2;
             if (rx - stepperTotal >= minLeft) {
                 plusRect = new Rect(rx - stepW, y, stepW, btnH);

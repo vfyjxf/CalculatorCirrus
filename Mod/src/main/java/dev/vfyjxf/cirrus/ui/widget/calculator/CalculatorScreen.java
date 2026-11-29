@@ -4,7 +4,9 @@ import com.mojang.blaze3d.platform.InputConstants;
 import dev.vfyjxf.cirrus.CirrusConstants;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
+import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
+import dev.vfyjxf.cirrus.ui.launcher.CirrusQuickLaunchHandler;
 import dev.vfyjxf.cirrus.ui.widget.NumberInputWidget;
 import dev.vfyjxf.cirrus.ui.widget.calculator.search.SearchBoxWidget;
 import dev.vfyjxf.cirrus.ui.widget.common.CirrusTextInputWidget;
@@ -15,11 +17,12 @@ import dev.vfyjxf.cirrus.ui.workbench.WorkbenchSurfaces;
 import dev.vfyjxf.cirrus.ui.workbench.state.SessionTabManager;
 import dev.vfyjxf.cloudlib.api.ui.InputContext;
 import dev.vfyjxf.cloudlib.api.ui.base.BasicScreen;
+import dev.vfyjxf.cloudlib.api.ui.base.UiDensityPolicy;
+import dev.vfyjxf.cloudlib.api.ui.base.UiViewportScale;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.base.WidgetPath;
 import dev.vfyjxf.cloudlib.ui.widget.TextFieldWidget;
 import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.screens.Screen;
 import net.neoforged.api.distmarker.Dist;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -77,10 +80,20 @@ public class CalculatorScreen extends BasicScreen {
         if (current instanceof CalculatorScreen) {
             return;
         }
-        if (current != null && current.getFocused() instanceof EditBox) {
+        if (CirrusQuickLaunchHandler.isTextInputActive(current)) {
             return;
         }
         InputContext input = InputContext.fromEvent(event);
+        if (event.getAction() == GLFW.GLFW_PRESS
+                && CirrusQuickLaunchHandler.isToggleExecutionTriggered(event.getKey(), event.getScanCode())) {
+            CirrusQuickLaunchHandler.toggleExecutionOverlay(current);
+            return;
+        }
+        if (CirrusQuickLaunchHandler.hasHoveredTarget(current)
+                && CirrusQuickLaunchHandler.isHoldMappingTriggered(event.getKey(), event.getScanCode())) {
+            // Defer to CirrusQuickLaunchHandler's Ponder-style hold-to-browse gesture (supports KeyModifier combos).
+            return;
+        }
         if (!input.pressed(CalculatorInputKeyMappings.openWorkbench)) {
             return;
         }
@@ -88,16 +101,21 @@ public class CalculatorScreen extends BasicScreen {
     }
 
     @Override
+    public UiDensityPolicy densityPolicy() {
+        return ExecutionOverlayClientConfig.workbenchUiDensityPolicy();
+    }
+
+    @Override
     public boolean mouseReleased(double mouseX, double mouseY, int button) {
         boolean released = super.mouseReleased(mouseX, mouseY, button);
-        shell.releaseAllDrags(mouseX, mouseY);
+        shell.releaseAllDrags(toLogicalX(mouseX), toLogicalY(mouseY));
         return released;
     }
 
     @Override
     protected void init() {
         super.init();
-        shell.applyViewport(width, height);
+        shell.applyViewport(logicalWidth(), logicalHeight());
         scene().layout();
         mainGroup().applyLayout();
         if (!pendingTargetOpened) {
@@ -109,13 +127,23 @@ public class CalculatorScreen extends BasicScreen {
     @Override
     public void resize(Minecraft minecraft, int width, int height) {
         super.resize(minecraft, width, height);
-        shell.applyViewport(width, height);
+        shell.applyViewport(logicalWidth(), logicalHeight());
+        scene().layout();
+        mainGroup().applyLayout();
+    }
+
+    @Override
+    protected void onViewportScaleChanged(UiViewportScale previous, UiViewportScale current) {
+        shell.applyViewport(current.logicalWidth(), current.logicalHeight());
         scene().layout();
         mainGroup().applyLayout();
     }
 
     @Override
     public boolean keyPressed(int keyCode, int scanCode, int modifiers) {
+        if (CirrusQuickLaunchHandler.shouldSuppressLaunchKey(keyCode, scanCode)) {
+            return true;
+        }
         if (keyCode == GLFW.GLFW_KEY_ESCAPE) {
             if (shell.commandPaletteOpen()) {
                 shell.closeCommandPalette();
@@ -140,6 +168,20 @@ public class CalculatorScreen extends BasicScreen {
             }
         }
         return super.keyPressed(keyCode, scanCode, modifiers);
+    }
+
+    @Override
+    public boolean keyReleased(int keyCode, int scanCode, int modifiers) {
+        CirrusQuickLaunchHandler.notifyKeyReleased(keyCode, scanCode);
+        return super.keyReleased(keyCode, scanCode, modifiers);
+    }
+
+    @Override
+    public boolean charTyped(char codePoint, int modifiers) {
+        if (CirrusQuickLaunchHandler.shouldSuppressLaunchChar(codePoint)) {
+            return true;
+        }
+        return super.charTyped(codePoint, modifiers);
     }
 
     @Override

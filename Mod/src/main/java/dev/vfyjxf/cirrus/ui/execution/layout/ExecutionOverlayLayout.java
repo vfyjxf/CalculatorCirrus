@@ -1,6 +1,8 @@
 package dev.vfyjxf.cirrus.ui.execution.layout;
 
 import dev.vfyjxf.cirrus.ui.execution.MainPanel;
+import dev.vfyjxf.cloudlib.api.ui.base.UiScaleScope;
+import dev.vfyjxf.cloudlib.api.ui.base.UiViewportScale;
 import dev.vfyjxf.cloudlib.api.ui.overlay.OverlayContext;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -14,11 +16,13 @@ public final class ExecutionOverlayLayout {
     private static final int panelRightInset = 2;
     private static final int panelTopInset = 2;
     private static final int panelBottomInset = 2;
-    // Mirrors JEI BookmarkOverlay: BORDER_MARGIN=6, BUTTON_SIZE=20, INNER_PADDING=2.
+    // Mirrors JEI BookmarkOverlay: BORDER_MARGIN=6, BUTTON_SIZE=20, plus 8dp clearance above JEI's bottom buttons.
     public static final int jeiLeftInset = 6;
     public static final int jeiRightGap = 6;
     public static final int jeiTopInset = 6;
-    public static final int jeiBottomInset = 28;
+    public static final int jeiBottomButtonVanillaHeight = 26;
+    public static final int jeiBottomClearanceGap = 8;
+    public static final int jeiBottomInset = jeiBottomButtonVanillaHeight + jeiBottomClearanceGap;
     private static final int minimumVisibleHeight = 160;
     //endregion
 
@@ -76,7 +80,7 @@ public final class ExecutionOverlayLayout {
         int leftInset = compactInsets ? jeiLeftInset : panelLeftInset;
         int rightInset = compactInsets ? jeiRightGap : panelRightInset;
         int topInset = compactInsets ? jeiTopInset : panelTopInset;
-        int bottomInset = compactInsets ? jeiBottomInset : panelBottomInset;
+        int bottomInset = compactInsets ? resolvedJeiBottomInset(UiScaleScope.current()) : panelBottomInset;
 
         int boundedStrip = Math.max(0, Math.min(screenWidth, stripLimitWidth));
         int availableWidth = Math.max(0, boundedStrip - leftInset - rightInset);
@@ -111,13 +115,25 @@ public final class ExecutionOverlayLayout {
     /**
      * Returns the JEI exclusion area covering the occupied left bookmark content strip above the bottom button bar.
      */
+    public static int resolvedJeiBottomInset(@Nullable UiViewportScale active) {
+        if (active == null || active.isIdentity()) {
+            return jeiBottomInset;
+        }
+        int vanillaButtonsLogical = (int) Math.ceil(jeiBottomButtonVanillaHeight / (double) active.renderScale());
+        return Math.max(jeiBottomInset, vanillaButtonsLogical + jeiBottomClearanceGap);
+    }
+
     public static Rect2i jeiExclusionBounds(@Nullable Screen screen, Rect2i panelBounds) {
         if (panelBounds.getWidth() <= 0 || panelBounds.getHeight() <= 0) {
             return panelBounds;
         }
         int exclusionRight = panelBounds.getX() + panelBounds.getWidth() + jeiRightGap;
         if (screen instanceof AbstractContainerScreen<?> containerScreen && containerScreen.getGuiLeft() > 0) {
-            exclusionRight = Math.max(exclusionRight, containerScreen.getGuiLeft());
+            UiViewportScale active = UiScaleScope.current();
+            int logicalGuiLeft = active != null
+                    ? active.toLogicalXInt(containerScreen.getGuiLeft())
+                    : containerScreen.getGuiLeft();
+            exclusionRight = Math.max(exclusionRight, logicalGuiLeft);
         }
         int exclusionBottom = panelBounds.getY() + panelBounds.getHeight();
         return new Rect2i(0, 0, exclusionRight, exclusionBottom);
@@ -142,8 +158,10 @@ public final class ExecutionOverlayLayout {
 
     static int leftStripLimit(@Nullable Screen screen, int screenWidth, boolean compactInsets) {
         if (screen instanceof AbstractContainerScreen<?> containerScreen) {
-            int guiLeft = containerScreen.getGuiLeft();
-            if (guiLeft > 0) {
+            int rawGuiLeft = containerScreen.getGuiLeft();
+            if (rawGuiLeft > 0) {
+                UiViewportScale active = UiScaleScope.current();
+                int guiLeft = active != null ? active.toLogicalXInt(rawGuiLeft) : rawGuiLeft;
                 return Math.min(screenWidth, guiLeft);
             }
         }

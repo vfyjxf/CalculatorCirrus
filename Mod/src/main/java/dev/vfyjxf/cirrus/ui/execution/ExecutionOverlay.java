@@ -7,11 +7,16 @@ import dev.vfyjxf.cirrus.api.recipe.execution.driver.context.MenuContext;
 import dev.vfyjxf.cirrus.api.recipe.execution.driver.context.MenuTypeContext;
 import dev.vfyjxf.cirrus.api.recipe.execution.driver.context.ScreenContext;
 import dev.vfyjxf.cirrus.api.recipe.execution.driver.context.SideContext;
+import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
 import dev.vfyjxf.cirrus.recipe.execution.ExecutionDriverApiImpl;
+import dev.vfyjxf.cirrus.recipe.execution.ExecutionQueueStore;
+import dev.vfyjxf.cirrus.recipe.execution.ExecutionTargetRecipeState;
 import dev.vfyjxf.cirrus.ui.execution.layout.ExecutionOverlayLayout;
+import dev.vfyjxf.cirrus.ui.execution.overlay.ExecutionOverlayOpenState;
 import dev.vfyjxf.cirrus.ui.execution.overlay.ExecutionOverlayRoot;
 import dev.vfyjxf.cirrus.util.CirrusNamespaces;
 import dev.vfyjxf.cloudlib.api.ui.overlay.OverlayEntry;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.renderer.Rect2i;
@@ -37,9 +42,47 @@ public class ExecutionOverlay {
                 if (handle == null) {
                     return null;
                 }
+                ExecutionOverlayOpenState.autoPeekIfEligible(
+                    ExecutionOverlayClientConfig.executionAutoPeekEnabled(),
+                    hasActivePlan(),
+                    activePlanVersion()
+                );
                 Rect2i bounds = ExecutionOverlayLayout.panelBounds(context);
                 return new ExecutionOverlayRoot(handle, bounds, context.width(), context.height());
-            }, (widget, context) -> widget.exclusionBounds());
+            }, (widget, context) -> widget.exclusionBounds())
+            .withDensityPolicy(ExecutionOverlayClientConfig::workbenchUiDensityPolicy);
+    /**
+     * Returns {@code true} only when the Execution Overlay is both open AND actually has a client driver
+     * mounted for {@code screen} (i.e. it is genuinely rendering on this screen).
+     */
+    public static boolean hasDriverFor(@Nullable Screen screen) {
+        if (!(screen instanceof AbstractContainerScreen<?>)) {
+            return false;
+        }
+        Minecraft mc = Minecraft.getInstance();
+        if (mc == null || mc.level == null) {
+            return false;
+        }
+        var api = ExecutionDriverApiImpl.instance();
+        if (api == null) {
+            return false;
+        }
+        return api.resolveClient(fromScreen(screen)) != null;
+    }
+
+    public static boolean isActiveOn(@Nullable Screen screen) {
+        return ExecutionOverlayOpenState.open() && hasDriverFor(screen);
+    }
+
+    public static boolean hasActivePlan() {
+        return ExecutionTargetRecipeState.current() != null || ExecutionQueueStore.size() > 0;
+    }
+
+    public static long activePlanVersion() {
+        var current = ExecutionTargetRecipeState.current();
+        long targetVer = current == null ? 0L : current.version();
+        return targetVer * 31L + ExecutionQueueStore.size();
+    }
     //endregion
 
     //region lookup

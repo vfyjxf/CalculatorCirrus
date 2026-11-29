@@ -119,6 +119,7 @@ public final class SlotFlowTraceRenderer {
         int missingGridSlots = 0;
         boolean hasExecutingGrid = false;
         boolean hasOutputCollect = false;
+        boolean hasOutputPreview = false;
         ResolvedSlot outputSlot = null;
         float gridSumY = 0f;
         float gridMaxX = Float.NEGATIVE_INFINITY;
@@ -164,7 +165,11 @@ public final class SlotFlowTraceRenderer {
                     gridMaxX = Math.max(gridMaxX, anchor.rect().getX() + anchor.rect().getWidth());
                     gridCount++;
                 }
-                case SlotTrace.Roles.output, SlotTrace.Roles.outputPreview -> outputSlot = resolved;
+                case SlotTrace.Roles.output -> outputSlot = resolved;
+                case SlotTrace.Roles.outputPreview -> {
+                    outputSlot = resolved;
+                    hasOutputPreview = true;
+                }
                 case SlotTrace.Roles.inventoryTarget -> hasOutputCollect = true;
                 default -> {}
             }
@@ -246,6 +251,7 @@ public final class SlotFlowTraceRenderer {
             missingGridSlots,
             hasExecutingGrid,
             hasOutputCollect,
+            hasOutputPreview,
             feedColor,
             readyColor,
             craftColor,
@@ -588,6 +594,7 @@ public final class SlotFlowTraceRenderer {
         int missingGridSlots,
         boolean hasExecutingGrid,
         boolean hasOutputCollect,
+        boolean hasOutputPreview,
         int feedColor,
         int readyColor,
         int craftColor,
@@ -605,14 +612,22 @@ public final class SlotFlowTraceRenderer {
             phaseText = CirrusLangs.Execution.Cockpit.flowMissing.get(missingGridSlots);
             phaseColor = missingColor;
             progress = totalGridSlots > 0 ? readyGridSlots / (double) totalGridSlots : 0.0;
-        } else if (hasOutputCollect && !hasExecutingGrid) {
+        } else if (hasExecutingGrid && hasOutputCollect) {
+            phaseText = CirrusLangs.Execution.Cockpit.flowCraftAndCollect.get();
+            phaseColor = craftColor;
+            progress = 1.0;
+        } else if (hasOutputCollect) {
             phaseText = CirrusLangs.Execution.Cockpit.flowCollecting.get();
             phaseColor = readyColor;
-            progress = 0.92;
+            progress = 0.95;
+        } else if (!hasExecutingGrid && totalGridSlots == 0 && hasOutputPreview) {
+            phaseText = CirrusLangs.Execution.Cockpit.flowWaitingOutput.get();
+            phaseColor = feedColor;
+            progress = 0.78;
         } else if (hasExecutingGrid || (totalGridSlots > 0 && readyGridSlots >= totalGridSlots)) {
             phaseText = CirrusLangs.Execution.Cockpit.flowReadyCraft.get();
             phaseColor = craftColor;
-            progress = 1.0;
+            progress = hasExecutingGrid ? 0.88 : 0.80;
         } else {
             phaseText = CirrusLangs.Execution.Cockpit.flowFeeding.get(readyGridSlots, Math.max(1, totalGridSlots));
             phaseColor = feedColor;

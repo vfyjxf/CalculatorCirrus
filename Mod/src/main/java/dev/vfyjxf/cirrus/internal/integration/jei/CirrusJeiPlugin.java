@@ -5,22 +5,27 @@ import dev.vfyjxf.cirrus.api.recipe.system.RecipeLookup;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystem;
 import dev.vfyjxf.cirrus.recipe.system.jei.JeiRecipeLayoutResolver;
 import dev.vfyjxf.cirrus.ui.execution.tooltip.JeiRecipeTooltipComponent;
+import dev.vfyjxf.cirrus.ui.launcher.CirrusEdgeDockOverlay;
 import dev.vfyjxf.cloudlib.util.Checks;
 import mezz.jei.api.IModPlugin;
 import mezz.jei.api.JeiPlugin;
+import mezz.jei.api.gui.handlers.IGlobalGuiHandler;
 import mezz.jei.api.helpers.IJeiHelpers;
 import mezz.jei.api.ingredients.subtypes.ISubtypeManager;
 import mezz.jei.api.recipe.IFocusFactory;
 import mezz.jei.api.recipe.IRecipeManager;
 import mezz.jei.api.recipe.RecipeType;
 import mezz.jei.api.registration.IAdvancedRegistration;
+import mezz.jei.api.registration.IGuiHandlerRegistration;
 import mezz.jei.api.registration.IModIngredientRegistration;
 import mezz.jei.api.registration.IRecipeCategoryRegistration;
 import mezz.jei.api.runtime.IIngredientManager;
 import mezz.jei.api.runtime.IJeiRuntime;
+import net.minecraft.client.renderer.Rect2i;
 import net.minecraft.resources.ResourceLocation;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.stream.Stream;
@@ -97,7 +102,8 @@ public class CirrusJeiPlugin implements IModPlugin {
         recipeManager = runtime.getRecipeManager();
         ingredientManager = runtime.getIngredientManager();
         IJeiHelpers helpers = runtime.getJeiHelpers();
-        focusFactory = helpers.getFocusFactory();
+        focusFactory = helpers == null ? null : helpers.getFocusFactory();
+        JeiRecipeDisplayProvider.register();
         updateKnownRecipeTypes(recipeTypesOrEmpty(helpers));
         JeiRecipeTooltipComponent.clearLayoutCache();
         JeiRecipeLayoutResolver.clearIgnoredLayouts();
@@ -106,6 +112,16 @@ public class CirrusJeiPlugin implements IModPlugin {
         // the system catalog is final here; release anything that waited for the
         // full set (e.g. the client-lifecycle database index prewarm)
         JeiIntegration.markSystemsReady();
+    }
+
+    @Override
+    public void registerGuiHandlers(IGuiHandlerRegistration registration) {
+        registration.addGlobalGuiHandler(new IGlobalGuiHandler() {
+            @Override
+            public Collection<Rect2i> getGuiExtraAreas() {
+                return CirrusEdgeDockOverlay.jeiExclusionAreas();
+            }
+        });
     }
 
     @Override
@@ -131,7 +147,7 @@ public class CirrusJeiPlugin implements IModPlugin {
             return List.of();
         }
         Stream<RecipeType<?>> recipeTypes = helpers.getAllRecipeTypes();
-        return recipeTypes.toList();
+        return recipeTypes == null ? List.of() : recipeTypes.toList();
     }
 
     private static void updateKnownRecipeTypes(List<RecipeType<?>> recipeTypes) {

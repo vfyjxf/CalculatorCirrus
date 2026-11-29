@@ -25,25 +25,35 @@ import dev.vfyjxf.cirrus.recipe.execution.ExecutionTargetRecipeState;
 import dev.vfyjxf.cirrus.recipe.execution.driver.slot.CraftingTableExecutionDriver;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
+import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.CirrusUiAsync;
+import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionActiveRecipeWidget;
 import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionCockpitTheme;
 import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionControlDeckWidget;
 import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionDiagnosticsDrawerWidget;
 import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionGraphPanelWidget;
 import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionHeaderWidget;
+import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionMaterialsOptionsPopoverWidget;
 import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionMaterialsPanelWidget;
 import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionStageModel;
 import dev.vfyjxf.cirrus.ui.execution.page.RecipeActiveContext;
 import dev.vfyjxf.cirrus.ui.execution.state.ExecutionOverlayViewState;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
+import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorScreen;
+import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorTargetRecipeState;
+import dev.vfyjxf.cirrus.ui.workbench.WorkbenchMode;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cloudlib.api.event.EventDispatch;
 import dev.vfyjxf.cloudlib.api.ui.base.CompositeWidget;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
+import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
+import dev.vfyjxf.cloudlib.api.ui.scroll.ScrollDirection;
+import dev.vfyjxf.cloudlib.api.ui.scroll.ScrollState;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
 import dev.vfyjxf.taffy.style.Overflow;
+import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.contents.TranslatableContents;
 import org.jspecify.annotations.Nullable;
@@ -57,9 +67,13 @@ import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 
+import static dev.vfyjxf.cloudlib.api.ui.effect.UIEffects.scrollable;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.boxSizingBorderBox;
+import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexBasisPx;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexColumn;
+import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexGrow;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexShrink;
+import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.gap;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.heightOf;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.minHeight;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.minWidth;
@@ -72,17 +86,20 @@ import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.sizeFull;
  */
 public class MainPanel extends CompositeWidget<Widget> implements ExecutionOverlayViewState {
 
-    public static final int minPanelWidth = 172;
-    public static final int maxPanelWidth = 280;
+    public static final int minPanelWidth = 196;
+    public static final int maxPanelWidth = 310;
     private static final int targetTimesDebounceTicks = 8;
 
     private final ExecutionDriverHandle driverHandle;
     private final ExecutionHeaderWidget headerWidget;
     private final ExecutionControlDeckWidget controlDeck;
+    private final WidgetGroup<Widget> bodyScrollGroup;
+    private final ScrollState bodyScrollState;
     private final ExecutionActiveRecipeWidget activeRecipeWidget;
     private final ExecutionMaterialsPanelWidget materialsPanel;
     private final ExecutionGraphPanelWidget graphPanel;
     private final ExecutionDiagnosticsDrawerWidget diagnosticsDrawer;
+    private final ExecutionMaterialsOptionsPopoverWidget materialsOptionsPopover;
     private final ExecutionAuditLog auditLog = new ExecutionAuditLog();
 
     private @Nullable ExecutionDriver driver;
@@ -133,20 +150,42 @@ public class MainPanel extends CompositeWidget<Widget> implements ExecutionOverl
         setTickable(true);
         setFocusable(true);
         onMouseClicked((input, ctx) -> {
+            closeMaterialsOptionsPopover();
             ctx.consume();
             return EventDispatch.consumed;
         });
 
         headerWidget = addWidget(new ExecutionHeaderWidget(this));
         controlDeck = addWidget(new ExecutionControlDeckWidget(this));
-        activeRecipeWidget = addWidget(new ExecutionActiveRecipeWidget(this));
-        materialsPanel = addWidget(new ExecutionMaterialsPanelWidget(this));
-        graphPanel = addWidget(new ExecutionGraphPanelWidget(this));
+        bodyScrollState = ScrollState.create(ScrollDirection.vertical)
+                .scrollSpeed(20)
+                .smooth(true)
+                .smoothSpeed(0.35f)
+                .scrollbarWidth(5);
+        bodyScrollGroup = addWidget(new WidgetGroup<>());
+        bodyScrollGroup.useStyle(
+            UIStyle.of(
+                flexColumn(),
+                flexGrow(1),
+                flexShrink(1),
+                flexBasisPx(0f),
+                minWidth(0),
+                minHeight(0),
+                padding(3, 8, 3, 3),
+                gap(4),
+                overflow(Overflow.HIDDEN)
+            )
+        );
+        bodyScrollGroup.useEffect(scrollable(bodyScrollState));
+        activeRecipeWidget = bodyScrollGroup.addWidget(new ExecutionActiveRecipeWidget(this));
+        materialsPanel = bodyScrollGroup.addWidget(new ExecutionMaterialsPanelWidget(this));
+        graphPanel = bodyScrollGroup.addWidget(new ExecutionGraphPanelWidget(this));
         // Reserves the 26px bottom slot for the collapsed drawer while the drawer itself rises upward as a bottom-anchored sheet.
         Widget drawerSpacer = addWidget(new Widget() {});
         drawerSpacer.setInteractive(false);
         drawerSpacer.useStyle(heightOf(ExecutionDiagnosticsDrawerWidget.collapsedHeight), flexShrink(0), minWidth(0));
         diagnosticsDrawer = addWidget(new ExecutionDiagnosticsDrawerWidget(this));
+        materialsOptionsPopover = addWidget(new ExecutionMaterialsOptionsPopoverWidget(this));
     }
 
     public static int preferredPanelWidth(int availableWidth) {
@@ -180,6 +219,26 @@ public class MainPanel extends CompositeWidget<Widget> implements ExecutionOverl
         return diagnosticsDrawer;
     }
 
+    public ExecutionMaterialsOptionsPopoverWidget materialsOptionsPopover() {
+        return materialsOptionsPopover;
+    }
+
+    public boolean isMaterialsOptionsOpen() {
+        return materialsOptionsPopover != null && materialsOptionsPopover.isOpen();
+    }
+
+    public void toggleMaterialsOptionsPopover() {
+        if (materialsOptionsPopover != null) {
+            materialsOptionsPopover.toggle();
+        }
+    }
+
+    public void closeMaterialsOptionsPopover() {
+        if (materialsOptionsPopover != null && materialsOptionsPopover.isOpen()) {
+            materialsOptionsPopover.setOpen(false);
+        }
+    }
+
     public ExecutionAuditLog auditLog() {
         return auditLog;
     }
@@ -188,14 +247,34 @@ public class MainPanel extends CompositeWidget<Widget> implements ExecutionOverl
         return height() > 0 ? height() : 320;
     }
 
+    public WidgetGroup<Widget> bodyScrollGroup() {
+        return bodyScrollGroup;
+    }
+
     public int topFixedHeight() {
-        int headerH = headerWidget.height() > 0 ? headerWidget.height() : 46;
-        int deckH = controlDeck.height() > 0 ? controlDeck.height() : 44;
+        int headerH = headerWidget.height() > 0 ? headerWidget.height() : ExecutionHeaderWidget.baseHeight;
+        int deckH = controlDeck.height() > 0 ? controlDeck.height() : ExecutionControlDeckWidget.preferredHeight;
         return headerH + deckH;
     }
 
     public boolean isCompactHeight() {
-        return height() > 0 && height() < 280;
+        return false;
+    }
+
+    public boolean canEditCurrentPath() {
+        return ExecutionTargetRecipeState.current() != null;
+    }
+
+    public void openCurrentPathInCalculator() {
+        ExecutionTargetRecipeState.Selection selection = ExecutionTargetRecipeState.current();
+        if (selection == null) {
+            return;
+        }
+        CalculatorTargetRecipeState.set(selection.recipe(), selection.times());
+        Minecraft mc = Minecraft.getInstance();
+        if (mc != null) {
+            mc.setScreen(new CalculatorScreen(WorkbenchMode.planner));
+        }
     }
 
     @Override
@@ -207,6 +286,9 @@ public class MainPanel extends CompositeWidget<Widget> implements ExecutionOverl
         }
         headerWidget.syncHeight();
         controlDeck.syncHeight();
+        WorkbenchThemeMode mode = ExecutionCockpitTheme.mode(this);
+        bodyScrollState.trackTexture(CirrusTextures.Workbench.scrollTrack(mode));
+        bodyScrollState.thumbTexture(CirrusTextures.Workbench.scrollThumb(mode));
         CirrusPalette p = ExecutionCockpitTheme.palette(this);
         OreUiPaint.raisedCard(canvas, 0, 0, w, h, p, false, false);
     }

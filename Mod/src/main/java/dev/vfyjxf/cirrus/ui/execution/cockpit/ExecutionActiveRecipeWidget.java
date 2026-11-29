@@ -1,20 +1,28 @@
 package dev.vfyjxf.cirrus.ui.execution.cockpit;
 
+import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
+import dev.vfyjxf.cirrus.api.recipe.execution.InputBinding;
 import dev.vfyjxf.cirrus.api.recipe.execution.overlay.OverlayMaterialRequirement;
+import dev.vfyjxf.cirrus.api.recipe.render.RecipeContentDisplay;
+import dev.vfyjxf.cirrus.api.recipe.render.RecipeDisplayLayout;
+import dev.vfyjxf.cirrus.api.recipe.render.RecipeDisplaySlot;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
+import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
+import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.execution.MainPanel;
 import dev.vfyjxf.cirrus.ui.execution.page.RecipeActiveContext;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
+import dev.vfyjxf.cirrus.ui.execution.tooltip.ExecutionRecipeTooltipPreview;
 import dev.vfyjxf.cirrus.ui.process.ProcessNode;
 import dev.vfyjxf.cirrus.ui.widget.calculator.calc.RecipeContentSlotWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiMotion;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiRecipeGrid;
-import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiSlotAmount;
+import dev.vfyjxf.cirrus.ui.workbench.paint.RecipeDisplayRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiTooltipProvider;
 import dev.vfyjxf.cloudlib.api.event.EventDispatch;
@@ -23,6 +31,9 @@ import dev.vfyjxf.cloudlib.api.math.Rect;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.crafting.CraftingRecipe;
+import net.minecraft.world.item.crafting.RecipeHolder;
+import org.eclipse.collections.api.factory.Lists;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -38,13 +49,13 @@ import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.minWidth;
  */
 public final class ExecutionActiveRecipeWidget extends Widget implements OreUiTooltipProvider {
 
-    private static final int headerH = 18;
+    private static final int headerH = ExecutionCockpitTheme.sectionHeaderHeight;
     private static final int pad = 6;
     private static final int slotSize = 18;
     private static final int slotStride = 17;
-    private static final int expandedHeight = 78;
+    private static final int expandedHeight = 88;
 
-    private record SlotHit(Rect rect, RecipeContent content, boolean output) {}
+    private record SlotHit(Rect rect, RecipeDisplaySlot slot) {}
 
     private final MainPanel cockpit;
     private final List<SlotHit> slotHits = new ArrayList<>();
@@ -94,8 +105,35 @@ public final class ExecutionActiveRecipeWidget extends Widget implements OreUiTo
     }
 
     private int effectiveExpandedHeight() {
-        int budget = cockpit.panelHeightBudget();
-        return Math.min(expandedHeight, Math.max(headerH + 24, Math.round(budget * 0.24f)));
+        ExecutionStageModel.Stage stage = displayStage();
+        if (stage == null || (stage.rawGridInputs().isEmpty() && stage.outputs().isEmpty())) {
+            return headerH + 34;
+        }
+        return isCraftingGridStage(stage) ? expandedHeight : headerH + 44;
+    }
+
+    private static boolean isVanillaCraftingRecipe(ExecutionStageModel.Stage stage) {
+        if (stage.recipe() == null) {
+            return false;
+        }
+        Object raw = stage.recipe().recipe();
+        return raw instanceof CraftingRecipe
+                || (raw instanceof RecipeHolder<?> holder && holder.value() instanceof CraftingRecipe);
+    }
+
+    private boolean isCraftingGridStage(ExecutionStageModel.Stage stage) {
+        if (isVanillaCraftingRecipe(stage)) {
+            return true;
+        }
+        RecipeActiveContext ctx = cockpit.activeRecipeContext();
+        if (ctx != null
+                && stage.recipe() != null
+                && stage.recipe().equals(ctx.recipe())
+                && ctx.displayInputGrid() != null
+                && ctx.displayInputGrid().size() > 3) {
+            return true;
+        }
+        return stage.rawGridInputs().size() > 3;
     }
 
     private void applyStyleHeight() {
@@ -133,15 +171,50 @@ public final class ExecutionActiveRecipeWidget extends Widget implements OreUiTo
                         : CirrusLangs.Execution.Cockpit.spotlightTipFold.get()
             ).badge(collapsed ? "EXPAND" : "FOLD", OreUiRichTooltip.Tone.secondary).build();
         }
+        long nowMs = System.currentTimeMillis();
         for (SlotHit hit : slotHits) {
             if (hit.rect().contains(localX, localY)) {
-                return buildSlotTooltip(hit.content(), hit.output());
+                return buildSlotTooltip(hit.slot(), nowMs);
             }
         }
         return null;
     }
 
-    private @Nullable OreUiRichTooltip buildSlotTooltip(RecipeContent content, boolean output) {
+    private @Nullable OreUiRichTooltip buildSlotTooltip(RecipeDisplaySlot slot, long nowMs) {
+        if (slot.isEmpty() || slot.content() == null) {
+            return null;
+        }
+        RecipeContent content = slot.content();
+        boolean output = slot.role() == RecipeDisplaySlot.SlotRole.output;
+        return RecipeDisplayRenderer.buildSlotTooltip(slot, nowMs, output ? "OUTPUT" : "INPUT", b -> {
+            if (!output) {
+                String key = ExecutionOverlayContentHelper.recipeContentKey(content);
+                OverlayMaterialRequirement req = cockpit.materialMap().get(key);
+                if (req != null) {
+                    b.keyValue(
+                        CirrusLangs.Execution.Cockpit.matKvRequired.get(),
+                        Component.literal(String.valueOf(req.required())),
+                        OreUiRichTooltip.Tone.primary
+                    );
+                    b.keyValue(
+                        CirrusLangs.Execution.Cockpit.matKvOwned.get(),
+                        Component.literal(String.valueOf(req.available())),
+                        OreUiRichTooltip.Tone.positive
+                    );
+                    if (req.missing() > 0L) {
+                        b.keyValue(
+                            CirrusLangs.Execution.Cockpit.matKvMissing.get(),
+                            Component.literal(String.valueOf(req.missing())),
+                            OreUiRichTooltip.Tone.warning
+                        );
+                    }
+                }
+            }
+        });
+    }
+
+    @SuppressWarnings("unused")
+    private @Nullable OreUiRichTooltip buildLegacySlotTooltip(RecipeContent content, boolean output) {
         if (content.isEmpty()) {
             return null;
         }
@@ -200,31 +273,33 @@ public final class ExecutionActiveRecipeWidget extends Widget implements OreUiTo
         followRect = null;
 
         canvas.fill(0, 0, w, h, p.dockSurface());
-        canvas.fill(0, h - 1, w, 1, OreUiPaint.cardDivider(p));
+        ExecutionCockpitTheme.drawSectionCardFrame(canvas, w, h, p);
 
         ExecutionStageModel.Stage stage = displayStage();
         boolean inspectingOverride = cockpit.isInspectingDifferentStage();
 
-        // Symmetric section header with left role accent and right fold chevron
+        // High-contrast OreUI section header with category icon and framed collapse chevron
+        WorkbenchThemeMode mode = ExecutionCockpitTheme.mode(this);
         headerRect = new Rect(0, 0, w, headerH);
         boolean headerHov = headerRect.contains(mouseX, mouseY);
-        OreUiPaint.headerBand(canvas, 0, 0, w, headerH, p, headerHov);
-
-        Component chevComp = Component.literal(collapsed ? "\u25b8" : "\u25be");
-        int chevW = ChromeText.width(canvas, chevComp);
-        int chevX = w - pad - chevW;
-        ChromeText.draw(
+        int rightLimit = ExecutionCockpitTheme.drawSectionHeaderChrome(
             canvas,
-            chevComp,
-            chevX,
-            ChromeText.centeredY(0, headerH, canvas),
-            headerHov ? p.textPrimary() : p.textSecondary()
+            0,
+            0,
+            w,
+            headerH,
+            mode,
+            p,
+            p.focusRing(),
+            CirrusTextures.Icon.Execution.Category.recipe,
+            collapsed,
+            headerHov,
+            true
         );
-        int rightLimit = chevX - 6;
         if (inspectingOverride) {
             Component followComp = CirrusLangs.Execution.Cockpit.spotlightFollow.get();
             int fw = ChromeText.width(canvas, followComp) + 10;
-            followRect = new Rect(rightLimit - fw, 3, fw, 14);
+            followRect = new Rect(rightLimit - fw, (headerH - 14) / 2, fw, 14);
             boolean fHov = followRect.contains(mouseX, mouseY);
             OreUiPaint.raisedButton(
                 canvas,
@@ -252,7 +327,7 @@ public final class ExecutionActiveRecipeWidget extends Widget implements OreUiTo
             Component stationComp = stage.stationLabel();
             int sw = ChromeText.width(canvas, stationComp) + 8;
             if (rightLimit - sw > 95) {
-                OreUiPaint.tagPill(canvas, rightLimit - sw, 3, 13, stationComp, p.focusRing(), p);
+                OreUiPaint.tagPill(canvas, rightLimit - sw, (headerH - 13) / 2, 13, stationComp, p.focusRing(), p);
                 rightLimit -= sw + 4;
             }
         }
@@ -268,12 +343,13 @@ public final class ExecutionActiveRecipeWidget extends Widget implements OreUiTo
                 Component.literal(" \u00b7 #" + (stage.stageIndex() + 1) + " " + stage.title().getString())
             );
         }
+        int titleX = ExecutionCockpitTheme.sectionTitleX(0, true);
         ChromeText.drawFitted(
             canvas,
             headerTitle,
-            pad,
+            titleX,
             ChromeText.centeredY(0, headerH, canvas),
-            Math.max(24, rightLimit - pad - 2),
+            Math.max(24, rightLimit - titleX - 2),
             p.textPrimary()
         );
 
@@ -297,18 +373,22 @@ public final class ExecutionActiveRecipeWidget extends Widget implements OreUiTo
             return;
         }
 
-        List<@Nullable RecipeContent> gridSlots = resolveConcreteGridSlots(stage);
-        int cols = gridSlots.size() <= 3 ? Math.max(1, gridSlots.size()) : 3;
-        int rows = Math.max(1, Math.min(3, (gridSlots.size() + cols - 1) / cols));
-        if (gridSlots.size() > 3 && gridSlots.size() <= 9) {
-            cols = 3;
-            rows = 3;
-        }
+        long nowMs = System.currentTimeMillis();
+        RecipeDisplayLayout displayLayout = RecipeContentDisplay.resolve(
+            stage.recipe(),
+            null,
+            stage.rawGridInputs(),
+            stage.outputs()
+        );
+        boolean craftingGrid = displayLayout.hasSpatialGrid() || isCraftingGridStage(stage);
+        int cols = displayLayout.gridCols() > 0 ? Math.min(3, displayLayout.gridCols()) : (craftingGrid ? 3 : 1);
+        int rows = displayLayout.gridRows() > 0 ? Math.min(3, displayLayout.gridRows()) : (craftingGrid ? 3 : 1);
 
         int gridW = cols * slotStride + 1;
         int gridH = rows * slotStride + 1;
         int arrowW = 20;
-        int outCount = Math.min(2, stage.outputs().size());
+        List<RecipeDisplaySlot> outSlots = displayLayout.outputSlots();
+        int outCount = Math.min(2, outSlots.size());
         int outW = outCount > 0 ? outCount * slotStride + 4 : 0;
         int totalVisualW = gridW + arrowW + outW + 10;
 
@@ -316,33 +396,39 @@ public final class ExecutionActiveRecipeWidget extends Widget implements OreUiTo
         int startX = hasSideMeta ? pad + 2 : Math.max(pad, (w - totalVisualW) / 2);
         int gridY = bodyY + Math.max(0, (bodyH - gridH) / 2);
 
-        // Recessed OreUI crafting well behind the concrete 3x3 / matrix grid
+        // Recessed OreUI crafting well behind the unified RecipeDisplayLayout grid
         OreUiPaint.searchField(canvas, startX - 2, gridY - 2, gridW + 4, gridH + 4, p, false);
 
         Map<String, OverlayMaterialRequirement> matMap = cockpit.materialMap();
+        RecipeDisplayRenderer.SlotOverlayDecorator readinessDecorator = (c, slot, sx, sy, dim, pal) -> {
+            if (slot.content() == null || slot.isEmpty()) {
+                return;
+            }
+            String key = ExecutionOverlayContentHelper.recipeContentKey(slot.content());
+            OverlayMaterialRequirement req = matMap.get(key);
+            if (req != null) {
+                int ringColor = req.missing() > 0L
+                        ? OreUiPaint.withAlpha(pal.ruleHardBan(), 0.72f)
+                        : OreUiPaint.withAlpha(pal.costS(), 0.50f);
+                c.strokeRect(sx + 1, sy + 1, dim - 2, dim - 2, ringColor, 1);
+            }
+        };
+
         for (int row = 0; row < rows; row++) {
             for (int col = 0; col < cols; col++) {
                 int idx = row * cols + col;
                 int sx = startX + col * slotStride;
                 int sy = gridY + row * slotStride;
-                OreUiPaint.slot(canvas, sx, sy, slotSize, p);
-                RecipeContent slotContent = idx < gridSlots.size() ? gridSlots.get(idx) : null;
-                if (slotContent != null && slotContent.notEmpty()) {
-                    ExecutionOverlayContentHelper
-                            .renderRecipeContent(canvas, slotContent, sx + 1, sy + 1, 16, 16, partialTicks);
-                    if (slotContent.amount() > 1L) {
-                        OreUiSlotAmount.drawInSlot(canvas, sx, sy, slotSize, slotContent.amount(), p);
-                    }
-                    // Live stock readiness ring on each concrete input slot
-                    String key = ExecutionOverlayContentHelper.recipeContentKey(slotContent);
-                    OverlayMaterialRequirement req = matMap.get(key);
-                    if (req != null) {
-                        int ringColor = req.missing() > 0L
-                                ? OreUiPaint.withAlpha(p.ruleHardBan(), 0.72f)
-                                : OreUiPaint.withAlpha(p.costS(), 0.50f);
-                        canvas.strokeRect(sx + 1, sy + 1, slotSize - 2, slotSize - 2, ringColor, 1);
-                    }
-                    slotHits.add(new SlotHit(new Rect(sx, sy, slotSize, slotSize), slotContent, false));
+                RecipeDisplaySlot slot = displayLayout.inputSlotAt(idx);
+                if (slot == null && idx < displayLayout.inputSlots().size() && !displayLayout.hasSpatialGrid()) {
+                    slot = displayLayout.inputSlots().get(idx);
+                }
+                if (slot == null) {
+                    slot = RecipeDisplaySlot.empty(idx, col, row, RecipeDisplaySlot.SlotRole.input);
+                }
+                RecipeDisplayRenderer.renderSlot(canvas, slot, sx, sy, slotSize, p, nowMs, partialTicks, readinessDecorator);
+                if (slot.notEmpty()) {
+                    slotHits.add(new SlotHit(new Rect(sx, sy, slotSize, slotSize), slot));
                 }
             }
         }
@@ -357,19 +443,17 @@ public final class ExecutionActiveRecipeWidget extends Widget implements OreUiTo
             ChromeText.draw(canvas, mult, arrowX + Math.max(0, (arrowW - mw) / 2), midY - 12, p.focusRing());
         }
 
-        // Concrete output slot(s)
+        // Concrete output slot(s) rendered via unified RecipeDisplayRenderer
         int outX = arrowX + arrowW + 4;
         int outY = midY - slotSize / 2;
+        RecipeDisplayRenderer.SlotOverlayDecorator outputDecorator = (c, slot, sx, sy, dim, pal) -> c.strokeRect(sx + 1, sy + 1, dim - 2, dim - 2, OreUiPaint.withAlpha(pal.costS(), 0.65f), 1);
         for (int k = 0; k < outCount; k++) {
-            RecipeContent out = stage.outputs().get(k);
+            RecipeDisplaySlot outSlot = outSlots.get(k);
             int sx = outX + k * (slotStride + 2);
-            OreUiPaint.slot(canvas, sx, outY, slotSize, p);
-            ExecutionOverlayContentHelper.renderRecipeContent(canvas, out, sx + 1, outY + 1, 16, 16, partialTicks);
-            if (out.amount() > 1L) {
-                OreUiSlotAmount.drawInSlot(canvas, sx, outY, slotSize, out.amount(), p);
+            RecipeDisplayRenderer.renderSlot(canvas, outSlot, sx, outY, slotSize, p, nowMs, partialTicks, outputDecorator);
+            if (outSlot.notEmpty()) {
+                slotHits.add(new SlotHit(new Rect(sx, outY, slotSize, slotSize), outSlot));
             }
-            canvas.strokeRect(sx + 1, outY + 1, slotSize - 2, slotSize - 2, OreUiPaint.withAlpha(p.costS(), 0.65f), 1);
-            slotHits.add(new SlotHit(new Rect(sx, outY, slotSize, slotSize), out, true));
         }
 
         // Right-side stage meta readout when panel is wide enough
@@ -425,7 +509,8 @@ public final class ExecutionActiveRecipeWidget extends Widget implements OreUiTo
                 && stage.recipe() != null
                 && stage.recipe().equals(ctx.recipe())
                 && ctx.displayInputGrid() != null
-                && !ctx.displayInputGrid().isEmpty()) {
+                && !ctx.displayInputGrid().isEmpty()
+                && (!isVanillaCraftingRecipe(stage) || ctx.displayInputGrid().size() == 9)) {
             List<@Nullable RecipeContent> out = new ArrayList<>(ctx.displayInputGrid().size());
             int ctxRenderable = 0;
             for (ProcessNode.MaterialSlot slot : ctx.displayInputGrid()) {
@@ -437,6 +522,25 @@ public final class ExecutionActiveRecipeWidget extends Widget implements OreUiTo
             }
             if (ctxRenderable > 0 && ctxRenderable >= rawRenderable) {
                 return out;
+            }
+        }
+        var stageRecipe = stage.recipe();
+        if (stageRecipe != null && isVanillaCraftingRecipe(stage)) {
+            ArrayList<InputBinding> bindings = new ArrayList<>();
+            for (RecipeContent c : stage.rawGridInputs()) {
+                if (c instanceof InputContent ic && ic.notEmpty()) {
+                    bindings.add(new InputBinding(ic, Math.max(1L, ic.amount())));
+                }
+            }
+            List<ProcessNode.MaterialSlot> previewSlots = !bindings.isEmpty()
+                    ? ExecutionRecipeTooltipPreview.previewInputSlots(stageRecipe, Lists.immutable.ofAll(bindings))
+                    : ExecutionRecipeTooltipPreview.previewInputSlots(stageRecipe, stageRecipe.resolve(), null);
+            if (!previewSlots.isEmpty()) {
+                List<@Nullable RecipeContent> grid = new ArrayList<>(previewSlots.size());
+                for (ProcessNode.MaterialSlot ps : previewSlots) {
+                    grid.add(ps == null ? null : ps.content());
+                }
+                return grid;
             }
         }
         List<@Nullable RecipeContent> raw = new ArrayList<>(stage.rawGridInputs().size());

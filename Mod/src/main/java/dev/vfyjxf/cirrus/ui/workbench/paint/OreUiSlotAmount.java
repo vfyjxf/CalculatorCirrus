@@ -3,9 +3,11 @@ package dev.vfyjxf.cirrus.ui.workbench.paint;
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
+import dev.vfyjxf.cirrus.ui.OreUiTextures;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.CoPilotPaint;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Locale;
@@ -136,21 +138,12 @@ public final class OreUiSlotAmount {
         float tx = slotX + slotSize - 1.5f - scaledW;
         float ty = slotY + slotSize - 1.5f - scaledH;
 
-        // Subtle dark corner scrim tucked strictly behind the digits so counts pop over bright item sprites.
-        int bgX = Math.max(slotX + 1, (int) Math.floor(tx - 1.0f));
-        int bgY = Math.max(slotY + 1, (int) Math.floor(ty - 0.5f));
-        int bgW = Math.min(slotX + slotSize - 1 - bgX, (int) Math.ceil(scaledW + 2.0f));
-        int bgH = Math.min(slotY + slotSize - 1 - bgY, (int) Math.ceil(scaledH + 1.5f));
-        if (bgW > 0 && bgH > 0) {
-            canvas.fill(bgX, bgY, bgW, bgH, OreUiPaint.withAlpha(OreUiPaint.outerInk(palette), 0.64f));
-        }
-
         int ink = tierColor(amount, palette);
         canvas.pushTransform();
         canvas.translate(tx, ty);
         canvas.scale(scale, scale);
         try {
-            canvas.drawString(text, 0, 0, ink, true);
+            drawAdaptiveText(canvas, text, ink, palette);
         } finally {
             canvas.popTransform();
         }
@@ -172,14 +165,129 @@ public final class OreUiSlotAmount {
         return len == 3 ? 0.74f : 0.64f;
     }
 
-    private static int tierColor(long amount, CirrusPalette palette) {
+    /**
+     * Deep dark scrim used behind text rendered directly over 3D item/fluid sprites so contrast stays crisp
+     * on both dark and light themes (even over bright white items like iron blocks).
+     */
+    public static int slotScrimColor(float alpha) {
+        return OreUiPaint.withAlpha(OreUiTextures.Dark.outerInk, alpha);
+    }
+
+    /**
+     * Luminous on-dark accent used for "+N" extra-output badges rendered over item sprites.
+     */
+    public static int overflowBadgeColor() {
+        return overflowBadgeColor(CirrusPalette.obsidianBlueprint);
+    }
+
+    public static int overflowBadgeColor(CirrusPalette palette) {
+        return OreUiPaint.isDark(palette) ? CirrusPalette.slotCyanInkDark : CirrusPalette.slotCyanInkLight;
+    }
+
+    /**
+     * Renders a compact corner badge inside an item slot without any heavy black backing box.
+     */
+    public static void drawCornerBadge(
+        SceneCanvas canvas,
+        int slotX,
+        int slotY,
+        int slotSize,
+        String label,
+        int ink,
+        boolean topLeft
+    ) {
+        drawCornerBadge(canvas, slotX, slotY, slotSize, label, ink, topLeft, CirrusPalette.obsidianBlueprint);
+    }
+
+    public static void drawCornerBadge(
+        SceneCanvas canvas,
+        int slotX,
+        int slotY,
+        int slotSize,
+        String label,
+        int ink,
+        boolean topLeft,
+        CirrusPalette palette
+    ) {
+        if (label == null || label.isEmpty() || canvas == null || slotSize < 12) {
+            return;
+        }
+        Font font = canvas.font();
+        int rawW = Math.max(1, font.width(label));
+        int rawH = 8;
+        float preferredScale = preferredScale(slotSize, label.length());
+        float maxW = Math.max(6f, slotSize - 2.5f);
+        float scale = Math.max(0.48f, Math.min(preferredScale, maxW / rawW));
+        float scaledW = rawW * scale;
+        float scaledH = rawH * scale;
+        float tx = topLeft ? slotX + 1.5f : slotX + slotSize - 1.5f - scaledW;
+        float ty = topLeft ? slotY + 1.2f : slotY + slotSize - 1.5f - scaledH;
+
+        canvas.pushTransform();
+        canvas.translate(tx, ty);
+        canvas.scale(scale, scale);
+        try {
+            drawAdaptiveText(canvas, label, ink, palette);
+        } finally {
+            canvas.popTransform();
+        }
+    }
+
+    /**
+     * Scheme 6 (Dual-Adaptive Ink): dark theme uses clean drop-shadowed bright ink;
+     * light theme uses crisp deep ink with a subtle bright 1px halo so digits read cleanly over any item without a black box.
+     */
+    public static void drawAdaptiveText(SceneCanvas canvas, String text, int ink, CirrusPalette palette) {
+        if (OreUiPaint.isDark(palette)) {
+            canvas.drawString(text, 0, 0, ink, true);
+            return;
+        }
+        int halo = 0xE6F1F5F9;
+        canvas.drawString(text, -1, 0, halo, false);
+        canvas.drawString(text, 1, 0, halo, false);
+        canvas.drawString(text, 0, -1, halo, false);
+        canvas.drawString(text, 0, 1, halo, false);
+        canvas.drawString(text, 0, 0, ink, false);
+    }
+
+    public static void drawAdaptiveText(GuiGraphics graphics, Font font, String text, int ink, CirrusPalette palette) {
+        if (OreUiPaint.isDark(palette)) {
+            graphics.drawString(font, text, 0, 0, ink, true);
+            return;
+        }
+        int halo = 0xE6F1F5F9;
+        graphics.drawString(font, text, -1, 0, halo, false);
+        graphics.drawString(font, text, 1, 0, halo, false);
+        graphics.drawString(font, text, 0, -1, halo, false);
+        graphics.drawString(font, text, 0, 1, halo, false);
+        graphics.drawString(font, text, 0, 0, ink, false);
+    }
+
+    public static int tierColor(long amount, CirrusPalette palette) {
+        boolean dark = OreUiPaint.isDark(palette);
         if (amount >= 1_000_000L) {
-            return OreUiPaint.lighten(palette.focusRing(), 0.25f);
+            return dark ? CirrusPalette.slotCyanInkDark : CirrusPalette.slotCyanInkLight;
         }
         if (amount >= 1_000L) {
-            return OreUiPaint.lighten(palette.costH(), 0.25f);
+            return dark ? CirrusPalette.slotAmberInkDark : CirrusPalette.slotAmberInkLight;
         }
-        return palette.textOnAccent();
+        return dark ? CirrusPalette.slotNeutralInkDark : CirrusPalette.slotNeutralInkLight;
+    }
+
+    public static int readyCountColor() {
+        return readyCountColor(CirrusPalette.obsidianBlueprint);
+    }
+
+    public static int readyCountColor(CirrusPalette palette) {
+        return OreUiPaint.isDark(palette) ? CirrusPalette.slotGreenInkDark : CirrusPalette.slotGreenInkLight;
+    }
+
+    public static int missingCountColor() {
+        return missingCountColor(CirrusPalette.obsidianBlueprint);
+    }
+
+    public static int missingCountColor(CirrusPalette palette) {
+        return OreUiPaint.isDark(palette) ? CirrusPalette.slotRedInkDark : CirrusPalette.slotRedInkLight;
     }
 
     private static String formatScaled(long amount, double unit, String suffix) {

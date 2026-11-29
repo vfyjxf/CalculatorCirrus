@@ -68,6 +68,18 @@ public record CirrusPalette(
     StepTint linePullStep
 ) {
 
+    /** Theme-aware inks for slot count overlays; the dark variant sits on a dark scrim, the light one on bright items. */
+    public static final int slotCyanInkDark = 0xFF60C5F1;
+    public static final int slotCyanInkLight = 0xFF0369A1;
+    public static final int slotAmberInkDark = 0xFFF5C451;
+    public static final int slotAmberInkLight = 0xFFB45309;
+    public static final int slotNeutralInkDark = 0xFFF8FAFC;
+    public static final int slotNeutralInkLight = 0xFF1E293B;
+    public static final int slotGreenInkDark = 0xFF5EE6A0;
+    public static final int slotGreenInkLight = 0xFF15803D;
+    public static final int slotRedInkDark = 0xFFF87171;
+    public static final int slotRedInkLight = 0xFFDC2626;
+
     public record StepTint(int accent, int tintBg, int borderIdle, int borderSelected) {}
 
     public static final CirrusPalette obsidianBlueprint = new CirrusPalette(

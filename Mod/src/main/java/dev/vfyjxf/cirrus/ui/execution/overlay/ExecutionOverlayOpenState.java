@@ -6,6 +6,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 public final class ExecutionOverlayOpenState {
     private static final List<Runnable> listeners = new CopyOnWriteArrayList<>();
     private static volatile boolean open = true;
+    private static volatile long dismissedPlanVersion = Long.MIN_VALUE;
 
     private ExecutionOverlayOpenState() {}
 
@@ -14,6 +15,9 @@ public final class ExecutionOverlayOpenState {
     }
 
     public static boolean setOpen(boolean nextOpen) {
+        if (nextOpen) {
+            dismissedPlanVersion = Long.MIN_VALUE;
+        }
         if (open == nextOpen) {
             return open;
         }
@@ -22,8 +26,44 @@ public final class ExecutionOverlayOpenState {
         return open;
     }
 
+    /**
+     * Marks the overlay closed for {@code activePlanVersion} so context-aware auto-peek does not immediately
+     * re-open it on the next container until a new plan starts or the user manually opens it.
+     */
+    public static boolean setOpen(boolean nextOpen, long activePlanVersion) {
+        if (!nextOpen) {
+            dismissedPlanVersion = activePlanVersion;
+        } else {
+            dismissedPlanVersion = Long.MIN_VALUE;
+        }
+        return setOpen(nextOpen);
+    }
+
     public static boolean toggle() {
         return setOpen(!open);
+    }
+
+    public static boolean toggle(long activePlanVersion) {
+        return setOpen(!open, activePlanVersion);
+    }
+
+    /**
+     * Context-aware Auto-Peek (Scheme A): opens the execution overlay automatically when a matching container
+     * screen opens with an active plan, unless the user explicitly dismissed this plan version.
+     */
+    public static boolean autoPeekIfEligible(boolean autoPeekEnabled, boolean hasActivePlan, long activePlanVersion) {
+        if (!autoPeekEnabled || !hasActivePlan || open) {
+            return false;
+        }
+        if (dismissedPlanVersion == activePlanVersion) {
+            return false;
+        }
+        setOpen(true);
+        return true;
+    }
+
+    public static void resetDismissedState() {
+        dismissedPlanVersion = Long.MIN_VALUE;
     }
 
     public static void addListener(Runnable listener) {

@@ -1,5 +1,6 @@
 package dev.vfyjxf.cirrus.ui.widget.calculator.page;
 
+import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.api.recipe.content.BatchableRecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
@@ -11,15 +12,19 @@ import dev.vfyjxf.cirrus.api.recipe.projection.SlotChannel;
 import dev.vfyjxf.cirrus.api.recipe.projection.display.ProjectionDisplayModel;
 import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionResult;
 import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.SlotDiff;
+import dev.vfyjxf.cirrus.api.recipe.render.RecipeContentDisplay;
+import dev.vfyjxf.cirrus.api.recipe.render.RecipeDisplayLayout;
+import dev.vfyjxf.cirrus.api.recipe.render.RecipeDisplayResolver;
+import dev.vfyjxf.cirrus.api.recipe.render.RecipeDisplaySlot;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
-import dev.vfyjxf.cirrus.ui.widget.calculator.calc.RecipeContentSlotWidget;
 import dev.vfyjxf.cirrus.ui.widget.common.CirrusSlotGroupRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiRecipeGrid;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiSlotAmount;
+import dev.vfyjxf.cirrus.ui.workbench.paint.RecipeDisplayRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiTooltipProvider;
 import dev.vfyjxf.cirrus.ui.workbench.value.ValueTypeGaugeRenderer;
@@ -32,6 +37,7 @@ import dev.vfyjxf.taffy.style.Overflow;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
+import org.eclipse.collections.api.factory.Lists;
 import org.eclipse.collections.api.list.ImmutableList;
 import org.jspecify.annotations.Nullable;
 
@@ -64,24 +70,36 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
     private final Layout layout;
 
     static @Nullable ProjectionRecipeViewWidget create(@Nullable RecipeProjection projection) {
+        return create(null, projection);
+    }
+
+    static @Nullable ProjectionRecipeViewWidget create(@Nullable RecipeEntry<?> recipe, @Nullable RecipeProjection projection) {
         if (projection == null) {
             return null;
         }
-        return create(ProjectionDisplayModel.fromProjection(projection));
+        return create(recipe, ProjectionDisplayModel.fromProjection(projection));
     }
 
     static @Nullable ProjectionRecipeViewWidget create(@Nullable ProjectionResult result) {
+        return create(null, result);
+    }
+
+    static @Nullable ProjectionRecipeViewWidget create(@Nullable RecipeEntry<?> recipe, @Nullable ProjectionResult result) {
         if (result == null) {
             return null;
         }
-        return create(result.toDisplayModel());
+        return create(recipe, result.toDisplayModel());
     }
 
     static @Nullable ProjectionRecipeViewWidget create(@Nullable ProjectionDisplayModel model) {
+        return create(null, model);
+    }
+
+    static @Nullable ProjectionRecipeViewWidget create(@Nullable RecipeEntry<?> recipe, @Nullable ProjectionDisplayModel model) {
         if (model == null) {
             return null;
         }
-        Layout layout = Layout.build(model);
+        Layout layout = Layout.build(recipe, model);
         return layout.hasContent() ? new ProjectionRecipeViewWidget(layout) : null;
     }
 
@@ -217,6 +235,7 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
         float partialTicks,
         CirrusPalette palette
     ) {
+        long nowMs = System.currentTimeMillis();
         BatchableRecipeContentRenderer.Batch batch = BatchableRecipeContentRenderer.Batch
                 .create(canvas.layeredGraphics(), partialTicks);
         for (Slot slot : layout.slots()) {
@@ -224,7 +243,7 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
             if (ExecutionOverlayContentHelper.hasRenderableVisual(content)) {
                 batch.add(
                     content,
-                    ExecutionOverlayContentHelper.currentVisualIndex(content),
+                    RecipeContentDisplay.synchronizedVisualIndex(RecipeContentDisplay.candidateCount(content), nowMs),
                     baseX + slot.x() + 1,
                     baseY + slot.y() + 1,
                     slotInnerSize,
@@ -282,24 +301,12 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
         float scaledH = 8f * scale;
         float tx = sx + 1.5f;
         float ty = sy + 1.2f;
-        int bgW = Math.min(slotSize - 2, (int) Math.ceil(scaledW + 2.0f));
-        int bgH = Math.min(slotSize - 2, (int) Math.ceil(scaledH + 1.0f));
-        int accent = statusColor(status, palette);
+        int accent = OreUiPaint.isDark(palette) ? onDarkStatusColor(status) : statusColor(status, palette);
 
         graphics.pose().pushPose();
-        graphics.pose().translate(0f, 0f, 220f);
-        if (bgW > 0 && bgH > 0) {
-            graphics.fill(
-                sx + 1,
-                sy + 1,
-                sx + 1 + bgW,
-                sy + 1 + bgH,
-                OreUiPaint.withAlpha(OreUiPaint.outerInk(palette), 0.78f)
-            );
-        }
-        graphics.pose().translate(tx, ty, 0f);
+        graphics.pose().translate(tx, ty, 220f);
         graphics.pose().scale(scale, scale, 1f);
-        graphics.drawString(font, badge, 0, 0, accent, true);
+        OreUiSlotAmount.drawAdaptiveText(graphics, font, badge, accent, palette);
         graphics.pose().popPose();
     }
 
@@ -336,17 +343,13 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
         int bgH = Math.min(sy + slotSize - 1 - bgY, (int) Math.ceil(scaledH + 1.5f));
         graphics.pose().pushPose();
         graphics.pose().translate(0f, 0f, 200f);
-        if (bgW > 0 && bgH > 0) {
-            graphics.fill(bgX, bgY, bgX + bgW, bgY + bgH, OreUiPaint.withAlpha(OreUiPaint.outerInk(palette), 0.64f));
-        }
+
         int ink = slot.status() == SlotDiff.DiffStatus.removed
-                ? palette.textMuted()
-                : amount >= 1_000_000L
-                        ? OreUiPaint.lighten(palette.focusRing(), 0.25f)
-                        : amount >= 1_000L ? OreUiPaint.lighten(palette.costH(), 0.25f) : palette.textOnAccent();
+                ? 0xFFD0D7E2
+                : OreUiSlotAmount.tierColor(amount, palette);
         graphics.pose().translate(tx, ty, 0f);
         graphics.pose().scale(scale, scale, 1f);
-        graphics.drawString(font, text, 0, 0, ink, true);
+        OreUiSlotAmount.drawAdaptiveText(graphics, font, text, ink, palette);
         graphics.pose().popPose();
     }
 
@@ -358,6 +361,22 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
             case transformed -> palette.costH();
             case moved -> palette.costP();
             case unchanged -> palette.hairlineBorder();
+        };
+    }
+
+    /**
+     * Luminous semantic accent used for text badges painted on top of a dark in-slot scrim,
+     * keeping diff symbols (+1, -1, ~, ×) sharp and legible in light mode as well as dark mode.
+     */
+    private static int onDarkStatusColor(SlotDiff.DiffStatus status) {
+        CirrusPalette dark = CirrusPalette.obsidianBlueprint;
+        return switch (status) {
+            case added -> OreUiPaint.lighten(dark.diffAdded(), 0.14f);
+            case removed -> OreUiPaint.lighten(dark.diffRemoved(), 0.10f);
+            case adjusted -> OreUiPaint.lighten(dark.focusRing(), 0.14f);
+            case transformed -> OreUiPaint.lighten(dark.costH(), 0.14f);
+            case moved -> OreUiPaint.lighten(dark.costP(), 0.14f);
+            case unchanged -> dark.textSecondary();
         };
     }
 
@@ -408,7 +427,11 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
             return null;
         }
         if (!slot.status().isChanged()) {
-            return RecipeContentSlotWidget.richTooltipFor(slot.displayContent(), null);
+            RecipeDisplaySlot.SlotRole role = slot.address().channel() == SlotChannel.output
+                    ? RecipeDisplaySlot.SlotRole.output
+                    : RecipeDisplaySlot.SlotRole.input;
+            RecipeDisplaySlot displaySlot = RecipeContentDisplay.slotOf(-1, -1, -1, role, slot.displayContent());
+            return RecipeDisplayRenderer.buildSlotTooltip(displaySlot, System.currentTimeMillis(), null, null);
         }
         return buildDiffRichTooltip(slot);
     }
@@ -600,6 +623,10 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
         int height
     ) {
         static Layout build(ProjectionDisplayModel model) {
+            return build(null, model);
+        }
+
+        static Layout build(@Nullable RecipeEntry<?> recipe, ProjectionDisplayModel model) {
             ArrayList<ValueEntryWithDiff> valueEntries = new ArrayList<>();
             int inValues = 0;
             int outValues = 0;
@@ -625,7 +652,7 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
                 }
             }
 
-            Side inputSide = buildSide(model.inputSide());
+            Side inputSide = buildInputSide(recipe, model);
             Side outputSide = buildSide(model.outputSide());
             boolean hasSlots = !inputSide.slots().isEmpty()
                     || !outputSide.slots().isEmpty()
@@ -700,6 +727,81 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
             SlotDiff.DiffStatus status,
             String deltaBadge
         ) {}
+
+        private static Side buildInputSide(@Nullable RecipeEntry<?> recipe, ProjectionDisplayModel model) {
+            ProjectionDisplayModel.SideView sideView = model.inputSide();
+            if (sideView.grid() == null && recipe != null && RecipeDisplayResolver.isVanillaCraftingRecipe(recipe)) {
+                RecipeDisplayLayout display = RecipeContentDisplay.resolve(recipe, model.displayed());
+                if (display.hasSpatialGrid() && display.gridCols() > 0 && display.gridRows() > 0) {
+                    int cols = display.gridCols();
+                    int rows = display.gridRows();
+                    List<ProjectionDisplayModel.SlotView> loose = sideView.looseSlots().castToList();
+                    boolean[] usedLoose = new boolean[loose.size()];
+                    ArrayList<Slot> placed = new ArrayList<>();
+                    for (int idx = 0; idx < cols * rows; idx++) {
+                        RecipeDisplaySlot ds = display.inputSlotAt(idx);
+                        if (ds == null || ds.isEmpty() || ds.content() == null) {
+                            continue;
+                        }
+                        int col = idx % cols;
+                        int row = idx / cols;
+                        // Match corresponding SlotView to preserve projection diff status & tooltips
+                        ProjectionDisplayModel.SlotView matched = null;
+                        for (int j = 0; j < loose.size(); j++) {
+                            if (!usedLoose[j]) {
+                                RecipeContent lc = loose.get(j).displayContent();
+                                if (lc != null && lc.equals(ds.content())) {
+                                    usedLoose[j] = true;
+                                    matched = loose.get(j);
+                                    break;
+                                }
+                            }
+                        }
+                        if (matched == null) {
+                            for (int j = 0; j < loose.size(); j++) {
+                                if (!usedLoose[j]) {
+                                    usedLoose[j] = true;
+                                    matched = loose.get(j);
+                                    break;
+                                }
+                            }
+                        }
+                        if (matched != null) {
+                            placed.add(
+                                new Slot(
+                                    matched.address(),
+                                    matched.status(),
+                                    matched.before(),
+                                    matched.after(),
+                                    matched.movedFrom(),
+                                    matched.deltaBadge(),
+                                    matched.sourceEffects(),
+                                    col * slotSize,
+                                    row * slotSize
+                                )
+                            );
+                        } else {
+                            placed.add(
+                                new Slot(
+                                    new SlotAddress.GridCell(SlotChannel.input, col, row, idx),
+                                    SlotDiff.DiffStatus.unchanged,
+                                    ds.content(),
+                                    ds.content(),
+                                    null,
+                                    "",
+                                    Lists.immutable.empty(),
+                                    col * slotSize,
+                                    row * slotSize
+                                )
+                            );
+                        }
+                    }
+                    List<Section> sections = List.of(new Section(0, 0, CirrusSlotGroupRenderer.rectCells(cols, rows)));
+                    return new Side(sections, List.copyOf(placed), cols * slotSize, rows * slotSize, true);
+                }
+            }
+            return buildSide(sideView);
+        }
 
         private static Side buildSide(ProjectionDisplayModel.SideView sideView) {
             ProjectionDisplayModel.GridView grid = sideView.grid();

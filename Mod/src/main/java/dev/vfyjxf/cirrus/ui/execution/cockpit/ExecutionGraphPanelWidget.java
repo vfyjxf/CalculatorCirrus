@@ -7,7 +7,9 @@ import dev.vfyjxf.cirrus.recipe.execution.ExecutionHistoryStore;
 import dev.vfyjxf.cirrus.recipe.execution.ExecutionTargetRecipeState;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
+import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
+import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.execution.MainPanel;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
 import dev.vfyjxf.cirrus.ui.widget.calculator.calc.RecipeContentSlotWidget;
@@ -30,10 +32,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexBasisPx;
-import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexGrow;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexShrink;
-import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.minHeight;
+import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.heightOf;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.minWidth;
 
 /**
@@ -41,18 +41,21 @@ import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.minWidth;
  */
 public final class ExecutionGraphPanelWidget extends Widget implements OreUiTooltipProvider {
 
-    public static final int headerH = 20;
+    public static final int headerH = ExecutionCockpitTheme.sectionHeaderHeight;
     private static final int pad = 6;
     private static final int gutterW = 20;
-    private static final int normalCardH = 54;
+    private static final int normalCardH = 62;
     private static final int errorCardExtraH = 18;
     private static final int cardGap = 6;
-    private static final int slotDim = 16;
+    private static final int slotDim = 18;
 
     private final MainPanel cockpit;
+    private boolean collapsed;
+    private int lastAppliedHeight = -1;
     private int scrollY;
     private int lastAutoScrolledStage = -1;
 
+    private @Nullable Rect headerRect;
     private @Nullable Rect bannerPrimaryRect;
     private @Nullable Rect bannerSecondaryRect;
     private @Nullable Rect historyClearRect;
@@ -74,7 +77,7 @@ public final class ExecutionGraphPanelWidget extends Widget implements OreUiTool
     public ExecutionGraphPanelWidget(MainPanel cockpit) {
         this.cockpit = cockpit;
         setInteractive(true);
-        useStyle(flexGrow(2), flexShrink(1), flexBasisPx(0f), minHeight(24), minWidth(0));
+        useStyle(heightOf(130), flexShrink(0), minWidth(0));
         onMouseClick((input, clickCount, ctx) -> {
             if (!input.isLeftClick()) {
                 return EventDispatch.pass;
@@ -82,6 +85,12 @@ public final class ExecutionGraphPanelWidget extends Widget implements OreUiTool
             FloatPos local = input.mouseRelative(this);
             int lx = (int) Math.round(local.x());
             int ly = (int) Math.round(local.y());
+            if (headerRect != null && headerRect.contains(lx, ly)) {
+                collapsed = !collapsed;
+                CirrusUiSound.playClickSound();
+                ctx.consume();
+                return EventDispatch.consumed;
+            }
             if (historyClearRect != null && historyClearRect.contains(lx, ly)) {
                 ExecutionHistoryStore.clearAll();
                 CirrusUiSound.playClickSound();
@@ -193,6 +202,23 @@ public final class ExecutionGraphPanelWidget extends Widget implements OreUiTool
         return Math.max(0, totalContentHeight(stages) - viewportH);
     }
 
+    private void syncNaturalHeight(ExecutionStageModel model, boolean historyMode) {
+        int targetH;
+        if (historyMode) {
+            int histCount = Math.max(1, ExecutionHistoryStore.size());
+            targetH = headerH + 8 + histCount * 42;
+        } else if (collapsed) {
+            targetH = headerH;
+        } else {
+            int bodyH = model.isEmpty() ? 78 : Math.max(78, totalContentHeight(model.stages()) + 6);
+            targetH = headerH + bannerHeight() + 4 + bodyH;
+        }
+        if (targetH != lastAppliedHeight) {
+            lastAppliedHeight = targetH;
+            useStyle(heightOf(targetH), flexShrink(0), minWidth(0));
+        }
+    }
+
     private int bannerHeight() {
         return cockpit.isCheckpointBannerVisible() ? 36 : 0;
     }
@@ -203,6 +229,13 @@ public final class ExecutionGraphPanelWidget extends Widget implements OreUiTool
 
     @Override
     public @Nullable OreUiRichTooltip richTooltipAt(double localX, double localY) {
+        if (headerRect != null && headerRect.contains(localX, localY)) {
+            return OreUiRichTooltip.builder(
+                collapsed
+                        ? CirrusLangs.Execution.Cockpit.graphTipExpand.get()
+                        : CirrusLangs.Execution.Cockpit.graphTipFold.get()
+            ).badge(collapsed ? "EXPAND" : "FOLD", OreUiRichTooltip.Tone.secondary).build();
+        }
         for (StageHit hit : stageHits) {
             if (hit.bpRect().contains(localX, localY)) {
                 boolean hasBp = hit.stage().breakpoint();
@@ -338,32 +371,59 @@ public final class ExecutionGraphPanelWidget extends Widget implements OreUiTool
         bannerSecondaryRect = null;
 
         canvas.fill(0, 0, w, h, p.canvasVoid());
+        ExecutionCockpitTheme.drawSectionCardFrame(canvas, w, h, p);
 
         boolean historyMode = cockpit.showingHistory() || (!cockpit.hasTarget() && ExecutionHistoryStore.size() > 0);
         if (historyMode) {
+            syncNaturalHeight(cockpit.stageModel(), true);
             renderHistoryPanel(canvas, p, w, h, mouseX, mouseY, partialTicks);
             return;
         }
 
-        // OreUI section header
-        OreUiPaint.headerBand(canvas, 0, 0, w, headerH, p, false);
         ExecutionStageModel model = cockpit.stageModel();
+        syncNaturalHeight(model, false);
+        // High-contrast OreUI collapsible section header
+        WorkbenchThemeMode mode = ExecutionCockpitTheme.mode(this);
+        headerRect = new Rect(0, 0, w, headerH);
+        boolean headerHov = headerRect.contains(mouseX, mouseY);
+        int rightLimit = ExecutionCockpitTheme.drawSectionHeaderChrome(
+            canvas,
+            0,
+            0,
+            w,
+            headerH,
+            mode,
+            p,
+            p.costP(),
+            CirrusTextures.Icon.Execution.Category.timeline,
+            collapsed,
+            headerHov,
+            true
+        );
         Component title = model.isEmpty()
                 ? CirrusLangs.Execution.Cockpit.graphTitle.get()
                 : CirrusLangs.Execution.Cockpit.graphTitleProgress
                         .get(model.completedStageCount(), model.totalStageCount());
+        int titleX = ExecutionCockpitTheme.sectionTitleX(0, true);
+        int titleRight = rightLimit;
+        if (w >= 225 && !model.isEmpty() && !collapsed) {
+            Component hint = CirrusLangs.Execution.Cockpit.graphHint.get();
+            int hw = ChromeText.width(canvas, hint);
+            if (rightLimit - hw - 6 > titleX + 64) {
+                ChromeText.draw(canvas, hint, rightLimit - hw, ChromeText.centeredY(0, headerH, canvas), p.textMuted());
+                titleRight = rightLimit - hw - 6;
+            }
+        }
         ChromeText.drawFitted(
             canvas,
             title,
-            pad,
+            titleX,
             ChromeText.centeredY(0, headerH, canvas),
-            Math.max(40, w - pad * 2 - 74),
+            Math.max(32, titleRight - titleX - 2),
             p.textPrimary()
         );
-        if (w >= 210 && !model.isEmpty()) {
-            Component hint = CirrusLangs.Execution.Cockpit.graphHint.get();
-            int hw = ChromeText.width(canvas, hint);
-            ChromeText.draw(canvas, hint, w - pad - hw, ChromeText.centeredY(0, headerH, canvas), p.textMuted());
+        if (collapsed || h <= headerH + 4) {
+            return;
         }
 
         if (cockpit.isCheckpointBannerVisible()) {
@@ -778,30 +838,74 @@ public final class ExecutionGraphPanelWidget extends Widget implements OreUiTool
             );
         }
 
-        // Row 3: Dependency lineage / Micro progress bar + Quick Action buttons
-        int footY = r.y() + 39;
-        int footH = 12;
-        int actionLeft = r.right() - 4;
+        // Row 3: Dependency lineage / Micro progress bar + crisp 16x16 official icon actions with bottom/right padding
+        int footY = r.y() + 40;
+        int footH = 16;
+        int actionLeft = r.right() - 6;
         Rect inspectRect = null;
         Rect jumpRect = null;
         Rect skipRect = null;
 
         boolean showActions = hov || active || paused || isInspected;
         if (showActions && r.width() >= 110) {
-            int bW = 14;
-            int bH = 12;
+            WorkbenchThemeMode cardMode = ExecutionCockpitTheme.mode(this);
+            int bW = 16;
+            int bH = 16;
+            int bGap = 3;
             if ((active || paused) && cockpit.canSkipStage()) {
                 skipRect = new Rect(actionLeft - bW, footY, bW, bH);
-                drawMicroAction(canvas, p, skipRect, "\u23ed", false, mouseX, mouseY);
-                actionLeft = skipRect.x() - 2;
+                boolean sHov = skipRect.contains(mouseX, mouseY);
+                ExecutionCockpitTheme.drawIconButton(
+                    canvas,
+                    skipRect,
+                    cardMode,
+                    p,
+                    sHov ? CirrusTextures.Icon.nextPressed : CirrusTextures.Icon.next,
+                    10,
+                    10,
+                    false,
+                    false,
+                    true,
+                    mouseX,
+                    mouseY
+                );
+                actionLeft = skipRect.x() - bGap;
             }
             jumpRect = new Rect(actionLeft - bW, footY, bW, bH);
-            drawMicroAction(canvas, p, jumpRect, "\u25b6", false, mouseX, mouseY);
-            actionLeft = jumpRect.x() - 2;
+            ExecutionCockpitTheme.drawIconButton(
+                canvas,
+                jumpRect,
+                cardMode,
+                p,
+                CirrusTextures.Icon.play,
+                10,
+                10,
+                false,
+                false,
+                true,
+                mouseX,
+                mouseY
+            );
+            actionLeft = jumpRect.x() - bGap;
 
             inspectRect = new Rect(actionLeft - bW, footY, bW, bH);
-            drawMicroAction(canvas, p, inspectRect, "\u25ce", isInspected, mouseX, mouseY);
-            actionLeft = inspectRect.x() - 4;
+            ExecutionCockpitTheme.drawIconButton(
+                canvas,
+                inspectRect,
+                cardMode,
+                p,
+                isInspected
+                        ? CirrusTextures.Icon.Execution.Category.recipeSelected
+                        : CirrusTextures.Icon.Execution.Category.recipe,
+                10,
+                10,
+                isInspected,
+                false,
+                true,
+                mouseX,
+                mouseY
+            );
+            actionLeft = inspectRect.x() - 5;
         }
 
         int metaX = r.x() + 6;
@@ -809,7 +913,7 @@ public final class ExecutionGraphPanelWidget extends Widget implements OreUiTool
         if (metaW >= 24) {
             if ((active || paused) && stage.totalOps() > 1) {
                 int barW = Math.min(48, Math.max(20, metaW / 2));
-                int barY = footY + 4;
+                int barY = footY + 6;
                 canvas.fill(metaX, barY, barW, 4, p.recessedSurface());
                 int fillW = Math.round((float) (barW * stage.opProgressRatio()));
                 if (fillW > 0) {
@@ -928,7 +1032,7 @@ public final class ExecutionGraphPanelWidget extends Widget implements OreUiTool
         for (int k = 0; k < shownIn; k++) {
             RecipeContent in = stage.inputs().get(k);
             OreUiPaint.slot(canvas, cx, formulaY, slotDim, p);
-            ExecutionOverlayContentHelper.renderRecipeContent(canvas, in, cx + 1, formulaY + 1, 14, 14, partialTicks);
+            ExecutionOverlayContentHelper.renderRecipeContent(canvas, in, cx + 1, formulaY + 1, 16, 16, partialTicks);
             if (in.amount() > 1L) {
                 OreUiSlotAmount.drawInSlot(canvas, cx, formulaY, slotDim, in.amount(), p);
             }
@@ -977,7 +1081,7 @@ public final class ExecutionGraphPanelWidget extends Widget implements OreUiTool
                 RecipeContent out = stage.outputs().get(k);
                 OreUiPaint.slot(canvas, cx, formulaY, slotDim, p);
                 ExecutionOverlayContentHelper
-                        .renderRecipeContent(canvas, out, cx + 1, formulaY + 1, 14, 14, partialTicks);
+                        .renderRecipeContent(canvas, out, cx + 1, formulaY + 1, 16, 16, partialTicks);
                 if (out.amount() > 1L) {
                     OreUiSlotAmount.drawInSlot(canvas, cx, formulaY, slotDim, out.amount(), p);
                 }

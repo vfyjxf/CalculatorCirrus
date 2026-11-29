@@ -32,11 +32,46 @@ public final class CalculatorInputKeyMappings {
         category
     );
 
+    public static final KeyMapping toggleExecutionOverlay = new KeyMapping(
+        "key." + CirrusConstants.modId + ".calculator.toggle_execution_panel",
+        KeyConflictContext.GUI,
+        KeyModifier.ALT,
+        InputConstants.Type.KEYSYM,
+        GLFW.GLFW_KEY_E,
+        category
+    );
+
+    /**
+     * Dedicated keybind (default {@code Shift + C}) for Ponder-style hold-to-browse recipes strictly on hovered items.
+     * Never opens a blank screen on empty space.
+     */
+    public static final KeyMapping holdToBrowseRecipes = new KeyMapping(
+        "key." + CirrusConstants.modId + ".calculator.browse_hovered_recipes",
+        KeyConflictContext.GUI,
+        KeyModifier.SHIFT,
+        InputConstants.Type.KEYSYM,
+        GLFW.GLFW_KEY_C,
+        category
+    );
+
     private CalculatorInputKeyMappings() {}
 
     public static void register(RegisterKeyMappingsEvent event) {
         event.register(openAmountCalculatorPopup);
         event.register(openWorkbench);
+        event.register(toggleExecutionOverlay);
+        event.register(holdToBrowseRecipes);
+    }
+
+    /**
+     * Returns the dedicated key mapping used for hold-to-browse recipes on hovered items.
+     */
+    public static KeyMapping effectiveHoldToBrowseMapping() {
+        return holdToBrowseRecipes;
+    }
+
+    public static boolean isToggleExecutionOverlayPressed(InputConstants.Key key) {
+        return toggleExecutionOverlay.isActiveAndMatches(key);
     }
 
     public static boolean openAmountCalculatorPopupPressed(InputConstants.Key key) {

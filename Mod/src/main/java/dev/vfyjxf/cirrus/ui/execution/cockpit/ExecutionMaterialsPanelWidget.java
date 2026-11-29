@@ -3,7 +3,10 @@ package dev.vfyjxf.cirrus.ui.execution.cockpit;
 import dev.vfyjxf.cirrus.api.recipe.execution.overlay.OverlayMaterialRequirement;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
+import dev.vfyjxf.cirrus.ui.CirrusTextures;
+import dev.vfyjxf.cirrus.ui.CirrusThemeIcons;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
+import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.execution.MainPanel;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
 import dev.vfyjxf.cirrus.ui.widget.calculator.calc.RecipeContentSlotWidget;
@@ -18,6 +21,7 @@ import dev.vfyjxf.cloudlib.api.math.FloatPos;
 import dev.vfyjxf.cloudlib.api.math.Rect;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
+import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
@@ -27,7 +31,6 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
-import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexBasisPx;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexGrow;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexShrink;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.heightOf;
@@ -36,17 +39,24 @@ import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.minHeight;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.minWidth;
 
 /**
- * Live material accounting panel with an animated expanding search box, 5 sort modes, ascending/descending toggle, and 3-state stock filter.
+ * Live material accounting panel aligned pixel-for-pixel with PlanFlow's material dock:
+ * single recessed OreUI container, header with ready/total pill, split readiness bar,
+ * animated expanding search input, floating icon-only options popover trigger, and a tight
+ * left-aligned 27x22 material tile grid.
  */
 public final class ExecutionMaterialsPanelWidget extends Widget implements OreUiTooltipProvider {
 
-    public static final int headerH = 20;
-    private static final int toolbarH = 20;
-    private static final int pad = 6;
-    private static final int rowH = 26;
-    private static final int rowGap = 2;
-    private static final int slotSize = 18;
-    private static final int searchCollapsedW = 16;
+    public static final int headerH = ExecutionCockpitTheme.sectionHeaderHeight;
+    private static final int tileW = 27;
+    private static final int tileH = 22;
+    private static final int tileGapX = 2;
+    private static final int tileGapY = 1;
+    private static final int tilePitchX = tileW + tileGapX;
+    private static final int tilePitchY = tileH + tileGapY;
+    private static final int gridPadX = 4;
+    private static final int gridPadTop = 3;
+    private static final int gridPadBot = 4;
+    private static final int searchCollapsedW = 14;
 
     public enum FilterMode {
         all, missing, ready;
@@ -81,8 +91,8 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
     private record RowHit(Rect rect, OverlayMaterialRequirement req) {}
 
     private final MainPanel cockpit;
-    private final OreUiMotion.SmoothValue searchExpandAnim = new OreUiMotion.SmoothValue();
     private final OreUiMotion.SmoothValue smoothHeight = new OreUiMotion.SmoothValue();
+    private final OreUiMotion.SmoothValue searchExpandAnim = new OreUiMotion.SmoothValue();
     private final List<RowHit> rowHits = new ArrayList<>();
 
     private boolean collapsed;
@@ -91,16 +101,13 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
     private boolean ascending;
     private boolean searchOpen;
     private String searchQuery = "";
-    private int scrollY;
     private int lastAppliedMaxHeight = -1;
     private boolean animatingCollapse;
 
     private @Nullable Rect headerRect;
+    private @Nullable Rect optionsBtnRect;
     private @Nullable Rect searchRect;
     private @Nullable Rect searchClearRect;
-    private @Nullable Rect filterRect;
-    private @Nullable Rect sortRect;
-    private @Nullable Rect orderRect;
 
     public ExecutionMaterialsPanelWidget(MainPanel cockpit) {
         this.cockpit = cockpit;
@@ -108,20 +115,38 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
         setFocusable(true);
         applyFlexStyle();
 
+        // Acquire keyboard focus on press for search, and consume options trigger press so MainPanel does not close-then-reopen the popover
+        onMouseClicked((input, ctx) -> {
+            FloatPos local = input.mouseRelative(this);
+            int lx = (int) Math.round(local.x());
+            int ly = (int) Math.round(local.y());
+            if ((searchClearRect != null && searchClearRect.contains(lx, ly))
+                    || (searchRect != null && searchRect.contains(lx, ly))) {
+                if (scene() != null) {
+                    scene().requestFocus(this);
+                }
+                ctx.consume();
+                return EventDispatch.consumed;
+            }
+            if (optionsBtnRect != null && optionsBtnRect.contains(lx, ly)) {
+                ctx.consume();
+                return EventDispatch.consumed;
+            }
+            return EventDispatch.pass;
+        });
+
         onMouseClick((input, clickCount, ctx) -> {
             FloatPos local = input.mouseRelative(this);
             int lx = (int) Math.round(local.x());
             int ly = (int) Math.round(local.y());
+
             if (input.isRightClick()) {
                 if (searchRect != null && searchRect.contains(lx, ly)) {
                     if (!searchQuery.isEmpty()) {
                         searchQuery = "";
-                        scrollY = 0;
                         CirrusUiSound.playClickSound();
                     }
-                    if (!searchOpen) {
-                        searchOpen = true;
-                    }
+                    searchOpen = true;
                     if (scene() != null) {
                         scene().requestFocus(this);
                     }
@@ -137,15 +162,17 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
             if (searchClearRect != null && searchClearRect.contains(lx, ly)) {
                 searchQuery = "";
                 searchOpen = false;
-                scrollY = 0;
                 CirrusUiSound.playClickSound();
                 ctx.consume();
                 return EventDispatch.consumed;
             }
+
             if (searchRect != null && searchRect.contains(lx, ly)) {
-                if (!searchOpen) {
-                    searchOpen = true;
+                if (collapsed) {
+                    setCollapsed(false);
                 }
+                cockpit.closeMaterialsOptionsPopover();
+                searchOpen = true;
                 if (scene() != null) {
                     scene().requestFocus(this);
                 }
@@ -153,40 +180,30 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
                 ctx.consume();
                 return EventDispatch.consumed;
             }
-            if (filterRect != null && filterRect.contains(lx, ly)) {
+
+            if (optionsBtnRect != null && optionsBtnRect.contains(lx, ly)) {
+                if (collapsed) {
+                    setCollapsed(false);
+                }
                 collapseEmptySearch();
-                filterMode = filterMode.next();
-                scrollY = 0;
+                cockpit.toggleMaterialsOptionsPopover();
                 CirrusUiSound.playClickSound();
                 ctx.consume();
                 return EventDispatch.consumed;
             }
-            if (sortRect != null && sortRect.contains(lx, ly)) {
-                collapseEmptySearch();
-                sortMode = sortMode.next();
-                ascending = sortMode.defaultAscending();
-                scrollY = 0;
-                CirrusUiSound.playClickSound();
-                ctx.consume();
-                return EventDispatch.consumed;
-            }
-            if (orderRect != null && orderRect.contains(lx, ly)) {
-                collapseEmptySearch();
-                ascending = !ascending;
-                scrollY = 0;
-                CirrusUiSound.playClickSound();
-                ctx.consume();
-                return EventDispatch.consumed;
-            }
+
             if (headerRect != null && headerRect.contains(lx, ly)) {
                 collapseEmptySearch();
+                cockpit.closeMaterialsOptionsPopover();
                 setCollapsed(!collapsed);
                 CirrusUiSound.playClickSound();
                 ctx.consume();
                 return EventDispatch.consumed;
             }
-            if (searchOpen && searchQuery.isEmpty()) {
-                searchOpen = false;
+
+            collapseEmptySearch();
+            if (cockpit.isMaterialsOptionsOpen()) {
+                cockpit.closeMaterialsOptionsPopover();
             }
             return EventDispatch.pass;
         });
@@ -202,7 +219,6 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
                 } else {
                     searchOpen = false;
                 }
-                scrollY = 0;
                 ctx.consume();
                 return EventDispatch.consumed;
             }
@@ -212,7 +228,6 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
                 } else if (!searchQuery.isEmpty()) {
                     searchQuery = searchQuery.substring(0, searchQuery.length() - 1);
                 }
-                scrollY = 0;
                 ctx.consume();
                 return EventDispatch.consumed;
             }
@@ -220,6 +235,11 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
                 if (searchQuery.isEmpty()) {
                     searchOpen = false;
                 }
+                ctx.consume();
+                return EventDispatch.consumed;
+            }
+            // Consume regular typing keys while search is active so Minecraft (E) and JEI (R/U/A) do not intercept them
+            if (!input.isCtrlDown() && !input.isAltDown() && isTypingKey(key)) {
                 ctx.consume();
                 return EventDispatch.consumed;
             }
@@ -232,25 +252,28 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
             }
             if (searchQuery.length() < 32) {
                 searchQuery = searchQuery + new String(Character.toChars(codePoint));
-                scrollY = 0;
             }
             ctx.consume();
             return EventDispatch.consumed;
         });
+    }
 
-        onMouseScrolled((mouseX, mouseY, scrollX, scrollYDelta, ctx) -> {
-            if (collapsed) {
-                return EventDispatch.pass;
-            }
-            int listH = Math.max(0, height() - headerH - toolbarH - 4);
-            int maxScroll = maxScroll(visibleMaterials().size(), listH);
-            if (maxScroll <= 0) {
-                return EventDispatch.pass;
-            }
-            scrollY = Math.max(0, Math.min(maxScroll, scrollY - (int) Math.round(scrollYDelta * 22.0)));
-            ctx.consume();
-            return EventDispatch.consumed;
-        });
+    private static boolean isTypingKey(int key) {
+        return key == GLFW.GLFW_KEY_SPACE
+                || key == GLFW.GLFW_KEY_DELETE
+                || (key >= GLFW.GLFW_KEY_0 && key <= GLFW.GLFW_KEY_9)
+                || (key >= GLFW.GLFW_KEY_A && key <= GLFW.GLFW_KEY_Z)
+                || key == GLFW.GLFW_KEY_MINUS
+                || key == GLFW.GLFW_KEY_EQUAL
+                || key == GLFW.GLFW_KEY_LEFT_BRACKET
+                || key == GLFW.GLFW_KEY_RIGHT_BRACKET
+                || key == GLFW.GLFW_KEY_SEMICOLON
+                || key == GLFW.GLFW_KEY_APOSTROPHE
+                || key == GLFW.GLFW_KEY_COMMA
+                || key == GLFW.GLFW_KEY_PERIOD
+                || key == GLFW.GLFW_KEY_SLASH
+                || key == GLFW.GLFW_KEY_BACKSLASH
+                || key == GLFW.GLFW_KEY_GRAVE_ACCENT;
     }
 
     private void collapseEmptySearch() {
@@ -263,37 +286,30 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
         applyFlexStyleForCount(4);
     }
 
+    private int gridColumns(int panelWidth) {
+        int innerW = Math.max(tileW, panelWidth - gridPadX * 2);
+        return Math.max(1, (innerW + tileGapX) / tilePitchX);
+    }
+
     private void applyFlexStyleForCount(int visibleCount) {
-        int rows = Math.max(1, Math.min(4, visibleCount));
-        int neededH = headerH + toolbarH + 6 + rows * (rowH + rowGap) - rowGap;
-        int budgetCap = Math.min(148, Math.max(headerH + 24, Math.round(cockpit.panelHeightBudget() * 0.34f)));
-        int targetMaxH = Math.min(budgetCap, Math.max(headerH + toolbarH + 20, neededH));
-        int desired = collapsed ? headerH : targetMaxH;
+        int effW = width() > 0 ? width() : 240;
+        int cols = gridColumns(effW);
+        int rows = visibleCount <= 0 ? 1 : (visibleCount + cols - 1) / cols;
+        int gridBodyH = visibleCount <= 0 ? 26 : (gridPadTop + rows * tilePitchY - tileGapY + gridPadBot);
+        int targetH = headerH + gridBodyH;
+        int desired = collapsed ? headerH : targetH;
         if (!smoothHeight.initialized()) {
             smoothHeight.snap(desired, System.nanoTime());
         }
         float current = animatingCollapse ? smoothHeight.update(desired, 18.0f) : desired;
-        int animH = Math.max(headerH, Math.min(targetMaxH, Math.round(current)));
+        int animH = Math.max(headerH, Math.min(targetH, Math.round(current)));
         if (animatingCollapse && Math.abs(current - desired) <= 0.6f) {
             animatingCollapse = false;
             animH = desired;
         }
-        if (collapsed || animatingCollapse) {
-            if (lastAppliedMaxHeight != animH) {
-                lastAppliedMaxHeight = animH;
-                useStyle(heightOf(animH), flexGrow(0), flexShrink(0), minHeight(animH), maxHeight(animH), minWidth(0));
-            }
-        } else if (lastAppliedMaxHeight != targetMaxH) {
-            lastAppliedMaxHeight = targetMaxH;
-            smoothHeight.snap(targetMaxH, System.nanoTime());
-            useStyle(
-                flexGrow(1),
-                flexShrink(1),
-                flexBasisPx(0f),
-                minHeight(Math.min(cockpit.isCompactHeight() ? headerH + 16 : 42, targetMaxH)),
-                maxHeight(targetMaxH),
-                minWidth(0)
-            );
+        if (lastAppliedMaxHeight != animH) {
+            lastAppliedMaxHeight = animH;
+            useStyle(heightOf(animH), flexGrow(0), flexShrink(0), minHeight(animH), maxHeight(animH), minWidth(0));
         }
     }
 
@@ -303,7 +319,7 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
 
     public void setCollapsed(boolean collapsed) {
         if (this.collapsed != collapsed) {
-            int currentH = height() > 0 ? height() : (this.collapsed ? headerH : 120);
+            int currentH = height() > 0 ? height() : (this.collapsed ? headerH : 64);
             smoothHeight.snap(currentH, System.nanoTime());
             this.collapsed = collapsed;
             this.animatingCollapse = true;
@@ -317,7 +333,6 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
 
     public void setMissingOnly(boolean missingOnly) {
         this.filterMode = missingOnly ? FilterMode.missing : FilterMode.all;
-        this.scrollY = 0;
     }
 
     public FilterMode filterMode() {
@@ -326,7 +341,6 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
 
     public void setFilterMode(FilterMode filterMode) {
         this.filterMode = filterMode;
-        this.scrollY = 0;
     }
 
     public SortMode sortMode() {
@@ -336,7 +350,6 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
     public void setSortMode(SortMode sortMode) {
         this.sortMode = sortMode;
         this.ascending = sortMode.defaultAscending();
-        this.scrollY = 0;
     }
 
     public boolean ascending() {
@@ -345,7 +358,6 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
 
     public void setAscending(boolean ascending) {
         this.ascending = ascending;
-        this.scrollY = 0;
     }
 
     public boolean searchOpen() {
@@ -358,7 +370,6 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
             this.searchQuery = "";
         }
         this.searchExpandAnim.snap(open ? 1f : 0f, System.nanoTime());
-        this.scrollY = 0;
     }
 
     public String searchQuery() {
@@ -371,7 +382,20 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
             this.searchOpen = true;
             this.searchExpandAnim.snap(1f, System.nanoTime());
         }
-        this.scrollY = 0;
+    }
+
+    public @Nullable Rect optionsAnchorInPanel(MainPanel panel) {
+        if (optionsBtnRect == null || !lifecycle().mounted() || !panel.lifecycle().mounted()) {
+            return null;
+        }
+        FloatPos sceneTL = localToScene(optionsBtnRect.x(), optionsBtnRect.y());
+        FloatPos panelTL = panel.sceneToLocal(sceneTL.x(), sceneTL.y());
+        return new Rect(
+            (int) Math.round(panelTL.x()),
+            (int) Math.round(panelTL.y()),
+            optionsBtnRect.width(),
+            optionsBtnRect.height()
+        );
     }
 
     public List<OverlayMaterialRequirement> visibleMaterials() {
@@ -439,21 +463,16 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
         return Math.min(1.0d, req.available() / (double) req.required());
     }
 
-    private static int maxScroll(int count, int viewportH) {
-        int contentH = count <= 0 ? 0 : count * (rowH + rowGap) - rowGap + 4;
-        return Math.max(0, contentH - viewportH);
-    }
-
-    private Component filterLabel() {
-        return switch (filterMode) {
+    static Component filterLabel(FilterMode mode) {
+        return switch (mode) {
             case all -> CirrusLangs.Execution.Cockpit.matFilterAll.get();
             case missing -> CirrusLangs.Execution.Cockpit.matFilterMissing.get();
             case ready -> CirrusLangs.Execution.Cockpit.matFilterReady.get();
         };
     }
 
-    private Component sortLabel() {
-        return switch (sortMode) {
+    static Component sortLabel(SortMode mode) {
+        return switch (mode) {
             case shortfall -> CirrusLangs.Execution.Cockpit.matSortShortfall.get();
             case progress -> CirrusLangs.Execution.Cockpit.matSortProgress.get();
             case required -> CirrusLangs.Execution.Cockpit.matSortRequired.get();
@@ -466,36 +485,21 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
     public @Nullable OreUiRichTooltip richTooltipAt(double localX, double localY) {
         if (searchRect != null && searchRect.contains(localX, localY)) {
             return OreUiRichTooltip.builder(CirrusLangs.Execution.Cockpit.matSearchTip.get())
-                    .badge(searchOpen ? "ACTIVE" : "SEARCH", OreUiRichTooltip.Tone.accent)
+                    .badge(searchOpen ? "TYPING" : "SEARCH", OreUiRichTooltip.Tone.accent)
                     .text(CirrusLangs.Execution.Cockpit.matSearchTipDesc.get(), OreUiRichTooltip.Tone.secondary)
                     .build();
         }
-        if (filterRect != null && filterRect.contains(localX, localY)) {
-            Component title = switch (filterMode) {
-                case all -> CirrusLangs.Execution.Cockpit.matTipShowMissing.get();
-                case missing -> CirrusLangs.Execution.Cockpit.matFilterReady.get();
-                case ready -> CirrusLangs.Execution.Cockpit.matTipShowAll.get();
-            };
-            String badge = switch (filterMode) {
-                case all -> "ALL";
-                case missing -> "SHORT";
-                case ready -> "READY";
-            };
-            return OreUiRichTooltip.builder(title)
-                    .badge(
-                        badge,
-                        filterMode == FilterMode.missing ? OreUiRichTooltip.Tone.warning : OreUiRichTooltip.Tone.accent
-                    ).text(CirrusLangs.Execution.Cockpit.matTipFilterDesc.get(), OreUiRichTooltip.Tone.secondary)
+        if (optionsBtnRect != null && optionsBtnRect.contains(localX, localY)) {
+            Component summary = Component.literal(
+                filterLabel(filterMode).getString()
+                        + " \u00b7 "
+                        + sortLabel(sortMode).getString()
+                        + (ascending ? " \u2191" : " \u2193")
+            );
+            return OreUiRichTooltip.builder(CirrusLangs.Calculator.Jei.PlanFlow.dockMenuTitle.get())
+                    .badge(cockpit.isMaterialsOptionsOpen() ? "OPEN" : "OPTIONS", OreUiRichTooltip.Tone.accent)
+                    .text(summary, OreUiRichTooltip.Tone.secondary)
                     .build();
-        }
-        if (sortRect != null && sortRect.contains(localX, localY)) {
-            return OreUiRichTooltip.builder(CirrusLangs.Execution.Cockpit.matSortTip.get())
-                    .badge(sortLabel(), OreUiRichTooltip.Tone.accent)
-                    .text(CirrusLangs.Execution.Cockpit.matSortTipDesc.get(), OreUiRichTooltip.Tone.secondary).build();
-        }
-        if (orderRect != null && orderRect.contains(localX, localY)) {
-            return OreUiRichTooltip.builder(CirrusLangs.Execution.Cockpit.matOrderTip.get())
-                    .badge(ascending ? "ASC" : "DESC", OreUiRichTooltip.Tone.secondary).build();
         }
         if (headerRect != null && headerRect.contains(localX, localY)) {
             return OreUiRichTooltip
@@ -569,87 +573,129 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
         if (w <= 0 || h <= 0) {
             return;
         }
+        WorkbenchThemeMode mode = ExecutionCockpitTheme.mode(this);
         CirrusPalette p = ExecutionCockpitTheme.palette(this);
         rowHits.clear();
+        optionsBtnRect = null;
         searchRect = null;
         searchClearRect = null;
-        filterRect = null;
-        sortRect = null;
-        orderRect = null;
 
-        canvas.fill(0, 0, w, h, p.recessedSurface());
-        canvas.fill(0, h - 1, w, 1, OreUiPaint.cardDivider(p));
+        // Single unified recessed OreUI dock surface matching PlanFlowRecipeCategory (no double-nested box!)
+        canvas.texture(CirrusTextures.Workbench.recessed(mode), 0, 0, w, h);
 
         List<OverlayMaterialRequirement> shown = visibleMaterials();
         applyFlexStyleForCount(shown.size());
 
-        // OreUI section header with right fold chevron
-        headerRect = new Rect(0, 0, w, headerH);
-        boolean headerHover = headerRect.contains(mouseX, mouseY);
-        OreUiPaint.headerBand(canvas, 0, 0, w, headerH, p, headerHover);
         List<OverlayMaterialRequirement> all = cockpit.sortedMaterials();
         int totalCount = all.size();
         int missingCount = cockpit.missingMaterialCount();
         int readyCount = Math.max(0, totalCount - missingCount);
+        int headerAccent = totalCount == 0
+                ? p.focusRing()
+                : (missingCount == 0 ? p.costS() : (readyCount > 0 ? p.costH() : p.ruleHardBan()));
 
-        Component chevComp = Component.literal(collapsed ? "\u25b8" : "\u25be");
-        int chevW = ChromeText.width(canvas, chevComp);
-        int chevX = w - pad - chevW;
-        ChromeText.draw(
+        headerRect = new Rect(0, 0, w, headerH);
+        int foldRightLimit = ExecutionCockpitTheme.drawSectionHeaderChrome(
             canvas,
-            chevComp,
-            chevX,
-            ChromeText.centeredY(0, headerH, canvas),
-            headerHover ? p.textPrimary() : p.textSecondary()
+            0,
+            0,
+            w,
+            headerH,
+            mode,
+            p,
+            headerAccent,
+            mode == WorkbenchThemeMode.obsidianBlueprint
+                    ? CirrusTextures.Icon.databaseSelect
+                    : CirrusTextures.Icon.databaseUnselect,
+            collapsed,
+            headerRect.contains(mouseX, mouseY),
+            true
         );
-        int pillRight = chevX - 6;
-        if (totalCount > 0) {
-            Component summaryComp = missingCount > 0
-                    ? CirrusLangs.Execution.Cockpit.matSummaryMissing.get(missingCount)
-                    : CirrusLangs.Execution.Cockpit.matSummaryReady.get(readyCount, totalCount);
-            int sw = ChromeText.width(canvas, summaryComp) + 10;
-            if (pillRight - sw > 68) {
-                OreUiPaint.tagPill(
-                    canvas,
-                    pillRight - sw,
-                    3,
-                    13,
-                    summaryComp,
-                    missingCount > 0 ? p.ruleHardBan() : p.costS(),
-                    p
-                );
-                pillRight -= sw + 4;
+
+        int btnY = (headerH - 14) / 2;
+        int btnH = 14;
+        int rightLimit = foldRightLimit;
+
+        // 1. PlanFlow-style [wrench + caret] floating options trigger button
+        int optBtnW = 22;
+        if (rightLimit - optBtnW >= 68) {
+            optionsBtnRect = new Rect(rightLimit - optBtnW, btnY, optBtnW, btnH);
+            boolean hasActiveFilter = filterMode != FilterMode.all || sortMode != SortMode.shortfall;
+            ExecutionCockpitTheme.drawMenuTriggerButton(
+                canvas,
+                optionsBtnRect,
+                mode,
+                p,
+                cockpit.isMaterialsOptionsOpen() || hasActiveFilter,
+                mouseX,
+                mouseY
+            );
+            rightLimit = optionsBtnRect.x() - 3;
+        }
+
+        // 2. Independent animated expanding Search button -> stretches leftward across the header when clicked
+        float targetAnim = searchOpen || !searchQuery.isEmpty() ? 1f : 0f;
+        float anim = searchExpandAnim.update(targetAnim, 18f);
+        int titleX = ExecutionCockpitTheme.sectionTitleX(0, true);
+        int maxSearchW = Math.max(searchCollapsedW, rightLimit - titleX);
+        int curSearchW = Math.round(OreUiMotion.lerp(searchCollapsedW, maxSearchW, anim));
+        if (rightLimit - titleX >= searchCollapsedW) {
+            int sx = Math.max(titleX, rightLimit - curSearchW);
+            int sw = Math.max(searchCollapsedW, rightLimit - sx);
+            searchRect = new Rect(sx, btnY, sw, btnH);
+            rightLimit = searchRect.x() - 4;
+        }
+
+        // Draw title, ready/total pill, and split progress bar in remaining left space (hidden cleanly when search expands over them)
+        if (rightLimit > titleX + 18) {
+            Component titleComp = CirrusLangs.Execution.Cockpit.matTitle.get();
+            int titleW = Math.min(Math.max(16, rightLimit - titleX), ChromeText.width(canvas, titleComp));
+            ChromeText.drawFitted(
+                canvas,
+                titleComp,
+                titleX,
+                ChromeText.centeredY(0, headerH, canvas),
+                titleW,
+                p.textPrimary()
+            );
+
+            int cursor = titleX + titleW + 5;
+            if (totalCount > 0) {
+                Component statComp = Component.literal(readyCount + "/" + totalCount);
+                int statColor = missingCount == 0 ? p.costS() : (readyCount > 0 ? p.costH() : p.ruleHardBan());
+                int statW = ChromeText.width(canvas, statComp) + 8;
+                if (cursor + statW <= rightLimit) {
+                    OreUiPaint.tagPill(canvas, cursor, (headerH - 13) / 2, 13, statComp, statColor, p);
+                    cursor += statW + 5;
+                }
+                int meterAvail = rightLimit - cursor;
+                if (meterAvail >= 18) {
+                    int meterW = Math.min(64, meterAvail);
+                    double coverage = readyCount / (double) totalCount;
+                    ExecutionCockpitTheme.drawSplitProgressBar(canvas, cursor, (headerH - 6) / 2, meterW, 6, coverage, p);
+                }
             }
         }
 
-        ChromeText.drawFitted(
-            canvas,
-            CirrusLangs.Execution.Cockpit.matTitle.get(),
-            pad,
-            ChromeText.centeredY(0, headerH, canvas),
-            Math.max(24, pillRight - pad - 2),
-            p.textPrimary()
-        );
+        // Render the expanding search button / field on top
+        if (searchRect != null) {
+            drawExpandingSearch(canvas, mode, p, anim, mouseX, mouseY);
+        }
 
-        if (h <= headerH + 6) {
+        if (collapsed || h <= headerH + 4) {
             return;
         }
 
-        // Toolbar row: Animated Search button -> Search field + Filter + Sort + Asc/Desc
-        drawToolbar(canvas, p, w, headerH, mouseX, mouseY);
-        int listTop = headerH + toolbarH + 2;
-        int listH = Math.max(0, h - listTop - 2);
-        if (listH <= 4) {
+        int viewX = 1;
+        int viewY = headerH;
+        int viewW = Math.max(0, w - 2);
+        int viewH = Math.max(0, h - viewY - 1);
+        if (viewH <= 4) {
             return;
         }
-        int maxS = maxScroll(shown.size(), listH);
-        if (scrollY > maxS) {
-            scrollY = maxS;
-        }
-        int barReserve = maxS > 0 ? 6 : 0;
-        int rowW = Math.max(40, w - pad * 2 - barReserve);
 
-        canvas.withClip(0, listTop, w, listH, () -> {
+        // Tight left-aligned 27x22 tile grid matching PlanFlowRecipeCategory (gapX=2, gapY=1, startX=4, startY=headerH+3)
+        canvas.withClip(viewX, viewY, viewW, viewH, () -> {
             if (shown.isEmpty()) {
                 Component msg;
                 if (totalCount == 0) {
@@ -663,151 +709,41 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
                 ChromeText.drawFitted(
                     canvas,
                     msg,
-                    Math.max(pad, (w - mw) / 2),
-                    ChromeText.centeredY(listTop, listH, canvas),
-                    Math.max(20, w - pad * 2),
+                    Math.max(gridPadX, (w - mw) / 2),
+                    ChromeText.centeredY(viewY, viewH, canvas),
+                    Math.max(20, w - gridPadX * 2),
                     totalCount == 0 || !searchQuery.isBlank() ? p.textMuted() : p.costS()
                 );
                 return;
             }
-            int y = listTop + 2 - scrollY;
-            for (OverlayMaterialRequirement req : shown) {
-                if (y + rowH >= listTop && y <= listTop + listH) {
-                    Rect rowRect = new Rect(pad, y, rowW, rowH);
-                    drawMaterialRow(canvas, p, rowRect, req, mouseX, mouseY, partialTicks);
-                    rowHits.add(new RowHit(rowRect, req));
-                }
-                y += rowH + rowGap;
+
+            int cols = gridColumns(w);
+            int startX = gridPadX;
+            int startY = viewY + gridPadTop;
+            for (int i = 0; i < shown.size(); i++) {
+                int col = i % cols;
+                int rowIdx = i / cols;
+                int tx = startX + col * tilePitchX;
+                int ty = startY + rowIdx * tilePitchY;
+                Rect tileRect = new Rect(tx, ty, tileW, tileH);
+                OverlayMaterialRequirement req = shown.get(i);
+                drawCompactMaterialTile(canvas, mode, p, tileRect, req, mouseX, mouseY, partialTicks);
+                rowHits.add(new RowHit(tileRect, req));
             }
         });
-
-        if (maxS > 0 && listH > 12) {
-            int trackX = w - 5;
-            canvas.fill(trackX, listTop + 2, 3, listH - 4, OreUiPaint.cardDivider(p));
-            int thumbH = Math.max(12, Math.round((listH - 4) * (listH / (float) (listH + maxS))));
-            int thumbY = listTop + 2 + Math.round(((listH - 4 - thumbH) * scrollY) / (float) maxS);
-            canvas.fill(trackX, thumbY, 3, thumbH, p.focusRing());
-        }
     }
 
-    private void drawToolbar(SceneCanvas canvas, CirrusPalette p, int w, int y, int mouseX, int mouseY) {
-        canvas.fill(0, y, w, toolbarH, p.dockSurface());
-        canvas.fill(0, y + toolbarH - 1, w, 1, OreUiPaint.cardDivider(p));
-
-        int btnY = y + 2;
-        int btnH = 16;
-
-        // Right-aligned controls: Asc/Desc + Sort + Filter
-        int rx = w - pad;
-        int ordW = 16;
-        orderRect = new Rect(rx - ordW, btnY, ordW, btnH);
-        rx -= ordW + 2;
-
-        Component sortComp = sortLabel();
-        int sortW = Math.min(72, Math.max(36, ChromeText.width(canvas, sortComp) + 10));
-        sortRect = new Rect(rx - sortW, btnY, sortW, btnH);
-        rx -= sortW + 2;
-
-        Component filterComp = filterLabel();
-        int filtW = Math.min(54, Math.max(28, ChromeText.width(canvas, filterComp) + 8));
-        filterRect = new Rect(rx - filtW, btnY, filtW, btnH);
-
-        // Animated search box expands smoothly from the left icon button across the toolbar
-        float targetAnim = searchOpen || !searchQuery.isEmpty() ? 1f : 0f;
-        float anim = searchExpandAnim.update(targetAnim, 18f);
-        int expandedW = Math.max(searchCollapsedW, orderRect.x() - pad - 4);
-        int curSearchW = Math.round(OreUiMotion.lerp(searchCollapsedW, expandedW, anim));
-        searchRect = new Rect(pad, btnY, curSearchW, btnH);
-
-        // Hide filter/sort controls while search box overlaps them
-        boolean showFilter = searchRect.right() + 2 <= filterRect.x();
-        boolean showSort = searchRect.right() + 2 <= sortRect.x();
-        if (!showFilter) {
-            filterRect = null;
+    private void drawExpandingSearch(
+        SceneCanvas canvas,
+        WorkbenchThemeMode mode,
+        CirrusPalette p,
+        float anim,
+        int mouseX,
+        int mouseY
+    ) {
+        if (searchRect == null) {
+            return;
         }
-        if (!showSort) {
-            sortRect = null;
-        }
-
-        // Render Asc/Desc button
-        boolean ordHov = orderRect.contains(mouseX, mouseY);
-        OreUiPaint.raisedButton(
-            canvas,
-            orderRect.x(),
-            orderRect.y(),
-            orderRect.width(),
-            orderRect.height(),
-            p,
-            false,
-            ordHov,
-            false,
-            false
-        );
-        Component arrow = Component.literal(ascending ? "\u2191" : "\u2193");
-        int aw = ChromeText.width(canvas, arrow);
-        ChromeText.draw(
-            canvas,
-            arrow,
-            orderRect.x() + Math.max(1, (orderRect.width() - aw) / 2),
-            ChromeText.centeredY(btnY, btnH, canvas),
-            ordHov ? p.textPrimary() : p.textSecondary()
-        );
-
-        // Render Sort pill
-        if (sortRect != null) {
-            boolean sHov = sortRect.contains(mouseX, mouseY);
-            OreUiPaint.raisedButton(
-                canvas,
-                sortRect.x(),
-                sortRect.y(),
-                sortRect.width(),
-                sortRect.height(),
-                p,
-                sortMode != SortMode.shortfall,
-                sHov,
-                false,
-                false
-            );
-            ChromeText.drawFitted(
-                canvas,
-                sortComp,
-                sortRect.x() + 4,
-                ChromeText.centeredY(btnY, btnH, canvas),
-                Math.max(12, sortRect.width() - 8),
-                sortMode != SortMode.shortfall ? p.focusRing() : (sHov ? p.textPrimary() : p.textSecondary())
-            );
-        }
-
-        // Render Filter pill
-        if (filterRect != null) {
-            boolean fHov = filterRect.contains(mouseX, mouseY);
-            boolean activeFilter = filterMode != FilterMode.all;
-            OreUiPaint.raisedButton(
-                canvas,
-                filterRect.x(),
-                filterRect.y(),
-                filterRect.width(),
-                filterRect.height(),
-                p,
-                activeFilter,
-                fHov,
-                false,
-                false
-            );
-            int fColor = filterMode == FilterMode.missing
-                    ? p.ruleHardBan()
-                    : (filterMode == FilterMode.ready ? p.costS() : (fHov ? p.textPrimary() : p.textSecondary()));
-            ChromeText.drawFitted(
-                canvas,
-                filterComp,
-                filterRect.x() + 4,
-                ChromeText.centeredY(btnY, btnH, canvas),
-                Math.max(12, filterRect.width() - 8),
-                fColor
-            );
-        }
-
-        // Render animated Search button / expanded search input field
         boolean sHover = searchRect.contains(mouseX, mouseY);
         if (anim < 0.12f) {
             OreUiPaint.raisedButton(
@@ -822,11 +758,12 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
                 false,
                 false
             );
-            drawSearchGlyph(
-                canvas,
-                searchRect.x() + 4,
-                searchRect.y() + 4,
-                sHover ? p.textPrimary() : p.textSecondary()
+            canvas.texture(
+                CirrusThemeIcons.resolve(sHover ? CirrusTextures.Icon.searchSelected : CirrusTextures.Icon.search, mode),
+                searchRect.x() + 2,
+                searchRect.y() + 2,
+                10,
+                10
             );
         } else {
             OreUiPaint.searchField(
@@ -838,12 +775,18 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
                 p,
                 searchOpen
             );
-            drawSearchGlyph(canvas, searchRect.x() + 4, searchRect.y() + 4, p.focusRing());
+            canvas.texture(
+                CirrusThemeIcons.resolve(CirrusTextures.Icon.searchSelected, mode),
+                searchRect.x() + 2,
+                searchRect.y() + 2,
+                10,
+                10
+            );
 
             boolean showFieldContents = searchOpen || !searchQuery.isEmpty() || anim >= 0.55f;
             int clearReserve = 0;
-            if (showFieldContents && curSearchW >= 38) {
-                searchClearRect = new Rect(searchRect.right() - 14, btnY + 1, 13, btnH - 2);
+            if (showFieldContents && searchRect.width() >= 36) {
+                searchClearRect = new Rect(searchRect.right() - 13, searchRect.y() + 1, 12, searchRect.height() - 2);
                 boolean cHov = searchClearRect.contains(mouseX, mouseY);
                 Component xMark = Component.literal("\u00d7");
                 int xw = ChromeText.width(canvas, xMark);
@@ -851,44 +794,38 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
                     canvas,
                     xMark,
                     searchClearRect.x() + Math.max(1, (searchClearRect.width() - xw) / 2),
-                    ChromeText.centeredY(btnY, btnH, canvas),
+                    ChromeText.centeredY(searchRect.y(), searchRect.height(), canvas),
                     cHov ? p.textPrimary() : p.textMuted()
                 );
-                clearReserve = 15;
+                clearReserve = 14;
             }
 
-            int textX = searchRect.x() + 15;
-            int textW = Math.max(0, curSearchW - 17 - clearReserve);
+            int textX = searchRect.x() + 14;
+            int textW = Math.max(0, searchRect.width() - 16 - clearReserve);
             if (showFieldContents && textW > 8) {
                 boolean empty = searchQuery.isEmpty();
                 Component shownText = empty
                         ? CirrusLangs.Execution.Cockpit.matSearchPlaceholder.get()
                         : Component.literal(searchQuery);
-                int textColor = empty ? p.textMuted() : p.textPrimary();
                 ChromeText.drawFitted(
                     canvas,
                     shownText,
                     textX,
-                    ChromeText.centeredY(btnY, btnH, canvas),
+                    ChromeText.centeredY(searchRect.y(), searchRect.height(), canvas),
                     textW,
-                    textColor
+                    empty ? p.textMuted() : p.textPrimary()
                 );
                 if (searchOpen && !OreUiMotion.reducedMotion() && ((OreUiMotion.nowMs() / 530L) % 2L == 0L)) {
                     int caretX = textX + (empty ? 0 : Math.min(textW - 1, ChromeText.width(canvas, shownText)));
-                    canvas.fill(caretX, btnY + 3, 1, btnH - 6, p.focusRing());
+                    canvas.fill(caretX, searchRect.y() + 2, 1, searchRect.height() - 4, p.focusRing());
                 }
             }
         }
     }
 
-    private static void drawSearchGlyph(SceneCanvas canvas, int x, int y, int color) {
-        canvas.strokeRect(x, y, 6, 6, color, 1);
-        canvas.fill(x + 5, y + 5, 2, 2, color);
-        canvas.fill(x + 6, y + 6, 2, 2, color);
-    }
-
-    private void drawMaterialRow(
+    private void drawCompactMaterialTile(
         SceneCanvas canvas,
+        WorkbenchThemeMode mode,
         CirrusPalette p,
         Rect r,
         OverlayMaterialRequirement req,
@@ -896,55 +833,68 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
         int mouseY,
         float partialTicks
     ) {
+        int x = r.x();
+        int y = r.y();
+        int w = r.width();
+        int h = r.height();
+        int barH = 4;
+        int slotH = Math.max(18, h - barH);
         boolean hov = r.contains(mouseX, mouseY);
-        boolean missing = req.missing() > 0L;
-        OreUiPaint.raisedCard(canvas, r.x(), r.y(), r.width(), r.height(), p, hov, false);
+        boolean ready = req.missing() <= 0L;
 
-        int slotX = r.x() + 4;
-        int slotY = r.y() + (r.height() - slotSize) / 2;
-        OreUiPaint.slot(canvas, slotX, slotY, slotSize, p);
-        ExecutionOverlayContentHelper
-                .renderRecipeContent(canvas, req.material(), slotX + 1, slotY + 1, 16, 16, partialTicks);
-        if (req.required() > 1L) {
-            OreUiSlotAmount.drawInSlot(canvas, slotX, slotY, slotSize, req.required(), p);
-        }
-        if (missing) {
-            canvas.strokeRect(
-                slotX + 1,
-                slotY + 1,
-                slotSize - 2,
-                slotSize - 2,
-                OreUiPaint.withAlpha(p.ruleHardBan(), 0.55f),
-                1
-            );
+        canvas.texture(CirrusTextures.Workbench.slotBase(mode), x, y, w, slotH);
+        if (hov) {
+            canvas.fill(x + 1, y + 1, w - 2, slotH - 2, OreUiPaint.withAlpha(p.focusRing(), 0.18f));
+            canvas.strokeRect(x, y, w, slotH, p.focusRing(), 1);
         }
 
-        Component badge = missing
-                ? CirrusLangs.Execution.Cockpit.matBadgeMissing.get(formatCount(req.missing()))
-                : Component.literal("\u2713 " + formatCount(req.available()));
-        int bw = ChromeText.width(canvas, badge) + 8;
-        int bx = r.right() - bw - 4;
-        OreUiPaint.tagPill(canvas, bx, r.y() + 5, 14, badge, missing ? p.ruleHardBan() : p.costS(), p);
+        int itemSize = 16;
+        int itemX = x + (w - itemSize) / 2;
+        int itemY = y + Math.max(1, (slotH - itemSize) / 2);
+        ExecutionOverlayContentHelper.renderRecipeContent(canvas, req.material(), itemX, itemY, itemSize, itemSize, partialTicks);
 
-        int textX = slotX + slotSize + 5;
-        int textW = Math.max(16, bx - textX - 4);
-        String name = ExecutionOverlayContentHelper.label(req.material());
-        ChromeText.drawFitted(canvas, Component.literal(name), textX, r.y() + 4, textW, p.textPrimary());
-
-        int barY = r.y() + 17;
-        int barH = 3;
-        canvas.fill(textX, barY, textW, barH, p.recessedSurface());
-        double ratio = readinessRatio(req);
-        int fillW = Math.round((float) (textW * ratio));
-        if (fillW > 0) {
-            canvas.fill(textX, barY, fillW, barH, missing ? p.costH() : p.costS());
+        int expectedInk = ready ? OreUiSlotAmount.readyCountColor(p) : OreUiSlotAmount.tierColor(req.required(), p);
+        drawSlotCornerLabel(canvas, x, y, w, slotH, formatCount(req.required()), false, expectedInk, p);
+        if (!ready) {
+            drawSlotCornerLabel(canvas, x, y, w, slotH, "-" + formatCount(req.missing()), true, OreUiSlotAmount.missingCountColor(p), p);
         }
-        if (textW >= 78) {
-            Component counts = Component.literal(formatCount(req.available()) + "/" + formatCount(req.required()));
-            int cw = ChromeText.width(canvas, counts);
-            if (cw + 12 < textW) {
-                ChromeText.draw(canvas, counts, textX + textW - cw, r.y() + 4, p.textMuted());
-            }
+
+        ExecutionCockpitTheme.drawSplitProgressBar(canvas, x, y + slotH, w, barH, readinessRatio(req), p);
+    }
+
+    private static void drawSlotCornerLabel(
+        SceneCanvas canvas,
+        int slotX,
+        int slotY,
+        int slotW,
+        int slotH,
+        String text,
+        boolean topRight,
+        int ink,
+        CirrusPalette p
+    ) {
+        if (text.isEmpty() || slotW < 14 || slotH < 14) {
+            return;
+        }
+        Font font = canvas.font();
+        int rawW = Math.max(1, font.width(text));
+        float maxW = Math.max(8f, slotW - 3f);
+        boolean compact = slotH <= 19;
+        float preferred = compact ? (topRight ? 0.60f : 0.68f) : (topRight ? 0.66f : 0.72f);
+        float scale = Math.max(0.46f, Math.min(preferred, maxW / rawW));
+        float scaledW = rawW * scale;
+        float scaledH = 8f * scale;
+        float marginY = compact ? 1.0f : 1.5f;
+        float tx = slotX + slotW - 1.5f - scaledW;
+        float ty = topRight ? (slotY + marginY) : (slotY + slotH - marginY - scaledH);
+
+        canvas.pushTransform();
+        canvas.translate(tx, ty);
+        canvas.scale(scale, scale);
+        try {
+            OreUiSlotAmount.drawAdaptiveText(canvas, text, ink, p);
+        } finally {
+            canvas.popTransform();
         }
     }
 
