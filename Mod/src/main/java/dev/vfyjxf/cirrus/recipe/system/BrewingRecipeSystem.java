@@ -15,6 +15,7 @@ import dev.vfyjxf.cirrus.api.recipe.system.ResolveResult;
 import dev.vfyjxf.cirrus.api.recipe.system.RoutingRecipeView;
 import dev.vfyjxf.cirrus.mixin.PotionBrewingAccessor;
 import dev.vfyjxf.cirrus.mixin.PotionBrewingMixAccessor;
+import dev.vfyjxf.cirrus.recipe.InternalIngredientCache;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import mezz.jei.api.recipe.vanilla.IJeiBrewingRecipe;
 import net.minecraft.core.Holder;
@@ -106,7 +107,7 @@ public final class BrewingRecipeSystem extends BasicRecipeSystem<VanillaBrewingR
     @Override
     public @Nullable RoutingRecipeView routingView(ResolveContext context, VanillaBrewingRecipe recipe) {
         InputContent potionInput = potionInputContent(recipe.potionInputs());
-        InputContent reagentInput = InputContent.fromItemIngredient(recipe.reagent());
+        InputContent reagentInput = InternalIngredientCache.fromItemIngredient(recipe.reagent());
         ContentStack<Item, ItemStack> outputStack = ContentStack.fromStack(recipe.output());
         if (potionInput.isEmpty() || reagentInput.isEmpty() || outputStack.isEmpty()) {
             return null;

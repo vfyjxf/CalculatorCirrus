@@ -1,0 +1,526 @@
+cirrus:
+  machine:
+    world_interaction:
+      concrete_hardening: Concrete Hardening
+      concrete_hardening_hint: Bring concrete powder into contact with water in-world
+      copper_waxing: Copper Waxing
+      copper_waxing_hint: Use honeycomb to wax copper or an axe to scrape wax off
+      copper_weathering: Copper Weathering
+      copper_weathering_hint: Wait for copper to oxidize in-world or scrape oxidation with an axe
+      general: World Interaction
+      general_hint: Perform this conversion directly in the world
+      interact_with: Use %1$s on %2$s in-world
+      path_flattening: Path Flattening
+      path_flattening_hint: Right-click dirt or grass blocks with a shovel in-world
+      stripping: Log Stripping
+      stripping_hint: Right-click logs or wood blocks with an axe in-world
+      water_conversion: Water & Mud
+      water_conversion_hint: Fill bottles from a water source or use a water bottle on dirt
+  projection:
+    effect:
+      calculator_cirrus:
+        input:
+          durability_cost: Durability Cost
+          fluid_container_unpack: Fluid Container Unpack
+        output:
+          guaranteed: Guaranteed Output
+  system:
+    calculator_cirrus:
+      debug_projection: Debug Projection
+    minecraft:
+      anvil: Anvil
+      blasting: Blasting
+      brewing: Brewing
+      campfire_cooking: Campfire Cooking
+      composting: Composting
+      crafting: Crafting
+      fueling: Furnace Fuel
+      grindstone: Grindstone
+      smelting: Smelting
+      smithing: Smithing
+      smoking: Smoking
+      stonecutting: Stonecutting
+      world_interaction:
+        concrete_hardening: Concrete Hardening
+        copper_waxing: Copper Waxing
+        copper_weathering: Copper Weathering
+        path_flattening: Path Flattening
+        stripping: Log Stripping
+        water_conversion: Water & Mud
+  ui:
+    projection:
+      badge_active: ACTIVE
+      badge_active_changes: ACTIVE +%s
+      badge_all_changes: ALL +%s
+      badge_attr: ATTR
+      badge_disabled: DISABLED
+      badge_pass: PASS
+      badge_prio: PRIO %s
+      badge_tag: TAG
+      bind_global: Global Default
+      bind_global_active: ✓ Global Default
+      bind_global_tip: Use this projection variant as the global default for DAG planning
+      bind_recipe: Recipe Default
+      bind_recipe_active: ✓ Recipe Default
+      bind_recipe_tip: Use this projection variant by default for this recipe in DAG planning (click again to clear)
+      bind_system: System Default
+      bind_system_active: ✓ System Default
+      bind_system_tip: Use this projection variant by default for all recipes in this system (click again to clear)
+      catalyst_suffix: (catalyst)
+      changes_plus: '+%s changes'
+      dur_unit: dur
+      durability_label: Durability
+      durability_per_craft: '-%s / craft'
+      edits_many: '%s edits'
+      edits_one: 1 edit
+      empty_value: (empty)
+      fluid_container: Fluid Container
+      guard_failed: Guard failed
+      kind_tag: Tag
+      kind_variants: Variants
+      kv_active_effects: Active Effects
+      kv_after: After
+      kv_before: Before
+      kv_durability_cost: Durability Cost
+      kv_effect: Effect
+      kv_effects: Effects
+      kv_moved_from: Moved From
+      kv_plugin: Plugin
+      kv_reason: Reason
+      kv_tool_life: Tool Life
+      kv_total_changes: Total Changes
+      no_edits: No edits
+      none_value: (none)
+      profile_default_name: Default
+      profile_delete_tip: Delete this projection variant
+      profile_new_name: 'Variant #%s'
+      profile_save: Save
+      profile_save_as: Save As
+      profile_save_as_tip: Save current plugin toggles and parameters as a new projection variant
+      profile_save_dirty: Save*
+      profile_save_tip: Save changes to this projection variant and recompile the planning DAG
+      profile_select_tip: Switch between saved projection variants
+      profiles_title: Projection Variant
+      recipe_target: Recipe
+      removed_value: (removed)
+      side_in: IN
+      side_out: OUT
+      stage_finalize: Finalize
+      stage_finalize_desc: Filter & finalize
+      stage_guard_summary: '%1$s effects · %2$s guard'
+      stage_prepare: Prepare
+      stage_prepare_desc: Unpack & normalize
+      stage_summary: '%1$s effects · %2$s changes'
+      stage_transform: Transform
+      stage_transform_desc: Modify slots & amounts
+      stage_validate: Validate
+      stage_validate_desc: Guards & runnability
+      status_added: ADDED
+      status_adjusted: ADJUSTED
+      status_moved: MOVED
+      status_removed: REMOVED
+      status_transformed: TRANSFORMED
+      status_unchanged: UNCHANGED
+      tool_life_value: '%1$s crafts / tool (%2$s max)'
+      uses_per_tool: '%s uses/tool'
+      verb_added: added
+      verb_adjusted: adjusted
+      verb_moved: moved
+      verb_moved_from: moved from %s
+      verb_removed: removed
+      verb_transformed: transformed
+      verb_unchanged: unchanged
+    workbench:
+      assistant:
+        all_resolved: All key choices are settled — ready to craft!
+        choice_subtitle: Key Choice · %s%% Impact
+        compare_hint: Compare options below; hover to highlight affected steps.
+        est_wait: Est. Wait
+        est_work: Est. Work
+        footer_keys: ↑↓ Select · ↵ Pin · Type to filter · Esc Close
+        hand_badge: HAND
+        items_count: '%s items'
+        picker_subtitle: Search any item (@mod supported) and pick its recipe right here
+        picker_title: Pick Target & Recipe
+        pin_ban_footer: Click Pin to use this recipe · Click Ban to skip it
+        qty_label: 'Qty: ×%s'
+        raw_resource_hint: Raw resource (no crafting recipes) — click Set Target to plan gathering
+        ready_badge: READY
+        recipes_count: '%s recipes'
+        route_subtitle: Pick and compare crafting recipes
+        scope_plan: This Plan
+        scope_world: This World
+      badge:
+        fold: HIDE
+        open: OPEN
+      basket:
+        add_target_footer: Click to add as crafting target
+        available_recipes: Available Recipes
+        browse_all: Browse Items & Recipes...
+        loading_recipes: Loading recipes — hang on...
+        no_match: No matching item — try another name or @mod
+        no_recipe_match: No matching recipes for %s
+        pin_recipe_footer: Click to use this recipe for the target
+        recipe_badge: RECIPE
+        recipes_badge: '%s RECIPES'
+        row_footer: Click row to view recipes · Use ×16/×64 to adjust amount
+      checklist:
+        card_footer: Click checkbox to mark done · Click card to jump to step
+        show_steps: Show Steps
+      copilot:
+        apply_selected_footer: Click to apply to the selected step
+        ban_badge: BAN
+        ban_zone_desc: Drag any step, item, or machine here to keep it out of the plan.
+        ban_zone_title: Exclude from Plan
+        click_apply: 'Click: %s'
+        collapse_desc: Hide the right panel to give the flow chart more room.
+        collapse_title: Hide Assistant Panel
+        drag_from_footer: Drag an item or step from the flow chart or list below
+        drop_release: 'Drop: %s'
+        free_badge: FREE
+        free_zone_desc: Drag any step, item, or machine here to treat it as already owned.
+        free_zone_title: Treat as Free / Owned
+        more_rules: +%s more rules
+        remove_rule_footer: Click × to remove this rule and replan
+      database:
+        badge_advisory: NOTE
+        badge_excluded: EXCLUDED
+        collapse_sidebar_desc: Give the recipe grid the full width.
+        collapse_sidebar_title: Hide Category Sidebar
+        crumb_mod: 'Mod: %s'
+        crumb_tag: 'Tag: %s'
+        duration_label: Time
+        energy_label: Energy
+        expand_sidebar_desc: Browse recipes by machine, mod, or tag.
+        expand_sidebar_title: Show Category Sidebar
+        filter_all: All
+        filter_footer: Click to filter recipes
+        filter_machine_footer: Click to filter recipes using this machine
+        filter_multi_out: Multi-Out
+        filter_placeholder: Filter categories or machines...
+        filter_simple: Simple ≤2
+        filter_special: Special
+        folder_debug: Debug
+        source_row_meta: '%1$s · %2$s recipes'
+        sources_filter_all: All
+        sources_filter_disabled: Off
+        sources_filter_enabled: On
+        folder_world_interaction: World Interaction
+        folder_footer: Click to filter · Click arrow or double-click to fold
+        folder_minecraft: Minecraft
+        folder_native: Mod Native
+        grid_label: Grid
+        group_collapse_hint: Click this header to collapse the group.
+        group_expand_hint: Click this header to expand the group.
+        indexing_recipes: Loading recipes...
+        machines_heading: Machines (%s)
+        mod_label: Mod
+        no_matching_categories: No matching categories
+        pin_machine_footer: Hold [Shift] to pin tooltip · Click a machine to filter
+        subcategories: Sub-categories
+        system_label: Machine Type
+        tab_mods: Mods
+        tab_systems: Systems
+        tab_tags: Tags
+      dock:
+        expand_copilot_desc: Shows the right panel for step details and quick rules.
+        expand_copilot_title: Show Assistant Panel
+        expand_plans_desc: Shows the left panel with alternative crafting plans.
+        expand_plans_title: Show Plans Panel
+      facilities:
+        machine_footer: Adjust count or toggle auto-feed below
+        owned_units: Owned Count
+        passive_speed: Machine Speed
+      flow:
+        cap:
+          bt_desc: Raw materials at the bottom building up to the target.
+          bt_title: Bottom ↑ Top
+          edge_curved_desc: Smooth S-curves between steps.
+          edge_curved_title: Curved Lines
+          edge_ortho_desc: Clean angled lines with 45° corners.
+          edge_ortho_title: Right-Angle Lines
+          edge_straight_desc: Shortest direct lines between steps.
+          edge_straight_title: Straight Lines
+          edges_badge: LINES
+          fit_badge: VIEW [F]
+          fit_desc: Zoom and center to show the whole flow.
+          fit_title: Fit to Screen
+          flow_badge: VIEW [1]
+          flow_desc: Interactive step-by-step crafting flow chart.
+          flow_title: Crafting Flow
+          key1: 'Shortcut: 1'
+          key2: 'Shortcut: 2'
+          key3: 'Shortcut: 3'
+          key_f: 'Shortcut: F'
+          key_l: 'Shortcut: L'
+          key_r: 'Shortcut: R to switch'
+          lane_desc: Groups steps by machine type (Smelting, Crafting, Machines).
+          lane_title: Group by Machine
+          layout_badge: LAYOUT
+          ledger_badge: VIEW [2]
+          ledger_desc: Raw materials, stock progress, and required machines.
+          ledger_title: Materials & Machines
+          list_badge: VIEW [3]
+          list_desc: Step-by-step order ready to send to the crafting HUD.
+          list_title: Build Checklist
+          lr_desc: Materials on the left, final items on the right.
+          lr_title: Left → Right
+          menu_badge: VIEW
+          menu_desc: Change flow direction, line style, mouse/trackpad controls, and minimap.
+          menu_footer: Click to open view menu
+          menu_title: View & Layout Settings
+          reset_badge: RESET [L]
+          reset_desc: Snap manually moved cards back to the automatic layout.
+          reset_title: Reset Card Positions
+          rl_desc: Final item on the left, ingredients fanning right.
+          rl_title: Right ← Left
+          tb_desc: Vertical tree flowing top to bottom.
+          tb_title: Top ↓ Bottom
+          zoom_badge: ZOOM
+          zoom_desc: Scroll to zoom; middle-drag to pan.
+          zoom_title: Zoom Level
+        choose_target_cta: Choose Target & Recipe
+        collapsed_badge: HIDDEN
+        edge_autoline: AUTO
+        edge_catalyst: CATALYST
+        edge_loop: LOOP
+        edge_machine: MACHINE
+        edge_material: MATERIAL
+        jump_next_badge: NEXT ▶
+        jump_next_none: No later step.
+        jump_next_title: Next Step
+        jump_next_to: 'Jump to next step: %s'
+        jump_prev_badge: ◀ PREV
+        jump_prev_none: No earlier step.
+        jump_prev_title: Previous Step
+        jump_prev_to: 'Jump to previous step: %s'
+        menu:
+          edge_curved: Curved
+          edge_ortho: Angled
+          edge_straight: Straight
+          fit: Fit (F)
+          map_off: 'Map: Off'
+          map_on: 'Map: On'
+          nav_auto: Auto
+          nav_mouse: Mouse
+          nav_trackpad: Trackpad
+          overlays: Display & Prompts
+          pause_off: 'Ask: Off'
+          pause_on: 'Ask: On'
+          reset_pos: Reset Pos
+          reset_tab: Reset Plan & Rules
+          ruler_off: 'Bar: Off'
+          ruler_on: 'Bar: On'
+          scroll_macos: Scroll / Trackpad (macOS)
+          scroll_nav: Scroll Controls
+        recenter_badge: ⌖ CENTER
+        recenter_desc: Center the view on the selected step.
+        recenter_title: Center Selected Step
+        tab_flow: Flow
+        tip_stage_footer: Click stage to focus · Click an item to jump to its step
+        tip_step_footer: Click to inspect · Drag to move · Right-click for actions
+        track_badge: NAV
+        track_desc: Shows where your current view sits across the whole flow.
+        track_footer: Click or drag along the bar to pan
+        track_title: Overview Track
+      inspector:
+        alt_recipe_badge: ALT RECIPE
+        compare_desc: Open the recipe comparison window to inspect all ways to craft this item side by side.
+        compare_title: Compare All Recipes
+        hand_crafting: Hand / Crafting Table
+        scope_active_badge: ACTIVE
+        scope_saved_badge: SAVED
+        scope_session_desc: Changes made above (lock recipe, ban, owned machine) only affect this plan and won't be saved to your world.
+        scope_session_footer: Click to apply rules to this plan only
+        scope_session_title: This Plan Only
+        scope_temp_badge: TEMP
+        scope_world_desc: Changes made above are saved to this world so future plans automatically remember them.
+        scope_world_footer: Click to save rules into this world
+        scope_world_title: Save to This World
+        substitute_badge: ALT
+        switch_slot_footer: Click an option on the right to switch
+        switch_variant_footer: Click to use this ingredient instead
+        tip_action_answer: Apply the planner's top recommended choice for this step. Open the Decisions tab to compare all options.
+        tip_action_ban: Exclude this recipe so the planner finds a different way to craft this item.
+        tip_action_owned: Mark this machine as already built so the planner stops counting its build cost.
+        tip_action_pin: Lock this recipe as the preferred way to craft this item across future replans.
+        tip_action_reject: Ask the planner to avoid this step and try an alternative crafting route.
+        tip_action_stock: Mark the required amount as already owned so the planner skips gathering it.
+        variants_count: '%s options'
+      ledger:
+        grid_badge: GRID
+        layout_grid: Grid
+        layout_heading: Layout
+        layout_list: List
+        list_badge: LIST
+        locate_footer: Click to locate this step on the flow chart
+        layout_grid: Grid
+        layout_list: List
+        sort_amount: Amount
+        sort_asc: Asc
+        sort_covered: Covered
+        sort_desc: Desc
+        sort_heading: Sort
+        sort_id: ID
+        sort_missing: Missing
+        sort_name: Name By
+        steps_count: '%s steps'
+        used_in: Used In
+        view_options_desc: Switch between list or grid view and change sort order.
+        view_options_title: View & Sort Options
+      palette:
+        filter_all_badge: ALL
+        filter_all_desc: 'Search everything: items, steps, choices, and actions.'
+        filter_prefix_desc: Filter search results by prefix '%s'
+        quick_filter: Quick Filter
+        recipes_count: Recipes (%s)
+      plans:
+        collapse_desc: Hide the left panel to give the flow chart more room.
+        collapse_title: Hide Plans Panel
+        gather_build: Gather %s · Machines %s
+        steps_surplus: Steps %s · Extra %s
+        vs_equip: vs Current Machines
+        vs_wait: vs Current Wait
+        vs_work: vs Current Work
+      rail:
+        database_badge: BROWSE
+        database_desc: Browse recipes by mod or machine and add targets straight to the planner.
+        database_title: Recipe Browser
+        exit_focus_desc: Click or press Tab to show side panels again.
+        exit_focus_title: Exit Focus Mode
+        facilities_badge: RULES
+        facilities_desc: Manage owned machines and saved recipe rules.
+        facilities_title: Machines & Rules
+        planner_badge: PLANNER
+        planner_desc: Flow chart, plan comparisons, and step assistant.
+        planner_title: Crafting Planner
+        settings_badge: SETTINGS
+        settings_desc: Theme, default layout, planner limits, and stats.
+        settings_title: Settings & Status
+      recipe:
+        candidates_heading: Ingredients (%s)
+        pin_candidates_footer: Hold [Shift] to pin tooltip · Click an item to view recipes
+        view_item_recipes_footer: Click to view recipes for this item
+      tab:
+        focus_badge: FOCUS
+        focus_desc: Hide side panels to give the flow chart maximum room.
+        focus_enter: Enter Focus Mode
+        focus_exit: Exit Focus Mode
+        new_desc: Open a separate tab for another crafting goal.
+        new_title: New Plan Tab
+        switch_footer: Click to switch · Right-click to duplicate, rename, or close
+        theme_badge: THEME
+        theme_desc: Switch between dark slate and light stone styles.
+        theme_to_dark: Switch to Dark Theme
+        theme_to_light: Switch to Light Theme
+      timeline:
+        badge_base_plan: BASE PLAN
+        badge_current: CURRENT
+        badge_current_base: CURRENT · BASE
+        badge_redo: REDO
+        badge_rev: 'REV #%s'
+        footer_current_active: Current active revision · Click × to remove rule or ↑ to save
+        footer_current_base: Current base plan
+        footer_redo: Click to redo forward to this revision
+        footer_restore: Click to restore this revision
+        planner_status: Planner Status
+        promote_all_desc: Save all temporary rules to this world so future plans keep them.
+        promote_all_footer: Click to save all rules to this world
+        rules_badge: '%s RULES'
+        status_limit: LIMIT REACHED
+        status_ready: READY
+      tooltip:
+        pinned_filter: Hover to view · Click to filter
+        pinned_recipe: Hover to view · Click for recipes
+        pinned_scroll_filter: Hover · Scroll · Click to filter
+        pinned_scroll_recipe: Hover · Scroll · Click for recipes
+      scatter:
+        pick_x_axis: X Axis Metric
+        pick_y_axis: Y Axis Metric
+      topbar:
+        database_desc: View or switch the active recipe database used for planning.
+        database_title: Active Database
+        plan_search_desc: Search steps, items, or machines in the current plan and highlight matches.
+        plan_search_matches: '%s matches'
+        plan_search_placeholder: Search in current plan...
+        plan_search_title: Search Plan
+        basket_footer: Click to edit targets or add items
+        basket_title: Target List
+        no_targets: No crafting targets yet.
+        off_badge: 'OFF'
+        on_badge: 'ON'
+        redo_desc: Redo the undone change.
+        redo_empty: Nothing to redo.
+        redo_title: Redo
+        send_badge: CRAFT
+        send_desc: Pin this plan to the in-game crafting guide.
+        send_title: Send to Crafting HUD
+        targets_badge: '%s TARGETS'
+        undo_desc: Undo the last rule or target change.
+        undo_empty: Nothing to undo.
+        undo_title: Undo
+cirrus.ui.workbench.assistant.active: Active
+cirrus.ui.workbench.assistant.ban: Ban
+cirrus.ui.workbench.assistant.baseline: Baseline / Neutral
+cirrus.ui.workbench.assistant.formula: Recipe Formula
+cirrus.ui.workbench.assistant.guided_title: Guided Decision
+cirrus.ui.workbench.assistant.need_mach: Need Machine
+cirrus.ui.workbench.assistant.no_items: No items match
+cirrus.ui.workbench.assistant.no_recipes: No matching recipes under current filter.
+cirrus.ui.workbench.assistant.pin_use: Pin Use
+cirrus.ui.workbench.assistant.select_left: Select an item on the left
+cirrus.ui.workbench.assistant.sort: 'Sort:'
+cirrus.ui.workbench.assistant.title: Recipe Assistant
+cirrus.ui.workbench.basket.primary_recipe: Primary Recipe
+cirrus.ui.workbench.checklist.readiness: Ready
+cirrus.ui.workbench.common.compare_ellipsis: Compare...
+cirrus.ui.workbench.common.formula: Formula
+cirrus.ui.workbench.common.pin: Pin
+cirrus.ui.workbench.copilot.drag_hint: Drag a card or item here
+cirrus.ui.workbench.copilot.no_plan_items: No active plan items
+cirrus.ui.workbench.copilot.plan_items: Plan Items (Drag Above)
+cirrus.ui.workbench.copilot.plan_machines: Plan Machines (Drag)
+cirrus.ui.workbench.copilot.scope_label: Applies To
+cirrus.ui.workbench.copilot.selected_step: Selected Step
+cirrus.ui.workbench.database.all_recipes: All Recipes
+cirrus.ui.workbench.database.catalog_share: Catalog Share
+cirrus.ui.workbench.database.categories: Categories
+cirrus.ui.workbench.database.machine: Machine
+cirrus.ui.workbench.database.plan_target: Plan Target
+cirrus.ui.workbench.flow.bookmark_save: ☆ Bookmark
+cirrus.ui.workbench.flow.bookmark_saved: ★ Saved
+cirrus.ui.workbench.flow.bookmark_tip_body: Saves this plan flow to the JEI bookmark sidebar with live material readiness.
+cirrus.ui.workbench.flow.bookmark_tip_remove: Saved in JEI bookmarks. Click to remove.
+cirrus.ui.workbench.flow.bookmark_tip_title: Bookmark Plan Flow
+cirrus.ui.workbench.flow.btn_guide: Guide
+cirrus.ui.workbench.flow.btn_skip: Skip
+cirrus.ui.workbench.flow.conduit_style_label: Line Style
+cirrus.ui.workbench.flow.critical_path: Critical Path
+cirrus.ui.workbench.flow.direction_label: Flow Direction
+cirrus.ui.workbench.flow.edge_share: Flow Share
+cirrus.ui.workbench.flow.tab_copilot: Assistant
+cirrus.ui.workbench.flow.tab_ledger: Materials
+cirrus.ui.workbench.flow.tab_list: List
+cirrus.ui.workbench.flow.tab_plans: Plans
+cirrus.ui.workbench.flow.tip_critical: Critical
+cirrus.ui.workbench.flow.tip_flow: Flow
+cirrus.ui.workbench.flow.tip_steps: Steps
+cirrus.ui.workbench.flow.tip_time_share: Time Share
+cirrus.ui.workbench.flow.tip_topology: Structure
+cirrus.ui.workbench.inspector.recipe: Recipe
+cirrus.ui.workbench.inspector.slot_index: Slot Index
+cirrus.ui.workbench.inspector.substitutes: Substitutes
+cirrus.ui.workbench.ledger.surplus_outputs: Surplus Outputs
+cirrus.ui.workbench.palette.basket: Basket
+cirrus.ui.workbench.palette.execute: Execute
+cirrus.ui.workbench.palette.raw_resource: Raw resource (no craft recipes)
+cirrus.ui.workbench.palette.select_preview: Select an item to preview
+cirrus.ui.workbench.palette.set_target: Set Target
+cirrus.ui.workbench.tab.targets: Targets
+cirrus.ui.workbench.theme.dark_short: Dark
+cirrus.ui.workbench.theme.light_short: Light
+cirrus.ui.workbench.timeline.recipes_evaluated: Recipes Evaluated
+cirrus.ui.workbench.timeline.solve_time: Solve Time
+cirrus.ui.workbench.timeline.subgraph_nodes: Items Checked
+cirrus.ui.workbench.topbar.demands: Targets
+cirrus.ui.workbench.topbar.zen_short: Focus

@@ -22,6 +22,7 @@ import dev.vfyjxf.cirrus.api.planning.graph.InputSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.OutputSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RecipeAdvisory;
 import dev.vfyjxf.cirrus.api.planning.graph.RecipeRole;
+import dev.vfyjxf.cirrus.api.planning.graph.SccTopology;
 import dev.vfyjxf.cirrus.api.planning.graph.SystemAdmission;
 import dev.vfyjxf.cirrus.api.planning.human.CostOverrideRule;
 import dev.vfyjxf.cirrus.api.planning.human.CycleBreakRule;
@@ -172,6 +173,7 @@ public final class ConeExtractor {
         // 1. Wave-based (depth-first-per-rank) extraction with depth-tapered fanout.
         LinkedHashSet<ComponentStackKey> visitedNodes = new LinkedHashSet<>();
         Map<ComponentStackKey, Integer> nodeDepth = new HashMap<>();
+        Map<ComponentStackKey, Integer> expandedRankCount = new HashMap<>();
         Map<Integer, CompiledRecipe> extractedRecipes = new LinkedHashMap<>();
         Map<ComponentStackKey, List<CompiledRecipe>> rankedProducersCache = new HashMap<>();
         Map<ComponentStackKey, Set<String>> blockingRules = new HashMap<>();
@@ -321,10 +323,12 @@ public final class ConeExtractor {
                     }
                 }
 
-                // In wave 0, expand rank 0; in wave k, expand up to depthCap (always including pinned recipes).
+                // Expand all unexpanded ranks up to min(wave + 1, effectiveCap) so nodes discovered in
+                // later waves (wave >= 1) never skip their rank-0..wave-1 producers.
                 int effectiveCap = hasPinned ? maxProdPerRes : depthCap;
                 int limit = Math.min(Math.min(wave + 1, effectiveCap), ranked.size());
-                int startRank = (wave == 0) ? 0 : Math.min(wave, limit);
+                int prevExpanded = expandedRankCount.getOrDefault(v, 0);
+                int startRank = Math.min(prevExpanded, limit);
                 int childDepth = vDepth + 1;
                 for (int ri = startRank; ri < limit; ri++) {
                     CompiledRecipe r = ranked.get(ri);
@@ -385,6 +389,9 @@ public final class ConeExtractor {
                             }
                         }
                     }
+                }
+                if (limit > prevExpanded) {
+                    expandedRankCount.put(v, limit);
                 }
             }
             if (truncated) {
@@ -680,20 +687,6 @@ public final class ConeExtractor {
         }
 
         // 4. Incremental O(|E_cone|) Acquisition Stratification (A4/A5).
-        int[] tier = new int[nodeCount];
-        Arrays.fill(tier, ConeModel.infTier);
-        int[] bfsQueue = new int[Math.max(16, nodeCount * 2)];
-        int qHead = 0, qTail = 0;
-        boolean[] inQueue = new boolean[nodeCount];
-
-        for (int u = 0; u < nodeCount; u++) {
-            if (!bannedRes[u] && (usableStock[u] > 0L || bestLines[u] != null || freeBase[u] || acqOpts[u] != null)) {
-                tier[u] = 0;
-                bfsQueue[qTail++] = u;
-                inQueue[u] = true;
-            }
-        }
-
         // Build compact local slot/catalyst/output structures for stratification.
         int totalInSlots = 0, totalCatSlots = 0, totalOuts = 0;
         for (int r = 0; r < recipeCount; r++) {
@@ -703,11 +696,7 @@ public final class ConeExtractor {
         }
         int totalStratSlots = totalInSlots + totalCatSlots;
         int[] stratSlotStart = new int[recipeCount + 1];
-        int[] slotMinTier = new int[totalStratSlots];
-        Arrays.fill(slotMinTier, ConeModel.infTier);
-        int[] unmetSlots = new int[recipeCount];
-        int[] recBestTier = new int[recipeCount];
-        Arrays.fill(recBestTier, ConeModel.infTier);
+        int[] initialUnmetSlots = new int[recipeCount];
 
         // Local candidate lists per strat-slot (filtered to in-cone & non-banned & HARD_PIN tag rule).
         int[][] stratSlotCands = new int[totalStratSlots][];
@@ -748,7 +737,7 @@ public final class ConeExtractor {
                 unmet++;
                 slotCur++;
             }
-            unmetSlots[r] = unmet;
+            initialUnmetSlots[r] = unmet;
 
             outStart[r] = outCur;
             for (OutputSlot o : rec.outputs()) {
@@ -793,128 +782,129 @@ public final class ConeExtractor {
             recTierStep[r] = step;
         }
 
-        // Propagate weighted monotone tiers through recipes and active cycle macros.
-        while (qHead != qTail) {
-            int u = bfsQueue[qHead++];
-            if (qHead == bfsQueue.length) qHead = 0;
-            inQueue[u] = false;
-            int tu = tier[u];
-
-            for (int idx = resToSlotStart[u]; idx < resToSlotStart[u + 1]; idx++) {
-                int ss = resToSlotId[idx];
-                if (tu >= slotMinTier[ss]) {
-                    continue;
-                }
-                int r = resToSlotRec[idx];
-                if (slotMinTier[ss] == ConeModel.infTier) {
-                    unmetSlots[r]--;
-                }
-                slotMinTier[ss] = tu;
-                if (unmetSlots[r] == 0) {
-                    int maxSlot = 0;
-                    for (int k = stratSlotStart[r]; k < stratSlotStart[r + 1]; k++) {
-                        if (slotMinTier[k] > maxSlot) {
-                            maxSlot = slotMinTier[k];
-                        }
-                    }
-                    int rTier = maxSlot + recTierStep[r];
-                    if (rTier < recBestTier[r]) {
-                        recBestTier[r] = rTier;
-                        for (int oi = outStart[r]; oi < outStart[r + 1]; oi++) {
-                            int v = outRes[oi];
-                            if (!bannedRes[v] && rTier < tier[v]) {
-                                tier[v] = rTier;
-                                if (!inQueue[v]) {
-                                    bfsQueue[qTail++] = v;
-                                    if (qTail == bfsQueue.length) qTail = 0;
-                                    inQueue[v] = true;
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Also propagate cycle macros whenever all seeds + negative reagents have finite tier.
-            for (CompiledCycleMacro m : candidateMacros) {
-                int maxInTier = 0;
-                boolean ok = true;
-                for (ComponentStackKey s : m.workingSeeds().keySet()) {
-                    Integer ls = localByKey.get(s);
-                    if (ls == null || tier[ls] >= ConeModel.infTier) {
-                        ok = false;
-                        break;
-                    }
-                    if (tier[ls] > maxInTier) maxInTier = tier[ls];
-                }
-                if (!ok) continue;
-                for (var e : m.netDeltaPerIter().entrySet()) {
-                    if (e.getValue() < 0L) {
-                        Integer lr = localByKey.get(e.getKey());
-                        if (lr == null || tier[lr] >= ConeModel.infTier) {
-                            ok = false;
-                            break;
-                        }
-                        if (tier[lr] > maxInTier) maxInTier = tier[lr];
-                    }
-                }
-                if (!ok) continue;
-                int mTier = maxInTier + 1;
-                for (var e : m.netDeltaPerIter().entrySet()) {
-                    if (e.getValue() > 0L) {
-                        Integer lo = localByKey.get(e.getKey());
-                        if (lo != null && !bannedRes[lo] && mTier < tier[lo]) {
-                            tier[lo] = mTier;
-                            if (!inQueue[lo]) {
-                                bfsQueue[qTail++] = lo;
-                                if (qTail == bfsQueue.length) qTail = 0;
-                                inQueue[lo] = true;
-                            }
-                        }
-                    }
-                }
+        boolean anyUsableStock = false;
+        for (int u = 0; u < nodeCount; u++) {
+            if (!bannedRes[u] && usableStock[u] > 0L) {
+                anyUsableStock = true;
+                break;
             }
         }
+
+        // Reachability stratification (includes finite usableStock so stocked-only rare items remain reachable).
+        StratificationResult reachStrat = runStratification(
+            nodeCount,
+            recipeCount,
+            totalStratSlots,
+            bannedRes,
+            usableStock,
+            bestLines,
+            freeBase,
+            acqOpts,
+            true,
+            stratSlotStart,
+            initialUnmetSlots,
+            outStart,
+            outRes,
+            resToSlotStart,
+            resToSlotId,
+            resToSlotRec,
+            recTierStep,
+            candidateMacros,
+            localByKey
+        );
+        int[] tier = reachStrat.tier();
+        int[] slotMinTier = reachStrat.slotMinTier();
+        int[] unmetSlots = reachStrat.unmetSlots();
+
+        // Replenishable supply stratification (excludes finite usableStock so partial inventory stock on an
+        // SCC member never crushes psi to 0 and deactivates all its legitimate producers).
+        StratificationResult supplyStrat = anyUsableStock
+                ? runStratification(
+                    nodeCount,
+                    recipeCount,
+                    totalStratSlots,
+                    bannedRes,
+                    usableStock,
+                    bestLines,
+                    freeBase,
+                    acqOpts,
+                    false,
+                    stratSlotStart,
+                    initialUnmetSlots,
+                    outStart,
+                    outRes,
+                    resToSlotStart,
+                    resToSlotId,
+                    resToSlotRec,
+                    recTierStep,
+                    candidateMacros,
+                    localByKey
+                )
+                : reachStrat;
+        int[] supplyTier = supplyStrat.tier();
+        int[] supplySlotMinTier = supplyStrat.slotMinTier();
+        int[] supplyUnmetSlots = supplyStrat.unmetSlots();
 
         // 5. Binding-level monotonicity & active recipe classification.
         byte[] recActive = new byte[recipeCount];
         int[] recPsi = new int[recipeCount];
         Arrays.fill(recPsi, ConeModel.infTier);
+        boolean[] recUseSupplyMono = new boolean[recipeCount];
         boolean[] hasActiveProducer = new boolean[nodeCount];
         boolean[] isCoproduced = new boolean[nodeCount];
+        boolean[] outMonotoneValid = new boolean[totalOuts];
 
         for (int r = 0; r < recipeCount; r++) {
             if (unmetSlots[r] > 0) {
                 continue;
             }
-            int psi = ConeModel.infTier;
-            boolean anyOutInScc = false;
+            int minTierOut = ConeModel.infTier;
+            int minSupplyTierOut = ConeModel.infTier;
             for (int oi = outStart[r]; oi < outStart[r + 1]; oi++) {
                 int v = outRes[oi];
-                if (tier[v] < psi) psi = tier[v];
-                if (graph.sccTopology().isInNonTrivialScc(resKeys[v])) {
-                    anyOutInScc = true;
-                }
+                if (tier[v] < minTierOut) minTierOut = tier[v];
+                if (supplyTier[v] < minSupplyTierOut) minSupplyTierOut = supplyTier[v];
             }
-            recPsi[r] = psi;
-            if (psi >= ConeModel.infTier) {
+            if (minTierOut >= ConeModel.infTier) {
                 continue;
             }
+            boolean useSupplyMono = minSupplyTierOut < ConeModel.infTier && supplyUnmetSlots[r] == 0;
+            int[] monoNodeTier = useSupplyMono ? supplyTier : tier;
+            int[] monoSlotMinTier = useSupplyMono ? supplySlotMinTier : slotMinTier;
+            recUseSupplyMono[r] = useSupplyMono;
 
             boolean pinned = recPinned[r];
             boolean reversible = recObjects[r].isReversibleConversion();
             int inCount = recObjects[r].inputs().size();
             int baseSS = stratSlotStart[r];
 
-            boolean allSlotsHaveMonotone = true;
-            if (anyOutInScc && !pinned) {
-                for (int i = 0; i < inCount; i++) {
-                    if (slotMinTier[baseSS + i] >= psi) {
-                        allSlotsHaveMonotone = false;
-                        break;
+            int maxInTier = -1;
+            for (int i = 0; i < inCount; i++) {
+                int st = monoSlotMinTier[baseSS + i];
+                if (st > maxInTier) {
+                    maxInTier = st;
+                }
+            }
+
+            // Per-output monotonicity: a multi-output recipe returning a low-tier container/byproduct
+            // (e.g. glass_bottle/bucket at tier 0) alongside a higher-tier product (e.g. tier 20)
+            // remains active for the higher-tier output without creating a cycle on the low-tier output.
+            boolean anyMonotoneOut = false;
+            int bestMonoPsi = -1;
+            for (int oi = outStart[r]; oi < outStart[r + 1]; oi++) {
+                int v = outRes[oi];
+                int vt = monoNodeTier[v];
+                boolean inScc = graph.sccTopology().isInNonTrivialScc(resKeys[v]);
+                boolean valid = pinned || !inScc || (vt < ConeModel.infTier && maxInTier < vt);
+                outMonotoneValid[oi] = valid;
+                if (valid) {
+                    anyMonotoneOut = true;
+                    if (vt < ConeModel.infTier && vt > bestMonoPsi) {
+                        bestMonoPsi = vt;
                     }
                 }
             }
+            recPsi[r] = bestMonoPsi >= 0 ? bestMonoPsi : (useSupplyMono ? minSupplyTierOut : minTierOut);
 
             if (reversible) {
                 boolean inputHasStockOrLine = false;
@@ -930,19 +920,23 @@ public final class ConeExtractor {
                 if (inputHasStockOrLine) {
                     mode |= ConeModel.activeConvert;
                 }
-                if (allSlotsHaveMonotone || pinned) {
+                if (anyMonotoneOut || pinned) {
                     mode |= ConeModel.activeStandard;
                 }
                 recActive[r] = mode;
             } else {
-                if (allSlotsHaveMonotone || pinned) {
+                if (anyMonotoneOut || pinned) {
                     recActive[r] = ConeModel.activeStandard;
                 }
             }
 
             if (recActive[r] != ConeModel.activeNone) {
                 int oCnt = outStart[r + 1] - outStart[r];
+                boolean isConvert = (recActive[r] & ConeModel.activeConvert) != 0;
                 for (int oi = outStart[r]; oi < outStart[r + 1]; oi++) {
+                    if (!isConvert && !outMonotoneValid[oi]) {
+                        continue;
+                    }
                     int v = outRes[oi];
                     hasActiveProducer[v] = true;
                     if (oCnt > 1) {
@@ -964,7 +958,7 @@ public final class ConeExtractor {
                     || acqOpts[u] == null) {
                 isSingletonRes[u] = true;
             } else {
-                CostVector unitCost = StepCosts.acquireCost(acqOpts[u], 1L, freeBase[u]);
+                CostVector unitCost = StepCosts.acquireCost(resKeys[u], acqOpts[u], 1L, freeBase[u]);
                 leafSigMemo[u] = unitCost.quantizedSignature();
             }
         }
@@ -1004,7 +998,10 @@ public final class ConeExtractor {
                 if (recActive[r] != ConeModel.activeNone && rawLocal.length > 0) {
                     // Filter to reachable & (when in SCC and not convert-only) monotone candidates.
                     boolean requireMono = enforceMonotone && recActive[r] == ConeModel.activeStandard;
-                    int[] filtered = filterReachable(rawLocal, tier, requireMono ? psi : ConeModel.infTier);
+                    int[] monoNodeTier = recUseSupplyMono[r] ? supplyTier : tier;
+                    int[] filtered = requireMono
+                            ? filterReachableMonotone(rawLocal, tier, monoNodeTier, psi)
+                            : filterReachable(rawLocal, tier, ConeModel.infTier);
                     if (filtered.length == 0 && recActive[r] != ConeModel.activeNone) {
                         filtered = filterReachable(rawLocal, tier, ConeModel.infTier);
                     }
@@ -1065,7 +1062,9 @@ public final class ConeExtractor {
         }
         for (int r = 0; r < recipeCount; r++) {
             if (recActive[r] == ConeModel.activeNone) continue;
+            boolean isConvert = (recActive[r] & ConeModel.activeConvert) != 0;
             for (int oi = outStart[r]; oi < outStart[r + 1]; oi++) {
+                if (!isConvert && !outMonotoneValid[oi]) continue;
                 localProds.get(outRes[oi]).add(r);
             }
         }
@@ -1206,6 +1205,23 @@ public final class ConeExtractor {
         );
     }
 
+    /**
+     * Returns true when a reversible conversion packs multiple units into fewer units
+     * (e.g., 9 ingots -> 1 block or 9 blocks -> 1 compressed 1x block). Packing moves down
+     * the compression ladder toward base inputs and must remain eligible even when modded
+     * non-reversible recipes also exist for the same storage block.
+     */
+    private static boolean isReversiblePackingUp(CompiledRecipe r) {
+        if (r.inputs().isEmpty() || r.outputs().size() != 1) {
+            return false;
+        }
+        long totalIn = 0L;
+        for (InputSlot s : r.inputs()) {
+            totalIn += s.amountPerBatch();
+        }
+        return totalIn > r.outputs().get(0).amountPerBatch();
+    }
+
     private static boolean canAcquireDirectly(
         ComponentStackKey key,
         AcquisitionOracle oracle,
@@ -1280,6 +1296,7 @@ public final class ConeExtractor {
                 continue;
             }
             if (r.isReversibleConversion()
+                    && !isReversiblePackingUp(r)
                     && !isDirectTarget
                     && !guidance.isRecipePinned(r.key())
                     && !hasStockedOrLineInput(r, usableMap, linesByRes)) {
@@ -1304,6 +1321,9 @@ public final class ConeExtractor {
             return List.of();
         }
 
+        var scc = graph.sccTopology();
+        int targetSccId = (scc != null && scc.isInNonTrivialScc(target)) ? scc.sccIdOf(target) : -1;
+
         eligible.sort((a, b) -> {
             boolean pa = guidance.isRecipePinned(a.key());
             boolean pb = guidance.isRecipePinned(b.key());
@@ -1311,6 +1331,9 @@ public final class ConeExtractor {
             int advA = pa ? 0 : a.advisory().ordinal();
             int advB = pb ? 0 : b.advisory().ordinal();
             if (advA != advB) return Integer.compare(advA, advB);
+            int intraA = isIntraSccCycleWithoutStock(a, scc, targetSccId, usableMap, linesByRes) ? 1 : 0;
+            int intraB = isIntraSccCycleWithoutStock(b, scc, targetSccId, usableMap, linesByRes) ? 1 : 0;
+            if (intraA != intraB) return Integer.compare(intraA, intraB);
             int revA = a.isReversibleConversion() ? 1 : 0;
             int revB = b.isReversibleConversion() ? 1 : 0;
             if (revA != revB) return Integer.compare(revA, revB);
@@ -1335,7 +1358,17 @@ public final class ConeExtractor {
         // Diversify recipes across distinct recipe systems within equal quality tiers so one
         // alphabetically-first system (e.g. blasting ore variants) never crowds out alternatives (e.g. smelting).
         if (eligible.size() > 2) {
-            eligible = diversifyBySystemWithinTier(eligible, fac, guidance, ownedMachines, ownedCaps);
+            eligible = diversifyBySystemWithinTier(
+                eligible,
+                scc,
+                targetSccId,
+                usableMap,
+                linesByRes,
+                fac,
+                guidance,
+                ownedMachines,
+                ownedCaps
+            );
         }
 
         if (eligible.size() <= maxProdPerRes) {
@@ -1391,8 +1424,59 @@ public final class ConeExtractor {
         return true;
     }
 
+    /**
+     * Returns true when {@code target} belongs to a non-trivial SCC and {@code r} has at least one
+     * input or catalyst slot whose candidates are all inside that same SCC (and none are currently
+     * stocked or line-supplied). Ranking external-entry recipes strictly ahead of intra-SCC cycle
+     * recipes prevents hand-craftable deconstruction/brick loops from filling {@code maxProdPerRes}
+     * and crowding out legitimate machine producers.
+     */
+    private static boolean isIntraSccCycleWithoutStock(
+        CompiledRecipe r,
+        @Nullable SccTopology scc,
+        int targetSccId,
+        Map<ComponentStackKey, Long> usableMap,
+        Map<ComponentStackKey, List<AutomatedLine>> linesByRes
+    ) {
+        if (scc == null || targetSccId < 0) {
+            return false;
+        }
+        if (hasStockedOrLineInput(r, usableMap, linesByRes)) {
+            return false;
+        }
+        for (InputSlot slot : r.inputs()) {
+            boolean anyOutside = false;
+            for (ComponentStackKey cand : slot.candidates()) {
+                if (scc.sccIdOf(cand) != targetSccId) {
+                    anyOutside = true;
+                    break;
+                }
+            }
+            if (!anyOutside) {
+                return true;
+            }
+        }
+        for (CatalystSlot cat : r.catalysts()) {
+            boolean anyOutside = false;
+            for (ComponentStackKey cand : cat.candidates()) {
+                if (scc.sccIdOf(cand) != targetSccId) {
+                    anyOutside = true;
+                    break;
+                }
+            }
+            if (!anyOutside) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static long producerQualityBucket(
         CompiledRecipe r,
+        @Nullable SccTopology scc,
+        int targetSccId,
+        Map<ComponentStackKey, Long> usableMap,
+        Map<ComponentStackKey, List<AutomatedLine>> linesByRes,
         FacilitySnapshot fac,
         HumanGuidanceView guidance,
         Set<MachineEntry> ownedMachines,
@@ -1401,6 +1485,7 @@ public final class ConeExtractor {
         boolean pinned = guidance.isRecipePinned(r.key());
         long b = pinned ? 0L : 1L;
         b = (b << 3) | (pinned ? 0L : r.advisory().ordinal());
+        b = (b << 1) | (isIntraSccCycleWithoutStock(r, scc, targetSccId, usableMap, linesByRes) ? 1L : 0L);
         b = (b << 1) | (r.isReversibleConversion() ? 1L : 0L);
         b = (b << 1) | (isMachineOwned(r, fac, ownedMachines, ownedCaps) ? 0L : 1L);
         b = (b << 1) | (r.isSuspiciousJei() ? 1L : 0L);
@@ -1410,6 +1495,10 @@ public final class ConeExtractor {
 
     private static List<CompiledRecipe> diversifyBySystemWithinTier(
         List<CompiledRecipe> sorted,
+        @Nullable SccTopology scc,
+        int targetSccId,
+        Map<ComponentStackKey, Long> usableMap,
+        Map<ComponentStackKey, List<AutomatedLine>> linesByRes,
         FacilitySnapshot fac,
         HumanGuidanceView guidance,
         Set<MachineEntry> ownedMachines,
@@ -1418,10 +1507,10 @@ public final class ConeExtractor {
         List<CompiledRecipe> out = new ArrayList<>(sorted.size());
         int i = 0;
         while (i < sorted.size()) {
-            long bucket = producerQualityBucket(sorted.get(i), fac, guidance, ownedMachines, ownedCaps);
+            long bucket = producerQualityBucket(sorted.get(i), scc, targetSccId, usableMap, linesByRes, fac, guidance, ownedMachines, ownedCaps);
             int j = i + 1;
             while (j < sorted.size()
-                    && producerQualityBucket(sorted.get(j), fac, guidance, ownedMachines, ownedCaps) == bucket) {
+                    && producerQualityBucket(sorted.get(j), scc, targetSccId, usableMap, linesByRes, fac, guidance, ownedMachines, ownedCaps) == bucket) {
                 j++;
             }
             if (j - i <= 2) {
@@ -1762,6 +1851,158 @@ public final class ConeExtractor {
         return len == buf.length ? buf : Arrays.copyOf(buf, len);
     }
 
+    private record StratificationResult(int[] tier, int[] slotMinTier, int[] unmetSlots) {}
+
+    private static StratificationResult runStratification(
+        int nodeCount,
+        int recipeCount,
+        int totalStratSlots,
+        boolean[] bannedRes,
+        long[] usableStock,
+        AutomatedLine[] bestLines,
+        boolean[] freeBase,
+        AcquisitionOption[] acqOpts,
+        boolean includeUsableStock,
+        int[] stratSlotStart,
+        int[] initialUnmetSlots,
+        int[] outStart,
+        int[] outRes,
+        int[] resToSlotStart,
+        int[] resToSlotId,
+        int[] resToSlotRec,
+        int[] recTierStep,
+        List<CompiledCycleMacro> candidateMacros,
+        Map<ComponentStackKey, Integer> localByKey
+    ) {
+        int[] tier = new int[nodeCount];
+        Arrays.fill(tier, ConeModel.infTier);
+        int[] bfsQueue = new int[Math.max(16, nodeCount * 2)];
+        int qHead = 0, qTail = 0;
+        boolean[] inQueue = new boolean[nodeCount];
+
+        for (int u = 0; u < nodeCount; u++) {
+            boolean seed = (includeUsableStock && usableStock[u] > 0L)
+                    || bestLines[u] != null
+                    || freeBase[u]
+                    || acqOpts[u] != null;
+            if (!bannedRes[u] && seed) {
+                tier[u] = 0;
+                bfsQueue[qTail++] = u;
+                inQueue[u] = true;
+            }
+        }
+
+        int[] slotMinTier = new int[totalStratSlots];
+        Arrays.fill(slotMinTier, ConeModel.infTier);
+        int[] unmetSlots = Arrays.copyOf(initialUnmetSlots, recipeCount);
+        int[] recBestTier = new int[recipeCount];
+        Arrays.fill(recBestTier, ConeModel.infTier);
+
+        // Seed zero-input recipes (no input or catalyst slots, e.g., condenser / collector recipes)
+        // that have unmetSlots[r] == 0 from the start and therefore never trigger via resToSlotRec.
+        for (int r = 0; r < recipeCount; r++) {
+            if (unmetSlots[r] == 0) {
+                int rTier = recTierStep[r];
+                if (rTier < recBestTier[r]) {
+                    recBestTier[r] = rTier;
+                    for (int oi = outStart[r]; oi < outStart[r + 1]; oi++) {
+                        int v = outRes[oi];
+                        if (!bannedRes[v] && rTier < tier[v]) {
+                            tier[v] = rTier;
+                            if (!inQueue[v]) {
+                                bfsQueue[qTail++] = v;
+                                if (qTail == bfsQueue.length) qTail = 0;
+                                inQueue[v] = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        while (qHead != qTail) {
+            int u = bfsQueue[qHead++];
+            if (qHead == bfsQueue.length) qHead = 0;
+            inQueue[u] = false;
+            int tu = tier[u];
+
+            for (int idx = resToSlotStart[u]; idx < resToSlotStart[u + 1]; idx++) {
+                int ss = resToSlotId[idx];
+                if (tu >= slotMinTier[ss]) {
+                    continue;
+                }
+                int r = resToSlotRec[idx];
+                if (slotMinTier[ss] == ConeModel.infTier) {
+                    unmetSlots[r]--;
+                }
+                slotMinTier[ss] = tu;
+                if (unmetSlots[r] == 0) {
+                    int maxSlot = 0;
+                    for (int k = stratSlotStart[r]; k < stratSlotStart[r + 1]; k++) {
+                        if (slotMinTier[k] > maxSlot) {
+                            maxSlot = slotMinTier[k];
+                        }
+                    }
+                    int rTier = maxSlot + recTierStep[r];
+                    if (rTier < recBestTier[r]) {
+                        recBestTier[r] = rTier;
+                        for (int oi = outStart[r]; oi < outStart[r + 1]; oi++) {
+                            int v = outRes[oi];
+                            if (!bannedRes[v] && rTier < tier[v]) {
+                                tier[v] = rTier;
+                                if (!inQueue[v]) {
+                                    bfsQueue[qTail++] = v;
+                                    if (qTail == bfsQueue.length) qTail = 0;
+                                    inQueue[v] = true;
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            for (CompiledCycleMacro m : candidateMacros) {
+                int maxInTier = 0;
+                boolean ok = true;
+                for (ComponentStackKey s : m.workingSeeds().keySet()) {
+                    Integer ls = localByKey.get(s);
+                    if (ls == null || tier[ls] >= ConeModel.infTier) {
+                        ok = false;
+                        break;
+                    }
+                    if (tier[ls] > maxInTier) maxInTier = tier[ls];
+                }
+                if (!ok) continue;
+                for (var e : m.netDeltaPerIter().entrySet()) {
+                    if (e.getValue() < 0L) {
+                        Integer lr = localByKey.get(e.getKey());
+                        if (lr == null || tier[lr] >= ConeModel.infTier) {
+                            ok = false;
+                            break;
+                        }
+                        if (tier[lr] > maxInTier) maxInTier = tier[lr];
+                    }
+                }
+                if (!ok) continue;
+                int mTier = maxInTier + 1;
+                for (var e : m.netDeltaPerIter().entrySet()) {
+                    if (e.getValue() > 0L) {
+                        Integer lo = localByKey.get(e.getKey());
+                        if (lo != null && !bannedRes[lo] && mTier < tier[lo]) {
+                            tier[lo] = mTier;
+                            if (!inQueue[lo]) {
+                                bfsQueue[qTail++] = lo;
+                                if (qTail == bfsQueue.length) qTail = 0;
+                                inQueue[lo] = true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return new StratificationResult(tier, slotMinTier, unmetSlots);
+    }
+
     private static int[] filterReachable(int[] raw, int[] tier, int maxExclusiveTier) {
         int count = 0;
         for (int u : raw) {
@@ -1772,6 +2013,25 @@ public final class ConeExtractor {
         int w = 0;
         for (int u : raw) {
             if (tier[u] < maxExclusiveTier) out[w++] = u;
+        }
+        return out;
+    }
+
+    private static int[] filterReachableMonotone(
+        int[] raw,
+        int[] reachTier,
+        int[] monoTier,
+        int maxExclusiveMonoTier
+    ) {
+        int count = 0;
+        for (int u : raw) {
+            if (reachTier[u] < ConeModel.infTier && monoTier[u] < maxExclusiveMonoTier) count++;
+        }
+        if (count == raw.length) return raw;
+        int[] out = new int[count];
+        int w = 0;
+        for (int u : raw) {
+            if (reachTier[u] < ConeModel.infTier && monoTier[u] < maxExclusiveMonoTier) out[w++] = u;
         }
         return out;
     }

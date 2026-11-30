@@ -393,11 +393,11 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
 
     private static String statusLabel(SlotDiff.DiffStatus status, String badge) {
         String name = switch (status) {
-            case added -> "ADDED";
-            case removed -> "REMOVED";
-            case adjusted -> "ADJUSTED";
-            case transformed -> "TRANSFORMED";
-            case moved -> "MOVED";
+            case added -> Component.translatable("cirrus.ui.projection.status_added").getString();
+            case removed -> Component.translatable("cirrus.ui.projection.status_removed").getString();
+            case adjusted -> Component.translatable("cirrus.ui.projection.status_adjusted").getString();
+            case transformed -> Component.translatable("cirrus.ui.projection.status_transformed").getString();
+            case moved -> Component.translatable("cirrus.ui.projection.status_moved").getString();
             case unchanged -> "";
         };
         if (name.isEmpty()) {
@@ -442,32 +442,32 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
                 .badge(statusLabel(slot.status(), slot.deltaBadge()), statusTone(slot.status()))
                 .subtitle(slot.address().channel().name().toUpperCase() + " " + slot.address().shortLabel());
         builder.keyValue(
-            "Before",
-            slot.before() == null ? "(empty)" : contentSummary(slot.before()),
+            Component.translatable("cirrus.ui.projection.kv_before"),
+            Component.literal(slot.before() == null ? Component.translatable("cirrus.ui.projection.empty_value").getString() : contentSummary(slot.before())),
             OreUiRichTooltip.Tone.secondary
         );
         builder.keyValue(
-            "After",
-            slot.after() == null ? "(removed)" : contentSummary(slot.after()),
+            Component.translatable("cirrus.ui.projection.kv_after"),
+            Component.literal(slot.after() == null ? Component.translatable("cirrus.ui.projection.removed_value").getString() : contentSummary(slot.after())),
             statusTone(slot.status())
         );
         if (slot.after() instanceof DurabilityContent durability) {
             builder.keyValue(
-                "Durability Cost",
-                "-" + durability.durabilityCost() + " / craft",
+                Component.translatable("cirrus.ui.projection.kv_durability_cost"),
+                Component.translatable("cirrus.ui.projection.durability_per_craft", durability.durabilityCost()),
                 durability.consumesWholeTool() ? OreUiRichTooltip.Tone.danger : OreUiRichTooltip.Tone.warning
             );
             int maxDur = durability.maxDurability();
             if (maxDur > 0) {
                 builder.keyValue(
-                    "Tool Life",
-                    durability.usesPerTool() + " crafts / tool (" + maxDur + " max)",
+                    Component.translatable("cirrus.ui.projection.kv_tool_life"),
+                    Component.translatable("cirrus.ui.projection.tool_life_value", durability.usesPerTool(), maxDur),
                     OreUiRichTooltip.Tone.secondary
                 );
             }
         }
         if (slot.movedFrom() != null) {
-            builder.keyValue("Moved From", slot.movedFrom().shortLabel(), OreUiRichTooltip.Tone.costP);
+            builder.keyValue(Component.translatable("cirrus.ui.projection.kv_moved_from"), Component.literal(slot.movedFrom().shortLabel()), OreUiRichTooltip.Tone.costP);
         }
         if (!slot.sourceEffects().isEmpty()) {
             StringBuilder fx = new StringBuilder();
@@ -477,7 +477,7 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
                 }
                 fx.append(slot.sourceEffects().get(i).path());
             }
-            builder.keyValue("Effects", fx.toString(), OreUiRichTooltip.Tone.muted);
+            builder.keyValue(Component.translatable("cirrus.ui.projection.kv_effects"), Component.literal(fx.toString()), OreUiRichTooltip.Tone.muted);
         }
         return builder.build();
     }
@@ -494,7 +494,7 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
         if (content instanceof DurabilityContent durability) {
             String tool = contentDisplayName(durability.ingredient()).getString();
             String tail = durability.amount() > 1L ? " \u00d7" + durability.amount() : "";
-            return tool + " (-" + durability.durabilityCost() + " dur)" + tail;
+            return tool + " (-" + durability.durabilityCost() + " " + Component.translatable("cirrus.ui.projection.dur_unit").getString() + ")" + tail;
         }
         String name = contentDisplayName(content).getString();
         long amount = content.amount();

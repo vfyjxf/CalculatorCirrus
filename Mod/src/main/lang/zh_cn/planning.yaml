@@ -1,0 +1,121 @@
+cirrus:
+  acquire:
+    base: 基础原料
+    base_contract: 基地常备供应
+    certified_natural: 野外采集
+    cost_override: 自定义成本来源
+    natural: 野外采集
+    player_base: 玩家自设基地常备
+    player_free: 玩家免费基源
+    rare_natural: 稀有野外采集
+    spi: 估算采集来源
+    unknown: 外部获取
+  conflict:
+    relax_rule: 有 1 条规则阻断了全部可行路线，放宽该规则即可恢复规划。
+    relax_rule_set: 以下规则共同阻断了全部可行路线，放宽其中规则即可恢复规划。
+    too_many_rules_to_localize: 生效的规则太多（超过 16 条），没法自动找出冲突项，请检查或清空临时规则。
+  prompt:
+    expensive_leaf:
+      explanation: 这种原料在本次计算里占比很高，可以告诉计算器你手头拿它方不方便。
+      option:
+        avoid_resource: 尽量避免
+        keep_gather: 常规采集
+        treat_free: 视为免费
+      title: 确认高消耗原料
+    field_trip:
+      explanation: 这条路线需要出门手动采集该原料。如果不想跑腿，可以让计算器优先找基地内能解决的替代方案。
+      option:
+        accept_trip: 可以，外出采集
+        already_base: 基地已有常备
+        stay_in_base: 不出门（尽量避开）
+      title: 需要外出采集此原料
+    machine_availability:
+      explanation: 当前路线需要这台机器。如果基地里已有，直接点“我已拥有”即可省去建造步骤。
+      option:
+        accept_build: 纳入计划建造
+        already_owned: 我已拥有
+        reject_machine: 不建这台机器
+        skip_system: 跳过此类配方
+      title: 需要建造这台机器吗？
+    machine_fork:
+      explanation: 造一台这台机器可以明显省时间或省材料。
+      option:
+        accept_build: 建造机器
+        already_owned: 我已拥有
+        reject_build: 不建机器
+      title: 是否建造新机器
+    reusable_catalyst:
+      explanation: 该工具或模具可重复使用，不会被一次性消耗。如果手头已有，可跳过制作。
+      option:
+        already_own: 我已拥有
+        craft_with_plan: 随计划一并制作
+      title: 已有这个复用工具/模具吗？
+    supply_boundary:
+      explanation: 这种原料占了这次计划的大头。如果平时随手能拿到可以设为“基地常备”，不想用也可以点避开换条路线。
+      option:
+        avoid_resource: 尽量避开使用
+        keep_current: 照常获取
+        set_base: 设为基地常备
+      title: 这种原料容易获取吗？
+    suspicious:
+      explanation: 这次少量合成选到了较重或带循环的配方，确认要继续用吗？
+      option:
+        accept_recipe: 允许此配方
+        ban_recipe: 禁止此配方
+        ban_system: 禁止整个系统
+      title: 可疑或循环配方
+    tag_choice:
+      explanation: 该原料标签含大量候选项，指定常用材料可使路线更贴合你的库存。
+      option:
+        pick: 使用此变体
+      title: 高扇出标签默认材料
+    tag_default:
+      explanation: 该配方支持多种同类材料，点击下方图标即可设为默认偏好。
+      option:
+        anchor_world: 设为默认
+      title: 选择常用替代材料
+    unverified_recipe:
+      explanation: 该配方结构较特殊或来自未验证的 JEI 分类，请确认是否允许规划器使用。
+      option:
+        ban_recipe: 禁用此配方
+        ban_system: 禁用整个分类
+        confirm_trusted: 允许此配方
+      title: 确认非常规配方
+  routing:
+    amplification_threshold: 循环放大超过允许阈值
+    budget:
+      exhausted: 路由预算已耗尽
+    capability_gate_rejected: 规划器能力门拒绝了请求：缺少 %s
+    cycle_amplification_blocked: 循环放大已被阻止
+    cycle_reentry_blocked: 循环重入已被阻止
+    global_loop_budget: 全局循环预算已耗尽
+    invalid_budget: 路由预算无效
+    loop_policy_unbounded_forbidden: 不允许无界循环路由
+    missing_target: 未选择路由目标
+    no_feasible_output_route: 无法找到可生产请求输出的可行路径
+    no_output_producer: 没有配方可以生产请求的输出
+    no_source: 没有来源可以为 %2$s 提供 %1$s（需要 %3$s）
+    probabilistic_input: 某个候选配方因概率型输入被排除
+    probabilistic_output: 某个候选配方因概率型输出被排除
+    recipe_loop_budget: 配方循环预算已耗尽
+    scc_loop_budget: 循环组预算已耗尽
+    target_filtered_out: 目标配方被当前规则排除了
+    target_mode_mismatch: 路由目标模式与规划器不匹配
+    target_not_in_graph: 目标配方不在当前路由图中
+    target_recipe_not_in_graph: 目标配方不在当前路由图中
+    unknown_rule_profile: 未知的路由规则配置
+    unsatisfied_input: '%2$s 仍然缺少输入 %1$s（还差 %3$s）'
+  strategy:
+    alternative: 备选方案
+    alternative_branch: 备选路线
+    auto_smart: 智能推荐
+    balanced: 平衡方案
+    factory_scale: 产线优先
+    frugal_materials: 最省原料
+    invest_automation: 产线自动化
+    low_cognitive: 步骤最少
+    min_human_time: 最少人工
+    min_raw_materials: 最省原料
+    no_new_machines: 零新机器
+    quick_handcraft: 快速手搓
+    stay_at_base: 不出基地

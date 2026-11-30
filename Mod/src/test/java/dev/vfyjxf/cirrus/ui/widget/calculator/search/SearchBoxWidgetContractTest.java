@@ -133,12 +133,12 @@ class SearchBoxWidgetContractTest {
     @Test
     void suggestionSourceCanBeInjectedFromDatabaseCandidates() {
         SearchBoxWidget widget = new SearchBoxWidget()
-                .suggestionSource((query, cursor, limit) -> List.of(new SearchSuggestion("@test", "@test", 0, 1)))
-                .setText("@");
+                .suggestionSource((query, cursor, limit) -> List.of(new SearchSuggestion("@test", "@test", 4, 5)))
+                .setText("foo @");
 
         assertEquals(1, widget.debugSuggestionCount());
         widget.debugCommitSuggestion(0);
-        assertEquals("@test ", widget.text());
+        assertEquals("foo @test", widget.text());
     }
 
     @Test

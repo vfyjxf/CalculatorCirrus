@@ -1,79 +1,67 @@
 plugins {
+    id 'java-library'
     id 'net.neoforged.moddev'
     id 'maven-publish'
-    id 'io.freefair.lombok' version '8.7.1'
 }
+
+version = project(':Mod').mod_version
+group = project(':Mod').mod_group_id
+
+base {
+    archivesName = 'cirrus-integration'
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+sourceSets {
+    // Legacy GTM sources under src/main/java are kept dormant until migrated to the current Cirrus API;
+    // src/main/templates provides the unified META-INF/neoforge.mods.toml for all integrations.
+    main {
+        java.setSrcDirs([])
+    }
+    mekanism {
+        java.srcDir 'src/mekanism/java'
+        resources.srcDir 'src/mekanism/resources'
+        compileClasspath += sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.runtimeClasspath
+    }
+}
+
+def integrationSourceSets = [sourceSets.mekanism]
 
 neoForge {
     version = project.neo_version
 
+    parchment {
+        mappingsVersion = project.parchment_mappings_version
+        minecraftVersion = project.parchment_minecraft_version
+    }
+
     mods {
         "cirrus_integration" {
             sourceSet(sourceSets.main)
-        }
-    }
-
-    unitTest {
-        enable()
-        testedMod = mods.cirrus_integration
-    }
-}
-
-repositories {
-    mavenCentral()
-    maven { url = "https://maven.firstdarkdev.xyz/snapshots" } // LDLib
-    exclusiveContent {
-        forRepository {
-            maven {
-                name = "Modrinth"
-                url = "https://api.modrinth.com/maven"
+            integrationSourceSets.each { ss ->
+                sourceSet(ss)
             }
-        }
-        filter {
-            includeGroup "maven.modrinth"
-        }
-    }
-    maven { // Registrate
-        url "https://maven.tterrag.com/"
-    }
-    maven {
-        name = 'GTCEu Maven'
-        url = 'https://maven.gtceu.com'
-        content {
-            includeGroup 'com.gregtechceu.gtceu'
         }
     }
 }
 
 configurations {
-    runtimeClasspath.extendsFrom localRuntime
+    mekanismCompileOnly.extendsFrom compileOnly
+    mekanismImplementation.extendsFrom implementation
 }
 
 dependencies {
-    compileOnly("dev.vfyjxf:cloudlib")
-    compileOnly(project(":Mod"))
-    localRuntime(project(":Mod"))
-//    compileOnly("dev.vfyjxf:cloudlib")
-//    implementation("maven.modrinth:gregtechceu-modern:mc1.21.1-1.4.6:slim")
-//    implementation("aztech:Modern-Industrialization:2.3.11")
-    implementation("com.gregtechceu.gtceu:gtceu-${}:${gtm_version}") { transitive = false }
-    implementation("org.eclipse.collections:eclipse-collections-api:11.1.0")
-    implementation("org.eclipse.collections:eclipse-collections:11.1.0")
-
-    compileOnly 'com.google.auto.service:auto-service:1.1.1'
-    annotationProcessor 'com.google.auto.service:auto-service:1.1.1'
-
-    testImplementation(project(":Mod"))
+    mekanismCompileOnly(project(":Mod"))
+    mekanismCompileOnly("dev.vfyjxf.cloudlib:cloudlib:${cloudlib_version}")
+    mekanismCompileOnly("mezz.jei:jei-${minecraft_version}-common-api:${jei_version}")
+    mekanismCompileOnly("mezz.jei:jei-${minecraft_version}-neoforge-api:${jei_version}")
+    mekanismCompileOnly("mekanism:Mekanism:${mekanism_version}:api")
+    mekanismCompileOnly("mekanism:Mekanism:${mekanism_version}") {
+        transitive = false
+    }
 }
-
-test {
-    useJUnitPlatform()
-}
-
-lombok {
-    version = "1.18.32"
-}
-
 
 var generateModMetadata = tasks.register("generateModMetadata", ProcessResources) {
     def base = project(":Mod")
@@ -96,3 +84,25 @@ var generateModMetadata = tasks.register("generateModMetadata", ProcessResources
 }
 sourceSets.main.resources.srcDir generateModMetadata
 neoForge.ideSyncTask generateModMetadata
+
+tasks.named("jar", Jar) {
+    dependsOn integrationSourceSets.collect { it.classesTaskName }
+    integrationSourceSets.each { ss ->
+        from(ss.output)
+    }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    manifest {
+        attributes(
+                'Specification-Title': 'CalculatorCirrus Integrations',
+                'Specification-Vendor': project(':Mod').mod_authors,
+                'Specification-Version': '1',
+                'Implementation-Title': 'cirrus-integration',
+                'Implementation-Version': project.version.toString(),
+                'Implementation-Vendor': project(':Mod').mod_authors
+        )
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}

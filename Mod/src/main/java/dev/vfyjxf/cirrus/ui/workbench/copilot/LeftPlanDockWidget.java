@@ -279,8 +279,9 @@ public class LeftPlanDockWidget extends WidgetGroup<Widget> {
         public @Nullable OreUiRichTooltip richTooltipAt(double localX, double localY) {
             Rect collapse = collapseRect();
             if (collapse != null && collapse.contains(localX, localY)) {
-                return OreUiRichTooltip.builder("Collapse Plans Panel").badge("FOLD", OreUiRichTooltip.Tone.accent)
-                        .text("Hides the left plan cards dock to widen the canvas.", OreUiRichTooltip.Tone.secondary)
+                return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.plans.collapse_title"))
+                        .badge(Component.translatable("cirrus.ui.workbench.badge.fold"), OreUiRichTooltip.Tone.accent)
+                        .text(Component.translatable("cirrus.ui.workbench.plans.collapse_desc"), OreUiRichTooltip.Tone.secondary)
                         .build();
             }
             return null;
@@ -552,18 +553,14 @@ public class LeftPlanDockWidget extends WidgetGroup<Widget> {
                     );
             CostVector cost = plan.totalCost();
             List<OreUiRichTooltip.Pill> pills = new ArrayList<>();
-            pills.add(
-                OreUiRichTooltip.Pill.of(
-                    "Work " + WorkbenchFormatters.formatSeconds(cost.humanActiveSeconds()),
-                    OreUiRichTooltip.Tone.costH
-                )
-            );
-            pills.add(
-                OreUiRichTooltip.Pill.of(
-                    "Wait " + WorkbenchFormatters.formatSeconds(cost.passiveWaitSeconds()),
-                    OreUiRichTooltip.Tone.costP
-                )
-            );
+            if (cost.passiveWaitSeconds() > 0.05) {
+                pills.add(
+                    OreUiRichTooltip.Pill.of(
+                        CirrusLangs.Workbench.Flow.timeWait.get(WorkbenchFormatters.formatSeconds(cost.passiveWaitSeconds())).getString(),
+                        OreUiRichTooltip.Tone.costP
+                    )
+                );
+            }
             pills.add(
                 OreUiRichTooltip.Pill
                         .of("Equip " + CoPilotPaint.decimal(cost.machineSetupCapital(), 1), OreUiRichTooltip.Tone.costK)
@@ -571,29 +568,25 @@ public class LeftPlanDockWidget extends WidgetGroup<Widget> {
             builder.pills(pills);
             if (!isCurrent && active != null) {
                 CostVector base = active.totalCost();
-                double dWork = cost.humanActiveSeconds() - base.humanActiveSeconds();
                 double dWait = cost.passiveWaitSeconds() - base.passiveWaitSeconds();
                 double dEquip = cost.machineSetupCapital() - base.machineSetupCapital();
                 builder.divider();
+                if (Math.abs(dWait) > 0.05 || cost.passiveWaitSeconds() > 0.05 || base.passiveWaitSeconds() > 0.05) {
+                    builder.keyValue(
+                        Component.translatable("cirrus.ui.workbench.plans.vs_wait"),
+                        Component.literal((dWait >= 0 ? "+" : "") + WorkbenchFormatters.formatSeconds(dWait)),
+                        dWait <= 0 ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.warning
+                    );
+                }
                 builder.keyValue(
-                    Component.literal("vs Active Work"),
-                    Component.literal((dWork >= 0 ? "+" : "") + WorkbenchFormatters.formatSeconds(dWork)),
-                    dWork <= 0 ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.warning
-                );
-                builder.keyValue(
-                    Component.literal("vs Active Wait"),
-                    Component.literal((dWait >= 0 ? "+" : "") + WorkbenchFormatters.formatSeconds(dWait)),
-                    dWait <= 0 ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.warning
-                );
-                builder.keyValue(
-                    Component.literal("vs Active Equip"),
+                    Component.translatable("cirrus.ui.workbench.plans.vs_equip"),
                     Component.literal((dEquip >= 0 ? "+" : "") + CoPilotPaint.decimal(dEquip, 1)),
                     dEquip <= 0 ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.warning
                 );
             }
             if (!plan.surplusByproducts().isEmpty()) {
                 builder.keyValue(
-                    Component.literal("Surplus Outputs"),
+                    Component.translatable("cirrus.ui.workbench.ledger.surplus_outputs"),
                     Component.literal(plan.surplusByproducts().size() + " items"),
                     OreUiRichTooltip.Tone.costS
                 );
@@ -731,7 +724,7 @@ public class LeftPlanDockWidget extends WidgetGroup<Widget> {
                         canvas,
                         CoPilotPaint.fit(
                             canvas,
-                            Component.literal("Gather " + acquireCount + " \u00b7 Build " + machineCount),
+                            Component.translatable("cirrus.ui.workbench.plans.gather_build", acquireCount, machineCount),
                             Math.max(12, width - 20)
                         ),
                         10,
@@ -742,7 +735,7 @@ public class LeftPlanDockWidget extends WidgetGroup<Widget> {
                         canvas,
                         CoPilotPaint.fit(
                             canvas,
-                            Component.literal("Steps " + plan.steps().size() + " \u00b7 Surplus " + surplusCount),
+                            Component.translatable("cirrus.ui.workbench.plans.steps_surplus", plan.steps().size(), surplusCount),
                             Math.max(12, width - 20)
                         ),
                         10,
@@ -785,8 +778,8 @@ public class LeftPlanDockWidget extends WidgetGroup<Widget> {
                 Component label = CoPilotPaint.fit(canvas, axis.shortLabel(), 34);
                 canvas.drawString(label, 16, rowY, color, false);
                 double raw = axis.valueOf(plan.totalCost());
-                String valueText = axis.inSeconds()
-                        ? WorkbenchFormatters.formatSeconds(raw)
+                String valueText = axis == ParetoGeometry.Axis.passive
+                        ? (raw > 0.05 ? WorkbenchFormatters.formatSeconds(raw) : "-")
                         : WorkbenchFormatters.formatCompactCount(raw);
                 CoPilotPaint.textRight(canvas, Component.literal(valueText), width - 6, rowY, palette.textSecondary());
             }

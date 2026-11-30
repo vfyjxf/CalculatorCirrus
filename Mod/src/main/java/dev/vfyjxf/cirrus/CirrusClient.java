@@ -8,6 +8,7 @@ import dev.vfyjxf.cirrus.content.ClientContentRegistryBuilder;
 import dev.vfyjxf.cirrus.content.ContentApiImpl;
 import dev.vfyjxf.cirrus.event.EventListeners;
 import dev.vfyjxf.cirrus.internal.integration.jei.JeiFallbackRecipeSystemPlugin;
+import dev.vfyjxf.cirrus.internal.integration.jei.JeiIntegration;
 import dev.vfyjxf.cirrus.internal.integration.jei.PlanFlowRecipeCategory;
 import dev.vfyjxf.cirrus.internal.lifecycle.CirrusClientRuntime;
 import dev.vfyjxf.cirrus.internal.lifecycle.CirrusLifecycleSources;
@@ -21,7 +22,6 @@ import dev.vfyjxf.cirrus.ui.launcher.CirrusQuickLaunchHandler;
 import dev.vfyjxf.cirrus.ui.launcher.CirrusQuickToastOverlay;
 import dev.vfyjxf.cirrus.ui.tooltip.RichTooltipComponent;
 import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorInputKeyMappings;
-import dev.vfyjxf.cirrus.ui.widget.calculator.RecipeDatabaseKeyMappings;
 import dev.vfyjxf.cloudlib.api.lifecycle.LifecycleDriver;
 import dev.vfyjxf.cloudlib.api.plugin.AnnotationPluginLookup;
 import dev.vfyjxf.cloudlib.api.plugin.PluginDispatcher;
@@ -95,10 +95,13 @@ public final class CirrusClient extends Cirrus {
     }
 
     private void registerLifecycleDriver(IEventBus modBus) {
-        LifecycleDriver.builder("Calculator Cirrus Client").logger(logger)
+        var builder = LifecycleDriver.builder("Calculator Cirrus Client").logger(logger)
                 .require(CirrusLifecycleStates.clientConnection).require(CirrusLifecycleStates.tagsReady)
-                .require(CirrusLifecycleStates.recipesReady).require(CirrusLifecycleStates.dataMapsReady)
-                .source(CirrusLifecycleSources.client(modBus)).onLoad(this::load).onUnload(this::unload).build();
+                .require(CirrusLifecycleStates.recipesReady).require(CirrusLifecycleStates.dataMapsReady);
+        if (!JeiIntegration.jeiAbsent()) {
+            builder.require(CirrusLifecycleStates.jeiReady);
+        }
+        builder.source(CirrusLifecycleSources.client(modBus)).onLoad(this::load).onUnload(this::unload).build();
     }
 
     @Override
@@ -119,7 +122,6 @@ public final class CirrusClient extends Cirrus {
     }
 
     private void registerKeyMappings(RegisterKeyMappingsEvent event) {
-        RecipeDatabaseKeyMappings.register(event);
         CalculatorInputKeyMappings.register(event);
     }
 

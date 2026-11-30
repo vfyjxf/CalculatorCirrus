@@ -366,6 +366,7 @@ public final class CirrusTextures {
         public static final ImageTexture play = ImageTexture.sprite(ofMod("icon/play"), 11, 11);
         public static final ImageTexture start = ImageTexture.sprite(ofMod("icon/start"), 12, 12);
         public static final ImageTexture startPressed = ImageTexture.sprite(ofMod("icon/start_pressed"), 12, 12);
+        public static final ImageTexture locateCenter = ImageTexture.sprite(ofMod("icon/locate_center"), 10, 10);
 
         public static final NineSliceTexture scrollBarHorizontal = NineSliceTexture
                 .sprite(ofMod("icon/scrollbar_horizontal"), 7, 9, 2, 2, 3, 3);

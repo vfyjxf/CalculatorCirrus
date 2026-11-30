@@ -32,6 +32,8 @@ import dev.vfyjxf.cloudlib.api.math.Rect;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
@@ -249,14 +251,34 @@ public class BottomTimelineStripWidget extends Widget implements OreUiTooltipPro
         return null;
     }
 
+    private static final int maxNodeWidth = 180;
+
+    private static int measureLabelWidth(Component label) {
+        try {
+            Minecraft mc = Minecraft.getInstance();
+            Font font = mc == null ? null : mc.font;
+            if (font != null) {
+                return font.width(label);
+            }
+        } catch (Throwable ignored) {
+            // Headless unit test fallback
+        }
+        String text = label.getString();
+        int width = 0;
+        for (int i = 0; i < text.length(); i++) {
+            width += text.charAt(i) > 0x2E80 ? 10 : 6;
+        }
+        return width;
+    }
+
     public int nodeWidth(Node node) {
         Component label = labelOf(node);
-        int textWidth = label.getString().length() * 6 + 6;
+        int textWidth = measureLabelWidth(label) + 6;
         int iconReserve = subjectResourceOf(node) != null ? nodeIconSize + 3 : 0;
         int badges = (node.entry() != null && node.entry().persistedToWorld() ? badgeWidth : 0)
                 + (node.sessionRules().isEmpty() ? 0 : badgeWidth * 2)
                 + (node.placeholder() ? 4 : 0);
-        return Math.max(36, Math.min(168, textWidth + iconReserve + badges + nodePad * 2));
+        return Math.max(36, Math.min(maxNodeWidth, textWidth + iconReserve + badges + nodePad * 2));
     }
 
     public Component labelOf(Node node) {
@@ -570,9 +592,17 @@ public class BottomTimelineStripWidget extends Widget implements OreUiTooltipPro
             Node node = hit.node();
             int currentPointer = shellContext.activeSnapshot().undoHistory().size();
             boolean isCurrent = !node.redo() && node.jumpTarget() == currentPointer;
-            String badge = node.placeholder()
-                    ? (isCurrent ? "CURRENT · BASE" : "BASE PLAN")
-                    : node.redo() ? "REDO" : isCurrent ? "CURRENT" : "REV #" + node.jumpTarget();
+            Component badge = node.placeholder()
+                    ? Component.translatable(
+                        isCurrent
+                                ? "cirrus.ui.workbench.timeline.badge_current_base"
+                                : "cirrus.ui.workbench.timeline.badge_base_plan"
+                    )
+                    : node.redo()
+                            ? Component.translatable("cirrus.ui.workbench.timeline.badge_redo")
+                            : isCurrent
+                                    ? Component.translatable("cirrus.ui.workbench.timeline.badge_current")
+                                    : Component.translatable("cirrus.ui.workbench.timeline.badge_rev", node.jumpTarget());
             OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(labelOf(node)).badge(
                 badge,
                 node.redo()
@@ -596,9 +626,15 @@ public class BottomTimelineStripWidget extends Widget implements OreUiTooltipPro
                 }
             }
             builder.footer(
-                isCurrent
-                        ? "Current active revision \u00b7 Click \u00d7 to remove rule or \u2191 to save"
-                        : node.redo() ? "Click to redo forward to this revision" : "Click to restore this revision"
+                Component.translatable(
+                    isCurrent
+                            ? (node.sessionRules().isEmpty()
+                                    ? "cirrus.ui.workbench.timeline.footer_current_base"
+                                    : "cirrus.ui.workbench.timeline.footer_current_active")
+                            : node.redo()
+                                    ? "cirrus.ui.workbench.timeline.footer_redo"
+                                    : "cirrus.ui.workbench.timeline.footer_restore"
+                )
             );
             return builder.build();
         }
@@ -608,31 +644,31 @@ public class BottomTimelineStripWidget extends Widget implements OreUiTooltipPro
                     .hit(localX, localY, promoteAll.x(), promoteAll.y(), promoteAll.width(), promoteAll.height())) {
                 int count = shellContext.activeSnapshot().activeSessionRules().size();
                 return OreUiRichTooltip.builder(CirrusLangs.Workbench.Timeline.promoteAllWorld.get())
-                        .badge(count + " RULES", OreUiRichTooltip.Tone.positive)
+                        .badge(Component.translatable("cirrus.ui.workbench.timeline.rules_badge", count), OreUiRichTooltip.Tone.positive)
                         .text(
-                            "Persist all temporary session rules into your world save so future plans keep them.",
+                            Component.translatable("cirrus.ui.workbench.timeline.promote_all_desc"),
                             OreUiRichTooltip.Tone.secondary
-                        ).footer("Click to save all session rules to World Save").build();
+                        ).footer(Component.translatable("cirrus.ui.workbench.timeline.promote_all_footer")).build();
             }
         }
         Telemetry t = telemetry();
-        return OreUiRichTooltip.builder("Planner Diagnostics")
+        return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.timeline.planner_status"))
                 .badge(
-                    t.truncated() ? "BUDGET HIT" : "READY",
+                    Component.translatable(t.truncated() ? "cirrus.ui.workbench.timeline.status_limit" : "cirrus.ui.workbench.timeline.status_ready"),
                     t.truncated() ? OreUiRichTooltip.Tone.warning : OreUiRichTooltip.Tone.positive
                 )
                 .keyValue(
-                    Component.literal("Subgraph Nodes"),
+                    Component.translatable("cirrus.ui.workbench.timeline.subgraph_nodes"),
                     Component.literal(String.valueOf(t.nodes())),
                     OreUiRichTooltip.Tone.primary
                 )
                 .keyValue(
-                    Component.literal("Recipes Evaluated"),
+                    Component.translatable("cirrus.ui.workbench.timeline.recipes_evaluated"),
                     Component.literal(String.valueOf(t.recipes())),
                     OreUiRichTooltip.Tone.primary
                 )
                 .keyValue(
-                    Component.literal("Solve Time"),
+                    Component.translatable("cirrus.ui.workbench.timeline.solve_time"),
                     Component.literal(t.elapsedMillis() + " ms"),
                     OreUiRichTooltip.Tone.costP
                 ).build();

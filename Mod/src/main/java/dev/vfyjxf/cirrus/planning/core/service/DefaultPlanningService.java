@@ -9,6 +9,7 @@ import dev.vfyjxf.cirrus.api.planning.context.ProgressionState;
 import dev.vfyjxf.cirrus.api.planning.cost.CostMetadataProvider;
 import dev.vfyjxf.cirrus.api.planning.cost.CostWeights;
 import dev.vfyjxf.cirrus.api.planning.cost.ObjectivePreset;
+import dev.vfyjxf.cirrus.api.planning.cost.PreferenceModifiers;
 import dev.vfyjxf.cirrus.api.planning.cost.ScoreBreakdown;
 import dev.vfyjxf.cirrus.api.planning.cost.StageDistribution;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
@@ -61,7 +62,10 @@ import dev.vfyjxf.cirrus.planning.core.solve.ProductionVector;
 import dev.vfyjxf.cirrus.planning.core.solve.SchedulerAndFinalizer;
 import dev.vfyjxf.cirrus.planning.core.verify.DefaultPlanVerifier;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -78,6 +82,8 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 public final class DefaultPlanningService implements PlanningService {
+
+    private static final Logger logger = LoggerFactory.getLogger("CalculatorCirrus Planner");
 
     private static final int coneCacheCapacity = 16;
 
@@ -266,7 +272,20 @@ public final class DefaultPlanningService implements PlanningService {
                 }
             } else {
                 ProductionVector diagVec = Netting.settle(cone, request, primaryPot, primaryChoices, Map.of());
-                unmetReasons.putAll(diagVec.unmetReasons);
+                for (var e : diagVec.unmetReasons.entrySet()) {
+                    String detail = diagVec.rejectDetails.get(e.getKey());
+                    unmetReasons.put(e.getKey(), detail != null ? e.getValue() + ":" + detail : e.getValue());
+                }
+                if (diagVec.isFeasible() && !request.targets().isEmpty()) {
+                    String schedDiag = SchedulerAndFinalizer.diagnoseAssemblyFailure(
+                        cone,
+                        request,
+                        diagVec,
+                        costMetadata,
+                        primaryLabel
+                    );
+                    unmetReasons.putIfAbsent(request.targets().get(0).resource(), "SCHEDULER:" + schedDiag);
+                }
             }
 
             // Multi-regime portfolio channels (including stayAtBase, quickHandcraft, factoryScale, etc.).
@@ -356,9 +375,18 @@ public final class DefaultPlanningService implements PlanningService {
         List<ProductionPlan> conditionalPlans = new ArrayList<>();
         HumanGuidanceView guidance = request.context().guidance();
 
+        String firstVerifierViolation = null;
+        List<String> verifierRejections = new ArrayList<>();
         for (ProductionPlan raw : rawCandidates) {
             var cert = verifier.verify(raw, request);
-            if (!cert.valid()) continue;
+            if (!cert.valid()) {
+                if (firstVerifierViolation == null && !cert.violations().isEmpty()) {
+                    firstVerifierViolation = cert.violations().get(0);
+                }
+                verifierRejections.add(raw.planId() + ": " + cert.violations());
+                logger.warn("Planning candidate {} rejected by verifier: {}", raw.planId(), cert.violations());
+                continue;
+            }
 
             double amortCap = StageAndCapitalModel.amortizedCapital(
                 raw.totalCost().machineSetupCapital(),
@@ -414,6 +442,44 @@ public final class DefaultPlanningService implements PlanningService {
             if (unmetReasons.isEmpty()) {
                 collectUnreachableReasons(cone, request, unmetReasons);
             }
+            if (unmetReasons.isEmpty() && firstVerifierViolation != null && !request.targets().isEmpty()) {
+                unmetReasons.put(request.targets().get(0).resource(), "verifier:" + firstVerifierViolation);
+            }
+            StringBuilder unmetDetail = new StringBuilder();
+            for (var entry : unmetReasons.entrySet()) {
+                ComponentStackKey rk = entry.getKey();
+                int lu = cone.localRes(rk);
+                if (!unmetDetail.isEmpty()) unmetDetail.append(", ");
+                if (lu >= 0) {
+                    int activeProds = cone.prodStart[lu + 1] - cone.prodStart[lu];
+                    unmetDetail.append(rk)
+                            .append("=")
+                            .append(entry.getValue())
+                            .append("[stock=")
+                            .append(cone.usableStock[lu])
+                            .append(",tier=")
+                            .append(cone.tier[lu])
+                            .append(",activeProds=")
+                            .append(activeProds)
+                            .append(",graphProds=")
+                            .append(graph.producersOf(rk).size())
+                            .append(",inScc=")
+                            .append(graph.sccTopology().isInNonTrivialScc(rk))
+                            .append(",acq=")
+                            .append(cone.acquireOption[lu] != null)
+                            .append("]");
+                } else {
+                    unmetDetail.append(rk).append("=").append(entry.getValue()).append("[notInCone]");
+                }
+            }
+            logger.warn(
+                "Planning produced no feasible plan for targets={} (reachable={}, nodes={}, rawCandidates={}, unmet=[{}])",
+                request.targets(),
+                targetsReachable,
+                cone.nodeCount,
+                rawCandidates.size(),
+                unmetDetail
+            );
             Optional<ConflictDiagnosis> conflict = conflictDiagnoser.diagnose(request, cone, unmetReasons, workBudget);
             PlanningStatus status;
             if (conflict.isPresent()) {
@@ -434,7 +500,18 @@ public final class DefaultPlanningService implements PlanningService {
                 conflict,
                 unmetReasons
             );
-            return new PlanningResult(status, List.of(), List.of(), List.of(), diag);
+            PlanningResult failResult = new PlanningResult(status, List.of(), List.of(), List.of(), diag);
+            PlanningTraceRecorder.record(
+                graph,
+                request,
+                cone,
+                targetsReachable,
+                rawCandidates.size(),
+                verifierRejections,
+                failResult,
+                false
+            );
+            return failResult;
         }
 
         List<ProductionPlan> promptBasis = !selectedFeasible.isEmpty() ? selectedFeasible : selectedConditional;
@@ -462,7 +539,20 @@ public final class DefaultPlanningService implements PlanningService {
             Optional.empty(),
             Map.of()
         );
-        return new PlanningResult(status, selectedFeasible, selectedConditional, prompts, diag);
+        PlanningResult okResult = new PlanningResult(status, selectedFeasible, selectedConditional, prompts, diag);
+        if (PlanningTraceRecorder.shouldRecord(status)) {
+            PlanningTraceRecorder.record(
+                graph,
+                request,
+                cone,
+                targetsReachable,
+                rawCandidates.size(),
+                verifierRejections,
+                okResult,
+                false
+            );
+        }
+        return okResult;
     }
 
     private List<DecisionPrompt> detectAllPrompts(
@@ -746,16 +836,21 @@ public final class DefaultPlanningService implements PlanningService {
         if (!(request.context().acquisitionOracle() instanceof DefaultAcquisitionOracle dao)) {
             return coneExtractor.extract(request, Set.of(), workBudget);
         }
+        PreferenceModifiers modifiers = request.profile().modifiers();
+        boolean ignoreStock = modifiers.stockMode() == PreferenceModifiers.StockReferenceMode.ignore;
         ConeCacheKey key = new ConeCacheKey(
             graph.catalogVersion(),
             request.targets(),
-            request.context().inventory().allUsable(),
+            ignoreStock ? Map.of() : request.context().inventory().allUsable(),
             request.context().facilities(),
             request.context().guidance().allRules(),
             request.context().progression(),
             request.budget().maxSubgraphNodes(),
             request.budget().maxSubgraphRecipes(),
             request.budget().maxProducersPerResource(),
+            ignoreStock,
+            modifiers.forbidFieldTrips(),
+            request.profile().maxMachineRecursionDepth(),
             dao
         );
         synchronized (coneCache) {
@@ -795,17 +890,98 @@ public final class DefaultPlanningService implements PlanningService {
                     td.resource(),
                     cone.truncatedByBudget ? Netting.reasonBudgetTruncated : Netting.reasonNoSource
                 );
-            } else if (cone.tier[u] >= ConeModel.infTier) {
-                if (cone.bannedRes[u]) {
-                    unmetReasons.putIfAbsent(td.resource(), Netting.reasonResourceBanned);
-                } else if (cone.blockingRuleIds.containsKey(td.resource())) {
-                    unmetReasons.putIfAbsent(td.resource(), Netting.reasonHumanRule);
-                } else {
-                    unmetReasons.putIfAbsent(
-                        td.resource(),
-                        cone.truncatedByBudget ? Netting.reasonBudgetTruncated : Netting.reasonNoSource
-                    );
+                continue;
+            }
+            if (cone.tier[u] < ConeModel.infTier) {
+                continue;
+            }
+            if (cone.bannedRes[u]) {
+                unmetReasons.putIfAbsent(td.resource(), Netting.reasonResourceBanned);
+                continue;
+            }
+            if (cone.blockingRuleIds.containsKey(td.resource())) {
+                unmetReasons.putIfAbsent(td.resource(), Netting.reasonHumanRule);
+                continue;
+            }
+            // Walk extracted recipes in the cone from the unreachable target to surface the actual
+            // missing leaf ingredient(s) rather than only reporting the top-level target.
+            int before = unmetReasons.size();
+            collectUnreachableLeafCauses(cone, u, unmetReasons);
+            if (unmetReasons.size() == before) {
+                unmetReasons.putIfAbsent(
+                    td.resource(),
+                    cone.truncatedByBudget ? Netting.reasonBudgetTruncated : Netting.reasonNoSource
+                );
+            }
+        }
+    }
+
+    private static void collectUnreachableLeafCauses(
+        ConeModel cone,
+        int rootU,
+        Map<ComponentStackKey, String> unmetReasons
+    ) {
+        // Index all extracted recipes by their outputs (including inactive ones whose inputs had infTier).
+        Map<Integer, List<Integer>> extractedProds = new HashMap<>();
+        for (int r = 0; r < cone.recipeCount; r++) {
+            for (int oi = cone.outStart[r]; oi < cone.outStart[r + 1]; oi++) {
+                extractedProds.computeIfAbsent(cone.outRes[oi], ignored -> new ArrayList<>(2)).add(r);
+            }
+        }
+        ArrayDeque<Integer> q = new ArrayDeque<>();
+        boolean[] visited = new boolean[cone.nodeCount];
+        q.add(rootU);
+        visited[rootU] = true;
+        int foundLeaves = 0;
+        while (!q.isEmpty() && foundLeaves < 4) {
+            int cur = q.poll();
+            ComponentStackKey rk = cone.resKeys[cur];
+            List<Integer> prods = extractedProds.get(cur);
+            if (prods == null || prods.isEmpty()) {
+                String reason = cone.bannedRes[cur]
+                        ? Netting.reasonResourceBanned
+                        : (cone.blockingRuleIds.containsKey(rk)
+                                ? Netting.reasonHumanRule
+                                : (cone.truncatedByBudget && !cone.graph.producersOf(rk).isEmpty()
+                                        ? Netting.reasonBudgetTruncated
+                                        : Netting.reasonNoSource));
+                unmetReasons.putIfAbsent(rk, reason);
+                foundLeaves++;
+                continue;
+            }
+            boolean pushedAny = false;
+            for (int r : prods) {
+                var rec = cone.recObjects[r];
+                for (var slot : rec.inputs()) {
+                    boolean anyReachable = false;
+                    List<Integer> unreachableCands = new ArrayList<>();
+                    for (ComponentStackKey cand : slot.candidates()) {
+                        int cu = cone.localRes(cand);
+                        if (cu >= 0) {
+                            if (cone.tier[cu] < ConeModel.infTier) {
+                                anyReachable = true;
+                                break;
+                            }
+                            unreachableCands.add(cu);
+                        }
+                    }
+                    if (!anyReachable) {
+                        for (int cu : unreachableCands) {
+                            if (!visited[cu]) {
+                                visited[cu] = true;
+                                q.add(cu);
+                                pushedAny = true;
+                            }
+                        }
+                    }
                 }
+            }
+            if (!pushedAny && cur != rootU) {
+                unmetReasons.putIfAbsent(
+                    rk,
+                    cone.truncatedByBudget ? Netting.reasonBudgetTruncated : Netting.reasonNoSource
+                );
+                foundLeaves++;
             }
         }
     }
@@ -831,6 +1007,9 @@ public final class DefaultPlanningService implements PlanningService {
         int maxSubgraphNodes,
         int maxSubgraphRecipes,
         int maxProducersPerResource,
+        boolean ignoreStock,
+        boolean forbidFieldTrips,
+        int maxMachineRecursionDepth,
         DefaultAcquisitionOracle oracle
     ) {}
 }

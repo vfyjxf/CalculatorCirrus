@@ -189,7 +189,7 @@ public class ExecutionOverlayRoot extends CompositeWidget<Widget> {
         traceLayer.setVisible(open);
         traceLayer.setActive(false);
         tooltipLayer.setVisible(open);
-        tooltipLayer.setActive(false);
+        tooltipLayer.setActive(open);
     }
 
     private void applyOpenState() {
@@ -218,7 +218,7 @@ public class ExecutionOverlayRoot extends CompositeWidget<Widget> {
         traceLayer.setVisible(targetOpen);
         traceLayer.setActive(false);
         tooltipLayer.setVisible(targetOpen);
-        tooltipLayer.setActive(false);
+        tooltipLayer.setActive(targetOpen);
     }
 
     private void stepOpenAnimation() {

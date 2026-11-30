@@ -1,5 +1,7 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
+import dev.vfyjxf.cirrus.api.planning.plan.ProductionPlan;
+import dev.vfyjxf.cirrus.internal.integration.jei.JeiPlanBookmarkBridge;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
@@ -8,7 +10,9 @@ import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellContext;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellLayout;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeButtons;
+import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeLookup;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
+import dev.vfyjxf.cirrus.ui.workbench.chrome.TopCommandDockWidget;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagLayoutMode;
 import dev.vfyjxf.cirrus.ui.workbench.state.FlowViewMode;
@@ -217,8 +221,14 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
                 }
             }
         }
-        if (mode == FlowViewMode.spatialDag && lifecycle().mounted()) {
-            scene().requestFocus(dag);
+        if (lifecycle().mounted()) {
+            TopCommandDockWidget topDock = ChromeLookup.find(this, TopCommandDockWidget.class);
+            if (topDock != null) {
+                topDock.reapplySearchToActiveView();
+            }
+            if (mode == FlowViewMode.spatialDag) {
+                scene().requestFocus(dag);
+            }
         }
     }
 
@@ -315,6 +325,7 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
 
         private @Nullable Rect leftExpandRect;
         private @Nullable Rect rightExpandRect;
+        private @Nullable Rect bookmarkRect;
         private @Nullable Rect minimapToggleRect;
         private @Nullable Rect viewMenuRect;
         private final Rect[] modeRects = new Rect[viewModes.length];
@@ -343,6 +354,15 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
                         shell.setRightDockCollapsed(false);
                     }
                     CirrusUiSound.playClickSound();
+                    ctx.consume();
+                    return EventDispatch.consumed;
+                }
+                if (bookmarkRect != null && bookmarkRect.contains(lx, ly)) {
+                    ProductionPlan plan = activeBookmarkablePlan();
+                    if (plan != null) {
+                        JeiPlanBookmarkBridge.togglePlanBookmark(plan, null, currentCheckedStepIds());
+                        CirrusUiSound.playClickSound();
+                    }
                     ctx.consume();
                     return EventDispatch.consumed;
                 }
@@ -376,11 +396,11 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
 
         private Component modeLabel(FlowViewMode mode, boolean compact) {
             return switch (mode) {
-                case spatialDag -> compact ? Component.literal("DAG") : CirrusLangs.Workbench.Flow.dag.get();
+                case spatialDag -> compact ? Component.translatable("cirrus.ui.workbench.flow.tab_flow") : CirrusLangs.Workbench.Flow.dag.get();
                 case preparationLedger ->
-                    compact ? Component.literal("Ledger") : CirrusLangs.Workbench.Flow.ledger.get();
+                    compact ? Component.translatable("cirrus.ui.workbench.flow.tab_ledger") : CirrusLangs.Workbench.Flow.ledger.get();
                 case executionChecklist ->
-                    compact ? Component.literal("List") : CirrusLangs.Workbench.Flow.checklist.get();
+                    compact ? Component.translatable("cirrus.ui.workbench.flow.tab_list") : CirrusLangs.Workbench.Flow.checklist.get();
             };
         }
 
@@ -425,9 +445,38 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
             }
         }
 
+        private @Nullable ProductionPlan activeBookmarkablePlan() {
+            if (host == null) {
+                return null;
+            }
+            return host.snapshot().selectedPlan()
+                    .filter(p -> !p.steps().isEmpty())
+                    .orElse(null);
+        }
+
+        private Set<String> currentCheckedStepIds() {
+            Widget view = injectedViews.get(FlowViewMode.executionChecklist);
+            if (view instanceof ExecutionChecklistWidget checklist) {
+                return checklist.checkedStepIds();
+            }
+            return Set.of();
+        }
+
+        private Component bookmarkLabel(boolean bookmarked, boolean compact) {
+            if (compact) {
+                return Component.literal(bookmarked ? "\u2605" : "\u2606");
+            }
+            return Component.translatable(
+                bookmarked
+                        ? "cirrus.ui.workbench.flow.bookmark_saved"
+                        : "cirrus.ui.workbench.flow.bookmark_save"
+            );
+        }
+
         private boolean computeGeometry(int w, int h, @Nullable SceneCanvas canvas) {
             leftExpandRect = null;
             rightExpandRect = null;
+            bookmarkRect = null;
             minimapToggleRect = null;
             viewMenuRect = null;
             for (int i = 0; i < modeRects.length; i++) {
@@ -476,6 +525,20 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
                     rightX = minimapToggleRect.x() - 5;
                 }
             }
+            ProductionPlan activePlan = activeBookmarkablePlan();
+            if (activePlan != null) {
+                boolean bookmarked = JeiPlanBookmarkBridge.isPlanBookmarked(activePlan);
+                boolean compactBm = w < 440;
+                Component bmLbl = bookmarkLabel(bookmarked, compactBm);
+                int bmW = compactBm ? 20 : Math.max(54, measureText(canvas, bmLbl) + 12);
+                if (rightX - bmW > leftX + 42) {
+                    bookmarkRect = new Rect(rightX - bmW, btnY, bmW, btnH);
+                    rightX = bookmarkRect.x() - gap;
+                } else if (!compactBm && rightX - 20 > leftX + 42) {
+                    bookmarkRect = new Rect(rightX - 20, btnY, 20, btnH);
+                    rightX = bookmarkRect.x() - gap;
+                }
+            }
 
             int availModesW = Math.max(0, rightX - leftX);
             int fullSum = 0;
@@ -503,14 +566,31 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
         public @Nullable OreUiRichTooltip richTooltipAt(double localX, double localY) {
             computeGeometry(width(), height(), null);
             if (leftExpandRect != null && leftExpandRect.contains(localX, localY)) {
-                return OreUiRichTooltip.builder("Expand Plans Dock").badge("OPEN", OreUiRichTooltip.Tone.accent)
-                        .text("Restores the left Pareto plans comparison panel.", OreUiRichTooltip.Tone.secondary)
+                return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.dock.expand_plans_title"))
+                        .badge(Component.translatable("cirrus.ui.workbench.badge.open"), OreUiRichTooltip.Tone.accent)
+                        .text(Component.translatable("cirrus.ui.workbench.dock.expand_plans_desc"), OreUiRichTooltip.Tone.secondary)
                         .build();
             }
             if (rightExpandRect != null && rightExpandRect.contains(localX, localY)) {
-                return OreUiRichTooltip.builder("Expand Co-Pilot Dock").badge("OPEN", OreUiRichTooltip.Tone.accent)
+                return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.dock.expand_copilot_title"))
+                        .badge(Component.translatable("cirrus.ui.workbench.badge.open"), OreUiRichTooltip.Tone.accent)
+                        .text(Component.translatable("cirrus.ui.workbench.dock.expand_copilot_desc"), OreUiRichTooltip.Tone.secondary)
+                        .build();
+            }
+            if (bookmarkRect != null && bookmarkRect.contains(localX, localY)) {
+                ProductionPlan plan = activeBookmarkablePlan();
+                boolean bookmarked = plan != null && JeiPlanBookmarkBridge.isPlanBookmarked(plan);
+                return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.bookmark_tip_title"))
+                        .badge(
+                            bookmarked ? "\u2605" : "JEI",
+                            bookmarked ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.accent
+                        )
                         .text(
-                            "Restores the right Decisions, Inspector, and Quick Drop panel.",
+                            Component.translatable(
+                                bookmarked
+                                        ? "cirrus.ui.workbench.flow.bookmark_tip_remove"
+                                        : "cirrus.ui.workbench.flow.bookmark_tip_body"
+                            ),
                             OreUiRichTooltip.Tone.secondary
                         ).build();
             }
@@ -573,7 +653,7 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
                 if (leftExpandRect.width() >= 44) {
                     ChromeText.drawFitted(
                         canvas,
-                        Component.literal("Plans"),
+                        Component.translatable("cirrus.ui.workbench.flow.tab_plans"),
                         leftExpandRect.x() + 17,
                         ChromeText.centeredButtonY(leftExpandRect.y(), leftExpandRect.height(), canvas),
                         leftExpandRect.width() - 21,
@@ -600,7 +680,7 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
                 if (rightExpandRect.width() >= 48) {
                     ChromeText.drawFitted(
                         canvas,
-                        Component.literal("Co-Pilot"),
+                        Component.translatable("cirrus.ui.workbench.flow.tab_copilot"),
                         rightExpandRect.x() + 6,
                         ChromeText.centeredButtonY(rightExpandRect.y(), rightExpandRect.height(), canvas),
                         rightExpandRect.width() - 22,
@@ -635,6 +715,44 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
                         : ChromeText.centeredButtonY(r.y(), r.height(), canvas);
                 ChromeText
                         .draw(canvas, lbl, tx, ty, active ? p.focusRing() : hov ? p.textPrimary() : p.textSecondary());
+            }
+
+            if (bookmarkRect != null) {
+                ProductionPlan plan = activeBookmarkablePlan();
+                boolean bookmarked = plan != null && JeiPlanBookmarkBridge.isPlanBookmarked(plan);
+                boolean hov = bookmarkRect.contains(mouseX, mouseY);
+                if (bookmarked) {
+                    OreUiPaint.selectedToggle(
+                        canvas,
+                        bookmarkRect.x(),
+                        bookmarkRect.y(),
+                        bookmarkRect.width(),
+                        bookmarkRect.height(),
+                        p,
+                        hov
+                    );
+                } else {
+                    OreUiPaint.raisedButton(
+                        canvas,
+                        bookmarkRect.x(),
+                        bookmarkRect.y(),
+                        bookmarkRect.width(),
+                        bookmarkRect.height(),
+                        p,
+                        false,
+                        hov,
+                        false,
+                        false
+                    );
+                }
+                int ink = bookmarked ? p.focusRing() : (hov ? p.textPrimary() : p.textSecondary());
+                boolean compactBm = bookmarkRect.width() < 40;
+                Component lbl = ChromeText.fit(canvas, bookmarkLabel(bookmarked, compactBm), Math.max(8, bookmarkRect.width() - 6));
+                int tx = bookmarkRect.x() + Math.max(3, (bookmarkRect.width() - ChromeText.width(canvas, lbl)) / 2);
+                int ty = bookmarked
+                        ? ChromeText.centeredY(bookmarkRect.y(), bookmarkRect.height(), canvas)
+                        : ChromeText.centeredButtonY(bookmarkRect.y(), bookmarkRect.height(), canvas);
+                ChromeText.draw(canvas, lbl, tx, ty, ink);
             }
 
             if (minimapToggleRect != null) {

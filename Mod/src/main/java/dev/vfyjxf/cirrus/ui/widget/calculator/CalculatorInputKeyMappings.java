@@ -14,15 +14,6 @@ import org.lwjgl.glfw.GLFW;
 public final class CalculatorInputKeyMappings {
     private static final String category = "key.categories." + CirrusConstants.modId;
 
-    public static final KeyMapping openAmountCalculatorPopup = new KeyMapping(
-        "key." + CirrusConstants.modId + ".calculator.open_amount_popup",
-        KeyConflictContext.GUI,
-        KeyModifier.NONE,
-        InputConstants.Type.MOUSE,
-        GLFW.GLFW_MOUSE_BUTTON_MIDDLE,
-        category
-    );
-
     public static final KeyMapping openWorkbench = new KeyMapping(
         "key." + CirrusConstants.modId + ".calculator.open_workbench",
         KeyConflictContext.GUI,
@@ -57,7 +48,6 @@ public final class CalculatorInputKeyMappings {
     private CalculatorInputKeyMappings() {}
 
     public static void register(RegisterKeyMappingsEvent event) {
-        event.register(openAmountCalculatorPopup);
         event.register(openWorkbench);
         event.register(toggleExecutionOverlay);
         event.register(holdToBrowseRecipes);
@@ -74,16 +64,8 @@ public final class CalculatorInputKeyMappings {
         return toggleExecutionOverlay.isActiveAndMatches(key);
     }
 
-    public static boolean openAmountCalculatorPopupPressed(InputConstants.Key key) {
-        return openAmountCalculatorPopup.isActiveAndMatches(key);
-    }
-
     public static boolean isOpenWorkbenchPressed(InputConstants.Key key) {
         return openWorkbench.isActiveAndMatches(key);
-    }
-
-    public static MutableComponent openAmountCalculatorPopupUsage(Component usage) {
-        return keyUsage(openAmountCalculatorPopup, usage);
     }
 
     public static MutableComponent openWorkbenchUsage(Component usage) {

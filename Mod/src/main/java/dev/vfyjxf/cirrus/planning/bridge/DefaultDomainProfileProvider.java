@@ -111,6 +111,19 @@ public final class DefaultDomainProfileProvider implements BaseBoundaryProvider 
             ComponentStackKey.ofItem(Items.QUARTZ),
             ComponentStackKey.ofItem(Items.DIAMOND),
             ComponentStackKey.ofItem(Items.EMERALD),
+            ComponentStackKey.ofItem(Items.ANCIENT_DEBRIS),
+            ComponentStackKey.ofItem(Items.NETHER_STAR),
+            ComponentStackKey.ofItem(Items.DRAGON_EGG),
+            ComponentStackKey.ofItem(Items.ELYTRA),
+            ComponentStackKey.ofItem(Items.TOTEM_OF_UNDYING),
+            ComponentStackKey.ofItem(Items.HEART_OF_THE_SEA),
+            ComponentStackKey.ofItem(Items.HEAVY_CORE),
+            ComponentStackKey.ofItem(Items.SHULKER_SHELL),
+            ComponentStackKey.ofItem(Items.ECHO_SHARD),
+            ComponentStackKey.ofItem(Items.BLAZE_ROD),
+            ComponentStackKey.ofItem(Items.ENDER_PEARL),
+            ComponentStackKey.ofItem(Items.GHAST_TEAR),
+            ComponentStackKey.ofItem(Items.POISONOUS_POTATO),
             ComponentStackKey.ofItem(Items.STRING),
             ComponentStackKey.ofItem(Items.LEATHER),
             ComponentStackKey.ofItem(Items.FEATHER),
@@ -145,7 +158,7 @@ public final class DefaultDomainProfileProvider implements BaseBoundaryProvider 
         TreeMap<ComponentStackKey, BaseContract> contracts = new TreeMap<>();
         putBase(contracts, ComponentStackKey.ofItem(Items.COBBLESTONE), 0.5, 0.2, 0.1, 1.0);
         putBase(contracts, ComponentStackKey.ofItem(Items.OAK_LOG), 1.0, 0.5, 0.2, 1.5);
-        putBase(contracts, ComponentStackKey.ofFluid(Fluids.WATER), 0.01, 0.005, 0.0, 0.2);
+        putBase(contracts, ComponentStackKey.ofFluid(Fluids.WATER), 1e-5, 0.0, 0.0, 0.2);
 
         List<BaseBoundarySnapshot.PartialOrderConstraint> orders = List.of(
             new BaseBoundarySnapshot.PartialOrderConstraint(

@@ -149,7 +149,8 @@ public final class Potentials {
                 boolean blockedTrip = opt.kind() == AcquisitionKind.manualGather
                         && request.profile().modifiers().forbidFieldTrips();
                 if (!blockedTrip) {
-                    CostVector unitEst = StepCosts.acquireUnitEstimate(opt, demandScale, cone.freeBase[u]);
+                    CostVector unitEst = StepCosts
+                            .acquireUnitEstimate(cone.resKeys[u], opt, demandScale, cone.freeBase[u]);
                     double c = weights.scalarize(unitEst) * resSoft;
                     if (isBetter(0, c, prodAdv[u], prodCost[u])) {
                         prodAdv[u] = 0;
@@ -256,6 +257,7 @@ public final class Potentials {
                     demandScale
                 );
                 if (!cone.recHandCraftable[r]
+                        && !cone.recCompatMachines[r].isEmpty()
                         && chosenM == null
                         && (cone.recCapability[r] == null || !ownedCaps.contains(cone.recCapability[r]))
                         && !cone.isConvertActive(r)) {
@@ -311,6 +313,7 @@ public final class Potentials {
                             int a = blockGenericStock ? prodAdv[rep] : potInAdv[rep];
                             double c = blockGenericStock ? prodCost[rep] : potInCost[rep];
                             if (!Double.isFinite(c)) continue;
+                            if (!Double.isFinite(prodCost[rep]) && cone.usableStock[rep] < cone.inAmount[pos]) continue;
                             if (prefMember != null && prefMember.equals(cone.resKeys[rep])) {
                                 c *= tagMult;
                             } else if (tag != null && oneHopFromPinnedTags != null && oneHopFromPinnedTags[rep]) {
@@ -562,9 +565,15 @@ public final class Potentials {
             }
             double setup = weights.scalarize(StepCosts.provisionMachineCost(m, sysId, sysTags, 1, meta));
             int mLocal = m.contentKey().map(cone::localRes).orElse(-1);
-            double itemPot = (mLocal >= 0 && Double.isFinite(potInCost[mLocal]))
-                    ? potInCost[mLocal]
-                    : setup * 2.0 + 50.0 + idx * 5.0;
+            double itemPot;
+            if (mLocal >= 0 && Double.isFinite(potInCost[mLocal])) {
+                itemPot = potInCost[mLocal];
+            } else if (mLocal >= 0 && cone.tier[mLocal] >= ConeModel.infTier) {
+                // Provably unreachable machine in this cone: heavily penalize so craftable alternatives win.
+                itemPot = 1.0e9 + setup * 2.0 + idx * 5.0;
+            } else {
+                itemPot = setup * 2.0 + 50.0 + idx * 5.0;
+            }
             double soft = guidance.softCostMultiplier(rec.key(), Optional.of(m));
             double score = (setup + itemPot + idx * 1e-3) * soft;
             if (score + 1e-12 < bestScore) {

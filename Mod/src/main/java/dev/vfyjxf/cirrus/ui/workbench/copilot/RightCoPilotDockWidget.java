@@ -14,6 +14,7 @@ import dev.vfyjxf.cirrus.api.planning.plan.PlanStep;
 import dev.vfyjxf.cirrus.api.planning.plan.ProductionPlan;
 import dev.vfyjxf.cirrus.api.planning.plan.ProvisionMachineStep;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.api.recipe.machine.WorldInteractionMachineEntry;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
@@ -519,11 +520,10 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
         public @Nullable OreUiRichTooltip richTooltipAt(double localX, double localY) {
             Rect collapse = collapseRect();
             if (collapse != null && collapse.contains(localX, localY)) {
-                return OreUiRichTooltip.builder("Collapse Co-Pilot Panel").badge("FOLD", OreUiRichTooltip.Tone.accent)
-                        .text(
-                            "Hides the right decisions & inspector dock to widen the canvas.",
-                            OreUiRichTooltip.Tone.secondary
-                        ).build();
+                return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.copilot.collapse_title"))
+                        .badge(Component.translatable("cirrus.ui.workbench.badge.fold"), OreUiRichTooltip.Tone.accent)
+                        .text(Component.translatable("cirrus.ui.workbench.copilot.collapse_desc"), OreUiRichTooltip.Tone.secondary)
+                        .build();
             }
             return null;
         }
@@ -807,12 +807,14 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
                                 free ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.warning
                             )
                             .keyValue(
-                                Component.literal("Scope"),
-                                Component.literal(
-                                    entry.rule().scope() == GuidanceScope.worldSave ? "World Save" : "Session"
+                                Component.translatable("cirrus.ui.workbench.copilot.scope_label"),
+                                Component.translatable(
+                                    entry.rule().scope() == GuidanceScope.worldSave
+                                            ? "cirrus.ui.workbench.assistant.scope_world"
+                                            : "cirrus.ui.workbench.assistant.scope_plan"
                                 ),
                                 OreUiRichTooltip.Tone.accent
-                            ).footer("Click \u00d7 to remove this rule and replan");
+                            ).footer(Component.translatable("cirrus.ui.workbench.copilot.remove_rule_footer"));
                     if (entry.iconKey() != null) {
                         builder.icon(entry.iconKey());
                     }
@@ -821,21 +823,22 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
             }
             ComponentStackKey selected = selectedStepResource();
             OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(
-                free ? "Free Resource Zone" : "Hard Ban Resource Zone"
-            ).badge(free ? "FREE" : "BAN", free ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.warning).text(
-                free
-                        ? "Drag any DAG step card, plan resource chip, or machine chip here to treat as free/owned."
-                        : "Drag any DAG step card, plan resource chip, or machine chip here to hard-ban it.",
+                Component.translatable(free ? "cirrus.ui.workbench.copilot.free_zone_title" : "cirrus.ui.workbench.copilot.ban_zone_title")
+            ).badge(
+                Component.translatable(free ? "cirrus.ui.workbench.copilot.free_badge" : "cirrus.ui.workbench.copilot.ban_badge"),
+                free ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.warning
+            ).text(
+                Component.translatable(free ? "cirrus.ui.workbench.copilot.free_zone_desc" : "cirrus.ui.workbench.copilot.ban_zone_desc"),
                 OreUiRichTooltip.Tone.secondary
             );
             if (selected != null) {
                 builder.keyValue(
-                    Component.literal("Selected Step"),
+                    Component.translatable("cirrus.ui.workbench.copilot.selected_step"),
                     CoPilotPaint.resourceName(selected),
                     OreUiRichTooltip.Tone.primary
-                ).footer("Click to apply immediately to selected step");
+                ).footer(Component.translatable("cirrus.ui.workbench.copilot.apply_selected_footer"));
             } else {
-                builder.footer("Drag from DAG or Plan Items below");
+                builder.footer(Component.translatable("cirrus.ui.workbench.copilot.drag_from_footer"));
             }
             return builder.build();
         }
@@ -970,15 +973,15 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
             // Bottom drop cue
             Component sub;
             if (dragHover && externalDragResource != null) {
-                sub = Component.literal("Release: ").append(CoPilotPaint.resourceName(externalDragResource));
+                sub = Component.translatable("cirrus.ui.workbench.copilot.drop_release", CoPilotPaint.resourceName(externalDragResource));
             } else if (dragHover && externalDragMachine != null) {
-                sub = Component.literal("Release: ").append(CoPilotPaint.machineName(externalDragMachine));
+                sub = Component.translatable("cirrus.ui.workbench.copilot.drop_release", CoPilotPaint.machineName(externalDragMachine));
             } else if (rules.size() > visible) {
-                sub = Component.literal("+" + (rules.size() - visible) + " more active rules");
+                sub = Component.translatable("cirrus.ui.workbench.copilot.more_rules", rules.size() - visible);
             } else if (selected != null) {
-                sub = Component.literal("Click: ").append(CoPilotPaint.resourceName(selected));
+                sub = Component.translatable("cirrus.ui.workbench.copilot.click_apply", CoPilotPaint.resourceName(selected));
             } else {
-                sub = Component.literal("Drag DAG card or item below");
+                sub = Component.translatable("cirrus.ui.workbench.copilot.drag_hint");
             }
             CoPilotPaint.text(
                 canvas,
@@ -1111,7 +1114,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
             OreUiPaint.searchField(canvas, 0, 0, w, h, palette, false);
             CoPilotPaint.text(
                 canvas,
-                CoPilotPaint.fit(canvas, Component.literal("Plan Items (Drag Above)"), Math.max(12, w - 8)),
+                CoPilotPaint.fit(canvas, Component.translatable("cirrus.ui.workbench.copilot.plan_items"), Math.max(12, w - 8)),
                 4,
                 2,
                 palette.textMuted()
@@ -1120,7 +1123,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
             if (list.isEmpty()) {
                 CoPilotPaint.text(
                     canvas,
-                    CoPilotPaint.fit(canvas, Component.literal("No active plan items"), Math.max(12, w - 8)),
+                    CoPilotPaint.fit(canvas, Component.translatable("cirrus.ui.workbench.copilot.no_plan_items"), Math.max(12, w - 8)),
                     4,
                     headerH + 8,
                     palette.textDisabled()
@@ -1157,7 +1160,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
     /** Quick-drag strip of the machines the plan touches (MachineDrag). */
     public final class MachineStrip extends Widget {
 
-        public static final int chipWidth = 26;
+        public static final int chipWidth = 22;
 
         MachineStrip() {
             setInteractive(true);
@@ -1242,7 +1245,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
         }
 
         public Rect chipRect(int index) {
-            return new Rect(4 + index * (chipWidth + 2), 14, chipWidth, Math.max(12, height() - 18));
+            return new Rect(4 + index * (chipWidth + 3), 15, chipWidth, chipWidth);
         }
 
         @Override
@@ -1256,7 +1259,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
             OreUiPaint.searchField(canvas, 0, 0, width, height, palette, false);
             CoPilotPaint.text(
                 canvas,
-                CoPilotPaint.fit(canvas, Component.literal("Plan Machines (Drag)"), Math.max(12, width - 8)),
+                CoPilotPaint.fit(canvas, Component.translatable("cirrus.ui.workbench.copilot.plan_machines"), Math.max(12, width - 8)),
                 4,
                 2,
                 palette.textMuted()
@@ -1283,17 +1286,21 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
                     false
                 );
                 if (!isDraggedSource) {
-                    OreUiPaint
-                            .slot(canvas, rect.x() + 3, rect.y() + Math.max(1, (rect.height() - 18) / 2), 18, palette);
+                    int iconX = rect.x() + (rect.width() - 16) / 2;
+                    int iconY = rect.y() + Math.max(1, (rect.height() - 2 - 16) / 2);
                     ComponentStackKey iconKey = machine.contentKey().orElse(null);
                     if (iconKey != null) {
                         CoPilotPaint.icon(
                             canvas,
                             CoPilotPaint.stackOf(iconKey, 1L),
-                            rect.x() + 4,
-                            rect.y() + Math.max(2, (rect.height() - 16) / 2),
+                            iconX,
+                            iconY,
                             16,
                             palette
+                        );
+                    } else if (machine instanceof WorldInteractionMachineEntry worldEntry) {
+                        worldEntry.iconStack().ifPresent(
+                            stack -> CoPilotPaint.icon(canvas, stack, iconX, iconY, 16, palette)
                         );
                     }
                 }

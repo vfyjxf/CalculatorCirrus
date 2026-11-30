@@ -63,6 +63,9 @@ class WorkbenchDockResizeTest {
     void shellSettersClampDragRequestsAndDoubleClickRestoresDefaults() {
         DockFixture fixture = DockFixture.mount(1280, 720);
         try {
+            fixture.shell.setLeftDockCollapsed(false);
+            fixture.shell.setRightDockWidth(310f);
+            DockFixture.relayout(fixture.scene);
             assertEquals(228f, fixture.shell.leftDockWidth(), 0.001f);
             assertEquals(310f, fixture.shell.rightDockWidth(), 0.001f);
 
@@ -112,6 +115,9 @@ class WorkbenchDockResizeTest {
     void resizeHandlesSitOnTheirOwnDockSideWithPixelWidth() {
         DockFixture fixture = DockFixture.mount(1280, 720);
         try {
+            fixture.shell.setLeftDockCollapsed(false);
+            fixture.shell.setRightDockWidth(310f);
+            DockFixture.relayout(fixture.scene);
             DockResizeHandleWidget left = fixture.handle(true);
             DockResizeHandleWidget right = fixture.handle(false);
             assertEquals(DockResizeHandleWidget.handleWidth, left.width());

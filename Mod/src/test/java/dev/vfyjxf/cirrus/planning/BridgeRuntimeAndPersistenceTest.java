@@ -76,7 +76,6 @@ import dev.vfyjxf.cirrus.content.ContentApiImpl;
 import dev.vfyjxf.cirrus.content.ContentRegistryBuilder;
 import dev.vfyjxf.cirrus.internal.InternalPlugin;
 import dev.vfyjxf.cirrus.internal.performance.CalculatorSyntheticScenario;
-import dev.vfyjxf.cirrus.planning.adapter.ClassifierVerdictBridge;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusCatalogAdapter;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
 import dev.vfyjxf.cirrus.planning.bridge.ExecutionPlanBridge;
@@ -90,7 +89,6 @@ import dev.vfyjxf.cirrus.planning.core.human.DefaultHumanGuidanceView;
 import dev.vfyjxf.cirrus.planning.core.human.LayeredHumanGuidanceStore;
 import dev.vfyjxf.cirrus.planning.core.service.DefaultPlanningService;
 import dev.vfyjxf.cirrus.recipe.RecipeApiImpl;
-import dev.vfyjxf.cirrus.recipe.classify.RecipeClassificationService;
 import dev.vfyjxf.cirrus.recipe.execution.ExecutionTranslator;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.resources.ResourceLocation;
@@ -397,12 +395,8 @@ class BridgeRuntimeAndPersistenceTest {
         assertTrue(captured.isPresent());
         assertFalse(excludedEnumerated.get(), "EXCLUDED_DISPLAY system must be skipped before allRecipes()");
 
-        // Verify ClassifierVerdictBridge merges systemHintPolicies cleanly.
-        DefaultSystemAdmissionPolicy merged = ClassifierVerdictBridge.classifyToPolicy(
-            DefaultSystemAdmissionPolicy.defaults(),
-            RecipeClassificationService.classifier(),
-            List.of(),
-            new long[0],
+        // Verify DefaultSystemAdmissionPolicy merges systemHintPolicies cleanly.
+        DefaultSystemAdmissionPolicy merged = DefaultSystemAdmissionPolicy.defaults().withSystemHintPolicies(
             Map.of(
                 10L,
                 RecipeUsePolicy.disabledByDefault,

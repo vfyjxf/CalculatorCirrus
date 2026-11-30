@@ -7,11 +7,11 @@ import org.jspecify.annotations.Nullable;
 /**
  * Looks up chrome siblings of the same shell layer by type in the scene tree.
  */
-final class ChromeLookup {
+public final class ChromeLookup {
 
     private ChromeLookup() {}
 
-    static <T extends Widget> @Nullable T find(Widget from, Class<T> type) {
+    public static <T extends Widget> @Nullable T find(Widget from, Class<T> type) {
         if (from == null || type == null || !from.lifecycle().mounted()) {
             return null;
         }

@@ -6,10 +6,14 @@ import dev.vfyjxf.cirrus.api.planning.graph.InputSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.MachineRequirement;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceRule;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceScope;
+import dev.vfyjxf.cirrus.api.planning.human.HumanGuidanceStore;
 import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.PlanningTagKeys;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
+import dev.vfyjxf.cirrus.planning.governance.ModpackGovernanceRegistry;
+import dev.vfyjxf.cirrus.planning.normalize.JeiNormalizationPatch;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.widget.NumberInputWidget;
@@ -99,12 +103,60 @@ public class GuidanceRulesStudioPanel extends FacilitiesAndRulesWorkspace.Panel 
     @Override
     protected void buildContent() {
         content().addWidget(header());
+        content().addWidget(governanceBar());
         content().addWidget(filterBar());
         if (composerOpen) {
             content().addWidget(composer());
         }
         content().addWidget(listGroup);
         rebuildList();
+    }
+
+    private Widget governanceBar() {
+        PanelCard card = card();
+        boolean author = ModpackGovernanceRegistry.instance().authorMode();
+        card.addWidget(
+            row(
+                button(
+                    le(author ? "author_mode_on" : "author_mode_off"),
+                    96,
+                    this::toggleAuthorMode
+                ),
+                button(le("export_modpack"), 88, this::exportModpackGovernance),
+                button(le("reload_modpack"), 64, this::reloadModpackGovernance)
+            )
+        );
+        return card;
+    }
+
+    private void toggleAuthorMode() {
+        ModpackGovernanceRegistry reg = ModpackGovernanceRegistry.instance();
+        boolean next = !reg.authorMode();
+        reg.setAuthorMode(next);
+        draftScope = next ? GuidanceScope.modpackDefault : GuidanceScope.session;
+        if (draft != null) {
+            draft.scope(draftScope);
+        }
+        refresh();
+    }
+
+    private void exportModpackGovernance() {
+        HumanGuidanceStore store = CirrusPlanningRuntime.shared().map(CirrusPlanningRuntime::guidanceStore).orElse(null);
+        try {
+            var res = ModpackGovernanceRegistry.instance().exportToConfig(store, "modpack", false);
+            host().toast(tr("export_modpack_ok", res.patchCount(), res.ruleCount(), res.path().getFileName().toString()));
+            refresh();
+        } catch (Exception e) {
+            host().toast(tr("export_modpack_fail", e.getMessage() == null ? e.toString() : e.getMessage()));
+        }
+    }
+
+    private void reloadModpackGovernance() {
+        HumanGuidanceStore store = CirrusPlanningRuntime.shared().map(CirrusPlanningRuntime::guidanceStore).orElse(null);
+        var res = ModpackGovernanceRegistry.instance().reload(store);
+        CirrusPlanningRuntime.shared().ifPresent(CirrusPlanningRuntime::reloadFromRuntimeAsync);
+        host().toast(tr("reload_modpack_ok", res.patchCount(), res.ruleCount()));
+        refresh();
     }
 
     private Widget header() {
@@ -163,13 +215,35 @@ public class GuidanceRulesStudioPanel extends FacilitiesAndRulesWorkspace.Panel 
     private void rebuildList() {
         listGroup.clear();
         List<GuidanceRule> rules = filteredRules();
-        if (rules.isEmpty()) {
+        List<JeiNormalizationPatch> patches = ModpackGovernanceRegistry.instance().exportablePatches();
+        if (rules.isEmpty() && patches.isEmpty()) {
             listGroup.addWidget(muted(le("empty_rules").component()));
             return;
         }
         for (GuidanceRule rule : rules) {
             listGroup.addWidget(ruleCard(rule));
         }
+        for (JeiNormalizationPatch patch : patches) {
+            listGroup.addWidget(patchCard(patch));
+        }
+    }
+
+    private Widget patchCard(JeiNormalizationPatch patch) {
+        PanelCard card = card();
+        String systems = patch.matchSystemIds().stream().map(Namespace::toString).reduce((a, b) -> a + ", " + b).orElse("*");
+        String tags = patch.canonicalTagsToAdd().stream().map(Enum::name).reduce((a, b) -> a + ", " + b).orElse("");
+        card.addWidget(
+            row(
+                fixed(Component.literal(patch.patchId()), 148, CirrusPalette::textPrimary),
+                fixed(Component.literal(tags.isEmpty() ? "displayOnly" : tags), 84, CirrusPalette::textMuted),
+                button(le("delete"), 52, () -> {
+                    ModpackGovernanceRegistry.instance().removeDraftPatch(patch.patchId());
+                    refresh();
+                })
+            )
+        );
+        card.addWidget(muted(Component.literal(systems)));
+        return card;
     }
 
     private Widget ruleCard(GuidanceRule rule) {
@@ -208,8 +282,19 @@ public class GuidanceRulesStudioPanel extends FacilitiesAndRulesWorkspace.Panel 
         CirrusChoiceBoxWidget<String> scopeChoose = new CirrusChoiceBoxWidget<String>(choiceWidth)
                 .option("session", CirrusLangs.Workbench.Copilot.scopeSession)
                 .option("world", CirrusLangs.Workbench.Copilot.scopeWorld)
-                .value(draftScope == GuidanceScope.worldSave ? "world" : "session").onChanged(value -> {
-                    draftScope = "world".equals(value) ? GuidanceScope.worldSave : GuidanceScope.session;
+                .option("default", le("scope_default"))
+                .value(
+                    draftScope == GuidanceScope.modpackDefault
+                            ? "default"
+                            : (draftScope == GuidanceScope.worldSave ? "world" : "session")
+                ).onChanged(value -> {
+                    if ("default".equals(value)) {
+                        draftScope = GuidanceScope.modpackDefault;
+                    } else if ("world".equals(value)) {
+                        draftScope = GuidanceScope.worldSave;
+                    } else {
+                        draftScope = GuidanceScope.session;
+                    }
                     draft().scope(draftScope);
                 });
         card.addWidget(

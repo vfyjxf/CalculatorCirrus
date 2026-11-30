@@ -3,6 +3,7 @@ package dev.vfyjxf.cirrus.ui.workbench.facilities;
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.api.recipe.machine.WorldInteractionMachineEntry;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusThemeTextures;
@@ -485,6 +486,10 @@ public class FacilitiesAndRulesWorkspace extends CompositeWidget<Widget> {
                 this.resourceKey = machine == null ? null : machine.contentKey().orElse(null);
                 this.fallbackLabel = machine == null ? "" : machine.canonicalKey();
                 this.palette = palette;
+                if (machine instanceof WorldInteractionMachineEntry special) {
+                    this.resolved = special.iconStack().orElse(null);
+                    this.resolveAttempted = true;
+                }
                 useStyle(sizeOf(size, size));
             }
 

@@ -8,6 +8,8 @@ import dev.vfyjxf.cirrus.api.recipe.screening.RecipeScreeningHints;
 import dev.vfyjxf.cirrus.internal.integration.jei.CirrusJeiPlugin;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import mezz.jei.api.recipe.RecipeType;
+import net.minecraft.locale.Language;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -32,6 +34,39 @@ public interface RecipeSystem<R> {
     //region system info
 
     Namespace systemId();
+
+    /**
+     * Returns the localized display name of this recipe system.
+     * Built-in systems resolve via {@code cirrus.system.<root>.<path>}; JEI systems override this
+     * to return JEI's own localized {@code IRecipeCategory#getTitle()}.
+     */
+    default Component displayName() {
+        Namespace id = systemId();
+        String normalizedPath = id.path().replace('/', '.');
+        String key = "cirrus.system." + id.root() + "." + normalizedPath;
+        try {
+            if (Language.getInstance().has(key)) {
+                return Component.translatable(key);
+            }
+        } catch (Throwable ignored) {
+            // Headless unit test fallback
+        }
+        String raw = id.path();
+        int slash = raw.lastIndexOf('/');
+        String tail = slash >= 0 && slash + 1 < raw.length() ? raw.substring(slash + 1) : raw;
+        if (tail.isEmpty()) {
+            tail = id.root();
+        }
+        String[] parts = tail.replace('-', '_').split("_");
+        StringBuilder sb = new StringBuilder();
+        for (String p : parts) {
+            if (p.isEmpty()) continue;
+            if (!sb.isEmpty()) sb.append(' ');
+            sb.append(Character.toUpperCase(p.charAt(0)));
+            if (p.length() > 1) sb.append(p.substring(1));
+        }
+        return Component.literal(sb.isEmpty() ? id.toString() : sb.toString());
+    }
 
     Class<?> basicType();
 

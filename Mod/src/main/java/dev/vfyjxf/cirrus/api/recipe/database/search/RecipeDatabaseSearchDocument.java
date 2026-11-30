@@ -9,11 +9,10 @@ import dev.vfyjxf.cirrus.api.search.SearchTexts;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.ConcurrentHashMap;
 
 public final class RecipeDatabaseSearchDocument {
     private static final String[] emptyStrings = new String[0];
@@ -21,10 +20,10 @@ public final class RecipeDatabaseSearchDocument {
     private static final double[] emptyNumbers = new double[0];
     private static final byte[] emptyIds = new byte[0];
     private static final int[] emptyNormalizedIds = new int[0];
-    // canonical read-only instances for length-1/2 textSourceFieldIds; the
-    // key spaces are bounded by the field id vocabulary (≤26 ids today)
-    private static final ConcurrentHashMap<Integer, byte[]> singleSourceIds = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<Integer, byte[]> pairedSourceIds = new ConcurrentHashMap<>();
+    // Lock-free flat tables for canonical length-1/2 textSourceFieldIds (field ids are dense 0..26).
+    private static final int sourceIdCacheLimit = 64;
+    private static final byte[][] singleSourceIds = new byte[sourceIdCacheLimit][];
+    private static final byte[][] pairedSourceIds = new byte[sourceIdCacheLimit * sourceIdCacheLimit][];
 
     private final String[][] rawText;
     // normalized text as ids into the document's dictionary; the shared
@@ -151,19 +150,35 @@ public final class RecipeDatabaseSearchDocument {
     }
 
     public static final class Builder {
+        private static final int normCacheSize = 512;
+        private static final int normCacheMask = normCacheSize - 1;
+        private static final ThreadLocal<BuilderScratch> scratchPool = new ThreadLocal<>();
+
         private final SearchFieldSet fieldSet = CirrusSearchFields.set;
         private final NormalizedTextDictionary dictionary;
-        private final ArrayList<String>[] rawText = stringLists();
-        // build-scope scratch for the normalized channel; canonical spellings
-        // are interned on add and converted to ids in build()
-        private final ArrayList<String>[] normalizedText = stringLists();
-        private final ArrayList<SearchField>[] textSourceFields = fieldLists();
-        private final HashSet<String>[] textDedupSets = stringSets();
-        private final LinkedHashMap<ContentKey, MergedContent>[] content = contentMaps();
-        private final ArrayList<Double>[] numbers = numberLists();
+        private @Nullable BuilderScratch scratch;
+        private @Nullable RecipeDatabaseSearchDocument builtSnapshot;
 
         private Builder(NormalizedTextDictionary dictionary) {
             this.dictionary = dictionary;
+            BuilderScratch pooled = scratchPool.get();
+            if (pooled != null && pooled.fieldCount == fieldSet.size()) {
+                scratchPool.set(null);
+                pooled.rebind(dictionary);
+                this.scratch = pooled;
+            } else {
+                this.scratch = new BuilderScratch(fieldSet.size(), dictionary);
+            }
+        }
+
+        private BuilderScratch activeScratch() {
+            BuilderScratch current = scratch;
+            if (current == null) {
+                current = new BuilderScratch(fieldSet.size(), dictionary);
+                scratch = current;
+                builtSnapshot = null;
+            }
+            return current;
         }
 
         public Builder text(SearchField field, String value) {
@@ -172,13 +187,12 @@ public final class RecipeDatabaseSearchDocument {
         }
 
         public Builder searchableText(SearchField field, String value) {
-            // normalize once for both target fields; textOnly guards stay in
-            // textOnlyNormalized so the contains/text field rules are unchanged
             if (value != null && !value.isBlank()) {
-                String normalizedValue = normalize(value);
-                textOnlyNormalized(field, value, field, normalizedValue);
+                BuilderScratch s = activeScratch();
+                int normalizedId = s.internRaw(value);
+                textOnlyInterned(s, field, value, field, normalizedId);
                 if (field != CirrusSearchFields.text && field != CirrusSearchFields.contains) {
-                    textOnlyNormalized(CirrusSearchFields.text, value, field, normalizedValue);
+                    textOnlyInterned(s, CirrusSearchFields.text, value, field, normalizedId);
                 }
             }
             return this;
@@ -192,9 +206,9 @@ public final class RecipeDatabaseSearchDocument {
             if (!validContent(field, value, amount)) {
                 return this;
             }
-            // one normalization serves the content merge and both text channels;
-            // previously each of the three steps re-normalized the same string
-            searchableContentNormalized(field, value, amount, kind, normalize(value));
+            BuilderScratch s = activeScratch();
+            int normalizedId = s.internRaw(value);
+            searchableContentInterned(s, field, value, amount, kind, normalizedId);
             return this;
         }
 
@@ -207,6 +221,7 @@ public final class RecipeDatabaseSearchDocument {
             if (values == null) {
                 return this;
             }
+            BuilderScratch s = activeScratch();
             LinkedHashMap<String, String> uniqueAliases = new LinkedHashMap<>();
             for (String value : values) {
                 if (validContent(field, value, amount)) {
@@ -214,28 +229,29 @@ public final class RecipeDatabaseSearchDocument {
                 }
             }
             for (Map.Entry<String, String> alias : uniqueAliases.entrySet()) {
-                // the alias dedup key already is the normalized form
-                searchableContentNormalized(field, alias.getValue(), amount, kind, alias.getKey());
+                int normalizedId = dictionary.intern(alias.getKey());
+                searchableContentInterned(s, field, alias.getValue(), amount, kind, normalizedId);
             }
             return this;
         }
 
         public Builder number(SearchField field, double value) {
-            numberOnly(field, value);
+            numberOnly(activeScratch(), field, value);
             return this;
         }
 
-        private void searchableContentNormalized(
+        private void searchableContentInterned(
+            BuilderScratch s,
             SearchField field,
             String value,
             double amount,
             ContentKind kind,
-            String normalizedValue
+            int normalizedId
         ) {
-            mergeContent(field, value, amount, kind, normalizedValue);
-            textOnlyNormalized(field, value, field, normalizedValue);
+            mergeContent(s, field, value, amount, kind, normalizedId);
+            textOnlyInterned(s, field, value, field, normalizedId);
             if (!kind.idChannel()) {
-                textOnlyNormalized(CirrusSearchFields.text, value, field, normalizedValue);
+                textOnlyInterned(s, CirrusSearchFields.text, value, field, normalizedId);
             }
         }
 
@@ -243,94 +259,111 @@ public final class RecipeDatabaseSearchDocument {
             if (field == CirrusSearchFields.contains || value == null || value.isBlank()) {
                 return this;
             }
-            return textOnlyNormalized(field, value, sourceField, normalize(value));
+            BuilderScratch s = activeScratch();
+            int normalizedId = s.internRaw(value);
+            return textOnlyInterned(s, field, value, sourceField, normalizedId);
         }
 
-        private Builder textOnlyNormalized(
+        private Builder textOnlyInterned(
+            BuilderScratch s,
             SearchField field,
             String value,
             SearchField sourceField,
-            String normalizedValue
+            int normalizedId
         ) {
             if (field == CirrusSearchFields.contains) {
                 return this;
             }
-            // dedup and storage use the dictionary's canonical spelling so
-            // equal entries share one instance and hit the identity fast path
-            String canonicalValue = dictionary.canonicalize(normalizedValue);
             int index = field.id();
-            ArrayList<String> existing = normalizedText[index];
-            if (existing != null) {
-                HashSet<String> dedup = textDedupSets[index];
-                if (dedup == null && existing.size() > smallListDedupLimit) {
-                    // big list inputs (tag expansions, ore dicts) make the
-                    // linear scan quadratic; promote to a set past the limit
-                    dedup = new HashSet<>(existing);
-                    textDedupSets[index] = dedup;
+            IntList existing = s.normalizedTextIds[index];
+            if (existing != null && existing.size > 0) {
+                IntHashSet dedup = s.textDedupSets[index];
+                if (dedup == null && existing.size > smallListDedupLimit) {
+                    dedup = new IntHashSet(existing.size * 2);
+                    for (int i = 0; i < existing.size; i++) {
+                        dedup.add(existing.data[i]);
+                    }
+                    s.textDedupSets[index] = dedup;
                 }
                 if (dedup != null) {
-                    if (!dedup.add(canonicalValue)) {
+                    if (!dedup.add(normalizedId)) {
                         return this;
                     }
-                } else {
-                    for (String candidate : existing) {
-                        if (candidate.equals(canonicalValue)) {
-                            return this;
-                        }
-                    }
+                } else if (existing.contains(normalizedId)) {
+                    return this;
                 }
+            } else if (existing == null) {
+                existing = new IntList();
+                s.normalizedTextIds[index] = existing;
             }
-            list(rawText, index).add(value);
-            list(normalizedText, index).add(canonicalValue);
-            list(textSourceFields, index).add(sourceField);
+            existing.add(normalizedId);
+            s.rawList(index).add(value);
+            s.byteList(index).add((byte) sourceField.id());
+            s.markTextTouched(index);
             return this;
         }
 
-        private Builder numberOnly(SearchField field, double value) {
+        private Builder numberOnly(BuilderScratch s, SearchField field, double value) {
             if (field != CirrusSearchFields.contains && field != CirrusSearchFields.text && Double.isFinite(value)) {
-                list(numbers, field.id()).add(value);
+                int index = field.id();
+                s.doubleList(index).add(value);
+                s.markNumberTouched(index);
             }
             return this;
         }
 
         private void mergeContent(
+            BuilderScratch s,
             SearchField field,
             String value,
             double amount,
             ContentKind kind,
-            String normalizedValue
+            int normalizedId
         ) {
-            ContentKey normalized = new ContentKey(kind, normalizedValue);
-            LinkedHashMap<ContentKey, MergedContent> fieldContent = map(content, field.id());
+            int index = field.id();
+            ContentKey normalized = new ContentKey(kind, normalizedId);
+            LinkedHashMap<ContentKey, MergedContent> fieldContent = s.contentMap(index);
             MergedContent existing = fieldContent.get(normalized);
             fieldContent.put(
                 normalized,
-                existing == null ? new MergedContent(value, normalizedValue, amount, kind) : existing.plus(amount)
+                existing == null ? new MergedContent(value, normalizedId, amount, kind) : existing.plus(amount)
             );
+            s.markContentTouched(index);
         }
 
         public RecipeDatabaseSearchDocument build() {
-            flushMergedContent();
+            BuilderScratch s = scratch;
+            if (s == null) {
+                if (builtSnapshot != null) {
+                    return builtSnapshot;
+                }
+                s = activeScratch();
+            }
+            int fieldCount = fieldSet.size();
+            flushMergedContent(s);
 
-            String[][] raw = new String[fieldSet.size()][];
-            int[][] normalizedIds = new int[fieldSet.size()][];
-            byte[][] sourceIds = new byte[fieldSet.size()][];
-            ContentTerm[][] contentArrays = new ContentTerm[fieldSet.size()][];
-            double[][] numberArrays = new double[fieldSet.size()][];
-            byte[] present = new byte[fieldSet.size()];
+            String[][] raw = new String[fieldCount][];
+            int[][] normalizedIds = new int[fieldCount][];
+            byte[][] sourceIds = new byte[fieldCount][];
+            ContentTerm[][] contentArrays = new ContentTerm[fieldCount][];
+            double[][] numberArrays = new double[fieldCount][];
+            byte[] present = new byte[fieldCount];
 
-            for (SearchField field : fieldSet.fields()) {
-                int ordinal = field.id();
-                raw[ordinal] = stringArray(rawText[ordinal]);
-                normalizedIds[ordinal] = normalizedIdArray(normalizedText[ordinal]);
-                sourceIds[ordinal] = sourceIdArray(textSourceFields[ordinal]);
-                contentArrays[ordinal] = contentArray(content[ordinal]);
-                numberArrays[ordinal] = numberArray(numbers[ordinal]);
-                if (raw[ordinal].length > 0 || contentArrays[ordinal].length > 0 || numberArrays[ordinal].length > 0) {
-                    present[ordinal] = 1;
+            long touched = s.touchedText | s.touchedContent | s.touchedNumbers;
+            if (fieldCount <= 64) {
+                long bits = touched;
+                while (bits != 0L) {
+                    int ordinal = Long.numberOfTrailingZeros(bits);
+                    bits &= bits - 1L;
+                    populateField(s, ordinal, raw, normalizedIds, sourceIds, contentArrays, numberArrays, present);
+                }
+            } else {
+                for (int ordinal = 0; ordinal < fieldCount; ordinal++) {
+                    populateField(s, ordinal, raw, normalizedIds, sourceIds, contentArrays, numberArrays, present);
                 }
             }
-            return new RecipeDatabaseSearchDocument(
+
+            RecipeDatabaseSearchDocument document = new RecipeDatabaseSearchDocument(
                 fieldSet,
                 raw,
                 normalizedIds,
@@ -340,16 +373,67 @@ public final class RecipeDatabaseSearchDocument {
                 numberArrays,
                 present
             );
+            builtSnapshot = document;
+            s.reset();
+            scratch = null;
+            if (scratchPool.get() == null) {
+                scratchPool.set(s);
+            }
+            return document;
         }
 
-        private void flushMergedContent() {
+        private void populateField(
+            BuilderScratch s,
+            int ordinal,
+            String[][] raw,
+            int[][] normalizedIds,
+            byte[][] sourceIds,
+            ContentTerm[][] contentArrays,
+            double[][] numberArrays,
+            byte[] present
+        ) {
+            String[] rawArr = stringArray(s.rawText[ordinal]);
+            ContentTerm[] contentArr = contentArray(s.content[ordinal]);
+            double[] numberArr = numberArray(s.numbers[ordinal]);
+            if (rawArr.length > 0) {
+                raw[ordinal] = rawArr;
+                normalizedIds[ordinal] = normalizedIdArray(s.normalizedTextIds[ordinal]);
+                sourceIds[ordinal] = sourceIdArray(s.textSourceFieldIds[ordinal]);
+            }
+            if (contentArr.length > 0) {
+                contentArrays[ordinal] = contentArr;
+            }
+            if (numberArr.length > 0) {
+                numberArrays[ordinal] = numberArr;
+            }
+            if (rawArr.length > 0 || contentArr.length > 0 || numberArr.length > 0) {
+                present[ordinal] = 1;
+            }
+        }
+
+        private void flushMergedContent(BuilderScratch s) {
+            if (fieldSet.size() <= 64) {
+                long bits = s.touchedContent;
+                while (bits != 0L) {
+                    int ordinal = Long.numberOfTrailingZeros(bits);
+                    bits &= bits - 1L;
+                    LinkedHashMap<ContentKey, MergedContent> fieldContent = s.content[ordinal];
+                    if (fieldContent != null && !fieldContent.isEmpty()) {
+                        SearchField field = fieldSet.field(ordinal);
+                        for (MergedContent entry : fieldContent.values()) {
+                            numberOnly(s, field, entry.amount());
+                        }
+                    }
+                }
+                return;
+            }
             for (SearchField field : fieldSet.fields()) {
-                LinkedHashMap<ContentKey, MergedContent> fieldContent = content[field.id()];
-                if (fieldContent == null) {
+                LinkedHashMap<ContentKey, MergedContent> fieldContent = s.content[field.id()];
+                if (fieldContent == null || fieldContent.isEmpty()) {
                     continue;
                 }
                 for (MergedContent entry : fieldContent.values()) {
-                    numberOnly(field, entry.amount());
+                    numberOnly(s, field, entry.amount());
                 }
             }
         }
@@ -362,58 +446,64 @@ public final class RecipeDatabaseSearchDocument {
                     && Double.isFinite(amount);
         }
 
-        private static String[] stringArray(ArrayList<String> values) {
+        private static String[] stringArray(@Nullable ArrayList<String> values) {
             return values == null || values.isEmpty() ? emptyStrings : values.toArray(new String[0]);
         }
 
-        private static byte @Nullable [] sourceIdArray(ArrayList<SearchField> values) {
-            if (values == null || values.isEmpty()) {
+        private static byte @Nullable [] sourceIdArray(@Nullable ByteList values) {
+            if (values == null || values.size == 0) {
                 return null;
             }
-            int size = values.size();
-            byte[] out = new byte[size];
-            for (int index = 0; index < size; index++) {
-                out[index] = (byte) values.get(index).id();
-            }
-            // a plain byte[] barely beats the old SearchField[] for these
-            // tiny arrays, so share canonical read-only instances for the
-            // length ≤ 2 patterns that dominate the population (bounded by
-            // the id vocabulary); callers never mutate the returned array
+            int size = values.size;
             if (size == 1) {
-                return singleSourceIds.computeIfAbsent(out[0] & 0xFF, ignored -> out);
+                byte b0 = values.data[0];
+                int idx = b0 & 0xFF;
+                if (idx < sourceIdCacheLimit) {
+                    byte[] cached = singleSourceIds[idx];
+                    if (cached == null) {
+                        cached = new byte[]{b0};
+                        singleSourceIds[idx] = cached;
+                    }
+                    return cached;
+                }
+                return new byte[]{b0};
             }
             if (size == 2) {
-                int pair = (out[0] & 0xFF) | ((out[1] & 0xFF) << 8);
-                return pairedSourceIds.computeIfAbsent(pair, ignored -> out);
+                byte b0 = values.data[0];
+                byte b1 = values.data[1];
+                int i0 = b0 & 0xFF;
+                int i1 = b1 & 0xFF;
+                if (i0 < sourceIdCacheLimit && i1 < sourceIdCacheLimit) {
+                    int pair = (i0 << 6) | i1;
+                    byte[] cached = pairedSourceIds[pair];
+                    if (cached == null) {
+                        cached = new byte[]{b0, b1};
+                        pairedSourceIds[pair] = cached;
+                    }
+                    return cached;
+                }
+                return new byte[]{b0, b1};
             }
-            return out;
+            return Arrays.copyOf(values.data, size);
         }
 
-        // entries were interned on add, so this re-hits the map without growth
-        private int @Nullable [] normalizedIdArray(ArrayList<String> values) {
-            if (values == null || values.isEmpty()) {
+        private static int @Nullable [] normalizedIdArray(@Nullable IntList values) {
+            if (values == null || values.size == 0) {
                 return null;
             }
-            int[] out = new int[values.size()];
-            for (int index = 0; index < out.length; index++) {
-                out[index] = dictionary.intern(values.get(index));
-            }
-            return out;
+            return Arrays.copyOf(values.data, values.size);
         }
 
-        private ContentTerm[] contentArray(LinkedHashMap<ContentKey, MergedContent> values) {
+        private ContentTerm[] contentArray(@Nullable LinkedHashMap<ContentKey, MergedContent> values) {
             if (values == null || values.isEmpty()) {
                 return emptyContent;
             }
             ContentTerm[] out = new ContentTerm[values.size()];
             int index = 0;
-            for (Map.Entry<ContentKey, MergedContent> entry : values.entrySet()) {
-                MergedContent content = entry.getValue();
-                // normalize to the shared spelling too: content terms would
-                // otherwise pin one duplicate instance per document
+            for (MergedContent content : values.values()) {
                 out[index++] = new ContentTerm(
                     content.value(),
-                    dictionary.canonicalize(content.normalizedValue()),
+                    dictionary.value(content.normalizedId()),
                     content.amount(),
                     content.kind()
                 );
@@ -421,74 +511,274 @@ public final class RecipeDatabaseSearchDocument {
             return out;
         }
 
-        private static double[] numberArray(ArrayList<Double> values) {
-            if (values == null || values.isEmpty()) {
+        private static double[] numberArray(@Nullable DoubleList values) {
+            if (values == null || values.size == 0) {
                 return emptyNumbers;
             }
-            double[] out = new double[values.size()];
-            for (int index = 0; index < values.size(); index++) {
-                out[index] = values.get(index);
-            }
-            return out;
+            return Arrays.copyOf(values.data, values.size);
         }
 
         private static String normalize(String value) {
             return SearchTexts.normalize(value);
         }
 
-        private record ContentKey(ContentKind kind, String normalizedValue) {}
+        private record ContentKey(ContentKind kind, int normalizedId) {}
 
         private static final int smallListDedupLimit = 16;
 
-        @SuppressWarnings("unchecked")
-        private ArrayList<String>[] stringLists() {
-            return new ArrayList[fieldSet.size()];
-        }
+        private static final class BuilderScratch {
+            private final int fieldCount;
+            private final ArrayList<String>[] rawText;
+            private final IntList[] normalizedTextIds;
+            private final ByteList[] textSourceFieldIds;
+            private final IntHashSet[] textDedupSets;
+            private final LinkedHashMap<ContentKey, MergedContent>[] content;
+            private final DoubleList[] numbers;
+            private long touchedText;
+            private long touchedContent;
+            private long touchedNumbers;
 
-        @SuppressWarnings("unchecked")
-        private HashSet<String>[] stringSets() {
-            return new HashSet[fieldSet.size()];
-        }
+            // Per-thread direct-mapped reference-identity cache (raw String == -> normalizedId)
+            // scoped to a single NormalizedTextDictionary instance.
+            private NormalizedTextDictionary dictionary;
+            private final String[] normCacheRaw = new String[normCacheSize];
+            private final int[] normCacheId = new int[normCacheSize];
 
-        @SuppressWarnings("unchecked")
-        private ArrayList<SearchField>[] fieldLists() {
-            return new ArrayList[fieldSet.size()];
-        }
-
-        @SuppressWarnings("unchecked")
-        private ArrayList<Double>[] numberLists() {
-            return new ArrayList[fieldSet.size()];
-        }
-
-        @SuppressWarnings("unchecked")
-        private LinkedHashMap<ContentKey, MergedContent>[] contentMaps() {
-            return new LinkedHashMap[fieldSet.size()];
-        }
-
-        private static <T> ArrayList<T> list(ArrayList<T>[] lists, int index) {
-            ArrayList<T> list = lists[index];
-            if (list == null) {
-                list = new ArrayList<>();
-                lists[index] = list;
+            @SuppressWarnings("unchecked")
+            private BuilderScratch(int fieldCount, NormalizedTextDictionary dictionary) {
+                this.fieldCount = fieldCount;
+                this.rawText = new ArrayList[fieldCount];
+                this.normalizedTextIds = new IntList[fieldCount];
+                this.textSourceFieldIds = new ByteList[fieldCount];
+                this.textDedupSets = new IntHashSet[fieldCount];
+                this.content = new LinkedHashMap[fieldCount];
+                this.numbers = new DoubleList[fieldCount];
+                this.dictionary = dictionary;
             }
-            return list;
-        }
 
-        private static LinkedHashMap<ContentKey, MergedContent> map(
-            LinkedHashMap<ContentKey, MergedContent>[] maps,
-            int index
-        ) {
-            LinkedHashMap<ContentKey, MergedContent> map = maps[index];
-            if (map == null) {
-                map = new LinkedHashMap<>();
-                maps[index] = map;
+            private void rebind(NormalizedTextDictionary nextDictionary) {
+                if (this.dictionary != nextDictionary) {
+                    Arrays.fill(normCacheRaw, null);
+                    this.dictionary = nextDictionary;
+                }
             }
-            return map;
+
+            private int internRaw(String raw) {
+                int slot = ((System.identityHashCode(raw) * 0x9E3779B9) >>> 23) & normCacheMask;
+                if (normCacheRaw[slot] == raw) { // NOPMD UseEqualsToCompareStrings
+                    return normCacheId[slot];
+                }
+                int id = dictionary.intern(normalize(raw));
+                normCacheRaw[slot] = raw;
+                normCacheId[slot] = id;
+                return id;
+            }
+
+            private void markTextTouched(int index) {
+                if (index < 64) {
+                    touchedText |= (1L << index);
+                }
+            }
+
+            private void markContentTouched(int index) {
+                if (index < 64) {
+                    touchedContent |= (1L << index);
+                }
+            }
+
+            private void markNumberTouched(int index) {
+                if (index < 64) {
+                    touchedNumbers |= (1L << index);
+                }
+            }
+
+            private ArrayList<String> rawList(int index) {
+                ArrayList<String> list = rawText[index];
+                if (list == null) {
+                    list = new ArrayList<>(4);
+                    rawText[index] = list;
+                }
+                return list;
+            }
+
+            private ByteList byteList(int index) {
+                ByteList list = textSourceFieldIds[index];
+                if (list == null) {
+                    list = new ByteList();
+                    textSourceFieldIds[index] = list;
+                }
+                return list;
+            }
+
+            private DoubleList doubleList(int index) {
+                DoubleList list = numbers[index];
+                if (list == null) {
+                    list = new DoubleList();
+                    numbers[index] = list;
+                }
+                return list;
+            }
+
+            private LinkedHashMap<ContentKey, MergedContent> contentMap(int index) {
+                LinkedHashMap<ContentKey, MergedContent> map = content[index];
+                if (map == null) {
+                    map = new LinkedHashMap<>(4);
+                    content[index] = map;
+                }
+                return map;
+            }
+
+            private void reset() {
+                if (fieldCount <= 64) {
+                    long bits = touchedText;
+                    while (bits != 0L) {
+                        int i = Long.numberOfTrailingZeros(bits);
+                        bits &= bits - 1L;
+                        if (rawText[i] != null) rawText[i].clear();
+                        if (normalizedTextIds[i] != null) normalizedTextIds[i].size = 0;
+                        if (textSourceFieldIds[i] != null) textSourceFieldIds[i].size = 0;
+                        textDedupSets[i] = null;
+                    }
+                    bits = touchedContent;
+                    while (bits != 0L) {
+                        int i = Long.numberOfTrailingZeros(bits);
+                        bits &= bits - 1L;
+                        if (content[i] != null) content[i].clear();
+                    }
+                    bits = touchedNumbers;
+                    while (bits != 0L) {
+                        int i = Long.numberOfTrailingZeros(bits);
+                        bits &= bits - 1L;
+                        if (numbers[i] != null) numbers[i].size = 0;
+                    }
+                } else {
+                    for (int i = 0; i < fieldCount; i++) {
+                        if (rawText[i] != null) rawText[i].clear();
+                        if (normalizedTextIds[i] != null) normalizedTextIds[i].size = 0;
+                        if (textSourceFieldIds[i] != null) textSourceFieldIds[i].size = 0;
+                        textDedupSets[i] = null;
+                        if (content[i] != null) content[i].clear();
+                        if (numbers[i] != null) numbers[i].size = 0;
+                    }
+                }
+                touchedText = 0L;
+                touchedContent = 0L;
+                touchedNumbers = 0L;
+            }
         }
 
-        private record MergedContent(String value, String normalizedValue, double amount, ContentKind kind) {
+        private record MergedContent(String value, int normalizedId, double amount, ContentKind kind) {
             private MergedContent plus(double delta) {
-                return new MergedContent(value, normalizedValue, amount + delta, kind);
+                return new MergedContent(value, normalizedId, amount + delta, kind);
+            }
+        }
+
+        private static final class IntList {
+            private int[] data = new int[4];
+            private int size;
+
+            private void add(int value) {
+                if (size == data.length) {
+                    data = Arrays.copyOf(data, data.length << 1);
+                }
+                data[size++] = value;
+            }
+
+            private boolean contains(int value) {
+                for (int i = 0; i < size; i++) {
+                    if (data[i] == value) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+        }
+
+        private static final class ByteList {
+            private byte[] data = new byte[4];
+            private int size;
+
+            private void add(byte value) {
+                if (size == data.length) {
+                    data = Arrays.copyOf(data, data.length << 1);
+                }
+                data[size++] = value;
+            }
+        }
+
+        private static final class DoubleList {
+            private double[] data = new double[4];
+            private int size;
+
+            private void add(double value) {
+                if (size == data.length) {
+                    data = Arrays.copyOf(data, data.length << 1);
+                }
+                data[size++] = value;
+            }
+        }
+
+        private static final class IntHashSet {
+            private int[] keys;
+            private int mask;
+            private int size;
+            private int resizeThreshold;
+
+            private IntHashSet(int expectedSize) {
+                int cap = 32;
+                int target = Math.max(32, expectedSize * 2);
+                while (cap < target) {
+                    cap <<= 1;
+                }
+                this.keys = new int[cap];
+                Arrays.fill(this.keys, -1);
+                this.mask = cap - 1;
+                this.resizeThreshold = (cap * 3) >>> 2;
+            }
+
+            private boolean add(int key) {
+                if (size >= resizeThreshold) {
+                    rehash();
+                }
+                int slot = mix(key) & mask;
+                while (true) {
+                    int existing = keys[slot];
+                    if (existing == key) {
+                        return false;
+                    }
+                    if (existing == -1) {
+                        keys[slot] = key;
+                        size++;
+                        return true;
+                    }
+                    slot = (slot + 1) & mask;
+                }
+            }
+
+            private void rehash() {
+                int[] old = keys;
+                int newCap = old.length << 1;
+                int[] next = new int[newCap];
+                Arrays.fill(next, -1);
+                int newMask = newCap - 1;
+                for (int key : old) {
+                    if (key == -1) {
+                        continue;
+                    }
+                    int slot = mix(key) & newMask;
+                    while (next[slot] != -1) {
+                        slot = (slot + 1) & newMask;
+                    }
+                    next[slot] = key;
+                }
+                this.keys = next;
+                this.mask = newMask;
+                this.resizeThreshold = (newCap * 3) >>> 2;
+            }
+
+            private static int mix(int x) {
+                int h = x * 0x9E3779B9;
+                return h ^ (h >>> 16);
             }
         }
     }

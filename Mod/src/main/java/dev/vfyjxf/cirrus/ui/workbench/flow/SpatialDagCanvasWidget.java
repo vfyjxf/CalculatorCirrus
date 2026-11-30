@@ -56,6 +56,7 @@ import dev.vfyjxf.cirrus.ui.workbench.state.WorkbenchPhase;
 import dev.vfyjxf.cirrus.ui.workbench.state.WorkbenchUiSnapshot;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiTooltipProvider;
+import dev.vfyjxf.cirrus.ui.workbench.value.ValueTypeGaugeRenderer;
 import dev.vfyjxf.cloudlib.api.event.EventDispatch;
 import dev.vfyjxf.cloudlib.api.event.context.BubbleContext;
 import dev.vfyjxf.cloudlib.api.event.context.InterruptibleContext;
@@ -69,6 +70,7 @@ import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import dev.vfyjxf.cloudlib.api.ui.event.InputEvents;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
 import dev.vfyjxf.cloudlib.api.ui.texture.Easing;
+import dev.vfyjxf.cloudlib.api.ui.texture.ImageTexture;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -77,6 +79,7 @@ import org.jspecify.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -141,6 +144,9 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
     private boolean layoutDirty = true;
     private String layoutSignature = "";
     private Map<String, StepNodeCardRenderer.StepVisuals> visuals = Map.of();
+    private Map<DagEdgeRoute, Float> cachedChannelRatios = Map.of();
+    private DagMainBusRouter.RoutePlan cachedRoutePlan = DagMainBusRouter.RoutePlan.empty;
+    private final Map<String, StepNodeCardRenderer.CardScrollOffset> cardScrollOffsets = new HashMap<>();
     private Map<String, FloatPos> previewOffsets = Map.of();
     private List<DagSelectionMath.GuideLine> guides = List.of();
     private Set<String> selectedStepIds = Set.of();
@@ -148,6 +154,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
     private Set<String> draggingStepIds = Set.of();
     private Map<String, String> inlineBeacons = Map.of();
     private @Nullable String hoveredStepId;
+    private Set<String> searchHighlightStepIds = Set.of();
     private @Nullable DagEdgeRoute hoveredEdge;
     private @Nullable String dropHighlightStepId;
     private DagLayoutMode layoutMode = DagLayoutMode.horizontalLr;
@@ -420,6 +427,14 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
 
     public @Nullable String hoveredStepId() {
         return hoveredStepId;
+    }
+
+    public void setSearchHighlightStepIds(Set<String> stepIds) {
+        this.searchHighlightStepIds = (stepIds == null || stepIds.isEmpty()) ? Set.of() : Set.copyOf(stepIds);
+    }
+
+    public Set<String> searchHighlightStepIds() {
+        return searchHighlightStepIds;
     }
 
     public @Nullable DagEdgeRoute hoveredEdge() {
@@ -723,6 +738,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         if (dagHost == null) {
             layout = PlanDagLayoutResult.empty;
             visuals = Map.of();
+            cachedChannelRatios = Map.of();
             criticalStepIds = Set.of();
             layoutSignature = "";
             layoutDirty = false;
@@ -757,6 +773,8 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         );
         layout = nextLayout;
         visuals = nextVisuals;
+        cachedRoutePlan = DagMainBusRouter.compute(nextLayout.edges(), layoutMode);
+        cachedChannelRatios = cachedRoutePlan.channelRatios();
         lastAppliedOffsets = snapshot.manualNodeOffsets();
         layoutSignature = signatureOf(snapshot);
         layoutDirty = false;
@@ -765,6 +783,8 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         }
         return layout;
     }
+
+    private record DeferredEdge(DagEdgeRoute route, DagEdgeRenderer.EdgeState state, float ratio, DagMainBusRouter.@Nullable EdgeRoutingInfo info) {}
 
     private record AnchorSnapshot(String stepId, @Nullable ComponentStackKey resource, float worldX, float worldY) {}
 
@@ -1609,7 +1629,8 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
             DagHitTester.edgeTolerancePx,
             DagHitTester.bezierSamples,
             edgeStyle,
-            layoutMode
+            layoutMode,
+            edgeStyle == DagEdgeStyle.orthogonal ? cachedChannelRatios : null
         );
         SpatialDagHost dagHost = host;
         if (dagHost != null) {
@@ -1810,21 +1831,25 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                 float zoom = viewport.zoom();
                 float camX = viewport.camX();
                 float camY = viewport.camY();
+                float visX0 = viewport.visibleWorldX0();
+                float visY0 = viewport.visibleWorldY0();
+                float visX1 = viewport.visibleWorldX1(width);
+                float visY1 = viewport.visibleWorldY1(height);
                 DagLodLevel lod = DagLodLevel.forZoom(zoom);
                 Set<String> moved = previewOffsets.isEmpty() ? Set.of() : previewOffsets.keySet();
                 canvas.pushTransform();
                 canvas.translate(-camX * zoom, -camY * zoom);
                 canvas.scale(zoom);
                 try {
-                    drawSwimlanes(canvas, result, palette, lod);
-                    drawLocatorHighlights(canvas, result, palette);
-                    drawEdges(canvas, result, palette, lod, moved);
-                    drawNodes(canvas, result, palette, lod);
-                    drawPreviews(canvas, result, palette);
+                    drawSwimlanes(canvas, result, palette, lod, visX0, visY0, visX1, visY1);
+                    drawLocatorHighlights(canvas, result, palette, visX0, visY0, visX1, visY1);
+                    drawEdges(canvas, result, palette, lod, moved, visX0, visY0, visX1, visY1);
+                    drawNodes(canvas, result, palette, lod, visX0, visY0, visX1, visY1);
+                    drawPreviews(canvas, result, palette, visX0, visY0, visX1, visY1);
                     for (DagSelectionMath.GuideLine guide : guides) {
                         drawDashed(canvas, guide, palette);
                     }
-                    drawBeacons(canvas, result, palette);
+                    drawBeacons(canvas, result, palette, visX0, visY0, visX1, visY1);
                 } finally {
                     canvas.popTransform();
                 }
@@ -1922,7 +1947,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         int titleY = ChromeText.centeredY(iconY + iconSize + 3, 13, canvas);
         ChromeText.draw(canvas, fittedTitle, titleX, titleY, palette.textPrimary());
 
-        Component hint = CirrusLangs.Workbench.Topbar.cmdPaletteHint.get();
+        Component hint = emptyStateHint();
         Component fittedHint = ChromeText.fit(canvas, hint, maxTextWidth);
         int hintX = card.x() + Math.max(8, (card.width() - ChromeText.width(canvas, fittedHint)) / 2);
         int hintY = ChromeText.centeredY(iconY + iconSize + 17, 13, canvas);
@@ -1943,7 +1968,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                 true,
                 false
             );
-            Component ctaLabel = Component.literal("Choose Target & Recipe");
+            Component ctaLabel = Component.translatable("cirrus.ui.workbench.flow.choose_target_cta");
             Component fittedCta = ChromeText.fit(canvas, ctaLabel, cta.width() - 12);
             int cx = cta.x() + Math.max(6, (cta.width() - ChromeText.width(canvas, fittedCta)) / 2);
             ChromeText.draw(
@@ -2041,7 +2066,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         int skipH = Math.max(14, banner.height() - 8);
         boolean skipHover = ChromeText.hit(mouseX, mouseY, skipX, skipY, skipW, skipH);
         OreUiPaint.raisedButton(canvas, skipX, skipY, skipW, skipH, palette, false, skipHover, false, false);
-        Component skipComp = Component.literal("Skip");
+        Component skipComp = Component.translatable("cirrus.ui.workbench.flow.btn_skip");
         ChromeText.draw(
             canvas,
             skipComp,
@@ -2055,7 +2080,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                 .hit(mouseX, mouseY, banner.x(), banner.y(), reviewX + reviewW - banner.x(), banner.height());
         if (reviewX > banner.x() + 56) {
             OreUiPaint.raisedButton(canvas, reviewX, skipY, reviewW, skipH, palette, false, reviewHover, true, false);
-            Component revComp = Component.literal("Guide");
+            Component revComp = Component.translatable("cirrus.ui.workbench.flow.btn_guide");
             ChromeText.draw(
                 canvas,
                 revComp,
@@ -2074,6 +2099,21 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
             Math.max(16, labelRight - (banner.x() + 16)),
             palette.costH()
         );
+    }
+
+    private Component emptyStateHint() {
+        SpatialDagHost dagHost = host;
+        if (dagHost != null) {
+            WorkbenchUiSnapshot snapshot = dagHost.snapshot();
+            if (snapshot.phase() == WorkbenchPhase.unreachable && snapshot.result() != null) {
+                var unmet = snapshot.result().diagnostics().unmetResources();
+                if (!unmet.isEmpty()) {
+                    var first = unmet.entrySet().iterator().next();
+                    return Component.literal(first.getKey().displayId() + " · " + first.getValue());
+                }
+            }
+        }
+        return CirrusLangs.Workbench.Topbar.cmdPaletteHint.get();
     }
 
     private Component emptyStateTitle() {
@@ -2099,36 +2139,57 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         };
     }
 
-    private void drawSwimlanes(SceneCanvas canvas, PlanDagLayoutResult result, CirrusPalette palette, DagLodLevel lod) {
+    private void drawSwimlanes(
+        SceneCanvas canvas,
+        PlanDagLayoutResult result,
+        CirrusPalette palette,
+        DagLodLevel lod,
+        float visX0,
+        float visY0,
+        float visX1,
+        float visY1
+    ) {
         if (result.swimlanes().isEmpty()) {
             return;
         }
-        int bandLeft = Math.round(result.contentMinX()) - 40;
-        int bandWidth = Math.round(result.contentWidth()) + 240;
+        int fullLeft = Math.round(result.contentMinX()) - 40;
+        int fullRight = fullLeft + Math.round(result.contentWidth()) + 240;
+        int clampedLeft = Math.max(fullLeft, (int) Math.floor(visX0) - 40);
+        int clampedRight = Math.min(fullRight, (int) Math.ceil(visX1) + 40);
+        int bandWidth = clampedRight - clampedLeft;
+        if (bandWidth <= 0) {
+            return;
+        }
         int index = 0;
         for (SwimlaneBand band : result.swimlanes()) {
             int y = Math.round(band.y());
             int height = Math.round(band.height());
+            if (y + height < visY0 || y > visY1) {
+                index++;
+                continue;
+            }
             canvas.fill(
-                bandLeft,
+                clampedLeft,
                 y,
                 bandWidth,
                 height,
                 StepNodeCardRenderer
                         .withAlpha((index % 2 == 0) ? palette.cardSurface() : palette.recessedSurface(), 0.22f)
             );
-            canvas.fill(bandLeft, y, bandWidth, 1, StepNodeCardRenderer.withAlpha(palette.hairlineBorder(), 0.55f));
-            String title = Component.translatable(band.titleKey()).getString();
-            canvas.drawString(
-                Component.literal(StepNodeCardRenderer.ellipsize(canvas.font(), title, 150)),
-                bandLeft + 6,
-                y + 6,
-                palette.textSecondary()
-            );
-            if (lod != DagLodLevel.macro) {
-                String stats = "Work " + WorkbenchFormatters.formatSeconds(band.totalH()) + " · Wait "
-                        + WorkbenchFormatters.formatSeconds(band.totalP());
-                canvas.drawString(stats, bandLeft + 6, y + 17, palette.textMuted());
+            canvas.fill(clampedLeft, y, bandWidth, 1, StepNodeCardRenderer.withAlpha(palette.hairlineBorder(), 0.55f));
+            if (fullLeft + 160 >= visX0 && fullLeft <= visX1) {
+                String title = Component.translatable(band.titleKey()).getString();
+                canvas.drawString(
+                    Component.literal(StepNodeCardRenderer.ellipsize(canvas.font(), title, 150)),
+                    fullLeft + 6,
+                    y + 6,
+                    palette.textSecondary()
+                );
+                if (lod != DagLodLevel.macro && band.totalP() > 0.05) {
+                    String stats = CirrusLangs.Workbench.Flow.timeWait
+                            .get(WorkbenchFormatters.formatSeconds(band.totalP())).getString();
+                    canvas.drawString(stats, fullLeft + 6, y + 17, palette.textMuted());
+                }
             }
             index++;
         }
@@ -2139,63 +2200,137 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         PlanDagLayoutResult result,
         CirrusPalette palette,
         DagLodLevel lod,
-        Set<String> moved
+        Set<String> moved,
+        float visX0,
+        float visY0,
+        float visX1,
+        float visY1
     ) {
+        boolean searchActive = !searchHighlightStepIds.isEmpty();
         String focusId = activeTraceFocusId();
-        boolean tracingActive = focusId != null || hoveredEdge != null;
+        boolean tracingActive = !searchActive && (focusId != null || hoveredEdge != null);
         DagSelectionMath.TraceSets trace = traceSets(result);
-        Map<DagEdgeRoute, Float> channelRatios = edgeStyle == DagEdgeStyle.orthogonal
-                ? DagHitTester.orthogonalChannelRatios(result.edges(), layoutMode)
-                : Map.of();
-        // Pass 0 draws background/dimmed wires first; Pass 1 draws active traced/hovered wires cleanly on top.
-        for (int pass = 0; pass < 2; pass++) {
-            for (DagEdgeRoute edge : result.edges()) {
-                boolean hovered = hoveredEdge != null && sameEdge(hoveredEdge, edge);
-                boolean upstream = tracingActive
-                        && trace.upstream().contains(edge.fromStepId())
-                        && trace.upstream().contains(edge.toStepId());
-                boolean downstream = tracingActive
-                        && trace.downstream().contains(edge.fromStepId())
-                        && trace.downstream().contains(edge.toStepId());
-                boolean onEdgeFocus = hoveredEdge != null
-                        && (hovered
-                                || (trace.upstream().contains(edge.fromStepId())
-                                        && trace.upstream().contains(edge.toStepId()))
-                                || (trace.downstream().contains(edge.fromStepId())
-                                        && trace.downstream().contains(edge.toStepId())));
-                boolean highlighted = hovered || upstream || downstream || onEdgeFocus;
-                if ((pass == 0 && highlighted) || (pass == 1 && !highlighted)) {
-                    continue;
+        Map<DagEdgeRoute, Float> channelRatios = edgeStyle == DagEdgeStyle.orthogonal ? cachedChannelRatios : Map.of();
+        boolean curved = edgeStyle == DagEdgeStyle.curved;
+        float cullMargin = 32.0f;
+        if (edgeStyle == DagEdgeStyle.orthogonal) {
+            DagEdgeRenderer.drawMainBusBackdrop(canvas, cachedRoutePlan, palette, tracingActive ? 0.35f : 1.0f);
+        }
+        List<DeferredEdge> deferred = null;
+        for (DagEdgeRoute edge : result.edges()) {
+            DagEdgeRoute route = edge;
+            if (!moved.isEmpty()) {
+                FloatPos delta = visualDragDelta(edge.fromStepId());
+                if (delta == null) {
+                    delta = visualDragDelta(edge.toStepId());
                 }
-                DagEdgeRoute route = edge;
-                if (!moved.isEmpty()) {
-                    FloatPos delta = visualDragDelta(edge.fromStepId());
-                    if (delta == null) {
-                        delta = visualDragDelta(edge.toStepId());
-                    }
-                    if (delta != null) {
-                        route = DagEdgeRenderer.shifted(edge, moved, (float) delta.x, (float) delta.y, layoutMode);
-                    }
+                if (delta != null) {
+                    route = DagEdgeRenderer.shifted(edge, moved, (float) delta.x, (float) delta.y, layoutMode);
                 }
-                boolean dimmed = tracingActive && !highlighted;
-                boolean critical = edge.criticalPath()
-                        || (criticalStepIds.contains(edge.fromStepId()) && criticalStepIds.contains(edge.toStepId()));
+            }
+            if (!edgeIntersectsViewport(route, curved, visX0, visY0, visX1, visY1, cullMargin)) {
+                continue;
+            }
+            boolean hovered = hoveredEdge != null && sameEdge(hoveredEdge, edge);
+            boolean upstream = tracingActive
+                    && trace.upstream().contains(edge.fromStepId())
+                    && trace.upstream().contains(edge.toStepId());
+            boolean downstream = tracingActive
+                    && trace.downstream().contains(edge.fromStepId())
+                    && trace.downstream().contains(edge.toStepId());
+            boolean highlighted = hovered || upstream || downstream;
+            boolean dimmed = (tracingActive && !highlighted) || (searchActive && !hovered);
+            boolean critical = edge.criticalPath()
+                    || (criticalStepIds.contains(edge.fromStepId()) && criticalStepIds.contains(edge.toStepId()));
+            DagEdgeRenderer.EdgeState state = new DagEdgeRenderer.EdgeState(hovered, upstream, downstream, critical, dimmed);
+            float ratio = channelRatios.getOrDefault(edge, 0.5f);
+            DagMainBusRouter.EdgeRoutingInfo routeInfo = edgeStyle == DagEdgeStyle.orthogonal && moved.isEmpty()
+                    ? cachedRoutePlan.infoOf(edge)
+                    : null;
+            if (highlighted) {
+                if (deferred == null) {
+                    deferred = new ArrayList<>();
+                }
+                deferred.add(new DeferredEdge(route, state, ratio, routeInfo));
+                continue;
+            }
+            DagEdgeRenderer.drawEdge(
+                canvas,
+                route,
+                palette,
+                lod,
+                state,
+                frameTimeMs,
+                reducedMotion,
+                0.0f,
+                0.0f,
+                edgeStyle,
+                layoutMode,
+                ratio,
+                routeInfo
+            );
+        }
+        if (deferred != null) {
+            for (DeferredEdge item : deferred) {
                 DagEdgeRenderer.drawEdge(
                     canvas,
-                    route,
+                    item.route(),
                     palette,
                     lod,
-                    new DagEdgeRenderer.EdgeState(hovered, upstream, downstream, critical, dimmed),
+                    item.state(),
                     frameTimeMs,
                     reducedMotion,
                     0.0f,
                     0.0f,
                     edgeStyle,
                     layoutMode,
-                    channelRatios.getOrDefault(edge, 0.5f)
+                    item.ratio(),
+                    item.info()
                 );
             }
         }
+    }
+
+    private static boolean edgeIntersectsViewport(
+        DagEdgeRoute route,
+        boolean curved,
+        float visX0,
+        float visY0,
+        float visX1,
+        float visY1,
+        float margin
+    ) {
+        float minX = Math.min(route.x0(), route.x1());
+        float maxX = Math.max(route.x0(), route.x1());
+        float minY = Math.min(route.y0(), route.y1());
+        float maxY = Math.max(route.y0(), route.y1());
+        if (curved) {
+            minX = Math.min(minX, Math.min(route.cx0(), route.cx1()));
+            maxX = Math.max(maxX, Math.max(route.cx0(), route.cx1()));
+            minY = Math.min(minY, Math.min(route.cy0(), route.cy1()));
+            maxY = Math.max(maxY, Math.max(route.cy0(), route.cy1()));
+        } else if (route.kind() == DagEdgeRoute.EdgeKind.loopBack) {
+            maxY += 24.0f;
+        }
+        return maxX + margin >= visX0
+                && minX - margin <= visX1
+                && maxY + margin >= visY0
+                && minY - margin <= visY1;
+    }
+
+    private static boolean nodeIntersectsViewport(
+        DagNodeBox box,
+        float visX0,
+        float visY0,
+        float visX1,
+        float visY1,
+        float margin,
+        float bottomExtra
+    ) {
+        return box.maxX() + margin >= visX0
+                && box.x() - margin <= visX1
+                && box.maxY() + bottomExtra >= visY0
+                && box.y() - margin <= visY1;
     }
 
     private @Nullable FloatPos visualDragDelta(String stepId) {
@@ -2217,56 +2352,102 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                 && Objects.equals(left.resource(), right.resource());
     }
 
-    private void drawNodes(SceneCanvas canvas, PlanDagLayoutResult result, CirrusPalette palette, DagLodLevel lod) {
+    private void drawNodes(
+        SceneCanvas canvas,
+        PlanDagLayoutResult result,
+        CirrusPalette palette,
+        DagLodLevel lod,
+        float visX0,
+        float visY0,
+        float visX1,
+        float visY1
+    ) {
+        boolean searchActive = !searchHighlightStepIds.isEmpty();
         String focusId = activeTraceFocusId();
-        boolean tracingActive = focusId != null || hoveredEdge != null;
+        boolean tracingActive = !searchActive && (focusId != null || hoveredEdge != null);
         DagSelectionMath.TraceSets trace = traceSets(result);
+        WorkbenchThemeMode activeTheme = resolvedThemeMode();
+        float margin = 6.0f;
+        float bottomExtra = lod == DagLodLevel.microRecipe
+                ? (DagHitTester.panelGap + DagHitTester.panelHeight + ValueTypeGaugeRenderer.dagInlineStripHeight + 6.0f)
+                : 6.0f;
         for (DagNodeBox node : result.nodes()) {
             FloatPos delta = visualDragDelta(node.stepId());
             DagNodeBox box = delta == null ? node : shifted(node, delta);
-            StepNodeCardRenderer.StepVisuals data = visuals
-                    .getOrDefault(node.stepId(), StepNodeCardRenderer.StepVisuals.empty());
-            boolean hovered = Objects.equals(hoveredStepId, node.stepId());
-            boolean selected = selectedStepIds.contains(node.stepId());
-            boolean traced = tracingActive
-                    && (trace.upstream().contains(node.stepId())
-                            || trace.downstream().contains(node.stepId())
-                            || (hoveredEdge != null
-                                    && (hoveredEdge.fromStepId().equals(node.stepId())
-                                            || hoveredEdge.toStepId().equals(node.stepId()))));
-            boolean previewed = previewStepIds != null && previewStepIds.contains(node.stepId());
-            boolean dimmed = tracingActive && !hovered && !selected && !traced && !previewed;
-            StepNodeCardRenderer.CardState state = new StepNodeCardRenderer.CardState(
-                hovered,
-                selected,
-                dimmed,
-                tracingActive && trace.upstream().contains(node.stepId()),
-                tracingActive && trace.downstream().contains(node.stepId())
-            );
-            WorkbenchThemeMode activeTheme = resolvedThemeMode();
-            StepNodeCardRenderer.draw(canvas, box, lod, state, data, resolver, palette, activeTheme, 1.0f);
-            if (Objects.equals(dropHighlightStepId, node.stepId())) {
-                canvas.strokeRect(
-                    Math.round(box.x()) - 2,
-                    Math.round(box.y()) - 2,
-                    Math.round(box.width()) + 4,
-                    Math.round(box.height()) + 4,
-                    palette.costS(),
-                    2
+            if (nodeIntersectsViewport(box, visX0, visY0, visX1, visY1, margin, bottomExtra)) {
+                StepNodeCardRenderer.StepVisuals data = visuals
+                        .getOrDefault(node.stepId(), StepNodeCardRenderer.StepVisuals.empty());
+                boolean hovered = Objects.equals(hoveredStepId, node.stepId());
+                boolean selected = selectedStepIds.contains(node.stepId());
+                boolean searchMatched = searchActive && searchHighlightStepIds.contains(node.stepId());
+                boolean traced = tracingActive
+                        && (trace.upstream().contains(node.stepId())
+                                || trace.downstream().contains(node.stepId())
+                                || (hoveredEdge != null
+                                        && (hoveredEdge.fromStepId().equals(node.stepId())
+                                                || hoveredEdge.toStepId().equals(node.stepId()))));
+                boolean previewed = previewStepIds != null && previewStepIds.contains(node.stepId());
+                boolean dimmed = (tracingActive && !hovered && !selected && !traced && !previewed)
+                        || (searchActive && !searchMatched && !hovered && !selected);
+                StepNodeCardRenderer.CardState state = new StepNodeCardRenderer.CardState(
+                    hovered,
+                    selected,
+                    dimmed,
+                    tracingActive && trace.upstream().contains(node.stepId()),
+                    tracingActive && trace.downstream().contains(node.stepId())
                 );
-            }
-            if (node.diffStatus() == DagNodeBox.DiffStatus.removed) {
-                canvas.fill(
-                    Math.round(box.x()),
-                    Math.round(box.y()),
-                    Math.round(box.width()),
-                    Math.round(box.height()),
-                    StepNodeCardRenderer.withAlpha(palette.diffRemoved(), 0.5f)
+                StepNodeCardRenderer.CardScrollOffset scrollOffset = cardScrollOffsets
+                        .getOrDefault(node.stepId(), StepNodeCardRenderer.CardScrollOffset.zero);
+                boolean elevateOverlay = lod == DagLodLevel.microRecipe && (selected || hovered);
+                StepNodeCardRenderer.draw(
+                    canvas,
+                    box,
+                    lod,
+                    state,
+                    data,
+                    resolver,
+                    palette,
+                    activeTheme,
+                    1.0f,
+                    scrollOffset,
+                    !elevateOverlay
                 );
+                if (searchMatched) {
+                    canvas.strokeRect(
+                        Math.round(box.x()) - 2,
+                        Math.round(box.y()) - 2,
+                        Math.round(box.width()) + 4,
+                        Math.round(box.height()) + 4,
+                        palette.focusRing(),
+                        2
+                    );
+                }
+                if (Objects.equals(dropHighlightStepId, node.stepId())) {
+                    canvas.strokeRect(
+                        Math.round(box.x()) - 2,
+                        Math.round(box.y()) - 2,
+                        Math.round(box.width()) + 4,
+                        Math.round(box.height()) + 4,
+                        palette.costS(),
+                        2
+                    );
+                }
+                if (node.diffStatus() == DagNodeBox.DiffStatus.removed) {
+                    canvas.fill(
+                        Math.round(box.x()),
+                        Math.round(box.y()),
+                        Math.round(box.width()),
+                        Math.round(box.height()),
+                        StepNodeCardRenderer.withAlpha(palette.diffRemoved(), 0.5f)
+                    );
+                }
             }
             if (node.expandedLoop()) {
                 for (DagNodeBox inner : node.innerLoopNodes()) {
                     DagNodeBox innerBox = delta == null ? inner : shifted(inner, delta);
+                    if (!nodeIntersectsViewport(innerBox, visX0, visY0, visX1, visY1, margin, bottomExtra)) {
+                        continue;
+                    }
                     StepNodeCardRenderer.draw(
                         canvas,
                         innerBox,
@@ -2279,6 +2460,33 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                         0.9f
                     );
                 }
+            }
+        }
+        if (lod == DagLodLevel.microRecipe) {
+            for (DagNodeBox node : result.nodes()) {
+                boolean selected = selectedStepIds.contains(node.stepId());
+                boolean hovered = Objects.equals(hoveredStepId, node.stepId());
+                if (!selected && !hovered) {
+                    continue;
+                }
+                FloatPos delta = visualDragDelta(node.stepId());
+                DagNodeBox box = delta == null ? node : shifted(node, delta);
+                if (!nodeIntersectsViewport(box, visX0, visY0, visX1, visY1, margin, bottomExtra)) {
+                    continue;
+                }
+                StepNodeCardRenderer.StepVisuals data = visuals
+                        .getOrDefault(node.stepId(), StepNodeCardRenderer.StepVisuals.empty());
+                StepNodeCardRenderer.drawInspectOverlay(
+                    canvas,
+                    box,
+                    data,
+                    resolver,
+                    palette,
+                    palette.stepTint(node.step()),
+                    activeTheme,
+                    1.0f,
+                    cardScrollOffsets.getOrDefault(node.stepId(), StepNodeCardRenderer.CardScrollOffset.zero)
+                );
             }
         }
     }
@@ -2304,14 +2512,23 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         );
     }
 
-    private void drawPreviews(SceneCanvas canvas, PlanDagLayoutResult result, CirrusPalette palette) {
+    private void drawPreviews(
+        SceneCanvas canvas,
+        PlanDagLayoutResult result,
+        CirrusPalette palette,
+        float visX0,
+        float visY0,
+        float visX1,
+        float visY1
+    ) {
         if (previewStepIds == null || previewKindValue == null || previewStepIds.isEmpty()) {
             return;
         }
         for (DagNodeBox node : result.nodes()) {
             FloatPos delta = visualDragDelta(node.stepId());
             DagNodeBox box = delta == null ? node : shifted(node, delta);
-            if (previewStepIds.contains(node.stepId())) {
+            if (previewStepIds.contains(node.stepId())
+                    && nodeIntersectsViewport(box, visX0, visY0, visX1, visY1, 10.0f, 10.0f)) {
                 drawPreviewOutline(canvas, box, previewKindValue, palette);
             }
             if (node.expandedLoop()) {
@@ -2320,7 +2537,9 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                         continue;
                     }
                     DagNodeBox innerBox = delta == null ? inner : shifted(inner, delta);
-                    drawPreviewOutline(canvas, innerBox, previewKindValue, palette);
+                    if (nodeIntersectsViewport(innerBox, visX0, visY0, visX1, visY1, 10.0f, 10.0f)) {
+                        drawPreviewOutline(canvas, innerBox, previewKindValue, palette);
+                    }
                 }
             }
         }
@@ -2384,7 +2603,15 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         }
     }
 
-    private void drawBeacons(SceneCanvas canvas, PlanDagLayoutResult result, CirrusPalette palette) {
+    private void drawBeacons(
+        SceneCanvas canvas,
+        PlanDagLayoutResult result,
+        CirrusPalette palette,
+        float visX0,
+        float visY0,
+        float visX1,
+        float visY1
+    ) {
         if (inlineBeacons.isEmpty()) {
             return;
         }
@@ -2392,6 +2619,9 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         int color = StepNodeCardRenderer.withAlpha(palette.advisoryDiscouraged(), (float) alpha);
         for (DagNodeBox node : result.nodes()) {
             if (!inlineBeacons.containsKey(node.stepId())) {
+                continue;
+            }
+            if (!nodeIntersectsViewport(node, visX0, visY0, visX1, visY1, 12.0f, 12.0f)) {
                 continue;
             }
             DagHitTester.RectF bounds = beaconBounds(node);
@@ -2586,7 +2816,15 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
 
     //region locator highlights, selection preview & rich tooltips
 
-    private void drawLocatorHighlights(SceneCanvas canvas, PlanDagLayoutResult result, CirrusPalette palette) {
+    private void drawLocatorHighlights(
+        SceneCanvas canvas,
+        PlanDagLayoutResult result,
+        CirrusPalette palette,
+        float visX0,
+        float visY0,
+        float visX1,
+        float visY1
+    ) {
         Set<String> highlighted = locatorRuler.hoveredHighlightStepIds();
         if (highlighted.isEmpty()) {
             return;
@@ -2597,6 +2835,9 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         int haloBorder = OreUiPaint.withAlpha(palette.focusRing(), 0.56f + 0.34f * pulse);
         for (DagNodeBox node : result.nodes()) {
             if (!highlighted.contains(node.stepId())) {
+                continue;
+            }
+            if (!nodeIntersectsViewport(node, visX0, visY0, visX1, visY1, 8.0f, 8.0f)) {
                 continue;
             }
             int hx = Math.round(node.x()) - 5;
@@ -2863,7 +3104,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         double work = DagLocatorRulerWidget.stageWorkOf(cell);
         double wait = DagLocatorRulerWidget.stageWaitOf(cell);
         double total = work + wait;
-        String dur = WorkbenchFormatters.formatSeconds(total);
+        String dur = wait > 0.05 ? WorkbenchFormatters.formatSeconds(wait) : "";
 
         Component hdrComp = Component.literal(hdr);
         ChromeText.draw(canvas, hdrComp, x + 5, y + 4, focused ? palette.focusRing() : palette.textSecondary());
@@ -3041,9 +3282,9 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         Rect nextBtn = navButtonRect(card, 0);
         Rect centerBtn = navButtonRect(card, 1);
         Rect prevBtn = navButtonRect(card, 2);
-        drawNavButton(canvas, prevBtn, "\u25c0", prevId != null, mouseX, mouseY, palette);
-        drawNavButton(canvas, centerBtn, "\u2316", true, mouseX, mouseY, palette);
-        drawNavButton(canvas, nextBtn, "\u25b6", nextId != null, mouseX, mouseY, palette);
+        drawNavButton(canvas, prevBtn, CirrusTextures.Icon.Middle.arrowLeft, prevId != null, mouseX, mouseY, palette);
+        drawNavButton(canvas, centerBtn, CirrusTextures.Icon.locateCenter, true, mouseX, mouseY, palette);
+        drawNavButton(canvas, nextBtn, CirrusTextures.Icon.Middle.arrowRight, nextId != null, mouseX, mouseY, palette);
 
         // Top row: Stage badge + Title.
         int textX = slotX + 30;
@@ -3078,18 +3319,20 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
             work += box.step().stepCost().humanActiveSeconds();
             wait += box.step().stepCost().passiveWaitSeconds();
         }
-        String timing = "Work " + WorkbenchFormatters.formatSeconds(work) + " \u00b7 Wait "
-                + WorkbenchFormatters.formatSeconds(wait);
-        Component timingComp = Component.literal(timing);
-        int timingW = ChromeText.width(canvas, timingComp);
+        Component timingComp = wait > 0.05
+                ? CirrusLangs.Workbench.Flow.timeWait.get(WorkbenchFormatters.formatSeconds(wait))
+                : Component.empty();
+        int timingW = wait > 0.05 ? ChromeText.width(canvas, timingComp) : 0;
         int rightEdge = card.x() + card.width() - 7;
-        ChromeText.drawRight(
-            canvas,
-            timingComp,
-            rightEdge,
-            ChromeText.centeredY(botY, 14, canvas),
-            palette.textSecondary()
-        );
+        if (wait > 0.05) {
+            ChromeText.drawRight(
+                canvas,
+                timingComp,
+                rightEdge,
+                ChromeText.centeredY(botY, 14, canvas),
+                palette.textSecondary()
+            );
+        }
 
         int flowLimit = rightEdge - timingW - 8;
         int fx = textX;
@@ -3131,10 +3374,10 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         }
     }
 
-    private static void drawNavButton(
+    private void drawNavButton(
         SceneCanvas canvas,
         Rect rect,
-        String glyph,
+        ImageTexture icon,
         boolean enabled,
         int mouseX,
         int mouseY,
@@ -3152,20 +3395,20 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
             rect.width(),
             rect.height(),
             palette,
-            false,
+            !enabled,
             hovered,
             false,
             false
         );
-        Component comp = Component.literal(glyph);
-        int gx = rect.x() + (rect.width() - ChromeText.width(canvas, comp)) / 2;
-        ChromeText.draw(
-            canvas,
-            comp,
-            gx,
-            ChromeText.centeredButtonY(rect.y(), rect.height(), canvas),
-            enabled ? (hovered ? palette.focusRing() : palette.textPrimary()) : palette.textDisabled()
-        );
+        int iconSize = Math.min(10, Math.max(8, Math.min(rect.width(), rect.height()) - 4));
+        int faceH = rect.height() - (enabled ? 2 : 0);
+        int ix = rect.x() + Math.max(0, (rect.width() - iconSize) / 2);
+        int iy = rect.y() + Math.max(0, (faceH - iconSize) / 2);
+        ImageTexture resolved = CirrusThemeIcons.resolve(icon, this);
+        int tint = !enabled
+                ? OreUiPaint.withAlpha(0xFFFFFFFF, 0.35f)
+                : (hovered ? palette.focusRing() : 0xFFFFFFFF);
+        ChromeButtons.icon(canvas, resolved, ix, iy, iconSize, tint, palette);
     }
 
     private boolean clickSelectionPreview(double localX, double localY) {
@@ -3246,25 +3489,30 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                 Rect prevBtn = navButtonRect(card, 2);
                 if (ChromeText.hit(localX, localY, prevBtn.x(), prevBtn.y(), prevBtn.width(), prevBtn.height())) {
                     String prevId = adjacentStepId(result, primary.stepId(), true);
-                    return OreUiRichTooltip.builder("Jump Upstream").badge("\u25c0 PREV", OreUiRichTooltip.Tone.accent)
+                    return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.jump_prev_title"))
+                            .badge(Component.translatable("cirrus.ui.workbench.flow.jump_prev_badge"), OreUiRichTooltip.Tone.accent)
                             .text(
-                                prevId == null ? "No upstream dependency." : "Focus upstream step: " + prevId,
+                                prevId == null
+                                        ? Component.translatable("cirrus.ui.workbench.flow.jump_prev_none")
+                                        : Component.translatable("cirrus.ui.workbench.flow.jump_prev_to", prevId),
                                 OreUiRichTooltip.Tone.secondary
                             ).build();
                 }
                 if (ChromeText
                         .hit(localX, localY, centerBtn.x(), centerBtn.y(), centerBtn.width(), centerBtn.height())) {
-                    return OreUiRichTooltip.builder("Recenter Selected Step")
-                            .badge("\u2316 FOCUS", OreUiRichTooltip.Tone.positive)
-                            .text("Smoothly centers camera on the selected node.", OreUiRichTooltip.Tone.secondary)
+                    return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.recenter_title"))
+                            .badge(Component.translatable("cirrus.ui.workbench.flow.recenter_badge"), OreUiRichTooltip.Tone.positive)
+                            .text(Component.translatable("cirrus.ui.workbench.flow.recenter_desc"), OreUiRichTooltip.Tone.secondary)
                             .build();
                 }
                 if (ChromeText.hit(localX, localY, nextBtn.x(), nextBtn.y(), nextBtn.width(), nextBtn.height())) {
                     String nextId = adjacentStepId(result, primary.stepId(), false);
-                    return OreUiRichTooltip.builder("Jump Downstream")
-                            .badge("NEXT \u25b6", OreUiRichTooltip.Tone.accent)
+                    return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.jump_next_title"))
+                            .badge(Component.translatable("cirrus.ui.workbench.flow.jump_next_badge"), OreUiRichTooltip.Tone.accent)
                             .text(
-                                nextId == null ? "No downstream consumer." : "Focus downstream step: " + nextId,
+                                nextId == null
+                                        ? Component.translatable("cirrus.ui.workbench.flow.jump_next_none")
+                                        : Component.translatable("cirrus.ui.workbench.flow.jump_next_to", nextId),
                                 OreUiRichTooltip.Tone.secondary
                             ).build();
                 }
@@ -3374,19 +3622,19 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         return List.of(
             new CapsuleSpec(
                 CapsuleAction.viewDag,
-                compact ? Component.literal("DAG") : CirrusLangs.Workbench.Flow.dag.get(),
+                compact ? Component.translatable("cirrus.ui.workbench.flow.tab_flow") : CirrusLangs.Workbench.Flow.dag.get(),
                 view == FlowViewMode.spatialDag,
                 0
             ),
             new CapsuleSpec(
                 CapsuleAction.viewLedger,
-                compact ? Component.literal("Ledger") : CirrusLangs.Workbench.Flow.ledger.get(),
+                compact ? Component.translatable("cirrus.ui.workbench.flow.tab_ledger") : CirrusLangs.Workbench.Flow.ledger.get(),
                 view == FlowViewMode.preparationLedger,
                 0
             ),
             new CapsuleSpec(
                 CapsuleAction.viewChecklist,
-                compact ? Component.literal("List") : CirrusLangs.Workbench.Flow.checklist.get(),
+                compact ? Component.translatable("cirrus.ui.workbench.flow.tab_list") : CirrusLangs.Workbench.Flow.checklist.get(),
                 view == FlowViewMode.executionChecklist,
                 0
             ),
@@ -3502,7 +3750,11 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                 if (System.nanoTime() - openedAtNanos < 180_000_000L) {
                     return;
                 }
-                closeViewSettingsPopover();
+                if (lifecycle().mounted()) {
+                    scene().nextTick(SpatialDagCanvasWidget.this::closeViewSettingsPopover);
+                } else {
+                    closeViewSettingsPopover();
+                }
             });
             onMouseClick((input, clickCount, clickCtx) -> {
                 if (!input.isLeftClick()) {
@@ -3619,7 +3871,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
             canvas.shadow(0, 0, width(), height(), 2f, 4f, 10f, p.dropShadow());
             OreUiPaint.popover(canvas, 0, 0, width(), height(), p);
 
-            ChromeText.draw(canvas, Component.literal("Flow Direction"), pad, 7, p.textMuted());
+            ChromeText.draw(canvas, Component.translatable("cirrus.ui.workbench.flow.direction_label"), pad, 7, p.textMuted());
             DagLayoutMode activeLayout = currentLayoutMode();
             String[] dirLabels = {"LR", "TB", "RL", "BT", "Lane"};
             DagLayoutMode[] layouts = {DagLayoutMode.horizontalLr, DagLayoutMode.verticalTb, DagLayoutMode.horizontalRl,
@@ -3629,8 +3881,12 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                 drawOpt(canvas, r1[i], dirLabels[i], activeLayout == layouts[i], false, mouseX, mouseY, p);
             }
 
-            ChromeText.draw(canvas, Component.literal("Conduit Style"), pad, 43, p.textMuted());
-            String[] edgeLabels = {"Orthogonal", "Straight", "Curved"};
+            ChromeText.draw(canvas, Component.translatable("cirrus.ui.workbench.flow.conduit_style_label"), pad, 43, p.textMuted());
+            String[] edgeLabels = {
+                    Component.translatable("cirrus.ui.workbench.flow.menu.edge_ortho").getString(),
+                    Component.translatable("cirrus.ui.workbench.flow.menu.edge_straight").getString(),
+                    Component.translatable("cirrus.ui.workbench.flow.menu.edge_curved").getString()
+            };
             DagEdgeStyle[] edges = {DagEdgeStyle.orthogonal, DagEdgeStyle.straight, DagEdgeStyle.curved};
             Rect[] r2 = rowRects(55, edges.length);
             for (int i = 0; i < edges.length; i++) {
@@ -3639,12 +3895,16 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
 
             ChromeText.draw(
                 canvas,
-                Component.literal(isMacOs() ? "Scroll / Trackpad (macOS)" : "Scroll Navigation"),
+                Component.translatable(isMacOs() ? "cirrus.ui.workbench.flow.menu.scroll_macos" : "cirrus.ui.workbench.flow.menu.scroll_nav"),
                 pad,
                 79,
                 p.textMuted()
             );
-            String[] navLabels = {"Auto", "Trackpad", "Mouse"};
+            String[] navLabels = {
+                    Component.translatable("cirrus.ui.workbench.flow.menu.nav_auto").getString(),
+                    Component.translatable("cirrus.ui.workbench.flow.menu.nav_trackpad").getString(),
+                    Component.translatable("cirrus.ui.workbench.flow.menu.nav_mouse").getString()
+            };
             ScrollNavigationMode[] navs = {ScrollNavigationMode.auto, ScrollNavigationMode.trackpadPan,
                     ScrollNavigationMode.mouseZoom};
             Rect[] r3 = rowRects(91, navs.length);
@@ -3652,14 +3912,14 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                 drawOpt(canvas, r3[i], navLabels[i], scrollNavMode == navs[i], false, mouseX, mouseY, p);
             }
 
-            ChromeText.draw(canvas, Component.literal("Overlays & Guidance"), pad, 115, p.textMuted());
+            ChromeText.draw(canvas, Component.translatable("cirrus.ui.workbench.flow.menu.overlays"), pad, 115, p.textMuted());
             Rect[] r4 = rowRects(127, 3);
             SessionTabState state = resolveActiveTabState();
             boolean guidedOn = state == null || state.guidedPauseEnabled();
             drawOpt(
                 canvas,
                 r4[0],
-                minimapUserVisible ? "Map: On" : "Map: Off",
+                Component.translatable(minimapUserVisible ? "cirrus.ui.workbench.flow.menu.map_on" : "cirrus.ui.workbench.flow.menu.map_off").getString(),
                 minimapUserVisible,
                 false,
                 mouseX,
@@ -3669,23 +3929,32 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
             drawOpt(
                 canvas,
                 r4[1],
-                locatorUserVisible ? "Ruler: On" : "Ruler: Off",
+                Component.translatable(locatorUserVisible ? "cirrus.ui.workbench.flow.menu.ruler_on" : "cirrus.ui.workbench.flow.menu.ruler_off").getString(),
                 locatorUserVisible,
                 false,
                 mouseX,
                 mouseY,
                 p
             );
-            drawOpt(canvas, r4[2], guidedOn ? "Pause: On" : "Pause: Off", guidedOn, false, mouseX, mouseY, p);
+            drawOpt(
+                canvas,
+                r4[2],
+                Component.translatable(guidedOn ? "cirrus.ui.workbench.flow.menu.pause_on" : "cirrus.ui.workbench.flow.menu.pause_off").getString(),
+                guidedOn,
+                false,
+                mouseX,
+                mouseY,
+                p
+            );
 
             canvas.fill(pad, 151, Math.max(0, width() - pad * 2), 1, OreUiPaint.cardDivider(p));
             Rect[] r5 = rowRects(157, 3);
-            drawOpt(canvas, r5[0], "Fit (F)", false, false, mouseX, mouseY, p);
+            drawOpt(canvas, r5[0], Component.translatable("cirrus.ui.workbench.flow.menu.fit").getString(), false, false, mouseX, mouseY, p);
             drawOpt(canvas, r5[1], "100%", Math.abs(viewport.zoom() - 1.0f) < 0.03f, false, mouseX, mouseY, p);
-            drawOpt(canvas, r5[2], "Reset Pos", false, false, mouseX, mouseY, p);
+            drawOpt(canvas, r5[2], Component.translatable("cirrus.ui.workbench.flow.menu.reset_pos").getString(), false, false, mouseX, mouseY, p);
 
             Rect[] r6 = rowRects(184, 1);
-            drawOpt(canvas, r6[0], "Reset Tab Plan & Rules", false, true, mouseX, mouseY, p);
+            drawOpt(canvas, r6[0], Component.translatable("cirrus.ui.workbench.flow.menu.reset_tab").getString(), false, true, mouseX, mouseY, p);
         }
 
         private void drawOpt(

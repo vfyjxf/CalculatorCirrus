@@ -9,16 +9,14 @@ import dev.vfyjxf.cirrus.api.planning.graph.RawIngredientSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawOutputSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawRecipeCatalogSnapshot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawRecipeRecord;
-import dev.vfyjxf.cirrus.api.planning.graph.SystemAdmissionPolicy;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
-import dev.vfyjxf.cirrus.api.recipe.classify.ClassifyContent;
-import dev.vfyjxf.cirrus.api.recipe.classify.RecipeClassifyView;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
-import dev.vfyjxf.cirrus.planning.adapter.ClassifierVerdictBridge;
 import dev.vfyjxf.cirrus.planning.adapter.DropReason;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
 import dev.vfyjxf.cirrus.planning.adapter.RawRecordMapper;
 import dev.vfyjxf.cirrus.planning.core.graph.DefaultSystemAdmissionPolicy;
+import dev.vfyjxf.cirrus.planning.governance.ModpackGovernanceRegistry;
+import dev.vfyjxf.cirrus.planning.normalize.JeiRecipeNormalizer;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.tags.TagKey;
 import org.jspecify.annotations.Nullable;
@@ -381,7 +379,6 @@ public final class ExportJsonCatalogLoader {
         private final RawRecordMapper.CandidatePool pool = new RawRecordMapper.CandidatePool();
         private final boolean runClassifier;
         private final List<RawRecipeRecord> keptRecords = new ArrayList<>(4096);
-        private final List<RecipeClassifyView> classifyViews;
         private final EnumMap<DropReason, Long> drops = new EnumMap<>(DropReason.class);
         private long rawCount;
         private long nextSourceRef = 1L;
@@ -389,7 +386,6 @@ public final class ExportJsonCatalogLoader {
         private LoadAccumulator(RawRecordMapper.TagTypeRegistry tagRegistry, boolean runClassifier) {
             this.tagRegistry = tagRegistry;
             this.runClassifier = runClassifier;
-            this.classifyViews = runClassifier ? new ArrayList<>(4096) : List.of();
         }
 
         private void readRecipesStream(InputStream in) throws IOException {
@@ -472,8 +468,6 @@ public final class ExportJsonCatalogLoader {
             List<RawOutputSlot> outputs = new ArrayList<>(rawOutputs.size());
             List<RawOutputSlot> catalystReturnOutputs = null;
             Map<Namespace, Double> recipeValues = null;
-            List<ClassifyContent> cInputs = runClassifier ? new ArrayList<>(rawInputs.size()) : null;
-            List<ClassifyContent> cOutputs = runClassifier ? new ArrayList<>(rawOutputs.size()) : null;
 
             for (ParsedSlot slot : rawInputs) {
                 if (!Double.isFinite(slot.chance)
@@ -498,17 +492,6 @@ public final class ExportJsonCatalogLoader {
                                 recipeValues = new LinkedHashMap<>();
                             }
                             recipeValues.merge(OfflineContentTypes.parseNamespace(slot.valueType), slot.numericValue, Double::sum);
-                        }
-                        if (cInputs != null) {
-                            cInputs.add(
-                                new ClassifyContent(
-                                    ClassifyContent.Kind.value,
-                                    Set.of(),
-                                    null,
-                                    slot.numericValue,
-                                    slot.chance
-                                )
-                            );
                         }
                     }
                     case "complex" -> {
@@ -542,9 +525,6 @@ public final class ExportJsonCatalogLoader {
                                 catalystReturnOutputs = new ArrayList<>(2);
                             }
                             catalystReturnOutputs.add(new RawOutputSlot(key, slot.exactAmount));
-                        }
-                        if (cInputs != null) {
-                            cInputs.add(ClassifyContent.stack(key.displayId(), slot.exactAmount, slot.chance));
                         }
                     }
                     case "tag" -> {
@@ -614,12 +594,6 @@ public final class ExportJsonCatalogLoader {
                                 )
                             );
                         }
-                        if (cInputs != null && idStrings != null) {
-                            cInputs.add(
-                                ClassifyContent
-                                        .tag(slot.tagId, pool.internIdSet(idStrings), slot.exactAmount, slot.chance)
-                            );
-                        }
                     }
                     case "any", "typedAny" -> {
                         if (slot.exactAmount == null || slot.exactAmount <= 0L) {
@@ -664,20 +638,6 @@ public final class ExportJsonCatalogLoader {
                         } else {
                             inputs.add(new RawIngredientSlot(Optional.empty(), candidates, slot.exactAmount, mode));
                         }
-                        if (cInputs != null && idStrings != null) {
-                            ClassifyContent.Kind cKind = "typedAny".equals(slot.kind)
-                                    ? ClassifyContent.Kind.typedAny
-                                    : ClassifyContent.Kind.any;
-                            cInputs.add(
-                                new ClassifyContent(
-                                    cKind,
-                                    pool.internIdSet(idStrings),
-                                    null,
-                                    slot.exactAmount,
-                                    slot.chance
-                                )
-                            );
-                        }
                     }
                     default -> {
                         drop(DropReason.unknownKind);
@@ -709,17 +669,6 @@ public final class ExportJsonCatalogLoader {
                             drop(DropReason.invalidAmount);
                             return;
                         }
-                        if (cOutputs != null) {
-                            cOutputs.add(
-                                new ClassifyContent(
-                                    ClassifyContent.Kind.value,
-                                    Set.of(),
-                                    null,
-                                    slot.numericValue,
-                                    slot.chance
-                                )
-                            );
-                        }
                     }
                     case "complex" -> {
                         drop(DropReason.complexSlot);
@@ -741,11 +690,6 @@ public final class ExportJsonCatalogLoader {
                         }
                         if (!neverProduced) {
                             outputs.add(new RawOutputSlot(key.get(), slot.exactAmount));
-                            if (cOutputs != null) {
-                                cOutputs.add(
-                                    ClassifyContent.stack(key.get().displayId(), slot.exactAmount, slot.chance)
-                                );
-                            }
                         }
                     }
                     case "tag" -> {
@@ -778,9 +722,6 @@ public final class ExportJsonCatalogLoader {
                         ComponentStackKey only = unique.iterator().next();
                         if (!neverProduced) {
                             outputs.add(new RawOutputSlot(only, slot.exactAmount));
-                            if (cOutputs != null) {
-                                cOutputs.add(ClassifyContent.stack(only.displayId(), slot.exactAmount, slot.chance));
-                            }
                         }
                     }
                     case "any", "typedAny" -> {
@@ -812,9 +753,6 @@ public final class ExportJsonCatalogLoader {
                         ComponentStackKey only = unique.iterator().next();
                         if (!neverProduced) {
                             outputs.add(new RawOutputSlot(only, slot.exactAmount));
-                            if (cOutputs != null) {
-                                cOutputs.add(ClassifyContent.stack(only.displayId(), slot.exactAmount, slot.chance));
-                            }
                         }
                     }
                     default -> {
@@ -847,19 +785,6 @@ public final class ExportJsonCatalogLoader {
                 sourceRef
             );
             keptRecords.add(record);
-            if (runClassifier) {
-                int viewIndex = classifyViews.size();
-                classifyViews.add(
-                    new RecipeClassifyView(
-                        viewIndex,
-                        systemId,
-                        explicitId,
-                        machines,
-                        Objects.requireNonNull(cInputs),
-                        Objects.requireNonNull(cOutputs)
-                    )
-                );
-            }
         }
 
         private Optional<ComponentStackKey> mapParsedStackInput(ParsedStack ps, SlotMatchMode mode) {
@@ -1093,18 +1018,17 @@ public final class ExportJsonCatalogLoader {
         }
 
         private LoadedCatalog finish(long catalogVersion) {
-            RawRecipeCatalogSnapshot snapshot = new RawRecipeCatalogSnapshot(catalogVersion, keptRecords, Set.of());
-            ExportLoadStats stats = new ExportLoadStats(rawCount, keptRecords.size(), drops);
-            SystemAdmissionPolicy policy = DefaultSystemAdmissionPolicy.defaults();
-            if (runClassifier && !classifyViews.isEmpty()) {
-                long[] sourceRefs = new long[classifyViews.size()];
-                for (int i = 0; i < keptRecords.size(); i++) {
-                    sourceRefs[i] = keptRecords.get(i).sourceRef();
-                }
-                policy = ClassifierVerdictBridge
-                        .classifyToPolicy(DefaultSystemAdmissionPolicy.defaults(), classifyViews, sourceRefs);
+            List<RawRecipeRecord> finalRecords = keptRecords;
+            if (runClassifier && !keptRecords.isEmpty()) {
+                finalRecords = JeiRecipeNormalizer.normalize(
+                    keptRecords,
+                    ModpackGovernanceRegistry.instance().activePatches(),
+                    List.of()
+                ).normalizedRecords();
             }
-            return new LoadedCatalog(snapshot, policy, stats);
+            RawRecipeCatalogSnapshot snapshot = new RawRecipeCatalogSnapshot(catalogVersion, finalRecords, Set.of());
+            ExportLoadStats stats = new ExportLoadStats(rawCount, finalRecords.size(), drops);
+            return new LoadedCatalog(snapshot, DefaultSystemAdmissionPolicy.defaults(), stats);
         }
     }
 

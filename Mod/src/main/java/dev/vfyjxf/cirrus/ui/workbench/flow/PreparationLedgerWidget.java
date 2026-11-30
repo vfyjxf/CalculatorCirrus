@@ -12,12 +12,13 @@ import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
 import dev.vfyjxf.cirrus.api.planning.plan.ByproductEntry;
 import dev.vfyjxf.cirrus.api.planning.plan.ProductionPlan;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
-import dev.vfyjxf.cirrus.internal.integration.jei.CirrusPlanBookmarkStore;
 import dev.vfyjxf.cirrus.internal.integration.jei.JeiPlanBookmarkBridge;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
+import dev.vfyjxf.cirrus.ui.CirrusScroll;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.CirrusThemeIcons;
+import dev.vfyjxf.cirrus.ui.CirrusThemeTextures;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchBreakpoint;
@@ -29,7 +30,6 @@ import dev.vfyjxf.cirrus.ui.workbench.layout.PreparationLedgerModel;
 import dev.vfyjxf.cirrus.ui.workbench.layout.PreparationLedgerModel.AcquireRow;
 import dev.vfyjxf.cirrus.ui.workbench.layout.PreparationLedgerModel.LedgerSortKey;
 import dev.vfyjxf.cirrus.ui.workbench.layout.PreparationLedgerModel.MachinePrepRow;
-import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiMotion;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiTooltipProvider;
@@ -37,8 +37,11 @@ import dev.vfyjxf.cloudlib.api.event.EventDispatch;
 import dev.vfyjxf.cloudlib.api.math.FloatPos;
 import dev.vfyjxf.cloudlib.api.ui.base.CompositeWidget;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
+import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
+import dev.vfyjxf.cloudlib.api.ui.effect.UIEffects;
 import dev.vfyjxf.cloudlib.api.ui.event.WidgetEvent;
+import dev.vfyjxf.cloudlib.api.ui.scroll.ScrollState;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
 import dev.vfyjxf.cloudlib.api.ui.texture.ImageTexture;
@@ -124,9 +127,10 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
     private boolean optionsMenuOpen;
     private String query = "";
     private int activeSection;
-    private final float[] targetScrollPx = new float[LedgerSorting.sectionCount];
-    private final OreUiMotion.SmoothValue[] smoothScrollPx = {new OreUiMotion.SmoothValue(),
-            new OreUiMotion.SmoothValue(), new OreUiMotion.SmoothValue(), new OreUiMotion.SmoothValue()};
+    private final ScrollState[] sectionScrollStates = new ScrollState[LedgerSorting.sectionCount];
+    @SuppressWarnings("unchecked")
+    private final WidgetGroup<Widget>[] sectionScrollPanes = new WidgetGroup[LedgerSorting.sectionCount];
+    private boolean syncingSearchField;
     private final List<Hotspot> popupHotspots = new ArrayList<>();
     private int popupX;
     private int popupY;
@@ -178,31 +182,29 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
         viewToggle.setVisible(false);
         coverageRing = addWidget(RingWidget.of(() -> LedgerSorting.coverage(model)).setThickness(4));
         coverageRing.addStyleClass("ok");
-        onMount((scene, context, handle) -> scene.nextTick(this::refresh, handle::onCleanup));
+        CirrusThemeTextures initialTextures = CirrusUiTheme.textures(this);
+        for (int sec = 0; sec < LedgerSorting.sectionCount; sec++) {
+            ScrollState state = CirrusScroll.longVerticalState(14).smooth(true).smoothSpeed(0.35f)
+                    .autoContentSize(false).trackTexture(initialTextures.scrollTrack())
+                    .thumbTexture(initialTextures.scrollThumb()).scrollbarWidth(5).minThumbSize(14)
+                    .viewportInset(0, 0, 0, 0);
+            WidgetGroup<Widget> pane = new WidgetGroup<>();
+            pane.useEffect(UIEffects.scrollable(state));
+            sectionScrollStates[sec] = state;
+            sectionScrollPanes[sec] = addWidget(pane);
+        }
+        onMount((scene, context, handle) -> {
+            CirrusUiTheme.bindThemeListener(this, handle, () -> {
+                CirrusThemeTextures textures = CirrusUiTheme.textures(this);
+                for (ScrollState state : sectionScrollStates) {
+                    state.trackTexture(textures.scrollTrack()).thumbTexture(textures.scrollThumb());
+                }
+            });
+            scene.nextTick(this::refresh, handle::onCleanup);
+        });
         onEvent(WidgetEvent.onSizeChanged, (size, context) -> {
             applySectionVisibility();
             relayout();
-        });
-        onMouseScrolled((mouseX, mouseY, scrollX, scrollY, context) -> {
-            if (scrollY == 0.0 || model == null) {
-                return EventDispatch.pass;
-            }
-            FloatPos local = sceneToLocal(mouseX, mouseY);
-            int targetSec = sectionAtPoint(local.x(), local.y());
-            if (targetSec < 0) {
-                return EventDispatch.pass;
-            }
-            float maxScroll = maxScrollPxFor(targetSec);
-            if (maxScroll <= 0.5f) {
-                return EventDispatch.pass;
-            }
-            float next = Math.max(0f, Math.min(maxScroll, targetScrollPx[targetSec] - (float) (scrollY * 38.0)));
-            if (Math.abs(next - targetScrollPx[targetSec]) < 0.01f) {
-                return EventDispatch.pass;
-            }
-            targetScrollPx[targetSec] = next;
-            context.consume();
-            return EventDispatch.consumed;
         });
         onMouseClick((input, clickCount, context) -> {
             if (!input.isLeftClick()) {
@@ -332,14 +334,41 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
     }
 
     public void setQuery(@Nullable String query) {
+        if (syncingSearchField) {
+            return;
+        }
         String next = query == null ? "" : query.trim();
         if (next.equals(this.query)) {
             return;
         }
         this.query = next;
-        targetScrollPx[sectionAcquire] = 0f;
-        smoothScrollPx[sectionAcquire].snap(0f, System.nanoTime());
+        resetAllScrolls();
         rebuildAll();
+    }
+
+    public void setQueryFromTopbar(@Nullable String query) {
+        String raw = query == null ? "" : query;
+        String next = raw.trim();
+        if (!Objects.equals(searchField.text(), raw)) {
+            syncingSearchField = true;
+            try {
+                searchField.setText(raw);
+            } finally {
+                syncingSearchField = false;
+            }
+        }
+        if (next.equals(this.query)) {
+            return;
+        }
+        this.query = next;
+        resetAllScrolls();
+        rebuildAll();
+    }
+
+    private void resetAllScrolls() {
+        for (ScrollState state : sectionScrollStates) {
+            state.jumpTo(0f, 0f);
+        }
     }
 
     public void selectSortKey(LedgerSortKey key) {
@@ -368,8 +397,7 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
         }
         this.gridMode = gridMode;
         viewToggle.setToggled(gridMode);
-        targetScrollPx[sectionAcquire] = 0f;
-        smoothScrollPx[sectionAcquire].snap(0f, System.nanoTime());
+        sectionScrollStates[sectionAcquire].jumpTo(0f, 0f);
         applySectionVisibility();
         relayout();
     }
@@ -387,8 +415,7 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
             return;
         }
         activeSection = section;
-        targetScrollPx[section] = 0f;
-        smoothScrollPx[section].snap(0f, System.nanoTime());
+        sectionScrollStates[section].jumpTo(0f, 0f);
         applySectionVisibility();
         relayout();
     }
@@ -545,6 +572,9 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
         for (InfoBarWidget meter : meters) {
             meter.setVisible(stockVisible);
         }
+        for (int sec = 0; sec < LedgerSorting.sectionCount; sec++) {
+            sectionScrollPanes[sec].setVisible(!tabs || activeSection == sec);
+        }
     }
 
     //endregion
@@ -630,53 +660,44 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
         return -1;
     }
 
-    private float maxScrollPxFor(int section) {
+    private int sectionContentHeight(int section) {
         if (model == null) {
-            return 0f;
+            return 0;
         }
-        Card card = cards().get(cardIndexFor(section));
-        int header = section == sectionStock ? stockHeaderHeight : 0;
-        int viewportH = Math.max(1, card.height() - sectionContentOffset() - 4 - header);
-        int contentH;
         if (section == sectionAcquire) {
             int count = model.acquireRows().size();
             int lines = gridMode ? (count + gridColumns - 1) / gridColumns : count;
-            contentH = lines * acquireRowHeight + 6;
-        } else {
-            int count = sectionCount(section);
-            contentH = count * compactRowHeight + 4;
+            return lines * acquireRowHeight + 6;
         }
-        return Math.max(0f, contentH - viewportH);
+        if (section == sectionStock) {
+            return stockHeaderHeight + model.stockConsumedRows().size() * compactRowHeight + 6;
+        }
+        if (section == sectionMachines) {
+            int h = model.machinesToProvision().size() * compactRowHeight + 6;
+            if (!model.automatedLinesUsed().isEmpty()) {
+                h += 14;
+            }
+            if (!model.catalystsRequired().isEmpty()) {
+                h += 16;
+            }
+            return h;
+        }
+        return model.surplusByproducts().size() * compactRowHeight + 6;
     }
 
     private float currentScrollPx(int section) {
-        float max = maxScrollPxFor(section);
-        if (targetScrollPx[section] > max) {
-            targetScrollPx[section] = max;
-        }
-        if (!smoothScrollPx[section].initialized()) {
-            smoothScrollPx[section].snap(targetScrollPx[section], System.nanoTime());
-        }
-        return smoothScrollPx[section].update(targetScrollPx[section], 18.0f);
+        return sectionScrollStates[section].scrollY();
     }
 
-    private void drawScrollbar(
-        SceneCanvas canvas,
-        CirrusPalette palette,
-        int x,
-        int y,
-        int h,
-        float scrollPx,
-        float maxScroll
-    ) {
-        if (maxScroll <= 0.5f || h < 16) {
-            return;
-        }
-        float total = h + maxScroll;
-        int thumbH = Math.max(14, Math.round(h * (h / total)));
-        int thumbY = y + Math.round((h - thumbH) * (scrollPx / maxScroll));
-        canvas.fill(x, y, 3, h, OreUiPaint.withAlpha(palette.recessedSurface(), 0.7f));
-        canvas.fill(x, thumbY, 3, thumbH, palette.hairlineHighlight());
+    private void syncSectionScrollPane(int section, Card card) {
+        int topOffset = sectionContentOffset();
+        int paneX = card.x() + 2;
+        int paneY = card.y() + topOffset;
+        int paneW = Math.max(0, card.width() - 4);
+        int paneH = Math.max(0, card.height() - topOffset - 3);
+        place(sectionScrollPanes[section], paneX, paneY, paneW, paneH);
+        int contentH = Math.max(paneH, sectionContentHeight(section));
+        sectionScrollStates[section].contentSize(Math.max(1, paneW), contentH);
     }
 
     private void relayout() {
@@ -688,25 +709,43 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
         place(coverageRing, width() - 8 - 22, 2, 22, 22);
         int topOffset = sectionContentOffset();
         List<Card> cardList = cards();
+        for (int sec = 0; sec < LedgerSorting.sectionCount; sec++) {
+            syncSectionScrollPane(sec, cardList.get(cardIndexFor(sec)));
+        }
+        syncSlidersAndMeters(cardList, topOffset);
+    }
+
+    private void syncSlidersAndMeters(List<Card> cardList, int topOffset) {
+        boolean tabs = LedgerSorting.sectionsAsTabs(classify());
         if (!sliders.isEmpty()) {
             Card card = cardList.get(cardIndexFor(sectionAcquire));
-            int rowRight = card.x() + card.width() - 8;
+            int barReserve = sectionScrollStates[sectionAcquire].canScrollVertically() ? 7 : 0;
+            int rowRight = card.x() + card.width() - 8 - barReserve;
             int sliderX = rowRight - sliderWidth;
             int scrollOff = Math.round(currentScrollPx(sectionAcquire));
+            boolean secVisible = !tabs || activeSection == sectionAcquire;
             for (int index = 0; index < sliders.size(); index++) {
                 int rowY = card.y() + topOffset + 3 + index * acquireRowHeight - scrollOff;
-                boolean inView = !gridMode
+                boolean inView = secVisible
+                        && !gridMode
                         && rowY + 20 >= card.y() + topOffset
-                        && rowY + 30 <= card.y() + card.height();
+                        && rowY + 30 <= card.y() + card.height() - 3;
                 sliders.get(index).setVisible(inView);
                 place(sliders.get(index), sliderX, rowY + 20, sliderWidth, 10);
             }
         }
         if (!meters.isEmpty()) {
             Card card = cardList.get(cardIndexFor(sectionStock));
-            int meterX = card.x() + card.width() - 6 - stockColumnWidth * 3 - stockMeterWidth - 6;
+            int barReserve = sectionScrollStates[sectionStock].canScrollVertically() ? 7 : 0;
+            int meterX = card.x() + card.width() - 6 - barReserve - stockColumnWidth * 3 - stockMeterWidth - 6;
+            int scrollOff = Math.round(currentScrollPx(sectionStock));
+            boolean secVisible = !tabs || activeSection == sectionStock;
             for (int index = 0; index < meters.size(); index++) {
-                int rowY = card.y() + topOffset + stockHeaderHeight + index * compactRowHeight;
+                int rowY = card.y() + topOffset + stockHeaderHeight + index * compactRowHeight - scrollOff;
+                boolean inView = secVisible
+                        && rowY + 8 >= card.y() + topOffset + stockHeaderHeight
+                        && rowY + 14 <= card.y() + card.height() - 3;
+                meters.get(index).setVisible(inView);
                 place(meters.get(index), meterX, rowY + 8, stockMeterWidth, 6);
             }
         }
@@ -750,11 +789,16 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
             renderCoverageLabel(canvas, palette, font, width);
             return;
         }
+        syncSlidersAndMeters(cardList, sectionContentOffset());
         for (int section = 0; section < LedgerSorting.sectionCount; section++) {
             if (LedgerSorting.sectionsAsTabs(breakpoint) && section != activeSection) {
                 continue;
             }
-            renderSection(canvas, palette, font, cardList.get(cardIndexFor(section)), section, mouseX, mouseY);
+            Card sectionCard = cardList.get(cardIndexFor(section));
+            int paneW = Math.max(1, sectionCard.width() - 4);
+            int paneH = Math.max(0, sectionCard.height() - sectionContentOffset() - 3);
+            sectionScrollStates[section].contentSize(paneW, Math.max(paneH, sectionContentHeight(section)));
+            renderSection(canvas, palette, font, sectionCard, section, mouseX, mouseY);
         }
         renderCoverageLabel(canvas, palette, font, width);
         if (optionsMenuOpen) {
@@ -764,11 +808,11 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
 
     private String sortShortLabel(LedgerSortKey key) {
         return switch (key) {
-            case missingFirst -> "Missing";
-            case availableFirst -> "Covered";
-            case amount -> "Amount";
-            case name -> "Name";
-            case id -> "ID";
+            case missingFirst -> Component.translatable("cirrus.ui.workbench.ledger.sort_missing").getString();
+            case availableFirst -> Component.translatable("cirrus.ui.workbench.ledger.sort_covered").getString();
+            case amount -> Component.translatable("cirrus.ui.workbench.ledger.sort_amount").getString();
+            case name -> Component.translatable("cirrus.ui.workbench.ledger.sort_name").getString();
+            case id -> Component.translatable("cirrus.ui.workbench.ledger.sort_id").getString();
         };
     }
 
@@ -784,13 +828,11 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
         canvas.fill(0, headerHeight - 1, width, 1, OreUiPaint.cardDivider(palette));
         int optX = sortButtonsX();
         int coverageReserve = 66;
-        boolean hasPlan = cachedPlan != null;
-        boolean bookmarked = JeiPlanBookmarkBridge.isPlanBookmarked(cachedPlan);
-        int bookmarkW = hasPlan ? (width >= 420 ? 74 : 22) : 0;
-        int bookmarkX = width - coverageReserve - bookmarkW - 4;
-
-        int maxOptW = Math.max(46, (hasPlan ? bookmarkX : width - coverageReserve) - optX - 6);
-        String fullLabel = (gridMode ? "Grid" : "List") + " \u00b7 " + sortShortLabel(sortKey)
+        int maxOptW = Math.max(46, width - coverageReserve - optX - 6);
+        String layoutLabel = Component.translatable(
+            gridMode ? "cirrus.ui.workbench.ledger.layout_grid" : "cirrus.ui.workbench.ledger.layout_list"
+        ).getString();
+        String fullLabel = layoutLabel + " \u00b7 " + sortShortLabel(sortKey)
                 + (ascending ? " \u2191" : " \u2193");
         int optW = font == null ? Math.min(maxOptW, 108) : Math.min(maxOptW, Math.max(52, font.width(fullLabel) + 20));
         boolean optHover = ChromeText.hit(mouseX, mouseY, optX, 4, optW, sortButtonSize);
@@ -817,68 +859,12 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
                 4,
                 optW,
                 sortButtonSize,
-                () -> OreUiRichTooltip.builder("View & Sort Options")
-                        .badge(gridMode ? "GRID" : "LIST", OreUiRichTooltip.Tone.accent)
-                        .text(
-                            "Switch between List/Grid view, sort order, and direction.",
-                            OreUiRichTooltip.Tone.secondary
-                        ).build()
+                () -> OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.ledger.view_options_title"))
+                        .badge(Component.translatable(gridMode ? "cirrus.ui.workbench.ledger.grid_badge" : "cirrus.ui.workbench.ledger.list_badge"), OreUiRichTooltip.Tone.accent)
+                        .text(Component.translatable("cirrus.ui.workbench.ledger.view_options_desc"), OreUiRichTooltip.Tone.secondary).build()
             )
         );
 
-        if (hasPlan && bookmarkW > 0 && bookmarkX > optX + optW + 4) {
-            boolean bmHover = ChromeText.hit(mouseX, mouseY, bookmarkX, 4, bookmarkW, sortButtonSize);
-            if (bookmarked) {
-                OreUiPaint.selectedToggle(canvas, bookmarkX, 4, bookmarkW, sortButtonSize, palette, bmHover);
-            } else {
-                OreUiPaint.raisedButton(
-                    canvas,
-                    bookmarkX,
-                    4,
-                    bookmarkW,
-                    sortButtonSize,
-                    palette,
-                    false,
-                    bmHover,
-                    false,
-                    false
-                );
-            }
-            int bmInk = bookmarked ? palette.focusRing() : (bmHover ? palette.textPrimary() : palette.textSecondary());
-            String bmText = bookmarkW >= 54
-                    ? (bookmarked ? "\u2605 Saved" : "\u2606 Bookmark")
-                    : (bookmarked ? "\u2605" : "\u2606");
-            if (font != null) {
-                String fitted = ChromeText.fitText(bmText, Math.max(8, bookmarkW - 8), font::width, "...");
-                int tx = bookmarkX + Math.max(4, (bookmarkW - font.width(fitted)) / 2);
-                canvas.text(fitted, tx, ChromeText.centeredButtonY(4, sortButtonSize, canvas), bmInk, false);
-            }
-            hotspots.add(new Hotspot(bookmarkX, 4, bookmarkW, sortButtonSize, () -> {
-                if (cachedPlan != null) {
-                    String planKey = CirrusPlanBookmarkStore.planKeyOf(cachedPlan);
-                    JeiPlanBookmarkBridge
-                            .togglePlanBookmark(cachedPlan, model, CirrusPlanBookmarkStore.checkedSteps(planKey));
-                    CirrusUiSound.playClickSound();
-                }
-            }));
-            tipRegions.add(
-                new TipRegion(
-                    bookmarkX,
-                    4,
-                    bookmarkW,
-                    sortButtonSize,
-                    () -> OreUiRichTooltip.builder("Bookmark Flow to JEI")
-                            .badge(
-                                bookmarked ? "SAVED" : "JEI",
-                                bookmarked ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.accent
-                            )
-                            .text(
-                                "Saves this entire plan flow as a JEI bookmark with live material readiness.",
-                                OreUiRichTooltip.Tone.secondary
-                            ).footer("Click in JEI to execute or reopen in Calculator").build()
-                )
-            );
-        }
     }
 
     private void renderOptionsPopup(
@@ -904,7 +890,7 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
         int y = popupY + pad;
 
         if (font != null) {
-            canvas.text("Layout", popupX + pad, y, palette.textMuted(), false);
+            canvas.text(Component.translatable("cirrus.ui.workbench.ledger.layout_heading").getString(), popupX + pad, y, palette.textMuted(), false);
         }
         y += 10;
         int halfW = (innerW - 4) / 2;
@@ -916,7 +902,7 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
             y,
             halfW,
             16,
-            "List",
+            Component.translatable("cirrus.ui.workbench.ledger.layout_list").getString(),
             !gridMode,
             mouseX,
             mouseY,
@@ -930,7 +916,7 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
             y,
             innerW - halfW - 4,
             16,
-            "Grid",
+            Component.translatable("cirrus.ui.workbench.ledger.layout_grid").getString(),
             gridMode,
             mouseX,
             mouseY,
@@ -939,7 +925,7 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
 
         y += 22;
         if (font != null) {
-            canvas.text("Sort By", popupX + pad, y, palette.textMuted(), false);
+            canvas.text(Component.translatable("cirrus.ui.workbench.ledger.sort_heading").getString(), popupX + pad, y, palette.textMuted(), false);
         }
         y += 10;
         int colW = (innerW - 6) / 3;
@@ -975,7 +961,7 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
             y,
             halfW,
             16,
-            "Asc \u2191",
+            Component.translatable("cirrus.ui.workbench.ledger.sort_asc").getString() + " \u2191",
             ascending,
             mouseX,
             mouseY,
@@ -993,7 +979,7 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
             y,
             innerW - halfW - 4,
             16,
-            "Desc \u2193",
+            Component.translatable("cirrus.ui.workbench.ledger.sort_desc").getString() + " \u2193",
             !ascending,
             mouseX,
             mouseY,
@@ -1208,11 +1194,9 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
         }
         int clipY = card.y() + topOffset;
         int clipH = Math.max(1, card.height() - topOffset - 4);
-        float maxScroll = maxScrollPxFor(sectionAcquire);
-        float scrollPx = currentScrollPx(sectionAcquire);
-        int scrollOff = Math.round(scrollPx);
+        int scrollOff = Math.round(currentScrollPx(sectionAcquire));
         InventorySnapshot snapshot = simulatedInventory();
-        int barReserve = maxScroll > 0.5f ? 6 : 0;
+        int barReserve = sectionScrollStates[sectionAcquire].canScrollVertically() ? 7 : 0;
         canvas.withClip(card.x() + 2, clipY, Math.max(1, card.width() - 4), clipH, () -> {
             for (int index = 0; index < rows.size(); index++) {
                 AcquireRow row = rows.get(index);
@@ -1327,7 +1311,6 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
                 );
             }
         });
-        drawScrollbar(canvas, palette, card.x() + card.width() - 5, clipY + 2, clipH - 4, scrollPx, maxScroll);
     }
 
     private void drawOuterLedgerProgressBar(
@@ -1377,10 +1360,8 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
         }
         int clipY = card.y() + topOffset;
         int clipH = Math.max(1, card.height() - topOffset - 4);
-        float maxScroll = maxScrollPxFor(sectionAcquire);
-        float scrollPx = currentScrollPx(sectionAcquire);
-        int scrollOff = Math.round(scrollPx);
-        int barReserve = maxScroll > 0.5f ? 6 : 0;
+        int scrollOff = Math.round(currentScrollPx(sectionAcquire));
+        int barReserve = sectionScrollStates[sectionAcquire].canScrollVertically() ? 7 : 0;
         int cellWidth = Math.max(76, (card.width() - 12 - barReserve) / gridColumns);
         InventorySnapshot snapshot = simulatedInventory();
         canvas.withClip(card.x() + 2, clipY, Math.max(1, card.width() - 4), clipH, () -> {
@@ -1483,7 +1464,6 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
                         .add(new TipRegion(x, y, w, cardH + barH, () -> acquireRowTooltip(row, have, missing, ratio)));
             }
         });
-        drawScrollbar(canvas, palette, card.x() + card.width() - 5, clipY + 2, clipH - 4, scrollPx, maxScroll);
     }
 
     private OreUiRichTooltip acquireRowTooltip(AcquireRow row, long have, long missing, double ratio) {
@@ -1502,10 +1482,10 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
                     missing > 0L ? OreUiRichTooltip.Tone.costH : OreUiRichTooltip.Tone.positive
                 )
                 .keyValue(
-                    "Used In",
-                    row.stepIds().size() + (row.stepIds().size() == 1 ? " step" : " steps"),
+                    Component.translatable("cirrus.ui.workbench.ledger.used_in"),
+                    Component.translatable("cirrus.ui.workbench.ledger.steps_count", row.stepIds().size()),
                     OreUiRichTooltip.Tone.secondary
-                ).footer("Click card to locate step on DAG canvas").build();
+                ).footer(Component.translatable("cirrus.ui.workbench.ledger.locate_footer")).build();
     }
 
     private void renderStockRows(SceneCanvas canvas, CirrusPalette palette, @Nullable Font font, Card card) {
@@ -1518,87 +1498,96 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
             renderEmptyHint(canvas, palette, card, topOffset, CirrusLangs.Workbench.Ledger.emptySection.get());
             return;
         }
-        int visible = visibleRowCount(sectionStock, card.height());
+        int clipY = card.y() + topOffset;
+        int clipH = Math.max(1, card.height() - topOffset - 3);
+        int scrollOff = Math.round(currentScrollPx(sectionStock));
+        int barReserve = sectionScrollStates[sectionStock].canScrollVertically() ? 7 : 0;
         InventorySnapshot snapshot = simulatedInventory();
         var theme = CirrusUiTheme.mode(this);
         if (font != null) {
-            int headerY = card.y() + topOffset + 1;
+            int headerY = clipY + 1;
             drawStockColumn(canvas, palette, font, card, headerY, stockAvailableKey, palette.textMuted());
             drawStockColumn(canvas, palette, font, card, headerY, stockConsumedKey, palette.textMuted());
             drawStockColumn(canvas, palette, font, card, headerY, stockReservedKey, palette.textMuted());
         }
-        for (int index = 0; index < Math.min(visible, rows.size()); index++) {
-            AcquireRow row = rows.get(index);
-            int y = card.y() + topOffset + stockHeaderHeight + index * compactRowHeight;
-            OreUiPaint.raisedCard(
-                canvas,
-                card.x() + 4,
-                y + 1,
-                Math.max(12, card.width() - 8),
-                compactRowHeight - 2,
-                palette,
-                false,
-                false
-            );
-            long available = LedgerSorting.effectiveAvailable(row, snapshot);
-            long missing = LedgerSorting.effectiveShortfall(row, snapshot);
-            int badgeX = card.x() + 8;
-            int badgeY = y + (compactRowHeight - 6) / 2;
-            if (missing > 0L) {
-                int missInk = palette.ruleHardBan();
-                canvas.fill(badgeX, badgeY + 2, 6, 2, missInk);
-            } else {
-                var okIcon = CirrusThemeIcons.resolve(CirrusTextures.Icon.finished, theme);
-                canvas.texture(okIcon, badgeX - 1, badgeY - 1, 8, 8);
-            }
-            if (font != null) {
-                int textY = ChromeText.centeredY(y + 1, compactRowHeight - 2, canvas);
-                String displayName = CoPilotPaint.resourceName(row.resource()).getString();
-                canvas.text(
-                    ChromeText.fitText(
-                        displayName,
-                        Math.max(0, card.width() - stockColumnWidth * 3 - stockMeterWidth - 30),
-                        font::width,
-                        "..."
-                    ),
-                    card.x() + 18,
-                    textY,
-                    missing > 0L ? palette.costH() : palette.textPrimary(),
+        int rowsClipY = clipY + stockHeaderHeight;
+        int rowsClipH = Math.max(1, clipH - stockHeaderHeight);
+        canvas.withClip(card.x() + 2, rowsClipY, Math.max(1, card.width() - 4 - barReserve), rowsClipH, () -> {
+            for (int index = 0; index < rows.size(); index++) {
+                AcquireRow row = rows.get(index);
+                int y = rowsClipY + index * compactRowHeight - scrollOff;
+                if (y + compactRowHeight < rowsClipY || y > rowsClipY + rowsClipH) {
+                    continue;
+                }
+                OreUiPaint.raisedCard(
+                    canvas,
+                    card.x() + 4,
+                    y + 1,
+                    Math.max(12, card.width() - 8 - barReserve),
+                    compactRowHeight - 2,
+                    palette,
+                    false,
                     false
                 );
-                drawStockValue(
-                    canvas,
-                    palette,
-                    font,
-                    card,
-                    textY,
-                    0,
-                    WorkbenchFormatters.formatAmount(available),
-                    missing > 0L ? palette.costH() : palette.costS()
-                );
-                drawStockValue(
-                    canvas,
-                    palette,
-                    font,
-                    card,
-                    textY,
-                    1,
-                    WorkbenchFormatters.formatAmount(row.neededAmount()),
-                    palette.textSecondary()
-                );
-                drawStockValue(
-                    canvas,
-                    palette,
-                    font,
-                    card,
-                    textY,
-                    2,
-                    WorkbenchFormatters.formatAmount(row.reservedStock()),
-                    palette.textMuted()
-                );
+                long available = LedgerSorting.effectiveAvailable(row, snapshot);
+                long missing = LedgerSorting.effectiveShortfall(row, snapshot);
+                int badgeX = card.x() + 8;
+                int badgeY = y + (compactRowHeight - 6) / 2;
+                if (missing > 0L) {
+                    int missInk = palette.ruleHardBan();
+                    canvas.fill(badgeX, badgeY + 2, 6, 2, missInk);
+                } else {
+                    var okIcon = CirrusThemeIcons.resolve(CirrusTextures.Icon.finished, theme);
+                    canvas.texture(okIcon, badgeX - 1, badgeY - 1, 8, 8);
+                }
+                if (font != null) {
+                    int textY = ChromeText.centeredY(y + 1, compactRowHeight - 2, canvas);
+                    String displayName = CoPilotPaint.resourceName(row.resource()).getString();
+                    canvas.text(
+                        ChromeText.fitText(
+                            displayName,
+                            Math.max(0, card.width() - barReserve - stockColumnWidth * 3 - stockMeterWidth - 30),
+                            font::width,
+                            "..."
+                        ),
+                        card.x() + 18,
+                        textY,
+                        missing > 0L ? palette.costH() : palette.textPrimary(),
+                        false
+                    );
+                    drawStockValue(
+                        canvas,
+                        palette,
+                        font,
+                        card,
+                        textY,
+                        0,
+                        WorkbenchFormatters.formatAmount(available),
+                        missing > 0L ? palette.costH() : palette.costS()
+                    );
+                    drawStockValue(
+                        canvas,
+                        palette,
+                        font,
+                        card,
+                        textY,
+                        1,
+                        WorkbenchFormatters.formatAmount(row.neededAmount()),
+                        palette.textSecondary()
+                    );
+                    drawStockValue(
+                        canvas,
+                        palette,
+                        font,
+                        card,
+                        textY,
+                        2,
+                        WorkbenchFormatters.formatAmount(row.reservedStock()),
+                        palette.textMuted()
+                    );
+                }
             }
-        }
-        renderOverflow(canvas, palette, font, rows.size() - visible, card);
+        });
     }
 
     private void drawStockColumn(
@@ -1659,14 +1648,22 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
             renderEmptyHint(canvas, palette, card, topOffset, CirrusLangs.Workbench.Ledger.emptySection.get());
             return;
         }
-        int visible = visibleRowCount(sectionMachines, card.height());
-        for (int index = 0; index < Math.min(visible, rows.size()); index++) {
+        int clipY = card.y() + topOffset;
+        int clipH = Math.max(1, card.height() - topOffset - 3);
+        int scrollOff = Math.round(currentScrollPx(sectionMachines));
+        int barReserve = sectionScrollStates[sectionMachines].canScrollVertically() ? 7 : 0;
+        for (int index = 0; index < rows.size(); index++) {
             MachinePrepRow row = rows.get(index);
             int rx = card.x() + 4;
-            int ry = card.y() + topOffset + 2 + index * compactRowHeight;
-            int rw = Math.max(16, card.width() - 8);
+            int ry = clipY + 2 + index * compactRowHeight - scrollOff;
+            if (ry + compactRowHeight < clipY || ry > clipY + clipH) {
+                continue;
+            }
+            int rw = Math.max(16, card.width() - 8 - barReserve);
             int rh = compactRowHeight - 2;
-            boolean rowHover = ChromeText.hit(mouseX, mouseY, rx, ry, rw, rh);
+            boolean rowHover = ChromeText.hit(mouseX, mouseY, rx, ry, rw, rh)
+                    && mouseY >= clipY
+                    && mouseY <= clipY + clipH;
             OreUiPaint.raisedCard(canvas, rx, ry, rw, rh, palette, rowHover, false);
             renderSlot(canvas, palette, row.machine().contentKey().orElse(null), rx + 4, ry + Math.max(1, (rh - 18) / 2), 18);
             int rowRight = rx + rw - 4;
@@ -1710,7 +1707,7 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
                 );
             }
         }
-        int baseY = card.y() + topOffset + 4 + Math.min(visible, rows.size()) * compactRowHeight;
+        int baseY = clipY + 4 + rows.size() * compactRowHeight - scrollOff;
         if (font != null && !model.automatedLinesUsed().isEmpty()) {
             String lines = String.join(", ", model.automatedLinesUsed());
             canvas.text(
@@ -1762,14 +1759,22 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
             renderEmptyHint(canvas, palette, card, topOffset, CirrusLangs.Workbench.Ledger.emptySection.get());
             return;
         }
-        int visible = visibleRowCount(sectionSurplus, card.height());
-        for (int index = 0; index < Math.min(visible, rows.size()); index++) {
+        int clipY = card.y() + topOffset;
+        int clipH = Math.max(1, card.height() - topOffset - 3);
+        int scrollOff = Math.round(currentScrollPx(sectionSurplus));
+        int barReserve = sectionScrollStates[sectionSurplus].canScrollVertically() ? 7 : 0;
+        for (int index = 0; index < rows.size(); index++) {
             ByproductEntry entry = rows.get(index);
             int rx = card.x() + 4;
-            int ry = card.y() + topOffset + 2 + index * compactRowHeight;
-            int rw = Math.max(16, card.width() - 8);
+            int ry = clipY + 2 + index * compactRowHeight - scrollOff;
+            if (ry + compactRowHeight < clipY || ry > clipY + clipH) {
+                continue;
+            }
+            int rw = Math.max(16, card.width() - 8 - barReserve);
             int rh = compactRowHeight - 2;
-            boolean hovered = ChromeText.hit(mouseX, mouseY, rx, ry, rw, rh);
+            boolean hovered = ChromeText.hit(mouseX, mouseY, rx, ry, rw, rh)
+                    && mouseY >= clipY
+                    && mouseY <= clipY + clipH;
             OreUiPaint.raisedCard(canvas, rx, ry, rw, rh, palette, hovered, false);
             renderSlot(canvas, palette, entry.resource(), rx + 4, ry + Math.max(1, (rh - 18) / 2), 18);
             if (font != null) {
@@ -1795,7 +1800,6 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
             }
             hotspots.add(new Hotspot(rx, ry, rw, rh, () -> focusStep(entry.producedByStepId())));
         }
-        renderOverflow(canvas, palette, font, rows.size() - visible, card);
     }
 
     private void renderOverflow(SceneCanvas canvas, CirrusPalette palette, @Nullable Font font, int hidden, Card card) {

@@ -21,6 +21,24 @@ public final class RecipeDatabaseSearchEngine {
     private static final int textCandidateLimit = 2048;
     private static final int linearUniqueThreshold = 64;
     private static final int parallelContainsTermsThreshold = 8192;
+    private static final int sharedWorkersValue = computeSharedWorkers();
+    private static final ForkJoinPool sharedPool = createSharedPool();
+
+    private static int computeSharedWorkers() {
+        int cpus = Runtime.getRuntime().availableProcessors();
+        return cpus <= 1 ? 1 : Math.max(2, cpus - 1);
+    }
+
+    private static ForkJoinPool createSharedPool() {
+        AtomicInteger ids = new AtomicInteger(1);
+        ForkJoinPool.ForkJoinWorkerThreadFactory factory = pool -> {
+            ForkJoinWorkerThread thread = ForkJoinPool.defaultForkJoinWorkerThreadFactory.newThread(pool);
+            thread.setName("cirrus-db-search-worker-" + ids.getAndIncrement());
+            thread.setDaemon(true);
+            return thread;
+        };
+        return new ForkJoinPool(sharedWorkersValue, factory, null, false);
+    }
 
     private final List<RecipeDatabaseRecord> records;
     private final RecipeDatabaseSearchDocument[] documents;
@@ -81,61 +99,78 @@ public final class RecipeDatabaseSearchEngine {
         long documentsNanos = System.nanoTime();
         // documents are final here: switch every backing dictionary to flat
         // array reads so the search paths below resolve ids without boxing
+        NormalizedTextDictionary firstDict = documents[0].normalizedDictionary();
+        boolean allShareDictionary = true;
+        NormalizedTextDictionary lastSealed = null;
         for (RecipeDatabaseSearchDocument document : documents) {
-            document.normalizedDictionary().seal();
+            NormalizedTextDictionary dict = document.normalizedDictionary();
+            if (dict != firstDict) {
+                allShareDictionary = false;
+            }
+            if (dict != lastSealed) {
+                dict.seal();
+                lastSealed = dict;
+            }
         }
+        @Nullable
+        NormalizedTextDictionary sharedDictionary = allShareDictionary ? firstDict : null;
 
         SearchField[] searchFields = CirrusSearchFields.set.fields().toArray(new SearchField[0]);
         FieldIndex[] built = new FieldIndex[searchFields.length];
-        ExecutorService sharedExecutor = null;
-        int sharedWorkers = 0;
-        if (documents.length >= parallelThreshold) {
-            sharedWorkers = Math.min(documents.length, Math.max(1, Runtime.getRuntime().availableProcessors() - 1));
-            sharedExecutor = Executors.newFixedThreadPool(sharedWorkers, daemonThreadFactory("cirrus-db-search-"));
-            try {
-                for (int index = 0; index < searchFields.length; index++) {
-                    SearchField field = searchFields[index];
-                    if (FieldIndex.shouldBuildPostingIndex(field) || field == CirrusSearchFields.contains) {
-                        long fieldStartNanos = System.nanoTime();
-                        built[index] = FieldIndex.build(documents, field, sharedExecutor, sharedWorkers);
-                        logFieldBuild(field, built[index], documents.length, fieldStartNanos);
-                    }
+        Map<Namespace, int[]> systems;
+        if (sharedWorkersValue > 1 && documents.length >= 256) {
+            ArrayList<SearchField> postingTargets = new ArrayList<>(searchFields.length);
+            for (SearchField field : searchFields) {
+                if (FieldIndex.shouldBuildPostingIndex(field) || field == CirrusSearchFields.contains) {
+                    postingTargets.add(field);
                 }
-                buildScanOnlyFields(documents, searchFields, built, sharedExecutor, sharedWorkers);
-            } finally {
-                sharedExecutor.shutdown();
+            }
+            postingTargets.sort(Comparator.comparingInt(RecipeDatabaseSearchEngine::fieldBuildPriority));
+            ArrayList<Future<?>> futures = new ArrayList<>(postingTargets.size() + 1);
+            for (SearchField field : postingTargets) {
+                int fieldOrdinal = field.id();
+                futures.add(sharedPool.submit(() -> {
+                    long fieldStartNanos = System.nanoTime();
+                    FieldIndex idx = FieldIndex.buildSinglePass(documents, field, sharedDictionary);
+                    built[fieldOrdinal] = idx;
+                    logFieldBuild(field, idx, documents.length, fieldStartNanos);
+                }));
+            }
+            futures.add(sharedPool.submit(() -> buildScanOnlyFields(documents, searchFields, built, null, 0)));
+            Future<Map<Namespace, int[]>> systemsFuture = sharedPool.submit(() -> buildSystemPostings(records));
+            try {
+                for (Future<?> future : futures) {
+                    future.get();
+                }
+                systems = systemsFuture.get();
+            } catch (InterruptedException exception) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("Interrupted while building recipe database search index", exception);
+            } catch (ExecutionException exception) {
+                throw new IllegalStateException("Failed to build recipe database search index", exception.getCause());
             }
         } else {
-            parallelRanges(searchFields.length, "cirrus-db-search-field-", (from, to) -> {
-                for (int index = from; index < to; index++) {
-                    SearchField field = searchFields[index];
-                    if (FieldIndex.shouldBuildPostingIndex(field) || field == CirrusSearchFields.contains) {
-                        long fieldStartNanos = System.nanoTime();
-                        built[index] = FieldIndex.build(documents, field);
-                        logFieldBuild(field, built[index], documents.length, fieldStartNanos);
-                    }
+            for (SearchField field : searchFields) {
+                if (FieldIndex.shouldBuildPostingIndex(field) || field == CirrusSearchFields.contains) {
+                    long fieldStartNanos = System.nanoTime();
+                    built[field.id()] = FieldIndex.buildSinglePass(documents, field, sharedDictionary);
+                    logFieldBuild(field, built[field.id()], documents.length, fieldStartNanos);
                 }
-            });
+            }
             buildScanOnlyFields(documents, searchFields, built, null, 0);
+            systems = buildSystemPostings(records);
         }
-        Map<SearchField, FieldIndex> fields = new HashMap<>();
+        Map<SearchField, FieldIndex> fields = HashMap.newHashMap(searchFields.length);
         for (SearchField field : searchFields) {
             fields.put(field, built[field.id()]);
         }
-        Map<Namespace, int[]> systems = buildSystemPostings(records);
         if (documents.length >= parallelThreshold) {
-            // pre-warm token dictionaries for value completion on a daemon
-            // thread: ~3s of tokenization must not extend the index build,
-            // and suggestions fall back to textCandidates until it lands
             FieldIndex[] warmTargets = built;
-            Thread warmer = new Thread(() -> parallelAll(warmTargets.length, "cirrus-db-tokens-", index -> {
-                FieldIndex field = warmTargets[index];
-                if (field != null && field.indexed()) {
-                    field.tokenDictionary();
+            for (FieldIndex target : warmTargets) {
+                if (target != null && target.indexed()) {
+                    sharedPool.execute(target::tokenDictionary);
                 }
-            }), "cirrus-db-token-warm");
-            warmer.setDaemon(true);
-            warmer.start();
+            }
         }
         logBuildStats(
             records.size(),
@@ -146,6 +181,19 @@ public final class RecipeDatabaseSearchEngine {
             System.nanoTime() - startNanos
         );
         return new RecipeDatabaseSearchEngine(records, documents, all, fields, systems);
+    }
+
+    private static int fieldBuildPriority(SearchField field) {
+        if (field == CirrusSearchFields.text) return 0;
+        if (field == CirrusSearchFields.inId) return 1;
+        if (field == CirrusSearchFields.in) return 2;
+        if (field == CirrusSearchFields.outId) return 3;
+        if (field == CirrusSearchFields.out) return 4;
+        if (field == CirrusSearchFields.catId) return 5;
+        if (field == CirrusSearchFields.cat) return 6;
+        if (field == CirrusSearchFields.byproductId) return 7;
+        if (field == CirrusSearchFields.byproduct) return 8;
+        return 10;
     }
 
     private static void buildScanOnlyFields(
@@ -1287,7 +1335,7 @@ public final class RecipeDatabaseSearchEngine {
         private final int[] fieldRecords;
         private final int[] scanFallbackRecords;
         private final String[] terms;
-        private final Map<String, Integer> termIds;
+        private final TermIdMap termIds;
         private final EncodedPostings postings;
         private final List<String> textCandidates;
         private final boolean indexed;
@@ -1300,7 +1348,7 @@ public final class RecipeDatabaseSearchEngine {
             int[] fieldRecords,
             int[] scanFallbackRecords,
             String[] terms,
-            Map<String, Integer> termIds,
+            TermIdMap termIds,
             EncodedPostings postings,
             List<String> textCandidates,
             boolean indexed,
@@ -1313,7 +1361,7 @@ public final class RecipeDatabaseSearchEngine {
             int[] fieldRecords,
             int[] scanFallbackRecords,
             String[] terms,
-            Map<String, Integer> termIds,
+            TermIdMap termIds,
             EncodedPostings postings,
             List<String> textCandidates,
             boolean indexed,
@@ -1337,7 +1385,7 @@ public final class RecipeDatabaseSearchEngine {
                 emptyPosting,
                 emptyPosting,
                 new String[0],
-                Map.of(),
+                TermIdMap.emptyValue,
                 EncodedPostings.empty,
                 List.of(),
                 false,
@@ -1346,13 +1394,37 @@ public final class RecipeDatabaseSearchEngine {
             );
         }
 
-        private static FieldIndex build(RecipeDatabaseSearchDocument[] documents, SearchField field) {
-            return build(documents, field, null, 0);
+        private static FieldIndex buildSinglePass(
+            RecipeDatabaseSearchDocument[] documents,
+            SearchField field,
+            @Nullable NormalizedTextDictionary sharedDictionary
+        ) {
+            if (field == CirrusSearchFields.contains) {
+                return empty();
+            }
+            if (!shouldBuildPostingIndex(field)) {
+                return buildScanOnly(documents, field);
+            }
+            int documentPostingBudget = documentPostingBudget(documents.length);
+            FieldAccumulator accumulator = new FieldAccumulator(documentPostingBudget, sharedDictionary);
+            for (int recipeId = 0; recipeId < documents.length; recipeId++) {
+                accumulator.addDocument(recipeId, documents[recipeId], field);
+            }
+            return accumulator.freeze(documents, field);
         }
 
         private static FieldIndex build(
             RecipeDatabaseSearchDocument[] documents,
             SearchField field,
+            @Nullable NormalizedTextDictionary sharedDictionary
+        ) {
+            return build(documents, field, sharedDictionary, null, 0);
+        }
+
+        private static FieldIndex build(
+            RecipeDatabaseSearchDocument[] documents,
+            SearchField field,
+            @Nullable NormalizedTextDictionary sharedDictionary,
             @Nullable ExecutorService sharedExecutor,
             int sharedWorkers
         ) {
@@ -1364,9 +1436,9 @@ public final class RecipeDatabaseSearchEngine {
             }
             int documentPostingBudget = documentPostingBudget(documents.length);
             if (documents.length >= parallelThreshold) {
-                return buildParallel(documents, field, documentPostingBudget, sharedExecutor, sharedWorkers);
+                return buildParallel(documents, field, sharedDictionary, documentPostingBudget, sharedExecutor, sharedWorkers);
             }
-            FieldAccumulator accumulator = new FieldAccumulator(documentPostingBudget);
+            FieldAccumulator accumulator = new FieldAccumulator(documentPostingBudget, sharedDictionary);
             for (int recipeId = 0; recipeId < documents.length; recipeId++) {
                 RecipeDatabaseSearchDocument document = documents[recipeId];
                 accumulator.addDocument(recipeId, document, field);
@@ -1377,6 +1449,7 @@ public final class RecipeDatabaseSearchEngine {
         private static FieldIndex buildParallel(
             RecipeDatabaseSearchDocument[] documents,
             SearchField field,
+            @Nullable NormalizedTextDictionary sharedDictionary,
             int documentPostingBudget,
             @Nullable ExecutorService sharedExecutor,
             int sharedWorkers
@@ -1386,7 +1459,7 @@ public final class RecipeDatabaseSearchEngine {
                     ? Math.min(total, Math.max(1, Runtime.getRuntime().availableProcessors() - 1))
                     : Math.max(1, Math.min(total, sharedWorkers));
             if (workers <= 1 || total < workers * 2) {
-                FieldAccumulator accumulator = new FieldAccumulator(documentPostingBudget);
+                FieldAccumulator accumulator = new FieldAccumulator(documentPostingBudget, sharedDictionary);
                 for (int recipeId = 0; recipeId < documents.length; recipeId++) {
                     accumulator.addDocument(recipeId, documents[recipeId], field);
                 }
@@ -1507,7 +1580,7 @@ public final class RecipeDatabaseSearchEngine {
                 fieldRecords.toArray(),
                 emptyPosting,
                 new String[0],
-                Map.of(),
+                TermIdMap.emptyValue,
                 EncodedPostings.empty,
                 List.of(),
                 false,
@@ -1520,7 +1593,7 @@ public final class RecipeDatabaseSearchEngine {
                 fieldRecords,
                 emptyPosting,
                 new String[0],
-                Map.of(),
+                TermIdMap.emptyValue,
                 EncodedPostings.empty,
                 List.of(),
                 false,
@@ -1578,8 +1651,8 @@ public final class RecipeDatabaseSearchEngine {
             if (!indexed) {
                 return null;
             }
-            Integer termId = termIds.get(value);
-            return termId == null ? emptyPosting : postings.slice(termId);
+            int termId = termIds.getOrDefault(value, -1);
+            return termId < 0 ? emptyPosting : postings.slice(termId);
         }
 
         private int @Nullable [] contains(String needle) {
@@ -1641,7 +1714,7 @@ public final class RecipeDatabaseSearchEngine {
         }
 
         private static TokenDictionary build(String[] terms, EncodedPostings postings) {
-            HashMap<String, Integer> tokenCounts = new HashMap<>();
+            TermIdMap tokenCounts = new TermIdMap(Math.max(16, terms.length));
             for (int termId = 0; termId < terms.length; termId++) {
                 int volume = postings.volume(termId);
                 if (volume <= 0) {
@@ -1651,14 +1724,14 @@ public final class RecipeDatabaseSearchEngine {
                     if (token.length() < 2 && !isCjk(token.charAt(0))) {
                         continue; // single latin letters flood completion
                     }
-                    tokenCounts.merge(token, volume, Integer::sum);
+                    tokenCounts.addTo(token, volume);
                 }
             }
-            String[] sortedTokens = tokenCounts.keySet().toArray(new String[0]);
+            String[] sortedTokens = tokenCounts.keysArray();
             Arrays.sort(sortedTokens);
             int[] counts = new int[sortedTokens.length];
             for (int index = 0; index < sortedTokens.length; index++) {
-                counts[index] = Objects.requireNonNull(tokenCounts.get(sortedTokens[index]), "token count");
+                counts[index] = tokenCounts.getOrDefault(sortedTokens[index], 0);
             }
             return new TokenDictionary(sortedTokens, counts);
         }
@@ -1776,16 +1849,22 @@ public final class RecipeDatabaseSearchEngine {
     private record CachedContains(int[] termIds, int[] posting) {}
 
     private static final class FieldAccumulator {
+        private static final int invalidTerm = -1;
         private final FieldDictionary dictionary = new FieldDictionary();
         private final LinkedHashSet<String> textCandidates = new LinkedHashSet<>();
         private final IntScratch fieldRecords = new IntScratch();
         private final IntScratch scanFallbackRecords = new IntScratch();
         private final BitSet scanFallbackDocuments = new BitSet();
         private final DensePostingBuilder postings = new DensePostingBuilder(0);
+        private final IntScratch uniqueScratch = new IntScratch();
         private final int documentPostingBudget;
+        private final @Nullable NormalizedTextDictionary sharedDictionary;
+        private final int @Nullable [] normToTermIdPlus1;
 
-        private FieldAccumulator(int documentPostingBudget) {
+        private FieldAccumulator(int documentPostingBudget, @Nullable NormalizedTextDictionary sharedDictionary) {
             this.documentPostingBudget = Math.max(1, documentPostingBudget);
+            this.sharedDictionary = sharedDictionary;
+            this.normToTermIdPlus1 = sharedDictionary != null ? new int[sharedDictionary.size()] : null;
         }
 
         private void addDocument(int recipeId, RecipeDatabaseSearchDocument document, SearchField field) {
@@ -1799,15 +1878,42 @@ public final class RecipeDatabaseSearchEngine {
                     }
                     return;
                 }
-                IntScratch unique = new IntScratch();
-                for (int index = 0; index < normalizedIds.length; index++) {
-                    if (textCandidates.size() < textCandidateLimit) {
-                        textCandidates.add(raw[index]);
+                int[] directMap = normToTermIdPlus1;
+                if (directMap != null && docTexts == sharedDictionary) {
+                    boolean collectCandidates = textCandidates.size() < textCandidateLimit;
+                    for (int index = 0; index < normalizedIds.length; index++) {
+                        if (collectCandidates) {
+                            textCandidates.add(raw[index]);
+                            if (textCandidates.size() >= textCandidateLimit) {
+                                collectCandidates = false;
+                            }
+                        }
+                        int normId = normalizedIds[index];
+                        int encoded = directMap[normId];
+                        if (encoded == 0) {
+                            int termId = dictionary.idFor(docTexts.value(normId));
+                            encoded = termId < 0 ? invalidTerm : (termId + 1);
+                            directMap[normId] = encoded;
+                        }
+                        if (encoded > 0) {
+                            postings.increment(encoded - 1);
+                        }
                     }
-                    unique.addIfAbsent(dictionary.idFor(docTexts.value(normalizedIds[index])));
-                }
-                for (int index = 0; index < unique.size(); index++) {
-                    postings.increment(unique.get(index));
+                } else {
+                    IntScratch unique = uniqueScratch;
+                    unique.clear();
+                    for (int index = 0; index < normalizedIds.length; index++) {
+                        if (textCandidates.size() < textCandidateLimit) {
+                            textCandidates.add(raw[index]);
+                        }
+                        int termId = dictionary.idFor(docTexts.value(normalizedIds[index]));
+                        if (termId >= 0) {
+                            unique.addIfAbsent(termId);
+                        }
+                    }
+                    for (int index = 0; index < unique.size(); index++) {
+                        postings.increment(unique.get(index));
+                    }
                 }
             }
             if (document.present(field)) {
@@ -1855,9 +1961,23 @@ public final class RecipeDatabaseSearchEngine {
                 return;
             }
             NormalizedTextDictionary docTexts = document.normalizedDictionary();
-            IntScratch unique = new IntScratch();
+            int[] directMap = normToTermIdPlus1;
+            if (directMap != null && docTexts == sharedDictionary) {
+                for (int id : normalizedIds) {
+                    int encoded = directMap[id];
+                    if (encoded > 0) {
+                        postings.add(encoded - 1, recipeId);
+                    }
+                }
+                return;
+            }
+            IntScratch unique = uniqueScratch;
+            unique.clear();
             for (int id : normalizedIds) {
-                unique.addIfAbsent(dictionary.existingId(docTexts.value(id)));
+                int termId = dictionary.existingId(docTexts.value(id));
+                if (termId >= 0) {
+                    unique.addIfAbsent(termId);
+                }
             }
             for (int index = 0; index < unique.size(); index++) {
                 postings.add(unique.get(index), recipeId);
@@ -1870,6 +1990,7 @@ public final class RecipeDatabaseSearchEngine {
         private final LinkedHashSet<String> textCandidates = new LinkedHashSet<>();
         private final IntScratch fieldRecords = new IntScratch();
         private final IntScratch scanFallbackRecords = new IntScratch();
+        private final IntScratch uniqueIdScratch = new IntScratch();
         private final int documentPostingBudget;
 
         private LocalFieldAccumulator(int documentPostingBudget) {
@@ -1907,13 +2028,17 @@ public final class RecipeDatabaseSearchEngine {
 
         private void addTerms(int recipeId, String[] raw, int[] normalizedIds, NormalizedTextDictionary docTexts) {
             if (normalizedIds.length <= linearUniqueThreshold) {
-                ArrayList<String> uniqueTerms = new ArrayList<>(Math.min(normalizedIds.length, linearUniqueThreshold));
+                IntScratch uniqueIds = uniqueIdScratch;
+                uniqueIds.clear();
                 for (int index = 0; index < normalizedIds.length; index++) {
-                    String term = docTexts.value(normalizedIds[index]);
-                    if (term == null || term.isBlank() || contains(uniqueTerms, term)) {
+                    int id = normalizedIds[index];
+                    if (!uniqueIds.addIfAbsent(id)) {
                         continue;
                     }
-                    uniqueTerms.add(term);
+                    String term = docTexts.value(id);
+                    if (term == null || term.isBlank()) {
+                        continue;
+                    }
                     addCandidate(raw[index]);
                     addPosting(term, recipeId);
                 }
@@ -1988,30 +2113,147 @@ public final class RecipeDatabaseSearchEngine {
         }
     }
 
+    private static final class TermIdMap {
+        private static final TermIdMap emptyValue = new TermIdMap(1);
+        private String[] keys;
+        private int[] values;
+        private int mask;
+        private int size;
+        private int resizeThreshold;
+
+        private TermIdMap(int expectedSize) {
+            int cap = 16;
+            int target = Math.max(16, expectedSize * 2);
+            while (cap < target && cap < (1 << 29)) {
+                cap <<= 1;
+            }
+            this.keys = new String[cap];
+            this.values = new int[cap];
+            this.mask = cap - 1;
+            this.resizeThreshold = (cap * 2) / 3;
+        }
+
+        private int getOrDefault(String key, int defaultValue) {
+            if (size == 0 || key == null) {
+                return defaultValue;
+            }
+            int slot = mix(key.hashCode()) & mask;
+            while (true) {
+                String k = keys[slot];
+                if (k == null) {
+                    return defaultValue;
+                }
+                if (k == key || k.equals(key)) { // NOPMD UseEqualsToCompareStrings
+                    return values[slot];
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+
+        private int putIfAbsent(String key, int newValue) {
+            if (size >= resizeThreshold) {
+                rehash();
+            }
+            int slot = mix(key.hashCode()) & mask;
+            while (true) {
+                String k = keys[slot];
+                if (k == null) {
+                    keys[slot] = key;
+                    values[slot] = newValue;
+                    size++;
+                    return newValue;
+                }
+                if (k == key || k.equals(key)) { // NOPMD UseEqualsToCompareStrings
+                    return values[slot];
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+
+        private void addTo(String key, int delta) {
+            if (size >= resizeThreshold) {
+                rehash();
+            }
+            int slot = mix(key.hashCode()) & mask;
+            while (true) {
+                String k = keys[slot];
+                if (k == null) {
+                    keys[slot] = key;
+                    values[slot] = delta;
+                    size++;
+                    return;
+                }
+                if (k == key || k.equals(key)) { // NOPMD UseEqualsToCompareStrings
+                    values[slot] += delta;
+                    return;
+                }
+                slot = (slot + 1) & mask;
+            }
+        }
+
+        private String[] keysArray() {
+            String[] out = new String[size];
+            int idx = 0;
+            for (String k : keys) {
+                if (k != null) {
+                    out[idx++] = k;
+                }
+            }
+            return out;
+        }
+
+        private void rehash() {
+            String[] oldKeys = keys;
+            int[] oldValues = values;
+            int newCap = oldKeys.length << 1;
+            String[] nextKeys = new String[newCap];
+            int[] nextValues = new int[newCap];
+            int newMask = newCap - 1;
+            for (int i = 0; i < oldKeys.length; i++) {
+                String k = oldKeys[i];
+                if (k == null) {
+                    continue;
+                }
+                int slot = mix(k.hashCode()) & newMask;
+                while (nextKeys[slot] != null) {
+                    slot = (slot + 1) & newMask;
+                }
+                nextKeys[slot] = k;
+                nextValues[slot] = oldValues[i];
+            }
+            this.keys = nextKeys;
+            this.values = nextValues;
+            this.mask = newMask;
+            this.resizeThreshold = (newCap * 2) / 3;
+        }
+
+        private static int mix(int h) {
+            h ^= (h >>> 16);
+            return h;
+        }
+    }
+
     private static final class FieldDictionary {
-        private final Map<String, Integer> ids = new HashMap<>();
-        private final ArrayList<String> terms = new ArrayList<>();
+        private final TermIdMap ids = new TermIdMap(64);
+        private final ArrayList<String> terms = new ArrayList<>(64);
 
         private int idFor(String term) {
             if (term == null || term.isBlank()) {
                 return -1;
             }
-            Integer existing = ids.get(term);
-            if (existing != null) {
-                return existing;
+            int nextId = terms.size();
+            int resolved = ids.putIfAbsent(term, nextId);
+            if (resolved == nextId) {
+                terms.add(term);
             }
-            int id = terms.size();
-            ids.put(term, id);
-            terms.add(term);
-            return id;
+            return resolved;
         }
 
         private int existingId(String term) {
             if (term == null || term.isBlank()) {
                 return -1;
             }
-            Integer existing = ids.get(term);
-            return existing == null ? -1 : existing;
+            return ids.getOrDefault(term, -1);
         }
 
         private int size() {
@@ -2022,8 +2264,8 @@ public final class RecipeDatabaseSearchEngine {
             return terms.toArray(new String[0]);
         }
 
-        private Map<String, Integer> idMap() {
-            return Map.copyOf(ids);
+        private TermIdMap idMap() {
+            return ids;
         }
     }
 
@@ -2089,7 +2331,7 @@ public final class RecipeDatabaseSearchEngine {
         private EncodedPostings freeze() {
             return data == null
                     ? EncodedPostings.empty
-                    : new EncodedPostings(offsets, Arrays.copyOf(data, data.length));
+                    : new EncodedPostings(offsets, data);
         }
 
         private int postingCount() {
@@ -2182,19 +2424,20 @@ public final class RecipeDatabaseSearchEngine {
         private int size;
         private @Nullable HashSet<Integer> uniqueValues;
 
-        private void addIfAbsent(int value) {
+        private boolean addIfAbsent(int value) {
             if (value < 0) {
-                return;
+                return false;
             }
             if (uniqueValues != null) {
                 if (uniqueValues.add(value)) {
                     add(value);
+                    return true;
                 }
-                return;
+                return false;
             }
             for (int index = 0; index < size; index++) {
                 if (values[index] == value) {
-                    return;
+                    return false;
                 }
             }
             if (size >= linearUniqueThreshold) {
@@ -2205,6 +2448,14 @@ public final class RecipeDatabaseSearchEngine {
                 uniqueValues.add(value);
             }
             add(value);
+            return true;
+        }
+
+        private void clear() {
+            size = 0;
+            if (uniqueValues != null) {
+                uniqueValues.clear();
+            }
         }
 
         private int size() {
@@ -2258,19 +2509,18 @@ public final class RecipeDatabaseSearchEngine {
         if (count <= 0) {
             return;
         }
-        int workers = Math.min(count, Math.max(1, Runtime.getRuntime().availableProcessors() - 1));
+        int workers = Math.min(count, sharedWorkersValue);
         if (workers <= 1) {
             for (int index = 0; index < count; index++) {
                 task.run(index);
             }
             return;
         }
-        ExecutorService executor = Executors.newFixedThreadPool(workers, daemonThreadFactory(namePrefix));
         try {
             ArrayList<Future<?>> futures = new ArrayList<>(count);
             for (int index = 0; index < count; index++) {
                 int taskIndex = index;
-                futures.add(executor.submit(() -> task.run(taskIndex)));
+                futures.add(sharedPool.submit(() -> task.run(taskIndex)));
             }
             for (Future<?> future : futures) {
                 future.get();
@@ -2280,8 +2530,6 @@ public final class RecipeDatabaseSearchEngine {
             throw new IllegalStateException("Interrupted while scanning recipe database contains fields", exception);
         } catch (ExecutionException exception) {
             throw new IllegalStateException("Failed to scan recipe database contains fields", exception.getCause());
-        } finally {
-            executor.shutdown();
         }
     }
 
@@ -2289,19 +2537,18 @@ public final class RecipeDatabaseSearchEngine {
         if (total <= 0) {
             return;
         }
-        int workers = Math.min(total, Math.max(1, Runtime.getRuntime().availableProcessors() - 1));
+        int workers = Math.min(total, sharedWorkersValue);
         if (workers <= 1 || total < workers * 2) {
             task.run(0, total);
             return;
         }
-        ExecutorService executor = Executors.newFixedThreadPool(workers, daemonThreadFactory(namePrefix));
         try {
             ArrayList<Future<?>> futures = new ArrayList<>(workers);
             int chunk = (total + workers - 1) / workers;
             for (int from = 0; from < total; from += chunk) {
                 int start = from;
                 int end = Math.min(total, from + chunk);
-                futures.add(executor.submit(() -> task.run(start, end)));
+                futures.add(sharedPool.submit(() -> task.run(start, end)));
             }
             for (Future<?> future : futures) {
                 future.get();
@@ -2311,8 +2558,6 @@ public final class RecipeDatabaseSearchEngine {
             throw new IllegalStateException("Interrupted while building recipe database search index", exception);
         } catch (ExecutionException exception) {
             throw new IllegalStateException("Failed to build recipe database search index", exception.getCause());
-        } finally {
-            executor.shutdown();
         }
     }
 

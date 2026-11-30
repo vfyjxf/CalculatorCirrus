@@ -753,8 +753,9 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
                     outs.add(OreUiRichTooltip.ItemBadge.of(out.resource(), "\u00d7" + out.amountPerBatch()));
                 }
                 return OreUiRichTooltip.builder(machine).icon(hit.target())
-                        .badge("RECIPE", OreUiRichTooltip.Tone.positive)
-                        .itemFlow(Component.literal("Formula"), ins, outs).footer("Click to pin this recipe for target")
+                        .badge(Component.translatable("cirrus.ui.workbench.basket.recipe_badge"), OreUiRichTooltip.Tone.positive)
+                        .itemFlow(Component.translatable("cirrus.ui.workbench.common.formula"), ins, outs)
+                        .footer(Component.translatable("cirrus.ui.workbench.basket.pin_recipe_footer"))
                         .build();
             }
         }
@@ -777,8 +778,8 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
             int producers = graph == null ? 0 : graph.producersOf(demand.resource()).size();
             return OreUiRichTooltip.builder(CoPilotPaint.resourceName(demand.resource())).icon(demand.resource())
                     .badge("\u00d7" + WorkbenchFormatters.formatAmount(demand.amount()), OreUiRichTooltip.Tone.accent)
-                    .keyValue("Available Recipes", String.valueOf(producers), OreUiRichTooltip.Tone.positive)
-                    .footer("Click row to inspect recipes \u00b7 Use \u00d716/\u00d764 to scale").build();
+                    .keyValue(Component.translatable("cirrus.ui.workbench.basket.available_recipes"), Component.literal(String.valueOf(producers)), OreUiRichTooltip.Tone.positive)
+                    .footer(Component.translatable("cirrus.ui.workbench.basket.row_footer")).build();
         }
         return null;
     }
@@ -788,7 +789,7 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
         List<CompiledRecipe> producers = graph == null ? List.of() : graph.producersOf(resource);
         OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(CoPilotPaint.resourceName(resource))
                 .subtitle(resource.displayId()).icon(resource)
-                .badge(producers.size() + " RECIPES", OreUiRichTooltip.Tone.positive);
+                .badge(Component.translatable("cirrus.ui.workbench.basket.recipes_badge", producers.size()), OreUiRichTooltip.Tone.positive);
         if (!producers.isEmpty()) {
             CompiledRecipe first = producers.get(0);
             List<OreUiRichTooltip.ItemBadge> ins = new ArrayList<>();
@@ -801,9 +802,9 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
             for (OutputSlot out : first.outputs()) {
                 outs.add(OreUiRichTooltip.ItemBadge.of(out.resource(), "\u00d7" + out.amountPerBatch()));
             }
-            builder.itemFlow(Component.literal("Primary Recipe"), ins, outs);
+            builder.itemFlow(Component.translatable("cirrus.ui.workbench.basket.primary_recipe"), ins, outs);
         }
-        return builder.footer("Click to add as planning target").build();
+        return builder.footer(Component.translatable("cirrus.ui.workbench.basket.add_target_footer")).build();
     }
 
     private List<ComponentStackKey> pickerCandidates() {
@@ -1063,8 +1064,8 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
         int gridBottom = y + h - 4;
         if (candidates.isEmpty()) {
             Component emptyMsg = totalCatalog == 0
-                    ? Component.literal("Recipe graph compiling — wait a moment...")
-                    : Component.literal("No matching item — try another name or @mod");
+                    ? Component.translatable("cirrus.ui.workbench.basket.loading_recipes")
+                    : Component.translatable("cirrus.ui.workbench.basket.no_match");
             ChromeText.drawFitted(
                 canvas,
                 emptyMsg,
@@ -1183,7 +1184,7 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
             fx += fw + 3;
         }
 
-        Component cmpComp = Component.literal("Compare...");
+        Component cmpComp = Component.translatable("cirrus.ui.workbench.common.compare_ellipsis");
         int cmpW = ChromeText.width(canvas, cmpComp) + 10;
         Rect cmpRect = new Rect(x + w - cmpW - 5, headerY, cmpW, 15);
         wellCompareRect = cmpRect;
@@ -1214,7 +1215,7 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
         if (recipes.isEmpty()) {
             ChromeText.drawFitted(
                 canvas,
-                Component.literal("No recipes match filter for " + CoPilotPaint.resourceName(target).getString()),
+                Component.translatable("cirrus.ui.workbench.basket.no_recipe_match", CoPilotPaint.resourceName(target)),
                 x + 6,
                 listTop + 6,
                 w - 12,
@@ -1248,7 +1249,7 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
                     ? "Hand Craft"
                     : StepNodeCardRenderer
                             .machineNameOf(recipe.machineRequirement().compatibleMachines().get(0), null).getString();
-            Component pinComp = Component.literal("Pin");
+            Component pinComp = Component.translatable("cirrus.ui.workbench.common.pin");
             int pinW = ChromeText.width(canvas, pinComp) + 10;
             Rect pinRect = new Rect(card.right() - pinW - 4, card.y() + 3, pinW, 13);
             boolean pinHover = contains(pinRect, mouseX, mouseY);
@@ -1446,7 +1447,7 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
         );
         ChromeText.drawFitted(
             canvas,
-            Component.literal("Catalog & Recipes..."),
+            Component.translatable("cirrus.ui.workbench.basket.browse_all"),
             browse.x() + 17,
             ChromeText.centeredButtonY(browse.y(), browse.height(), canvas),
             Math.max(16, browse.width() - 22),

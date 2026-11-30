@@ -1,8 +1,11 @@
 package dev.vfyjxf.cirrus.internal.integration.jei;
 
 import dev.vfyjxf.cirrus.CirrusConstants;
+import dev.vfyjxf.cirrus.api.recipe.database.RecipeDatabaseCatalogCache;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeLookup;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystem;
+import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
+import dev.vfyjxf.cirrus.recipe.RecipeApiImpl;
 import dev.vfyjxf.cirrus.recipe.system.jei.JeiRecipeLayoutResolver;
 import dev.vfyjxf.cirrus.ui.execution.tooltip.JeiRecipeTooltipComponent;
 import dev.vfyjxf.cirrus.ui.launcher.CirrusEdgeDockOverlay;
@@ -21,9 +24,12 @@ import mezz.jei.api.registration.IModIngredientRegistration;
 import mezz.jei.api.registration.IRecipeCategoryRegistration;
 import mezz.jei.api.runtime.IIngredientManager;
 import mezz.jei.api.runtime.IJeiRuntime;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.Rect2i;
 import net.minecraft.resources.ResourceLocation;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.Collection;
 import java.util.LinkedHashMap;
@@ -33,6 +39,7 @@ import java.util.stream.Stream;
 @JeiPlugin
 public class CirrusJeiPlugin implements IModPlugin {
 
+    private static final Logger logger = LoggerFactory.getLogger("CalculatorCirrus JEI");
     private static final JeiSystemCatalog systemCatalog = new JeiSystemCatalog();
     private static @Nullable IRecipeManager recipeManager;
     private static @Nullable IIngredientManager ingredientManager;
@@ -99,19 +106,62 @@ public class CirrusJeiPlugin implements IModPlugin {
     @Override
     public void onRuntimeAvailable(IJeiRuntime runtime) {
         jeiRuntime = runtime;
-        recipeManager = runtime.getRecipeManager();
+        IRecipeManager activeManager = runtime.getRecipeManager();
+        recipeManager = activeManager;
         ingredientManager = runtime.getIngredientManager();
         IJeiHelpers helpers = runtime.getJeiHelpers();
         focusFactory = helpers == null ? null : helpers.getFocusFactory();
         JeiRecipeDisplayProvider.register();
-        updateKnownRecipeTypes(recipeTypesOrEmpty(helpers));
         JeiRecipeTooltipComponent.clearLayoutCache();
         JeiRecipeLayoutResolver.clearIgnoredLayouts();
         RecipeLookup.invalidateCache();
-        systemCatalog.rebuild(recipeManager);
-        // the system catalog is final here; release anything that waited for the
-        // full set (e.g. the client-lifecycle database index prewarm)
-        JeiIntegration.markSystemsReady();
+        // JEI 19 invokes plugin.onRuntimeAvailable(runtime) BEFORE calling Internal.setJeiRuntime(runtime).
+        // Deferring catalog rebuild, RecipeApi sync, and readiness publication via mc.tell() guarantees
+        // JeiStarter.start() has finished setting Internal.getJeiRuntime() before CirrusClient.load()
+        // or catalog capture runs.
+        Runnable publishReady = () -> {
+            if (jeiRuntime != runtime) {
+                return;
+            }
+            updateKnownRecipeTypes(recipeTypesOrEmpty(helpers));
+            systemCatalog.rebuild(activeManager);
+            logger.info(
+                "JEI runtime ready: catalogSystems={}, knownRecipeTypes={}",
+                systemCatalog.systems().size(),
+                knownRecipeTypes.size()
+            );
+            int synced = JeiFallbackRecipeSystemPlugin.syncIntoAttachedRecipeApi();
+            if (synced > 0) {
+                var api = RecipeApiImpl.instance();
+                int total = api == null ? synced : api.allSystems().size();
+                logger.info("Synced {} dynamic JEI fallback recipe systems into RecipeApi (total systems={})", synced, total);
+            }
+            boolean alreadyReady = JeiIntegration.systemsReady();
+            JeiIntegration.markSystemsReady();
+            if (alreadyReady && synced > 0) {
+                RecipeDatabaseCatalogCache.invalidate();
+                CirrusPlanningRuntime.shared().ifPresent(CirrusPlanningRuntime::reloadFromRuntimeAsync);
+            }
+        };
+        Minecraft mc = null;
+        try {
+            mc = Minecraft.getInstance();
+        } catch (RuntimeException | LinkageError ignored) {
+            // Headless unit test environment without a Minecraft client instance.
+        }
+        if (mc != null) {
+            // Use tell() (not execute()) so even when onRuntimeAvailable runs on the Render thread,
+            // publishReady is strictly queued for the next tick AFTER JeiStarter sets Internal.getJeiRuntime().
+            mc.tell(publishReady);
+        } else {
+            publishReady.run();
+        }
+    }
+
+    @Override
+    public void onRuntimeUnavailable() {
+        jeiRuntime = null;
+        JeiIntegration.markSystemsNotReady();
     }
 
     @Override
@@ -133,7 +183,6 @@ public class CirrusJeiPlugin implements IModPlugin {
     public void registerAdvanced(IAdvancedRegistration registration) {
         updateKnownRecipeTypes(recipeTypesOrEmpty(registration.getJeiHelpers()));
         registration.addRecipeButtonFactory(JeiRecipeCalculatorTargetButtonHelper.buttonFactory());
-        registration.addRecipeButtonFactory(JeiRecipeDatabaseButtonHelper.buttonFactory());
         registration.addRecipeButtonFactory(JeiTargetButtonHelper.buttonFactory());
     }
 

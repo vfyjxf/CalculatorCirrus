@@ -7,11 +7,15 @@ import dev.vfyjxf.cirrus.api.recipe.RecipeApi;
 import dev.vfyjxf.cirrus.api.recipe.database.DatabaseCategoryTree;
 import dev.vfyjxf.cirrus.api.recipe.machine.ItemMachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.api.recipe.machine.WorldInteractionMachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystem;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
+import dev.vfyjxf.cirrus.ui.CirrusScroll;
+import dev.vfyjxf.cirrus.ui.CirrusThemeTextures;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
+import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorTargetRecipeState;
 import dev.vfyjxf.cirrus.ui.widget.calculator.page.DatabasePage;
 import dev.vfyjxf.cirrus.ui.widget.calculator.search.SearchBoxWidget;
@@ -31,6 +35,8 @@ import dev.vfyjxf.cloudlib.api.math.Rect;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
+import dev.vfyjxf.cloudlib.api.ui.effect.UIEffects;
+import dev.vfyjxf.cloudlib.api.ui.scroll.ScrollState;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
@@ -62,6 +68,7 @@ import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexRow;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexShrink;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.gap;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.heightOf;
+import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.insetBottom;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.insetLeft;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.insetRight;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.insetTop;
@@ -100,11 +107,21 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
     private GroupBy groupBy = GroupBy.system;
     private boolean sidebarCollapsed;
     private boolean lastInSubPage;
-    private int sidebarScroll;
+    // Scroll position is managed smoothly by CategorySidebar.treeScrollState (ScrollEffect).
     private String sidebarSearchQuery = "";
     private final Set<String> expandedFolders = new LinkedHashSet<>();
     private final Set<String> collapsedFolders = new LinkedHashSet<>();
-    private final Map<String, List<ContentStack<Item, ItemStack>>> systemMachineCache = new HashMap<>();
+    private record ResolvedMachineVisual(
+        ContentStack<Item, ItemStack> icon,
+        @Nullable Component displayNameOverride,
+        @Nullable Component interactionHint
+    ) {
+        Component displayName() {
+            return displayNameOverride != null ? displayNameOverride : machineDisplayName(icon);
+        }
+    }
+
+    private final Map<String, List<ResolvedMachineVisual>> systemMachineCache = new HashMap<>();
     private int cachedMachineRecipeCount = -1;
     private long cycleEpochSecond = System.currentTimeMillis() / 1000L;
 
@@ -232,7 +249,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
 
     public void setGroupBy(GroupBy groupBy) {
         this.groupBy = Objects.requireNonNull(groupBy, "groupBy");
-        this.sidebarScroll = 0;
+        sidebar.resetTreeScroll();
     }
 
     public boolean sidebarCollapsed() {
@@ -277,6 +294,18 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
     }
 
     List<ContentStack<Item, ItemStack>> machinesForNode(DatabaseCategoryTree.CategoryNode node) {
+        List<ResolvedMachineVisual> visuals = machineVisualsForNode(node);
+        if (visuals.isEmpty()) {
+            return List.of();
+        }
+        List<ContentStack<Item, ItemStack>> out = new ArrayList<>(visuals.size());
+        for (ResolvedMachineVisual visual : visuals) {
+            out.add(visual.icon());
+        }
+        return List.copyOf(out);
+    }
+
+    private List<ResolvedMachineVisual> machineVisualsForNode(DatabaseCategoryTree.CategoryNode node) {
         if (node.kind() != DatabaseCategoryTree.NodeKind.system || !node.key().startsWith("sys:")) {
             return List.of();
         }
@@ -285,7 +314,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
             systemMachineCache.clear();
             cachedMachineRecipeCount = currentTotal;
         }
-        List<ContentStack<Item, ItemStack>> cached = systemMachineCache.get(node.key());
+        List<ResolvedMachineVisual> cached = systemMachineCache.get(node.key());
         if (cached != null) {
             return cached;
         }
@@ -293,7 +322,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
         if (systemId == null) {
             return List.of();
         }
-        List<ContentStack<Item, ItemStack>> resolved = resolveMachinesForSystem(systemId);
+        List<ResolvedMachineVisual> resolved = resolveMachineVisualsForSystem(systemId);
         if (!resolved.isEmpty() || currentTotal > 0) {
             systemMachineCache.put(node.key(), resolved);
         }
@@ -301,27 +330,29 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
     }
 
     List<String> machineLabelsForNode(DatabaseCategoryTree.CategoryNode node) {
-        List<ContentStack<Item, ItemStack>> machines = machinesForNode(node);
+        List<ResolvedMachineVisual> machines = machineVisualsForNode(node);
         if (machines.isEmpty()) {
             return List.of();
         }
         List<String> labels = new ArrayList<>(machines.size());
-        for (ContentStack<Item, ItemStack> stack : machines) {
-            labels.add(machineDisplayName(stack).getString());
+        for (ResolvedMachineVisual visual : machines) {
+            labels.add(visual.displayName().getString());
         }
         return List.copyOf(labels);
     }
 
-    private static List<ContentStack<Item, ItemStack>> resolveMachinesForSystem(Namespace systemId) {
+    private static List<ResolvedMachineVisual> resolveMachineVisualsForSystem(Namespace systemId) {
         List<ItemStack> uniqueStacks = new ArrayList<>();
+        List<@Nullable Component> displayOverrides = new ArrayList<>();
+        List<@Nullable Component> interactionHints = new ArrayList<>();
         try {
             RecipeApi api = RecipeApi.instance();
             RecipeSystem<?> system = api.findSystem(systemId);
             if (system != null) {
-                appendMachineEntry(uniqueStacks, system.conventionMachine());
+                appendMachineEntry(uniqueStacks, displayOverrides, interactionHints, system.conventionMachine());
             }
             for (MachineEntry entry : api.getMachines(systemId, true)) {
-                appendMachineEntry(uniqueStacks, entry);
+                appendMachineEntry(uniqueStacks, displayOverrides, interactionHints, entry);
             }
         } catch (RuntimeException | LinkageError ignored) {
             return List.of();
@@ -329,33 +360,57 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
         if (uniqueStacks.isEmpty()) {
             return List.of();
         }
-        List<ContentStack<Item, ItemStack>> out = new ArrayList<>(uniqueStacks.size());
-        for (ItemStack stack : uniqueStacks) {
-            ContentStack<Item, ItemStack> cs = ContentStack.fromStack(stack);
+        List<ResolvedMachineVisual> out = new ArrayList<>(uniqueStacks.size());
+        for (int i = 0; i < uniqueStacks.size(); i++) {
+            ContentStack<Item, ItemStack> cs = ContentStack.fromStack(uniqueStacks.get(i));
             if (!cs.isEmpty()) {
-                out.add(cs);
+                out.add(new ResolvedMachineVisual(cs, displayOverrides.get(i), interactionHints.get(i)));
             }
         }
         return List.copyOf(out);
     }
 
-    private static void appendMachineEntry(List<ItemStack> out, @Nullable MachineEntry entry) {
+    private static void appendMachineEntry(
+        List<ItemStack> out,
+        List<@Nullable Component> displayOverrides,
+        List<@Nullable Component> interactionHints,
+        @Nullable MachineEntry entry
+    ) {
         if (entry == null || entry.isEmpty()) {
             return;
         }
-        ItemStack raw = entry instanceof ItemMachineEntry itemEntry
-                ? itemEntry.machineStack().value()
-                : entry.toItemStack();
+        ItemStack raw;
+        @Nullable
+        Component displayOverride = null;
+        @Nullable
+        Component interactionHint = null;
+        if (entry instanceof WorldInteractionMachineEntry worldEntry) {
+            raw = worldEntry.icon();
+            displayOverride = worldEntry.displayName();
+            interactionHint = worldEntry.interactionHint().orElse(null);
+        } else if (entry instanceof ItemMachineEntry itemEntry) {
+            raw = itemEntry.machineStack().value();
+        } else {
+            raw = entry.toItemStack();
+        }
         if (raw == null || raw.isEmpty()) {
             return;
         }
         ItemStack copy = raw.copyWithCount(1);
-        for (ItemStack existing : out) {
-            if (ItemStack.isSameItemSameComponents(existing, copy)) {
+        for (int i = 0; i < out.size(); i++) {
+            if (ItemStack.isSameItemSameComponents(out.get(i), copy)) {
+                if (displayOverrides.get(i) == null && displayOverride != null) {
+                    displayOverrides.set(i, displayOverride);
+                }
+                if (interactionHints.get(i) == null && interactionHint != null) {
+                    interactionHints.set(i, interactionHint);
+                }
                 return;
             }
         }
         out.add(copy);
+        displayOverrides.add(displayOverride);
+        interactionHints.add(interactionHint);
     }
 
     private static Component machineDisplayName(ContentStack<Item, ItemStack> stack) {
@@ -411,6 +466,29 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
         int totalRecipes,
         @Nullable Consumer<ContentStack<Item, ItemStack>> onPickMachine
     ) {
+        List<ResolvedMachineVisual> visuals = machines.stream()
+                .map(stack -> new ResolvedMachineVisual(stack, null, null))
+                .toList();
+        return buildSystemNodeTooltipVisuals(
+            node,
+            breadcrumb,
+            visuals,
+            activeIndex,
+            shiftHeld,
+            totalRecipes,
+            onPickMachine == null ? null : visual -> onPickMachine.accept(visual.icon())
+        );
+    }
+
+    private static OreUiRichTooltip buildSystemNodeTooltipVisuals(
+        DatabaseCategoryTree.CategoryNode node,
+        @Nullable String breadcrumb,
+        List<ResolvedMachineVisual> machines,
+        int activeIndex,
+        boolean shiftHeld,
+        int totalRecipes,
+        @Nullable Consumer<ResolvedMachineVisual> onPickMachine
+    ) {
         int safeTotal = Math.max(1, totalRecipes);
         double share = Math.min(1.0, node.count() / (double) safeTotal);
         OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(node.label())
@@ -420,21 +498,21 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
         }
         if (!machines.isEmpty()) {
             int clampedIdx = Math.floorMod(activeIndex, machines.size());
-            ContentStack<Item, ItemStack> active = machines.get(clampedIdx);
-            builder.icon(active);
+            ResolvedMachineVisual active = machines.get(clampedIdx);
+            builder.icon(active.icon());
             builder.meter(
-                Component.literal("Catalog Share"),
+                Component.translatable("cirrus.ui.workbench.database.catalog_share"),
                 share,
                 Component.literal(Math.round(share * 100.0) + "%"),
                 OreUiRichTooltip.Tone.positive
             );
             if (machines.size() == 1) {
                 builder.itemList(
-                    Component.literal("Machine"),
+                    Component.translatable("cirrus.ui.workbench.database.machine"),
                     List.of(
                         new OreUiRichTooltip.ItemEntry(
-                            active,
-                            machineDisplayName(active),
+                            active.icon(),
+                            active.displayName(),
                             null,
                             OreUiRichTooltip.Tone.muted,
                             null
@@ -442,19 +520,25 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
                     ),
                     1
                 );
-                builder.footer("Click to filter database results");
+                if (active.interactionHint() != null) {
+                    builder.text(active.interactionHint(), OreUiRichTooltip.Tone.secondary);
+                }
+                builder.footer(Component.translatable("cirrus.ui.workbench.database.filter_footer"));
             } else {
-                List<ContentStack<Item, ItemStack>> snapshot = List.copyOf(machines);
+                List<ResolvedMachineVisual> visualSnapshot = List.copyOf(machines);
+                List<ContentStack<Item, ItemStack>> iconSnapshot = visualSnapshot.stream()
+                        .map(ResolvedMachineVisual::icon)
+                        .toList();
                 OreUiRichTooltip.GridInteraction interaction = new OreUiRichTooltip.GridInteraction() {
                     @Override
                     public @Nullable OreUiRichTooltip tooltipForItem(int index, ContentStack<?, ?> item) {
-                        if (index < 0 || index >= snapshot.size()) {
+                        if (index < 0 || index >= visualSnapshot.size()) {
                             return null;
                         }
                         return buildMachineSlotTooltip(
-                            snapshot.get(index),
+                            iconSnapshot.get(index),
                             index,
-                            snapshot.size(),
+                            visualSnapshot.size(),
                             index == clampedIdx,
                             node.label()
                         );
@@ -462,30 +546,30 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
 
                     @Override
                     public void onItemClick(int index, ContentStack<?, ?> item) {
-                        if (onPickMachine != null && index >= 0 && index < snapshot.size()) {
-                            onPickMachine.accept(snapshot.get(index));
+                        if (onPickMachine != null && index >= 0 && index < visualSnapshot.size()) {
+                            onPickMachine.accept(visualSnapshot.get(index));
                         }
                     }
                 };
                 builder.itemGrid(
-                    Component.literal("Machines (" + snapshot.size() + ")"),
-                    snapshot,
+                    Component.translatable("cirrus.ui.workbench.database.machines_heading", iconSnapshot.size()),
+                    iconSnapshot,
                     10,
                     4,
                     clampedIdx,
                     interaction
                 );
-                builder.footer("Hold [Shift] to pin tooltip · Click a machine to filter");
+                builder.footer(Component.translatable("cirrus.ui.workbench.database.pin_machine_footer"));
             }
             return builder.build();
         }
         builder.meter(
-            Component.literal("Catalog Share"),
+            Component.translatable("cirrus.ui.workbench.database.catalog_share"),
             share,
             Component.literal(Math.round(share * 100.0) + "%"),
             OreUiRichTooltip.Tone.positive
         );
-        builder.footer("Click to filter database results");
+        builder.footer(Component.translatable("cirrus.ui.workbench.database.filter_footer"));
         return builder.build();
     }
 
@@ -515,10 +599,10 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
                 .badge(badge, activeInCycle ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.accent);
         if (itemId != null) {
             builder.subtitle(itemId.toString());
-            builder.keyValue("Mod", itemId.getNamespace(), OreUiRichTooltip.Tone.secondary);
+            builder.keyValue(Component.translatable("cirrus.ui.workbench.database.mod_label"), Component.literal(itemId.getNamespace()), OreUiRichTooltip.Tone.secondary);
         }
-        builder.keyValue("System", systemLabel, OreUiRichTooltip.Tone.accent);
-        builder.footer("Click to filter systems using this machine");
+        builder.keyValue(Component.translatable("cirrus.ui.workbench.database.system_label"), Component.literal(systemLabel), OreUiRichTooltip.Tone.accent);
+        builder.footer(Component.translatable("cirrus.ui.workbench.database.filter_machine_footer"));
         return builder.build();
     }
 
@@ -562,7 +646,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
 
     public void setSidebarSearchQuery(@Nullable String query) {
         this.sidebarSearchQuery = query == null ? "" : query;
-        this.sidebarScroll = 0;
+        sidebar.resetTreeScroll();
         sidebar.syncSearchText(this.sidebarSearchQuery);
     }
 
@@ -578,14 +662,21 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
         private static final int rowH = 20;
         private static final int indentStep = 11;
 
+        private static final int treeViewportTop = headerH + switchH + searchH + rowH + 17;
+
         private final OreUiMotion.SmoothValue switchIndicatorX = new OreUiMotion.SmoothValue();
         private final OreUiMotion.SmoothValue switchIndicatorW = new OreUiMotion.SmoothValue();
         private final List<CategoryRowHit> rowHits = new ArrayList<>();
         private final SearchBoxWidget searchField;
+        private final ScrollState treeScrollState;
+        private final WidgetGroup<Widget> treeScrollViewport;
+        private final TreeContentWidget treeContent;
+        private @Nullable WorkbenchThemeMode appliedScrollTheme;
         private @Nullable Rect collapseRect;
         private @Nullable Rect systemTabRect;
         private @Nullable Rect modTabRect;
         private @Nullable Rect tagTabRect;
+        private @Nullable Rect allRecipesRect;
         private boolean syncingSearch;
 
         private record MachineIconDraw(ContentStack<Item, ItemStack> stack, int x, int y, int size) {}
@@ -606,7 +697,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
                 DatabaseExplorerWorkspace.this::machineLabelsForNode
             );
             searchField = new SearchBoxWidget()
-                    .setPlaceholder("Filter systems / machines...")
+                    .setPlaceholder(Component.translatable("cirrus.ui.workbench.database.filter_placeholder").getString())
                     .highlighter(DatabaseCategorySuggestionSource::highlight)
                     .suggestionSource(suggestionSource)
                     .suggestionViewport(() -> {
@@ -624,7 +715,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
                     .onQueryChanged(text -> {
                         if (!syncingSearch) {
                             sidebarSearchQuery = text == null ? "" : text;
-                            sidebarScroll = 0;
+                            resetTreeScroll();
                         }
                     })
                     .onEnterPressed(this::applyTopSearchMatch);
@@ -635,7 +726,32 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
                 insetTop(headerH + switchH + 8),
                 heightOf(searchH)
             );
+            CirrusThemeTextures initialTextures = CirrusUiTheme.textures(this);
+            treeScrollState = CirrusScroll.longVerticalState(16)
+                    .smooth(true)
+                    .smoothSpeed(0.35f)
+                    .trackTexture(initialTextures.scrollTrack())
+                    .thumbTexture(initialTextures.scrollThumb())
+                    .scrollbarWidth(5)
+                    .minThumbSize(14);
+            treeScrollViewport = new WidgetGroup<>();
+            treeScrollViewport.setInteractive(true);
+            treeScrollViewport.useEffect(UIEffects.scrollable(treeScrollState));
+            treeScrollViewport.useStyle(
+                positionAbsolute(),
+                insetLeft(pad + 2),
+                insetRight(pad + 2),
+                insetTop(treeViewportTop),
+                insetBottom(pad + 2),
+                flexColumn()
+            );
+            treeContent = new TreeContentWidget();
+            treeScrollViewport.addWidget(treeContent);
+            addWidget(treeScrollViewport);
             addWidget(searchField);
+            onMount(
+                (scene, context, handle) -> CirrusUiTheme.bindThemeListener(this, handle, this::syncTreeScrollTextures)
+            );
 
             onMouseClick((input, clickCount, ctx) -> {
                 if (!input.isLeftClick()) {
@@ -672,39 +788,29 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
                     ctx.consume();
                     return EventDispatch.consumed;
                 }
-                for (CategoryRowHit hit : rowHits) {
-                    if (hit.toggleRect() != null
-                            && hit.node() != null
-                            && hit.toggleRect().contains(local.x(), local.y())) {
-                        toggleFolder(hit.node());
-                        CirrusUiSound.playClickSound();
-                        ctx.consume();
-                        return EventDispatch.consumed;
-                    }
-                    if (hit.rect().contains(local.x(), local.y())) {
-                        if (hit.node() != null && hit.node().isFolder() && clickCount >= 2) {
-                            toggleFolder(hit.node());
-                        }
-                        databasePage.setActiveCategoryFilter(hit.key());
-                        CirrusUiSound.playClickSound();
-                        ctx.consume();
-                        return EventDispatch.consumed;
-                    }
+                if (allRecipesRect != null && allRecipesRect.contains(local.x(), local.y())) {
+                    databasePage.setActiveCategoryFilter(null);
+                    CirrusUiSound.playClickSound();
+                    ctx.consume();
+                    return EventDispatch.consumed;
                 }
                 return EventDispatch.pass;
             });
-            onMouseScrolled((mx, my, scrollX, scrollY, ctx) -> {
-                if (sidebarCollapsed || scrollY == 0.0) {
-                    return EventDispatch.pass;
-                }
-                int step = scrollY > 0.0 ? -1 : 1;
-                int total = activeTreeRows().size();
-                int visible = Math.max(1, (height() - headerH - switchH - searchH - rowH - 30) / rowH);
-                int maxScroll = Math.max(0, total - visible);
-                sidebarScroll = Math.max(0, Math.min(maxScroll, sidebarScroll + step));
-                ctx.consume();
-                return EventDispatch.consumed;
-            });
+        }
+
+        private void syncTreeScrollTextures() {
+            WorkbenchThemeMode mode = CirrusUiTheme.mode(this);
+            if (mode == appliedScrollTheme) {
+                return;
+            }
+            appliedScrollTheme = mode;
+            CirrusThemeTextures textures = CirrusUiTheme.textures(this);
+            treeScrollState.trackTexture(textures.scrollTrack()).thumbTexture(textures.scrollThumb());
+        }
+
+        private void resetTreeScroll() {
+            treeScrollState.resetScroll();
+            treeScrollViewport.viewport().setContentOffset(0f, 0f);
         }
 
         private void applyTopSearchMatch(String rawQuery) {
@@ -761,61 +867,74 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
         @Override
         public @Nullable OreUiRichTooltip richTooltipAt(double localX, double localY) {
             if (sidebarCollapsed) {
-                return OreUiRichTooltip.builder("Expand Category Sidebar")
-                        .badge("EXPLORER", OreUiRichTooltip.Tone.accent)
-                        .text("Browse recipes grouped by System folders, Mods, or Technical Tags.", OreUiRichTooltip.Tone.secondary)
+                return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.database.expand_sidebar_title"))
+                        .badge(Component.translatable("cirrus.ui.workbench.badge.open"), OreUiRichTooltip.Tone.accent)
+                        .text(Component.translatable("cirrus.ui.workbench.database.expand_sidebar_desc"), OreUiRichTooltip.Tone.secondary)
                         .build();
             }
             if (collapseRect != null && collapseRect.contains(localX, localY)) {
-                return OreUiRichTooltip.builder("Collapse Category Sidebar").badge("FOLD", OreUiRichTooltip.Tone.accent)
-                        .text("Gives full horizontal width to the recipe grid.", OreUiRichTooltip.Tone.secondary)
+                return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.database.collapse_sidebar_title"))
+                        .badge(Component.translatable("cirrus.ui.workbench.badge.fold"), OreUiRichTooltip.Tone.accent)
+                        .text(Component.translatable("cirrus.ui.workbench.database.collapse_sidebar_desc"), OreUiRichTooltip.Tone.secondary)
                         .build();
             }
-            int total = Math.max(1, databasePage.totalIndexedRecipeCount());
-            boolean shiftHeld = isShiftHeld();
-            for (CategoryRowHit hit : rowHits) {
-                if (hit.rect().contains(localX, localY)) {
-                    DatabaseCategoryTree.CategoryNode node = hit.node();
-                    if (node != null && node.kind() == DatabaseCategoryTree.NodeKind.system) {
-                        List<ContentStack<Item, ItemStack>> machines = machinesForNode(node);
-                        int activeIdx = activeMachineIndex(machines.size(), shiftHeld || isInteractiveTooltipPinned());
-                        String breadcrumb = hit.key() == null ? null : databasePage.categoryBreadcrumb(hit.key());
-                        return buildSystemNodeTooltip(
-                            node,
-                            breadcrumb,
-                            machines,
-                            activeIdx,
-                            shiftHeld,
-                            total,
-                            machine -> setSidebarSearchQuery("machine:" + machineDisplayName(machine).getString())
-                        );
-                    }
-                    double share = Math.min(1.0, hit.count() / (double) total);
-                    boolean isFolder = node != null && node.isFolder();
-                    OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(hit.label())
-                            .badge(
-                                isFolder ? "FOLDER · " + hit.count() : hit.count() + " RECIPES",
-                                OreUiRichTooltip.Tone.accent
-                            );
-                    if (hit.key() != null) {
-                        builder.subtitle(databasePage.categoryBreadcrumb(hit.key()));
-                    }
-                    builder.meter(
-                        Component.literal("Catalog Share"),
-                        share,
-                        Component.literal(Math.round(share * 100.0) + "%"),
-                        OreUiRichTooltip.Tone.positive
-                    );
-                    if (isFolder && node != null) {
-                        builder.keyValue("Sub-categories", String.valueOf(node.children().size()), OreUiRichTooltip.Tone.secondary);
-                        builder.footer("Click to filter folder · Click arrow or double-click to fold");
-                    } else {
-                        builder.footer("Click to filter database results");
-                    }
-                    return builder.build();
-                }
+            if (allRecipesRect != null && allRecipesRect.contains(localX, localY)) {
+                int totalCount = databasePage.totalIndexedRecipeCount();
+                return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.database.all_recipes"))
+                        .badge(totalCount + " RECIPES", OreUiRichTooltip.Tone.accent)
+                        .meter(
+                            Component.translatable("cirrus.ui.workbench.database.catalog_share"),
+                            1.0,
+                            Component.literal("100%"),
+                            OreUiRichTooltip.Tone.positive
+                        )
+                        .footer(Component.translatable("cirrus.ui.workbench.database.filter_footer"))
+                        .build();
             }
             return null;
+        }
+
+        private @Nullable OreUiRichTooltip tooltipForRowHit(CategoryRowHit hit) {
+            int total = Math.max(1, databasePage.totalIndexedRecipeCount());
+            boolean shiftHeld = isShiftHeld();
+            DatabaseCategoryTree.CategoryNode node = hit.node();
+            if (node != null && node.kind() == DatabaseCategoryTree.NodeKind.system) {
+                List<ResolvedMachineVisual> visuals = machineVisualsForNode(node);
+                int activeIdx = activeMachineIndex(visuals.size(), shiftHeld || isInteractiveTooltipPinned());
+                String breadcrumb = hit.key() == null ? null : databasePage.categoryBreadcrumb(hit.key());
+                return buildSystemNodeTooltipVisuals(
+                    node,
+                    breadcrumb,
+                    visuals,
+                    activeIdx,
+                    shiftHeld,
+                    total,
+                    visual -> setSidebarSearchQuery("machine:" + visual.displayName().getString())
+                );
+            }
+            double share = Math.min(1.0, hit.count() / (double) total);
+            boolean isFolder = node != null && node.isFolder();
+            OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(hit.label())
+                    .badge(
+                        isFolder ? "FOLDER · " + hit.count() : hit.count() + " RECIPES",
+                        OreUiRichTooltip.Tone.accent
+                    );
+            if (hit.key() != null) {
+                builder.subtitle(databasePage.categoryBreadcrumb(hit.key()));
+            }
+            builder.meter(
+                Component.translatable("cirrus.ui.workbench.database.catalog_share"),
+                share,
+                Component.literal(Math.round(share * 100.0) + "%"),
+                OreUiRichTooltip.Tone.positive
+            );
+            if (isFolder && node != null) {
+                builder.keyValue(Component.translatable("cirrus.ui.workbench.database.subcategories"), Component.literal(String.valueOf(node.children().size())), OreUiRichTooltip.Tone.secondary);
+                builder.footer(Component.translatable("cirrus.ui.workbench.database.folder_footer"));
+            } else {
+                builder.footer(Component.translatable("cirrus.ui.workbench.database.filter_footer"));
+            }
+            return builder.build();
         }
 
         @Override
@@ -829,10 +948,11 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
             boolean tooltipPinned = isInteractiveTooltipPinned();
             int effMouseX = tooltipPinned ? Integer.MIN_VALUE : mouseX;
             int effMouseY = tooltipPinned ? Integer.MIN_VALUE : mouseY;
-            rowHits.clear();
+            syncTreeScrollTextures();
             OreUiPaint.raisedCard(canvas, 0, 0, w, h, p, false, false);
 
             searchField.setVisible(!sidebarCollapsed);
+            treeScrollViewport.setVisible(!sidebarCollapsed);
             if (sidebarCollapsed) {
                 boolean hover = effMouseX >= 0 && effMouseX < w && effMouseY >= 0 && effMouseY < h;
                 OreUiPaint.raisedButton(canvas, 2, 4, Math.max(12, w - 4), 24, p, false, hover, false, false);
@@ -875,7 +995,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
             OreUiPaint.tagPill(canvas, badgeX, 4, 13, countBadge, p.focusRing(), p);
             ChromeText.drawFitted(
                 canvas,
-                Component.literal("Categories"),
+                Component.translatable("cirrus.ui.workbench.database.categories"),
                 pad + 2,
                 ChromeText.centeredY(0, headerH, canvas),
                 Math.max(20, badgeX - pad - 6),
@@ -891,9 +1011,9 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
             systemTabRect = new Rect(pad, swY, tabW, switchH);
             modTabRect = new Rect(pad + tabW + gapPx, swY, tabW, switchH);
             tagTabRect = new Rect(pad + (tabW + gapPx) * 2, swY, lastW, switchH);
-            drawSwitchTab(canvas, p, systemTabRect, "Systems", groupBy == GroupBy.system, effMouseX, effMouseY);
-            drawSwitchTab(canvas, p, modTabRect, "Mods", groupBy == GroupBy.mod, effMouseX, effMouseY);
-            drawSwitchTab(canvas, p, tagTabRect, "Tags", groupBy == GroupBy.tag, effMouseX, effMouseY);
+            drawSwitchTab(canvas, p, systemTabRect, Component.translatable("cirrus.ui.workbench.database.tab_systems").getString(), groupBy == GroupBy.system, effMouseX, effMouseY);
+            drawSwitchTab(canvas, p, modTabRect, Component.translatable("cirrus.ui.workbench.database.tab_mods").getString(), groupBy == GroupBy.mod, effMouseX, effMouseY);
+            drawSwitchTab(canvas, p, tagTabRect, Component.translatable("cirrus.ui.workbench.database.tab_tags").getString(), groupBy == GroupBy.tag, effMouseX, effMouseY);
             Rect activeTab = switch (groupBy) {
                 case system -> systemTabRect;
                 case mod -> modTabRect;
@@ -913,41 +1033,110 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
 
             String activeKey = databasePage.activeCategoryFilter();
             int ry = listTop + 2;
-            Rect allRect = new Rect(pad + 2, ry, innerW - 4, rowH - 1);
-            drawAllRecipesRow(canvas, p, allRect, total, activeKey == null, effMouseX, effMouseY);
-            rowHits.add(new CategoryRowHit(allRect, null, null, null, "All Recipes", total));
+            allRecipesRect = new Rect(pad + 2, ry, innerW - 4, rowH - 1);
+            drawAllRecipesRow(canvas, p, allRecipesRect, total, activeKey == null, effMouseX, effMouseY);
             ry += rowH;
             canvas.fill(pad + 4, ry, innerW - 8, 1, OreUiPaint.cardDivider(p));
-            ry += 2;
+            treeContent.syncContentHeight(activeTreeRows().size());
+        }
 
-            List<DatabaseCategoryTree.FlatRow> rows = activeTreeRows();
-            int listBottom = listTop + listH - 2;
-            int visible = Math.max(1, (listBottom - ry) / rowH);
-            int maxScroll = Math.max(0, rows.size() - visible);
-            sidebarScroll = Math.max(0, Math.min(maxScroll, sidebarScroll));
-            boolean showScrollbar = rows.size() > visible;
-            int rowRightInset = showScrollbar ? 6 : 2;
-            boolean shiftHeld = isShiftHeld();
-            List<MachineIconDraw> pendingMachineIcons = new ArrayList<>();
+        private final class TreeContentWidget extends Widget implements OreUiTooltipProvider {
+            private int lastRowCount = -1;
 
-            if (rows.isEmpty()) {
-                ChromeText.drawFitted(
-                    canvas,
-                    Component.literal(sidebarSearchQuery.isBlank() ? "Indexing recipes..." : "No matching categories"),
-                    pad + 8,
-                    ry + 6,
-                    innerW - 16,
-                    p.textMuted()
-                );
-            } else {
-                int listStartY = ry;
-                for (int i = 0; i < visible && sidebarScroll + i < rows.size(); i++) {
-                    DatabaseCategoryTree.FlatRow flat = rows.get(sidebarScroll + i);
-                    DatabaseCategoryTree.CategoryNode node = flat.node();
-                    Rect r = new Rect(pad + 2, ry, innerW - 2 - rowRightInset, rowH - 1);
-                    if (r.bottom() > listBottom + 1) {
-                        break;
+            private TreeContentWidget() {
+                setInteractive(true);
+                useStyle(alignSelfStretch(), heightOf(rowH));
+                onMouseClick((input, clickCount, ctx) -> {
+                    if (!input.isLeftClick()) {
+                        return EventDispatch.pass;
                     }
+                    FloatPos local = input.mouseRelative(this);
+                    for (CategoryRowHit hit : rowHits) {
+                        if (hit.toggleRect() != null
+                                && hit.node() != null
+                                && hit.toggleRect().contains(local.x(), local.y())) {
+                            toggleFolder(hit.node());
+                            CirrusUiSound.playClickSound();
+                            ctx.consume();
+                            return EventDispatch.consumed;
+                        }
+                        if (hit.rect().contains(local.x(), local.y())) {
+                            if (hit.node() != null && hit.node().isFolder() && clickCount >= 2) {
+                                toggleFolder(hit.node());
+                            }
+                            databasePage.setActiveCategoryFilter(hit.key());
+                            CirrusUiSound.playClickSound();
+                            ctx.consume();
+                            return EventDispatch.consumed;
+                        }
+                    }
+                    return EventDispatch.pass;
+                });
+            }
+
+            private void syncContentHeight(int rowCount) {
+                if (rowCount == lastRowCount) {
+                    return;
+                }
+                lastRowCount = rowCount;
+                int contentH = Math.max(rowH, rowCount * rowH);
+                useStyle(alignSelfStretch(), heightOf(contentH));
+            }
+
+            @Override
+            public @Nullable OreUiRichTooltip richTooltipAt(double localX, double localY) {
+                for (CategoryRowHit hit : rowHits) {
+                    if (hit.rect().contains(localX, localY)) {
+                        return tooltipForRowHit(hit);
+                    }
+                }
+                return null;
+            }
+
+            @Override
+            protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
+                int w = width();
+                if (w <= 0) {
+                    return;
+                }
+                CirrusPalette p = shellContext.palette();
+                boolean tooltipPinned = isInteractiveTooltipPinned();
+                int effMouseX = tooltipPinned ? Integer.MIN_VALUE : mouseX;
+                int effMouseY = tooltipPinned ? Integer.MIN_VALUE : mouseY;
+                rowHits.clear();
+
+                List<DatabaseCategoryTree.FlatRow> rows = activeTreeRows();
+                syncContentHeight(rows.size());
+                if (rows.isEmpty()) {
+                    ChromeText.drawFitted(
+                        canvas,
+                        Component.translatable(
+                            sidebarSearchQuery.isBlank()
+                                    ? "cirrus.ui.workbench.database.indexing_recipes"
+                                    : "cirrus.ui.workbench.database.no_matching_categories"
+                        ),
+                        6,
+                        6,
+                        Math.max(16, w - 12),
+                        p.textMuted()
+                    );
+                    return;
+                }
+
+                String activeKey = databasePage.activeCategoryFilter();
+                int viewportH = Math.max(rowH, treeScrollViewport.height());
+                float scrollY = treeScrollState.scrollY();
+                int firstIdx = Math.max(0, (int) Math.floor(scrollY / rowH) - 1);
+                int lastIdx = Math.min(rows.size() - 1, (int) Math.ceil((scrollY + viewportH) / rowH) + 1);
+                boolean showScrollbar = rows.size() * rowH > viewportH;
+                int rowWidth = Math.max(16, w - (showScrollbar ? 7 : 0));
+                boolean shiftHeld = isShiftHeld();
+                List<MachineIconDraw> pendingMachineIcons = new ArrayList<>();
+
+                for (int i = firstIdx; i <= lastIdx; i++) {
+                    DatabaseCategoryTree.FlatRow flat = rows.get(i);
+                    DatabaseCategoryTree.CategoryNode node = flat.node();
+                    Rect r = new Rect(0, i * rowH, rowWidth, rowH - 1);
                     boolean selected = node.key().equals(activeKey);
                     Rect toggleRect = drawTreeRow(
                         canvas,
@@ -955,26 +1144,16 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
                         r,
                         flat,
                         selected,
-                        sidebarScroll + i,
+                        i,
                         effMouseX,
                         effMouseY,
                         shiftHeld || tooltipPinned,
                         pendingMachineIcons
                     );
-                    CategoryRowHit hit = new CategoryRowHit(r, toggleRect, node, node.key(), node.label(), node.count());
-                    rowHits.add(hit);
-                    ry += rowH;
+                    rowHits.add(new CategoryRowHit(r, toggleRect, node, node.key(), node.label(), node.count()));
                 }
-                if (showScrollbar) {
-                    int trackX = pad + innerW - 5;
-                    int trackH = Math.max(12, listBottom - listStartY);
-                    int thumbH = Math.max(14, Math.round(trackH * (visible / (float) rows.size())));
-                    int thumbY = listStartY + Math.round((trackH - thumbH) * (sidebarScroll / (float) Math.max(1, maxScroll)));
-                    canvas.fill(trackX, listStartY, 3, trackH, OreUiPaint.withAlpha(p.hairlineBorder(), 0.35f));
-                    canvas.fill(trackX, thumbY, 3, thumbH, OreUiPaint.withAlpha(p.focusRing(), 0.72f));
-                }
+                renderPendingMachineIcons(canvas, pendingMachineIcons, partialTicks);
             }
-            renderPendingMachineIcons(canvas, pendingMachineIcons, partialTicks);
         }
 
         @SuppressWarnings({"rawtypes", "unchecked"})
@@ -1062,7 +1241,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
             int cntW = ChromeText.width(canvas, cntComp) + 8;
             ChromeText.drawFitted(
                 canvas,
-                Component.literal("All Recipes"),
+                Component.translatable("cirrus.ui.workbench.database.all_recipes"),
                 rect.x() + 13,
                 ChromeText.centeredY(rect.y(), rect.height(), canvas),
                 Math.max(16, rect.width() - 18 - cntW),
@@ -1290,7 +1469,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
 
             // Right-side "Pick Target in Planner" button + live count
             int rightX = w - 6;
-            Component planComp = Component.literal("Plan Target");
+            Component planComp = Component.translatable("cirrus.ui.workbench.database.plan_target");
             int planW = ChromeText.width(canvas, planComp) + 14;
             if (rightX - planW > cx + 60) {
                 planTargetRect = new Rect(rightX - planW, pillY, planW, pillH);

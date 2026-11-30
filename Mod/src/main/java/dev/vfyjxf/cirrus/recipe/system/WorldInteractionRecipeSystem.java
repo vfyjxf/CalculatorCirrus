@@ -5,6 +5,8 @@ import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
+import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.api.recipe.machine.WorldInteractionMachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.projection.RecipeProjection;
 import dev.vfyjxf.cirrus.api.recipe.screening.RecipeScreeningHints;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveContext;
@@ -39,21 +41,38 @@ import org.jetbrains.annotations.Unmodifiable;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
 /**
- * Native vanilla in-world interaction recipes covering data-driven block and item conversions:
- * log stripping, copper waxing/dewaxing/oxidation/scraping, concrete hardening, dirt-to-mud,
- * water bottle filling, and shovel path flattening.
+ * Native vanilla in-world interaction recipes covering data-driven local block and item conversions,
+ * organized into focused categorized systems (log stripping, copper waxing, copper weathering,
+ * concrete hardening, water &amp; mud conversion, and path flattening) each backed by a dedicated
+ * {@link SpecialMachineEntry}.
  */
 public final class WorldInteractionRecipeSystem
         extends
             BasicRecipeSystem<WorldInteractionRecipeSystem.VanillaWorldInteractionRecipe> {
 
     public static final Namespace systemId = Namespace.ofMc("world_interaction");
+    public static final Namespace strippingSystemId = Namespace.ofMc("world_interaction/stripping");
+    public static final Namespace copperWaxingSystemId = Namespace.ofMc("world_interaction/copper_waxing");
+    public static final Namespace copperWeatheringSystemId = Namespace.ofMc("world_interaction/copper_weathering");
+    public static final Namespace concreteHardeningSystemId = Namespace.ofMc("world_interaction/concrete_hardening");
+    public static final Namespace waterConversionSystemId = Namespace.ofMc("world_interaction/water_conversion");
+    public static final Namespace pathFlatteningSystemId = Namespace.ofMc("world_interaction/path_flattening");
+
+    public static final List<Namespace> categorizedSystemIds = List.of(
+        strippingSystemId,
+        copperWaxingSystemId,
+        copperWeatheringSystemId,
+        concreteHardeningSystemId,
+        waterConversionSystemId,
+        pathFlatteningSystemId
+    );
 
     private static final RecipeScreeningHints dewaxHints = RecipeScreeningHints.builder()
             .discouraged()
@@ -79,10 +98,127 @@ public final class WorldInteractionRecipeSystem
             .reasonKey("cirrus.screening.world_flatten")
             .build();
 
-    private volatile @Nullable CachedSnapshot cachedSnapshot;
+    private static volatile @Nullable CachedSnapshot sharedFullSnapshot;
+
+    private final EnumSet<Kind> includedKinds;
+    private final String machineTranslationKey;
+    private final String machineHintKey;
+    private final Item iconItem;
+    private volatile @Nullable WorldInteractionMachineEntry cachedMachine;
+    private volatile @Nullable CachedSnapshot cachedSlice;
 
     public WorldInteractionRecipeSystem() {
-        super(systemId);
+        this(
+            systemId,
+            EnumSet.allOf(Kind.class),
+            "cirrus.machine.world_interaction.general",
+            "cirrus.machine.world_interaction.general_hint",
+            Items.GRASS_BLOCK
+        );
+    }
+
+    private WorldInteractionRecipeSystem(
+        Namespace id,
+        EnumSet<Kind> includedKinds,
+        String machineTranslationKey,
+        String machineHintKey,
+        Item iconItem
+    ) {
+        super(id);
+        this.includedKinds = EnumSet.copyOf(includedKinds);
+        this.machineTranslationKey = machineTranslationKey;
+        this.machineHintKey = machineHintKey;
+        this.iconItem = iconItem;
+    }
+
+    public static WorldInteractionRecipeSystem stripping() {
+        return new WorldInteractionRecipeSystem(
+            strippingSystemId,
+            EnumSet.of(Kind.stripping),
+            "cirrus.machine.world_interaction.stripping",
+            "cirrus.machine.world_interaction.stripping_hint",
+            Items.IRON_AXE
+        );
+    }
+
+    public static WorldInteractionRecipeSystem copperWaxing() {
+        return new WorldInteractionRecipeSystem(
+            copperWaxingSystemId,
+            EnumSet.of(Kind.waxing, Kind.dewaxing),
+            "cirrus.machine.world_interaction.copper_waxing",
+            "cirrus.machine.world_interaction.copper_waxing_hint",
+            Items.HONEYCOMB
+        );
+    }
+
+    public static WorldInteractionRecipeSystem copperWeathering() {
+        return new WorldInteractionRecipeSystem(
+            copperWeatheringSystemId,
+            EnumSet.of(Kind.oxidationAging, Kind.scrapingOxidation),
+            "cirrus.machine.world_interaction.copper_weathering",
+            "cirrus.machine.world_interaction.copper_weathering_hint",
+            Items.OXIDIZED_COPPER
+        );
+    }
+
+    public static WorldInteractionRecipeSystem concreteHardening() {
+        return new WorldInteractionRecipeSystem(
+            concreteHardeningSystemId,
+            EnumSet.of(Kind.concreteHardening),
+            "cirrus.machine.world_interaction.concrete_hardening",
+            "cirrus.machine.world_interaction.concrete_hardening_hint",
+            Items.LIGHT_BLUE_CONCRETE
+        );
+    }
+
+    public static WorldInteractionRecipeSystem waterConversion() {
+        return new WorldInteractionRecipeSystem(
+            waterConversionSystemId,
+            EnumSet.of(Kind.bottleWaterFill, Kind.dirtToMud),
+            "cirrus.machine.world_interaction.water_conversion",
+            "cirrus.machine.world_interaction.water_conversion_hint",
+            Items.WATER_BUCKET
+        );
+    }
+
+    public static WorldInteractionRecipeSystem pathFlattening() {
+        return new WorldInteractionRecipeSystem(
+            pathFlatteningSystemId,
+            EnumSet.of(Kind.shovelFlattening),
+            "cirrus.machine.world_interaction.path_flattening",
+            "cirrus.machine.world_interaction.path_flattening_hint",
+            Items.IRON_SHOVEL
+        );
+    }
+
+    public static List<WorldInteractionRecipeSystem> categorizedSystems() {
+        return List.of(
+            stripping(),
+            copperWaxing(),
+            copperWeathering(),
+            concreteHardening(),
+            waterConversion(),
+            pathFlattening()
+        );
+    }
+
+    public EnumSet<Kind> includedKinds() {
+        return EnumSet.copyOf(includedKinds);
+    }
+
+    @Override
+    public MachineEntry conventionMachine() {
+        WorldInteractionMachineEntry machine = cachedMachine;
+        if (machine == null) {
+            machine = WorldInteractionMachineEntry.translatable(
+                systemId(),
+                machineTranslationKey,
+                machineHintKey,
+                new ItemStack(iconItem)
+            );
+            cachedMachine = machine;
+        }
+        return machine;
     }
 
     @Override
@@ -150,16 +286,33 @@ public final class WorldInteractionRecipeSystem
 
     private CachedSnapshot snapshot() {
         long version = VanillaWorldAccess.worldEpoch();
-        CachedSnapshot current = cachedSnapshot;
-        if (current != null && current.version == version) {
-            return current;
+        CachedSnapshot slice = cachedSlice;
+        if (slice != null && slice.version == version) {
+            return slice;
         }
-        CachedSnapshot built = buildSnapshot(version);
-        cachedSnapshot = built;
+        CachedSnapshot full = sharedFullSnapshot;
+        if (full == null || full.version != version) {
+            full = buildFullSnapshot(version);
+            sharedFullSnapshot = full;
+        }
+        if (includedKinds.size() == Kind.values().length) {
+            cachedSlice = full;
+            return full;
+        }
+        List<VanillaWorldInteractionRecipe> filtered = new ArrayList<>();
+        Map<ResourceLocation, VanillaWorldInteractionRecipe> byId = new LinkedHashMap<>();
+        for (VanillaWorldInteractionRecipe recipe : full.recipes()) {
+            if (includedKinds.contains(recipe.kind())) {
+                filtered.add(recipe);
+                byId.put(recipe.id(), recipe);
+            }
+        }
+        CachedSnapshot built = new CachedSnapshot(version, List.copyOf(filtered), Map.copyOf(byId));
+        cachedSlice = built;
         return built;
     }
 
-    private static CachedSnapshot buildSnapshot(long version) {
+    private static CachedSnapshot buildFullSnapshot(long version) {
         List<VanillaWorldInteractionRecipe> recipes = new ArrayList<>();
         Map<ResourceLocation, VanillaWorldInteractionRecipe> byId = new LinkedHashMap<>();
 
@@ -444,6 +597,6 @@ public final class WorldInteractionRecipeSystem
 
     @Override
     public String toString() {
-        return "WorldInteractionRecipeSystem";
+        return "WorldInteractionRecipeSystem[" + systemId() + "]";
     }
 }

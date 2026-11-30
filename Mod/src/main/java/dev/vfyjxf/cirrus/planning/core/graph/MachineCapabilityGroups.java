@@ -3,6 +3,7 @@ package dev.vfyjxf.cirrus.planning.core.graph;
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.api.recipe.machine.WorldInteractionMachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystemTags;
 import dev.vfyjxf.cirrus.util.CirrusNamespaces;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -34,6 +35,11 @@ public final class MachineCapabilityGroups {
         if (machine == null) {
             return new MachineCapabilityId(CirrusNamespaces.ofMod("capability/machine/unknown"));
         }
+        if (machine instanceof WorldInteractionMachineEntry special) {
+            return new MachineCapabilityId(
+                CirrusNamespaces.ofMod("capability/special/" + special.id().root() + "/" + special.id().path())
+            );
+        }
         return machine.contentKey()
                 .map(k -> {
                     var loc = k.location();
@@ -50,19 +56,58 @@ public final class MachineCapabilityGroups {
     public static List<MachineEntry> orderMachines(Namespace systemId, List<MachineEntry> rawMachines) {
         String ownerMod = extractSystemOwnerMod(systemId);
         LinkedHashSet<MachineEntry> unique = new LinkedHashSet<>();
+        boolean hasNonDummyMachine = false;
         if (rawMachines != null) {
             for (MachineEntry m : rawMachines) {
                 if (m != null) {
                     unique.add(m);
+                    if (!isDummyOrDebugMachine(m)) {
+                        hasNonDummyMachine = true;
+                    }
                 }
             }
         }
-        List<MachineEntry> sorted = new ArrayList<>(unique);
+        List<MachineEntry> sorted = new ArrayList<>(unique.size());
+        for (MachineEntry m : unique) {
+            if (hasNonDummyMachine && isDummyOrDebugMachine(m)) {
+                continue;
+            }
+            sorted.add(m);
+        }
         sorted.sort(
             Comparator.<MachineEntry>comparingInt(m -> machineOrderRank(m, ownerMod))
                     .thenComparing(MachineEntry.comparator)
         );
         return List.copyOf(sorted);
+    }
+
+    private static boolean isDummyOrDebugMachine(MachineEntry machine) {
+        return machine.contentKey()
+                .map(ComponentStackKey::location)
+                .map(loc -> {
+                    String path = loc.getPath();
+                    if (path.contains("ritual_dummy") || path.contains("spawn_egg")) {
+                        return true;
+                    }
+                    int start = 0;
+                    int len = path.length();
+                    for (int i = 0; i <= len; i++) {
+                        if (i == len
+                                || path.charAt(i) == '/'
+                                || path.charAt(i) == '_'
+                                || path.charAt(i) == '-'
+                                || path.charAt(i) == '.') {
+                            int tokLen = i - start;
+                            if ((tokLen == 5 && path.regionMatches(start, "debug", 0, 5))
+                                    || (tokLen == 5 && path.regionMatches(start, "dummy", 0, 5))) {
+                                return true;
+                            }
+                            start = i + 1;
+                        }
+                    }
+                    return false;
+                })
+                .orElse(false);
     }
 
     private static int machineOrderRank(MachineEntry machine, @Nullable String ownerMod) {

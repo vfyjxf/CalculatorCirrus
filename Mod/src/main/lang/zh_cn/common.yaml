@@ -1,0 +1,55 @@
+cirrus:
+  calculator:
+    set_value: 设置值
+  ui:
+    content:
+      durability_cost: 耐久消耗要求
+      durability_cost.desc: 需要此工具，每次合成消耗 %s 点耐久
+      durability_cost.name: '%s（消耗 %s 耐久）'
+      durability_cost.uses: 每个工具可合成 %s 次（最大耐久 %s）
+      fluid_container: 流体容器
+      fluid_container.desc: 任意装有所需流体的容器
+    launcher:
+      dock:
+        calculator_hint: 按 [%s] 打开 · 悬停物品长按 [%s] 筛选配方
+        drag_hint: 拖动可沿界面四边自由磁吸停靠
+      focus:
+        plan_action: 规划
+        role_any: 全部
+        role_input: 用途
+        role_output: 产物
+      hold_to_plan:
+        charging: 正在打开配方筛选...
+        hint: 长按筛选配方
+      toast:
+        execution_closed: 执行面板已收起
+        execution_no_driver_closed: 当前界面暂不支持自动执行（已设为默认收起）
+        execution_no_driver_open: 当前界面暂不支持自动执行（已设为默认展开）
+        execution_opened: 执行面板已展开
+    summary:
+      catalysts: 催化剂/工具
+      inputs: 外部原材料
+      outputs: 预期产出
+      progress: '已有: %s / 需要: %s'
+      progress.pct: '进度: %s'
+      spec:
+        energy: 能量
+        time: 时间
+      specs: 运行参数
+      title: 资源总计
+    value_type:
+      ae: AE 能量
+      direction:
+        input: 消耗
+        output: 产出
+      energy: 能量 (FE)
+      eu: EU 电力
+      label:
+        chance: 概率
+        role: 角色
+        value: 数值
+      mana: 魔力 (Mana)
+      time: 耗时
+      tooltip:
+        amount: 数值：%s
+      vis: 灵气 (Vis)

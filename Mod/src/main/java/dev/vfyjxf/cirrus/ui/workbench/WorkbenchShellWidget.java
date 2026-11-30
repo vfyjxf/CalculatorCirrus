@@ -142,6 +142,15 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
         this.provider = Objects.requireNonNull(provider, "provider");
         this.tabManager = Objects.requireNonNull(tabManager, "tabManager");
         this.mode = Objects.requireNonNull(initialMode, "initialMode");
+        this.leftDockCollapsed = loadConfiguredLeftDockCollapsed();
+        if (this.leftDockCollapsed) {
+            this.requestedLeftDockWidth = 0f;
+        }
+        boolean initialHasTargets = !activeSnapshot().targets().isEmpty();
+        this.rightDockCollapsed = resolveInitialRightDockCollapsed(initialHasTargets);
+        if (this.rightDockCollapsed) {
+            this.requestedRightDockWidth = 0f;
+        }
         addStyleClass("workbench-shell");
         useStyle(sizeFull(), flexColumn(), minWidth(0), minHeight(0));
         setTickable(true);
@@ -356,6 +365,17 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
 
     @Override
     public void setLeftDockCollapsed(boolean collapsed) {
+        applyLeftDockCollapsedInternal(collapsed, true);
+    }
+
+    public void applyLeftDockCollapsedWithoutPersist(boolean collapsed) {
+        applyLeftDockCollapsedInternal(collapsed, false);
+    }
+
+    private void applyLeftDockCollapsedInternal(boolean collapsed, boolean persist) {
+        if (persist) {
+            persistConfiguredLeftDockCollapsed(collapsed);
+        }
         if (this.leftDockCollapsed == collapsed) {
             return;
         }
@@ -408,6 +428,21 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
 
     @Override
     public void setRightDockCollapsed(boolean collapsed) {
+        applyRightDockCollapsedInternal(collapsed, true);
+    }
+
+    public void applyRightDockCollapsedWithoutPersist(boolean collapsed) {
+        applyRightDockCollapsedInternal(collapsed, false);
+    }
+
+    private void applyRightDockCollapsedInternal(boolean collapsed, boolean persist) {
+        if (persist) {
+            persistConfiguredRightDockPreference(
+                collapsed
+                        ? ExecutionOverlayClientConfig.RightDockPreference.collapsed
+                        : ExecutionOverlayClientConfig.RightDockPreference.open
+            );
+        }
         if (this.rightDockCollapsed == collapsed) {
             return;
         }
@@ -558,6 +593,10 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
             topCommandDock.closePresetMenu();
             closed = true;
         }
+        if (topCommandDock != except && topCommandDock.databaseMenuOpen()) {
+            topCommandDock.closeDatabasePopup();
+            closed = true;
+        }
         if (sessionTabBar != except && sessionTabBar.contextMenuTabId() != null) {
             sessionTabBar.closeContextMenu();
             closed = true;
@@ -599,6 +638,7 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
             return;
         }
         active.setTargets(copy, primaryRecipe);
+        maybeAutoOpenRightDock(copy);
         notifyListeners();
     }
 
@@ -610,7 +650,16 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
         } catch (IllegalStateException full) {
             toastStack.push(CirrusLangs.Workbench.Tab.maxTabsHint.get());
         }
+        maybeAutoOpenRightDock(copy);
         notifyListeners();
+    }
+
+    private void maybeAutoOpenRightDock(List<TargetDemand> targets) {
+        if (!targets.isEmpty()
+                && rightDockCollapsed
+                && loadConfiguredRightDockPreference() == ExecutionOverlayClientConfig.RightDockPreference.auto) {
+            applyRightDockCollapsedInternal(false, false);
+        }
     }
 
     @Override
@@ -1049,6 +1098,47 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
         }
     }
 
+    private static boolean loadConfiguredLeftDockCollapsed() {
+        try {
+            return ExecutionOverlayClientConfig.workbenchLeftDockCollapsed();
+        } catch (RuntimeException | LinkageError ignored) {
+            return ExecutionOverlayClientConfig.workbenchLeftDockCollapsedDefault;
+        }
+    }
+
+    private static void persistConfiguredLeftDockCollapsed(boolean collapsed) {
+        try {
+            ExecutionOverlayClientConfig.setWorkbenchLeftDockCollapsed(collapsed);
+        } catch (RuntimeException | LinkageError ignored) {
+            // Headless unit tests run without a loaded NeoForge ModConfigSpec.
+        }
+    }
+
+    private static ExecutionOverlayClientConfig.RightDockPreference loadConfiguredRightDockPreference() {
+        try {
+            ExecutionOverlayClientConfig.RightDockPreference pref = ExecutionOverlayClientConfig.workbenchRightDockPreference();
+            return pref == null ? ExecutionOverlayClientConfig.workbenchRightDockPreferenceDefault : pref;
+        } catch (RuntimeException | LinkageError ignored) {
+            return ExecutionOverlayClientConfig.workbenchRightDockPreferenceDefault;
+        }
+    }
+
+    private static void persistConfiguredRightDockPreference(ExecutionOverlayClientConfig.RightDockPreference pref) {
+        try {
+            ExecutionOverlayClientConfig.setWorkbenchRightDockPreference(pref);
+        } catch (RuntimeException | LinkageError ignored) {
+            // Headless unit tests run without a loaded NeoForge ModConfigSpec.
+        }
+    }
+
+    private static boolean resolveInitialRightDockCollapsed(boolean hasTargets) {
+        return switch (loadConfiguredRightDockPreference()) {
+            case open -> false;
+            case collapsed -> true;
+            case auto -> !hasTargets;
+        };
+    }
+
     @Override
     protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
         int viewportWidth = width();
@@ -1088,10 +1178,12 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
         @Override
         public @Nullable OreUiRichTooltip richTooltipAt(double localX, double localY) {
             return leftSide
-                    ? OreUiRichTooltip.builder("Expand Plans Panel").badge("OPEN", OreUiRichTooltip.Tone.accent)
-                            .text("Restores the left Pareto plans dock.", OreUiRichTooltip.Tone.secondary).build()
-                    : OreUiRichTooltip.builder("Expand Co-Pilot Panel").badge("OPEN", OreUiRichTooltip.Tone.accent)
-                            .text("Restores the right decisions & inspector dock.", OreUiRichTooltip.Tone.secondary)
+                    ? OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.dock.expand_plans_title"))
+                            .badge(Component.translatable("cirrus.ui.workbench.badge.open"), OreUiRichTooltip.Tone.accent)
+                            .text(Component.translatable("cirrus.ui.workbench.dock.expand_plans_desc"), OreUiRichTooltip.Tone.secondary).build()
+                    : OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.dock.expand_copilot_title"))
+                            .badge(Component.translatable("cirrus.ui.workbench.badge.open"), OreUiRichTooltip.Tone.accent)
+                            .text(Component.translatable("cirrus.ui.workbench.dock.expand_copilot_desc"), OreUiRichTooltip.Tone.secondary)
                             .build();
         }
 

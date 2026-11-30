@@ -1,0 +1,526 @@
+cirrus:
+  machine:
+    world_interaction:
+      concrete_hardening: 混凝土硬化
+      concrete_hardening_hint: 在世界中让混凝土粉末接触水源硬化
+      copper_waxing: 铜块涂蜡与除蜡
+      copper_waxing_hint: 在世界中用蜜脾为铜块涂蜡，或用斧子除蜡
+      copper_weathering: 铜块氧化与除锈
+      copper_weathering_hint: 在世界中等待铜块自然氧化，或用斧子刮除锈层
+      general: 世界交互
+      general_hint: 在世界中直接交互完成转化
+      interact_with: 在世界中使用 %1$s 与 %2$s 交互
+      path_flattening: 铲平土径
+      path_flattening_hint: 在世界中用锹右键泥土或草方块压成土径
+      stripping: 原木去皮
+      stripping_hint: 在世界中用斧子右键原木或木头去皮
+      water_conversion: 汲水与制泥
+      water_conversion_hint: 对水源右键装满水瓶，或用水瓶右键泥土制成泥巴
+  projection:
+    effect:
+      calculator_cirrus:
+        input:
+          durability_cost: 工具耐久消耗
+          fluid_container_unpack: 流体容器拆包
+        output:
+          guaranteed: 保底产物过滤
+  system:
+    calculator_cirrus:
+      debug_projection: 调试投影
+    minecraft:
+      anvil: 铁砧
+      blasting: 高炉熔炼
+      brewing: 酿造台
+      campfire_cooking: 营火烹饪
+      composting: 堆肥桶
+      crafting: 工作台合成
+      fueling: 熔炉燃料
+      grindstone: 砂轮
+      smelting: 熔炉熔炼
+      smithing: 锻造台
+      smoking: 烟熏炉
+      stonecutting: 切石机
+      world_interaction:
+        concrete_hardening: 混凝土硬化
+        copper_waxing: 铜块涂蜡与除蜡
+        copper_weathering: 铜块氧化与除锈
+        path_flattening: 铲平土径
+        stripping: 原木去皮
+        water_conversion: 汲水与制泥
+  ui:
+    projection:
+      badge_active: 生效
+      badge_active_changes: 生效 +%s
+      badge_all_changes: 全部 +%s
+      badge_attr: 属性
+      badge_disabled: 已禁用
+      badge_pass: 直通
+      badge_prio: 优先级 %s
+      badge_tag: 标签
+      bind_global: 全局默认
+      bind_global_active: ✓ 全局默认
+      bind_global_tip: 将此投影变体设为全局默认，供规划 DAG 使用
+      bind_recipe: 本配方默认
+      bind_recipe_active: ✓ 本配方默认
+      bind_recipe_tip: 为当前配方指定此投影变体作为规划默认（再点一次清除）
+      bind_system: 本系统默认
+      bind_system_active: ✓ 本系统默认
+      bind_system_tip: 为当前配方系统的全部配方指定此投影变体作为默认（再点一次清除）
+      catalyst_suffix: （不消耗）
+      changes_plus: '+%s 处改动'
+      dur_unit: 耐久
+      durability_label: 耐久
+      durability_per_craft: '每次 -%s 耐久'
+      edits_many: '%s 处修改'
+      edits_one: 1 处修改
+      empty_value: （空）
+      fluid_container: 流体容器
+      guard_failed: 条件未满足
+      kind_tag: 标签
+      kind_variants: 候选
+      kv_active_effects: 生效规则数
+      kv_after: 变更后
+      kv_before: 变更前
+      kv_durability_cost: 耐久消耗
+      kv_effect: 规则 ID
+      kv_effects: 涉及规则
+      kv_moved_from: 移动来源
+      kv_plugin: 来源插件
+      kv_reason: 原因
+      kv_tool_life: 工具可用次数
+      kv_total_changes: 变更总数
+      no_edits: 无改动
+      none_value: （无）
+      profile_default_name: 默认方案
+      profile_delete_tip: 删除此投影变体
+      profile_new_name: 变体 #%s
+      profile_save: 保存
+      profile_save_as: 存为变体
+      profile_save_as_tip: 将当前的插件开关与参数保存为一个新的投影变体
+      profile_save_dirty: 保存*
+      profile_save_tip: 保存对当前投影变体的修改并自动重新编译规划图
+      profile_select_tip: 切换已保存的投影配置变体
+      profiles_title: 投影变体配置
+      recipe_target: 配方
+      removed_value: （已移除）
+      side_in: 输入
+      side_out: 输出
+      stage_finalize: 收尾
+      stage_finalize_desc: 筛选与定型
+      stage_guard_summary: '%1$s 条规则 · %2$s 条拦截'
+      stage_prepare: 准备
+      stage_prepare_desc: 拆包与归一化
+      stage_summary: '%1$s 条规则 · %2$s 处变更'
+      stage_transform: 变换
+      stage_transform_desc: 修改槽位与数量
+      stage_validate: 校验
+      stage_validate_desc: 守卫与可执行性检查
+      status_added: 新增
+      status_adjusted: 调整
+      status_moved: 移动
+      status_removed: 移除
+      status_transformed: 转换
+      status_unchanged: 未变
+      tool_life_value: '每件可用 %1$s 次（上限 %2$s）'
+      uses_per_tool: '每件 %s 次'
+      verb_added: 新增
+      verb_adjusted: 调整
+      verb_moved: 移动
+      verb_moved_from: 从 %s 移入
+      verb_removed: 移除
+      verb_transformed: 转换
+      verb_unchanged: 未变
+    workbench:
+      assistant:
+        all_resolved: 关键配方都已选定，可以直接开始！
+        choice_subtitle: 关键选择 · 影响 %s%%
+        compare_hint: 对比下方选项；悬停可高亮受影响的步骤。
+        est_wait: 预计等待
+        est_work: 预计手操
+        footer_keys: ↑↓ 选择 · ↵ 选用 · 输入筛选 · Esc 关闭
+        hand_badge: 手搓
+        items_count: '%s 种物品'
+        picker_subtitle: 搜索任意物品（支持 @mod），直接挑选配方
+        picker_title: 选择目标与配方
+        pin_ban_footer: 点“固定”选用此配方 · 点“禁用”排除它
+        qty_label: 数量：×%s
+        raw_resource_hint: 基础原料（无合成配方）— 点“设为目标”可直接规划获取
+        ready_badge: 已有
+        recipes_count: '%s 条配方'
+        route_subtitle: 挑选并对比可用配方
+        scope_plan: 仅本次
+        scope_world: 当前存档
+      badge:
+        fold: 收起
+        open: 展开
+      basket:
+        add_target_footer: 点击添加为合成目标
+        available_recipes: 可用配方
+        browse_all: 浏览物品与配方...
+        loading_recipes: 正在加载配方，请稍等...
+        no_match: 没找到匹配的物品，试试别的名字或 @mod
+        no_recipe_match: 没有匹配“%s”的配方
+        pin_recipe_footer: 点击为目标固定此配方
+        recipe_badge: 配方
+        recipes_badge: '%s 条配方'
+        row_footer: 点此行查看配方 · 用 ×16/×64 快速增减数量
+      checklist:
+        card_footer: 点勾选标记完成 · 点卡片定位该步骤
+        show_steps: 显示步骤
+      copilot:
+        apply_selected_footer: 点击立即应用到当前选中的步骤
+        ban_badge: 禁用
+        ban_zone_desc: 把任意步骤、物品或机器拖到这里，不再选用它。
+        ban_zone_title: 禁用/排除区
+        click_apply: 点击应用：%s
+        collapse_desc: 收起右侧助手面板，让中间画布更宽。
+        collapse_title: 收起助手面板
+        drag_from_footer: 从流程图或下方列表拖入物品/步骤
+        drop_release: 松手应用：%s
+        free_badge: 已有
+        free_zone_desc: 把任意步骤、物品或机器拖到这里，当作已有或免费。
+        free_zone_title: 设为已有/免费区
+        more_rules: 还有 %s 条规则
+        remove_rule_footer: 点 × 移除这条规则并重新规划
+      database:
+        badge_advisory: 提示
+        badge_excluded: 已排除
+        collapse_sidebar_desc: 收起左侧分类栏，让配方列表占满宽度。
+        collapse_sidebar_title: 收起分类侧栏
+        crumb_mod: 模组：%s
+        crumb_tag: 标签：%s
+        duration_label: 耗时
+        energy_label: 能耗
+        expand_sidebar_desc: 按机器、模组或标签分类浏览配方。
+        expand_sidebar_title: 展开分类侧栏
+        filter_all: 全部
+        filter_footer: 点击筛选此类配方
+        filter_machine_footer: 点击筛选使用这台机器的配方
+        filter_multi_out: 多产物
+        filter_placeholder: 筛选分类或机器...
+        filter_simple: 简易 ≤2
+        filter_special: 特殊条件
+        folder_debug: 调试
+        source_row_meta: '%1$s · %2$s 条配方'
+        sources_filter_all: 全部
+        sources_filter_disabled: 未启用
+        sources_filter_enabled: 已启用
+        folder_world_interaction: 世界交互
+        folder_footer: 点击筛选 · 点箭头或双击展开/收起
+        folder_minecraft: 原版
+        folder_native: 模组原生
+        grid_label: 网格
+        group_collapse_hint: 点击标题栏收起这一组配方。
+        group_expand_hint: 点击标题栏展开这一组配方。
+        indexing_recipes: 正在索引配方...
+        machines_heading: 机器 (%s)
+        mod_label: 模组
+        no_matching_categories: 没有匹配的分类
+        pin_machine_footer: 按住 [Shift] 固定提示 · 点机器按它筛选
+        subcategories: 子分类
+        system_label: 机器类别
+        tab_mods: 模组
+        tab_systems: 分类
+        tab_tags: 标签
+      dock:
+        expand_copilot_desc: 显示右侧的步骤详情和快捷规则。
+        expand_copilot_title: 展开助手面板
+        expand_plans_desc: 显示左侧的备选方案列表。
+        expand_plans_title: 展开方案面板
+      facilities:
+        machine_footer: 在下方调整数量或开关自动供料
+        owned_units: 已有数量
+        passive_speed: 机器速度
+      flow:
+        cap:
+          bt_desc: 基础原料在下方，逐级往上合成成品。
+          bt_title: 从下到上
+          edge_curved_desc: 柔和的平滑曲线连接各步骤。
+          edge_curved_title: 平滑曲线
+          edge_ortho_desc: 整齐的折线走向，带利落的 45° 倒角。
+          edge_ortho_title: 直角折线
+          edge_straight_desc: 步骤之间用最短直线相连。
+          edge_straight_title: 直线连接
+          edges_badge: 连线
+          fit_badge: 视野 [F]
+          fit_desc: 自动缩放居中，一眼看全整个流程。
+          fit_title: 适配画面
+          flow_badge: 视图 [1]
+          flow_desc: 直观查看每一步怎么连起来合成。
+          flow_title: 合成流程图
+          key1: 快捷键：1
+          key2: 快捷键：2
+          key3: 快捷键：3
+          key_f: 快捷键：F
+          key_l: 快捷键：L
+          key_r: 快捷键：按 R 切换
+          lane_desc: 按机器类型（熔炼、工作台、机器等）分行排列。
+          lane_title: 按机器分组
+          layout_badge: 布局
+          ledger_badge: 视图 [2]
+          ledger_desc: 汇总要准备的原料、已有库存和所需机器。
+          ledger_title: 备料与机器
+          list_badge: 视图 [3]
+          list_desc: 按顺序列出每一步，可直接发到制作悬浮条。
+          list_title: 制作清单
+          lr_desc: 原料在左、成品在右，底部带阶段定位条。
+          lr_title: 从左到右
+          menu_badge: 视图
+          menu_desc: 切换方向、连线样式、触控板/鼠标模式和小地图。
+          menu_footer: 点击打开视图菜单
+          menu_title: 视图与布局设置
+          reset_badge: 重置 [L]
+          reset_desc: 把手动拖乱的卡片恢复回自动排布。
+          reset_title: 重置卡片位置
+          rl_desc: 成品在左、所需原料向右展开。
+          rl_title: 从右到左
+          tb_desc: 竖向树状展开，左侧带阶段定位条。
+          tb_title: 从上到下
+          zoom_badge: 缩放
+          zoom_desc: 滚轮缩放画布，按住中键拖动画布。
+          zoom_title: 缩放比例
+        choose_target_cta: 选择目标与配方
+        collapsed_badge: 已隐藏
+        edge_autoline: 产线
+        edge_catalyst: 催化
+        edge_loop: 循环
+        edge_machine: 机器
+        edge_material: 材料
+        jump_next_badge: 下一步 ▶
+        jump_next_none: 没有更后面的步骤了。
+        jump_next_title: 跳到下一步
+        jump_next_to: 跳到后续步骤：%s
+        jump_prev_badge: ◀ 上一步
+        jump_prev_none: 没有更前面的步骤了。
+        jump_prev_title: 跳到上一步
+        jump_prev_to: 跳到前置步骤：%s
+        menu:
+          edge_curved: 曲线
+          edge_ortho: 折线
+          edge_straight: 直线
+          fit: 适配 (F)
+          map_off: 小地图：关
+          map_on: 小地图：开
+          nav_auto: 自动
+          nav_mouse: 鼠标
+          nav_trackpad: 触控板
+          overlays: 显示与提示
+          pause_off: 弹窗提示：关
+          pause_on: 弹窗提示：开
+          reset_pos: 重置位置
+          reset_tab: 重置本页方案与规则
+          ruler_off: 定位条：关
+          ruler_on: 定位条：开
+          scroll_macos: 滚轮 / 触控板 (macOS)
+          scroll_nav: 滚轮操作
+        recenter_badge: ⌖ 居中
+        recenter_desc: 把镜头居中到当前选中的步骤。
+        recenter_title: 居中当前步骤
+        tab_flow: 流程
+        tip_stage_footer: 点阶段聚焦 · 点物品跳到对应步骤
+        tip_step_footer: 点击查看详情 · 拖动移位 · 右键更多操作
+        track_badge: 定位
+        track_desc: 显示当前画面在整个流程图里的位置。
+        track_footer: 点击或拖动滑条快速平移
+        track_title: 全局定位条
+      inspector:
+        alt_recipe_badge: 备选配方
+        compare_desc: 打开配方对比弹窗，并排查看并选用这个物品的所有合成方式。
+        compare_title: 对比全部可选配方
+        hand_crafting: 手搓 / 工作台
+        scope_active_badge: 当前
+        scope_saved_badge: 永久
+        scope_session_desc: 选此项后，上方点的“固定配方 / 禁用配方 / 已有机器”等规则只对当前这一次规划生效，不会写入存档。
+        scope_session_footer: 点击切换为：仅本次规划生效
+        scope_session_title: 仅本次有效
+        scope_temp_badge: 临时
+        scope_world_desc: 选此项后，上方点的规则会永久保存到当前存档里，以后规划其他物品也会自动沿用。
+        scope_world_footer: 点击切换为：永久保存到当前存档
+        scope_world_title: 保存到当前存档
+        substitute_badge: 替换
+        switch_slot_footer: 点右侧图标即可切换材料
+        switch_variant_footer: 点击切换为这个替代材料
+        tip_action_answer: 直接采纳规划器为这一步推荐的方案；如果想对比多个选项，可切到上方“决策”页查看。
+        tip_action_ban: 禁用当前这条配方，让规划器改用其他方式来合成这个物品。
+        tip_action_owned: 告诉规划器你已经造好了这台机器，后续不再把建机成本算进方案。
+        tip_action_pin: 把当前配方固定为该物品的首选合成方式，后续重新规划都会优先用它。
+        tip_action_reject: 让规划器避开这一步，尝试换一条别的合成路线。
+        tip_action_stock: 标记你已备齐当前所需数量，规划器会直接扣掉这部分备料。
+        variants_count: '%s 种可选'
+      ledger:
+        grid_badge: 网格
+        layout_grid: 网格
+        layout_heading: 排布
+        layout_list: 列表
+        list_badge: 列表
+        locate_footer: 点击在流程图中定位该步骤
+        layout_grid: 网格
+        layout_list: 列表
+        sort_amount: 数量
+        sort_asc: 升序
+        sort_covered: 已备齐
+        sort_desc: 降序
+        sort_heading: 排序方式
+        sort_id: 物品 ID
+        sort_missing: 缺口优先
+        sort_name: 名称
+        steps_count: '%s 个步骤'
+        used_in: 用于
+        view_options_desc: 切换列表/网格视图，以及排序方式。
+        view_options_title: 视图与排序
+      palette:
+        filter_all_badge: 全部
+        filter_all_desc: 搜索全部内容：物品、步骤、选择项和快捷操作。
+        filter_prefix_desc: 按前缀“%s”筛选搜索结果
+        quick_filter: 快捷筛选
+        recipes_count: 配方 (%s)
+      plans:
+        collapse_desc: 收起左侧方案列表，让中间画布更宽。
+        collapse_title: 收起方案面板
+        gather_build: 备料 %s · 机器 %s
+        steps_surplus: 步骤 %s · 副产物 %s
+        vs_equip: 相比当前建机
+        vs_wait: 相比当前等待
+        vs_work: 相比当前手操
+      rail:
+        database_badge: 浏览
+        database_desc: 按模组或机器浏览配方，直接设为规划目标。
+        database_title: 配方浏览器
+        exit_focus_desc: 点击或按 Tab 恢复完整界面。
+        exit_focus_title: 退出专注模式
+        facilities_badge: 规则
+        facilities_desc: 管理已有机器、发展进度和已保存规则。
+        facilities_title: 机器与规则
+        planner_badge: 规划
+        planner_desc: 查看合成流程图、备选方案和步骤助手。
+        planner_title: 合成规划
+        settings_badge: 设置
+        settings_desc: 调整主题、默认布局、规划上限和统计信息。
+        settings_title: 设置与状态
+      recipe:
+        candidates_heading: 可选原料 (%s)
+        pin_candidates_footer: 按住 [Shift] 固定此提示 · 点击原料查看配方
+        view_item_recipes_footer: 点击查看此原料的配方
+      tab:
+        focus_badge: 专注
+        focus_desc: 隐藏左右侧栏，让合成流程图占满画面。
+        focus_enter: 进入专注模式
+        focus_exit: 退出专注模式
+        new_desc: 打开一个独立标签页，规划别的合成目标。
+        new_title: 新建规划标签页
+        switch_footer: 点击切换 · 右键可复制、重命名或关闭
+        theme_badge: 主题
+        theme_desc: 在深色蓝图和浅色石板两种配色之间切换。
+        theme_to_dark: 切换到深色主题
+        theme_to_light: 切换到浅色主题
+      timeline:
+        badge_base_plan: 初始方案
+        badge_current: 当前版本
+        badge_current_base: 当前 · 初始方案
+        badge_redo: 可重做
+        badge_rev: '版本 #%s'
+        footer_current_active: 当前生效方案 · 点 × 移除规则，或点 ↑ 存入存档
+        footer_current_base: 当前为初始方案
+        footer_redo: 点击重做到此版本
+        footer_restore: 点击恢复到此版本
+        planner_status: 规划状态
+        promote_all_desc: 把这次的所有临时规则存进当前存档，以后规划也能直接用。
+        promote_all_footer: 点击将全部规则保存到当前存档
+        rules_badge: '%s 条规则'
+        status_limit: 已达上限
+        status_ready: 就绪
+      tooltip:
+        pinned_filter: 悬停查看 · 点击筛选
+        pinned_recipe: 悬停查看 · 点击看配方
+        pinned_scroll_filter: 悬停查看 · 滚轮滚动 · 点击筛选
+        pinned_scroll_recipe: 悬停查看 · 滚轮滚动 · 点击看配方
+      scatter:
+        pick_x_axis: X 轴指标
+        pick_y_axis: Y 轴指标
+      topbar:
+        database_desc: 查看或切换当前用于规划的配方数据库。
+        database_title: 当前数据库
+        plan_search_desc: 在当前方案的流程图与步骤中搜索物品、机器或步骤，并高亮匹配节点。
+        plan_search_matches: '%s 处匹配'
+        plan_search_placeholder: 搜索当前方案内的物品或步骤...
+        plan_search_title: 搜索当前方案
+        basket_footer: 点击编辑目标或添加物品
+        basket_title: 目标清单
+        no_targets: 还没有添加合成目标。
+        off_badge: 关
+        on_badge: 开
+        redo_desc: 恢复刚才撤销的操作。
+        redo_empty: 没有可重做的操作。
+        redo_title: 重做
+        send_badge: 开始
+        send_desc: 把这个方案固定到游戏内的制作悬浮条里。
+        send_title: 发送到制作悬浮条
+        targets_badge: '%s 个目标'
+        undo_desc: 撤销上一步规则或目标修改。
+        undo_empty: 没有可撤销的操作。
+        undo_title: 撤销
+cirrus.ui.workbench.assistant.active: 当前使用
+cirrus.ui.workbench.assistant.ban: 禁用
+cirrus.ui.workbench.assistant.baseline: 默认均衡
+cirrus.ui.workbench.assistant.formula: 配方明细
+cirrus.ui.workbench.assistant.guided_title: 路线决策
+cirrus.ui.workbench.assistant.need_mach: 缺机器
+cirrus.ui.workbench.assistant.no_items: 没有匹配的物品
+cirrus.ui.workbench.assistant.no_recipes: 当前筛选条件下没有匹配的配方。
+cirrus.ui.workbench.assistant.pin_use: 固定选用
+cirrus.ui.workbench.assistant.select_left: 请在左侧选择一个物品
+cirrus.ui.workbench.assistant.sort: 排序：
+cirrus.ui.workbench.assistant.title: 配方助手
+cirrus.ui.workbench.basket.primary_recipe: 主配方
+cirrus.ui.workbench.checklist.readiness: 备齐率
+cirrus.ui.workbench.common.compare_ellipsis: 对比...
+cirrus.ui.workbench.common.formula: 配方
+cirrus.ui.workbench.common.pin: 固定
+cirrus.ui.workbench.copilot.drag_hint: 将节点或下方物品拖到这里
+cirrus.ui.workbench.copilot.no_plan_items: 当前计划暂无物品
+cirrus.ui.workbench.copilot.plan_items: 本计划物品（可拖到上方）
+cirrus.ui.workbench.copilot.plan_machines: 本计划机器（可拖动）
+cirrus.ui.workbench.copilot.scope_label: 生效范围
+cirrus.ui.workbench.copilot.selected_step: 当前步骤
+cirrus.ui.workbench.database.all_recipes: 全部配方
+cirrus.ui.workbench.database.catalog_share: 占比
+cirrus.ui.workbench.database.categories: 分类
+cirrus.ui.workbench.database.machine: 机器
+cirrus.ui.workbench.database.plan_target: 设为目标
+cirrus.ui.workbench.flow.bookmark_save: ☆ 收藏书签
+cirrus.ui.workbench.flow.bookmark_saved: ★ 已收藏
+cirrus.ui.workbench.flow.bookmark_tip_body: 将当前完整合成流程收藏到左侧 JEI 书签栏，方便随时查看进度与材料准备情况。
+cirrus.ui.workbench.flow.bookmark_tip_remove: 已收藏在 JEI 书签栏中，点击即可取消收藏。
+cirrus.ui.workbench.flow.bookmark_tip_title: 收藏当前流程到 JEI 书签
+cirrus.ui.workbench.flow.btn_guide: 引导
+cirrus.ui.workbench.flow.btn_skip: 跳过
+cirrus.ui.workbench.flow.conduit_style_label: 连线样式
+cirrus.ui.workbench.flow.critical_path: 关键路径
+cirrus.ui.workbench.flow.direction_label: 布局方向
+cirrus.ui.workbench.flow.edge_share: 占比
+cirrus.ui.workbench.flow.tab_copilot: 助手
+cirrus.ui.workbench.flow.tab_ledger: 清单
+cirrus.ui.workbench.flow.tab_list: 步骤
+cirrus.ui.workbench.flow.tab_plans: 方案
+cirrus.ui.workbench.flow.tip_critical: 关键
+cirrus.ui.workbench.flow.tip_flow: 流向
+cirrus.ui.workbench.flow.tip_steps: 步骤数
+cirrus.ui.workbench.flow.tip_time_share: 耗时占比
+cirrus.ui.workbench.flow.tip_topology: 结构
+cirrus.ui.workbench.inspector.recipe: 配方
+cirrus.ui.workbench.inspector.slot_index: 槽位序号
+cirrus.ui.workbench.inspector.substitutes: 可替换项
+cirrus.ui.workbench.ledger.surplus_outputs: 副产物 / 盈余
+cirrus.ui.workbench.palette.basket: 加入清单
+cirrus.ui.workbench.palette.execute: 执行
+cirrus.ui.workbench.palette.raw_resource: 基础原料（无合成配方）
+cirrus.ui.workbench.palette.select_preview: 选一个物品查看预览
+cirrus.ui.workbench.palette.set_target: 设为目标
+cirrus.ui.workbench.tab.targets: 目标
+cirrus.ui.workbench.theme.dark_short: 深色
+cirrus.ui.workbench.theme.light_short: 浅色
+cirrus.ui.workbench.timeline.recipes_evaluated: 评估配方
+cirrus.ui.workbench.timeline.solve_time: 计算耗时
+cirrus.ui.workbench.timeline.subgraph_nodes: 涉及物品
+cirrus.ui.workbench.topbar.demands: 目标
+cirrus.ui.workbench.topbar.zen_short: 专注

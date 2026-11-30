@@ -12,6 +12,7 @@ import dev.vfyjxf.cirrus.api.recipe.system.ResolveContext;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveError;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveResult;
 import dev.vfyjxf.cirrus.api.recipe.system.RoutingRecipeView;
+import dev.vfyjxf.cirrus.recipe.InternalIngredientCache;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
@@ -206,7 +207,7 @@ public final class AnvilRecipeSystem extends BasicRecipeSystem<AnvilRecipeSystem
             if (repairMaterial.isEmpty()) {
                 return;
             }
-            InputContent right = InputContent.fromItemIngredient(repairMaterial);
+            InputContent right = InternalIngredientCache.fromItemIngredient(repairMaterial);
             if (right.isEmpty()) {
                 return;
             }

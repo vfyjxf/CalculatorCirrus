@@ -11,8 +11,6 @@ import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningStatus;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
-import dev.vfyjxf.cirrus.ui.workbench.state.PaletteAction;
-import dev.vfyjxf.cirrus.ui.workbench.state.PaletteItem;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -164,20 +162,16 @@ class ChromeTopDockTest {
         ctx.publishGraph();
         TopCommandDockWidget dock = new TopCommandDockWidget(ctx);
 
-        List<PaletteItem> preview = dock.setSearchQuery("iron");
-        assertFalse(preview.isEmpty());
-        assertTrue(preview.size() <= TopCommandDockWidget.previewLimit);
-        assertEquals("step:s001", preview.get(0).id());
-        assertTrue(preview.get(0).primaryAction() instanceof PaletteAction.FocusStep);
+        dock.setSearchQuery("iron");
+        assertFalse(dock.matchedPlanStepIds().isEmpty());
+        assertEquals("s001", dock.matchedPlanStepIds().get(0));
+        assertTrue(dock.focusNextSearchMatch());
 
         assertFalse(dock.activatePreview(-1));
         assertEquals(1, ctx.openPaletteCalls);
 
-        assertTrue(dock.activatePreview(0));
-        assertEquals(2, ctx.openPaletteCalls);
-
         assertTrue(dock.more());
-        assertEquals(3, ctx.openPaletteCalls);
+        assertEquals(2, ctx.openPaletteCalls);
     }
 
     private static List<TargetDemand> lastTargets(ChromeTestContext ctx) {

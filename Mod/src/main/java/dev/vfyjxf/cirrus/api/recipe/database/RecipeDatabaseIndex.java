@@ -2,6 +2,7 @@ package dev.vfyjxf.cirrus.api.recipe.database;
 
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.ContentValue;
+import dev.vfyjxf.cirrus.api.planning.tag.CanonicalRecipeTag;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
@@ -19,6 +20,7 @@ import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionSlot;
 import dev.vfyjxf.cirrus.api.recipe.projection.RecipeProjection;
 import dev.vfyjxf.cirrus.api.recipe.search.CirrusSearchFields;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystem;
+import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystemTags;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveContext;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveError;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveResult;
@@ -28,8 +30,8 @@ import dev.vfyjxf.cirrus.api.search.SearchMatch;
 import dev.vfyjxf.cirrus.api.search.SearchOperator;
 import dev.vfyjxf.cirrus.api.search.SearchSuggestionValue;
 import dev.vfyjxf.cirrus.api.search.SearchTerm;
-import dev.vfyjxf.cirrus.recipe.classify.ClassifyViewFactory;
-import dev.vfyjxf.cirrus.recipe.classify.RecipeClassificationService;
+import dev.vfyjxf.cirrus.planning.governance.ModpackGovernanceRegistry;
+import dev.vfyjxf.cirrus.planning.normalize.JeiNormalizationPatch;
 import dev.vfyjxf.cirrus.util.CirrusNamespaces;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.resources.ResourceLocation;
@@ -54,8 +56,8 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.Future;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -65,6 +67,24 @@ public final class RecipeDatabaseIndex {
     private static final Logger logger = LoggerFactory.getLogger("CalculatorCirrus Database");
     private static final int parallelFlushBatch = 256;
     private static final int recordBuildChunk = 64;
+    private static final int sharedWorkers = computeSharedWorkers();
+    private static final ForkJoinPool sharedPool = createSharedPool();
+
+    private static int computeSharedWorkers() {
+        int cpus = Runtime.getRuntime().availableProcessors();
+        return cpus <= 1 ? 1 : Math.max(2, cpus - 1);
+    }
+
+    private static ForkJoinPool createSharedPool() {
+        AtomicInteger ids = new AtomicInteger(1);
+        ForkJoinPool.ForkJoinWorkerThreadFactory factory = pool -> {
+            ForkJoinWorkerThread thread = ForkJoinPool.defaultForkJoinWorkerThreadFactory.newThread(pool);
+            thread.setName("cirrus-database-worker-" + ids.getAndIncrement());
+            thread.setDaemon(true);
+            return thread;
+        };
+        return new ForkJoinPool(sharedWorkers, factory, null, false);
+    }
     // entry cap for the build-scoped stack string cache; large packs hold tens
     // of thousands of distinct stacks (ATM10 ~62k) that recur across recipes
     private static final int stackSearchCacheLimit = 1 << 20;
@@ -780,14 +800,100 @@ public final class RecipeDatabaseIndex {
         long resolveStartNanos = System.nanoTime();
         progress.update(BuildPhase.resolvingRecords, 0, items.size());
         StackSearchCache stackSearchCache = new StackSearchCache(stackSearchCacheLimit);
+        List<JeiNormalizationPatch> activePatches = ModpackGovernanceRegistry.instance().activePatches();
         parallelChunks(items.size(), recordBuildChunk, "cirrus-database-record-", (from, to) -> {
             ArrayList<RecipeDatabaseFailureRegistry.Failure> capturedFailures = new ArrayList<>(1);
             int pendingProgress = 0;
-            for (int cursor = from; cursor < to; cursor++) {
-                int index = resolveOrder == null ? cursor : resolveOrder[cursor];
-                WorkItem item = items.get(index);
-                DatabaseRecipeRef ref = item.ref();
-                if (ref != null && (failedRecipes.contains(ref) || unsupportedRecipes.contains(ref))) {
+            try (RecipeDatabaseFailureCapture.ChunkScope captureScope = RecipeDatabaseFailureCapture.openChunk(capturedFailures::add)) {
+                for (int cursor = from; cursor < to; cursor++) {
+                    int index = resolveOrder == null ? cursor : resolveOrder[cursor];
+                    WorkItem item = items.get(index);
+                    DatabaseRecipeRef ref = item.ref();
+                    if (ref != null && (failedRecipes.contains(ref) || unsupportedRecipes.contains(ref))) {
+                        pendingProgress++;
+                        if (pendingProgress >= parallelFlushBatch) {
+                            int done = resolvedCount.addAndGet(pendingProgress);
+                            pendingProgress = 0;
+                            if (shouldReportProgress(done, items.size())) {
+                                progress.update(BuildPhase.resolvingRecords, done, items.size());
+                            }
+                            logBuildProgress("resolve", done, items.size(), resolveStartNanos, resolveDebugBucket);
+                        }
+                        continue;
+                    }
+                    try {
+                        capturedFailures.clear();
+                        captureScope.bind(
+                            item.database().id(),
+                            ref,
+                            item.entry() == null ? null : item.entry().recipe()
+                        );
+                        RecordBuildResult result = recordForEntry(
+                            item.database(),
+                            item.entry(),
+                            item.tags(),
+                            stackSearchCache,
+                            normalizedTexts,
+                            activePatches
+                        );
+                        if (!capturedFailures.isEmpty()) {
+                            failedCount.incrementAndGet();
+                            if (resolveStats != null) {
+                                resolveStats.failed.increment();
+                            }
+                            addCapturedFailures(capturedFailures, failedRecipes, failures);
+                            logger.warn(
+                                "Skipped recipe database record after resolver failure: database={}, system={}, recipe={}",
+                                item.database().id(),
+                                item.entry() == null ? "<null>" : item.entry().systemId(),
+                                ref == null ? "<unknown>" : ref.recipe()
+                            );
+                        } else if (result.record() != null) {
+                            resolved[index] = result.record();
+                            if (resolveStats != null) {
+                                resolveStats.resolved.increment();
+                            }
+                        } else {
+                            ResolveError error = result.error();
+                            recordEmpty(resolveStats, item, error);
+                            if (cacheableUnsupported(error)) {
+                                unsupportedCount.incrementAndGet();
+                            }
+                            if (cacheableUnsupported(error) && ref != null && unsupportedRecipes.add(ref)) {
+                                if (unsupported != null) {
+                                    unsupported.add(
+                                        new RecipeDatabaseFailureRegistry.Unsupported(
+                                            ref,
+                                            item.database().id(),
+                                            item.recipeClass(),
+                                            error == null ? "" : error.name()
+                                        )
+                                    );
+                                }
+                            }
+                        }
+                    } catch (RuntimeException | LinkageError exception) {
+                        failedCount.incrementAndGet();
+                        if (resolveStats != null) {
+                            resolveStats.failed.increment();
+                        }
+                        if (ref != null && failedRecipes.add(ref) && failures != null) {
+                            failures.add(
+                                RecipeDatabaseFailureRegistry.Failure
+                                        .from(ref, item.database().id(), item.recipeClass(), exception)
+                            );
+                        }
+                        logger.warn(
+                            "Failed to resolve recipe database record: database={}, system={}, recipe={}, recipeClass={}, exception={}, message={}",
+                            item.database().id(),
+                            item.entry() == null ? "<null>" : item.entry().systemId(),
+                            ref == null ? "<unknown>" : ref.recipe(),
+                            item.recipeClass(),
+                            exception.getClass().getName(),
+                            exception.getMessage(),
+                            exception
+                        );
+                    }
                     pendingProgress++;
                     if (pendingProgress >= parallelFlushBatch) {
                         int done = resolvedCount.addAndGet(pendingProgress);
@@ -797,89 +903,6 @@ public final class RecipeDatabaseIndex {
                         }
                         logBuildProgress("resolve", done, items.size(), resolveStartNanos, resolveDebugBucket);
                     }
-                    continue;
-                }
-                try {
-                    capturedFailures.clear();
-                    RecordBuildResult result = RecipeDatabaseFailureCapture.capture(
-                        item.database().id(),
-                        ref,
-                        item.recipeClass(),
-                        capturedFailures::add,
-                        () -> recordForEntry(
-                            item.database(),
-                            item.entry(),
-                            item.tags(),
-                            stackSearchCache,
-                            normalizedTexts
-                        )
-                    );
-                    if (!capturedFailures.isEmpty()) {
-                        failedCount.incrementAndGet();
-                        if (resolveStats != null) {
-                            resolveStats.failed.increment();
-                        }
-                        addCapturedFailures(capturedFailures, failedRecipes, failures);
-                        logger.warn(
-                            "Skipped recipe database record after resolver failure: database={}, system={}, recipe={}",
-                            item.database().id(),
-                            item.entry() == null ? "<null>" : item.entry().systemId(),
-                            ref == null ? "<unknown>" : ref.recipe()
-                        );
-                    } else if (result.record() != null) {
-                        resolved[index] = result.record();
-                        if (resolveStats != null) {
-                            resolveStats.resolved.increment();
-                        }
-                    } else {
-                        ResolveError error = result.error();
-                        recordEmpty(resolveStats, item, error);
-                        if (cacheableUnsupported(error)) {
-                            unsupportedCount.incrementAndGet();
-                        }
-                        if (cacheableUnsupported(error) && ref != null && unsupportedRecipes.add(ref)) {
-                            if (unsupported != null) {
-                                unsupported.add(
-                                    new RecipeDatabaseFailureRegistry.Unsupported(
-                                        ref,
-                                        item.database().id(),
-                                        item.recipeClass(),
-                                        error == null ? "" : error.name()
-                                    )
-                                );
-                            }
-                        }
-                    }
-                } catch (RuntimeException | LinkageError exception) {
-                    failedCount.incrementAndGet();
-                    if (resolveStats != null) {
-                        resolveStats.failed.increment();
-                    }
-                    if (ref != null && failedRecipes.add(ref) && failures != null) {
-                        failures.add(
-                            RecipeDatabaseFailureRegistry.Failure
-                                    .from(ref, item.database().id(), item.recipeClass(), exception)
-                        );
-                    }
-                    logger.warn(
-                        "Failed to resolve recipe database record: database={}, system={}, recipe={}, recipeClass={}, exception={}, message={}",
-                        item.database().id(),
-                        item.entry() == null ? "<null>" : item.entry().systemId(),
-                        ref == null ? "<unknown>" : ref.recipe(),
-                        item.recipeClass(),
-                        exception.getClass().getName(),
-                        exception.getMessage(),
-                        exception
-                    );
-                }
-                pendingProgress++;
-                if (pendingProgress >= parallelFlushBatch) {
-                    int done = resolvedCount.addAndGet(pendingProgress);
-                    pendingProgress = 0;
-                    if (shouldReportProgress(done, items.size())) {
-                        progress.update(BuildPhase.resolvingRecords, done, items.size());
-                    }
-                    logBuildProgress("resolve", done, items.size(), resolveStartNanos, resolveDebugBucket);
                 }
             }
             if (pendingProgress > 0) {
@@ -893,15 +916,18 @@ public final class RecipeDatabaseIndex {
         progress.update(BuildPhase.resolvingRecords, items.size(), items.size());
         logBuildProgress("resolve", items.size(), items.size(), resolveStartNanos, resolveDebugBucket);
 
-        ArrayList<RecipeDatabaseRecord> records = new ArrayList<>();
-        Set<DatabaseRecipeRef> seenRefs = new HashSet<>();
+        ArrayList<RecipeDatabaseRecord> records = new ArrayList<>(items.size());
+        Set<DatabaseRecipeRef> seenRefs = HashSet.newHashSet(items.size());
         Set<RecipeEntry<?>> seenEntriesWithoutRef = new HashSet<>();
         int duplicateCount = 0;
         progress.update(BuildPhase.dedupingRecords, 0, items.size());
         for (int index = 0; index < items.size(); index++) {
             RecipeDatabaseRecord record = resolved[index];
             if (record != null) {
-                DatabaseRecipeRef ref = recipeRef(record.recipe());
+                DatabaseRecipeRef ref = items.get(index).ref();
+                if (ref == null) {
+                    ref = recipeRef(record.recipe());
+                }
                 boolean first = ref == null ? seenEntriesWithoutRef.add(record.recipe()) : seenRefs.add(ref);
                 if (first) {
                     records.add(record);
@@ -1131,7 +1157,8 @@ public final class RecipeDatabaseIndex {
         RecipeEntry<?> entry,
         List<Namespace> systemTags,
         StackSearchCache cache,
-        NormalizedTextDictionary normalizedTexts
+        NormalizedTextDictionary normalizedTexts,
+        List<JeiNormalizationPatch> activePatches
     ) {
         if (entry == null) {
             return RecordBuildResult.empty(ResolveError.unsupported);
@@ -1148,7 +1175,8 @@ public final class RecipeDatabaseIndex {
             systemTags,
             projection,
             cache,
-            normalizedTexts
+            normalizedTexts,
+            activePatches
         );
         return RecordBuildResult
                 .resolved(new RecipeDatabaseRecord(entry, database, searchDocument, projection, systemTags));
@@ -1250,7 +1278,8 @@ public final class RecipeDatabaseIndex {
         List<Namespace> systemTags,
         @Nullable RecipeProjection projection,
         StackSearchCache cache,
-        NormalizedTextDictionary normalizedTexts
+        NormalizedTextDictionary normalizedTexts,
+        List<JeiNormalizationPatch> activePatches
     ) {
         RecipeDatabaseSearchDocument.Builder builder = RecipeDatabaseSearchDocument.builder(normalizedTexts);
         ResourceLocation id = entry.id();
@@ -1259,12 +1288,13 @@ public final class RecipeDatabaseIndex {
             builder.searchableText(CirrusSearchFields.name, id.getPath());
             builder.text(CirrusSearchFields.mod, id.getNamespace());
         }
-        builder.searchableText(CirrusSearchFields.system, entry.systemId().toString());
+        String systemIdStr = entry.systemId().toString();
+        builder.searchableText(CirrusSearchFields.system, systemIdStr);
         builder.text(CirrusSearchFields.db, database.id());
         builder.searchableText(CirrusSearchFields.db, database.name());
         builder.text(CirrusSearchFields.profile, database.kind().name());
         builder.text(CirrusSearchFields.mod, entry.systemId().root());
-        builder.text(CirrusSearchFields.context, entry.systemId().toString());
+        builder.text(CirrusSearchFields.context, systemIdStr);
         builder.text(CirrusSearchFields.context, database.kind().name());
         for (Namespace tag : systemTags) {
             builder.searchableText(CirrusSearchFields.system, tag.toString());
@@ -1272,11 +1302,28 @@ public final class RecipeDatabaseIndex {
             builder.text(CirrusSearchFields.profile, tag.toString());
             builder.text(CirrusSearchFields.context, tag.toString());
         }
-        // recipe screening tags (junk/duplicate/recolor/...): filtered recipes
-        // stay browsable here but carry their marker on the tag channel
-        for (String classificationTag : RecipeClassificationService.classifier()
-                .classifyLocal(ClassifyViewFactory.fromProjection(entry, projection))) {
-            builder.text(CirrusSearchFields.tag, classificationTag);
+        // Canonical governance tags (displayOnly / mirrorDuplicate / active ModpackGovernance patches):
+        // filtered recipes stay browsable here while carrying their canonical tag marker.
+        if (systemTags.contains(RecipeSystemTags.displayOnly) || systemTags.contains(RecipeSystemTags.mirrorDuplicate)) {
+            builder.text(CirrusSearchFields.tag, CanonicalRecipeTag.junkOrDuplicate.id());
+        }
+        if (!activePatches.isEmpty()) {
+            String recipeIdStr = id == null ? "" : id.toString();
+            for (JeiNormalizationPatch patch : activePatches) {
+                boolean sysMatch = patch.matchSystemIds().isEmpty() || patch.matchSystemIds().contains(entry.systemId());
+                boolean idMatch = patch.matchRecipeIdSubstring().isEmpty() || recipeIdStr.contains(patch.matchRecipeIdSubstring());
+                if (sysMatch && idMatch && (!patch.matchSystemIds().isEmpty() || !patch.matchRecipeIdSubstring().isEmpty())) {
+                    for (Namespace addedSysTag : patch.systemTagsToAdd()) {
+                        builder.text(CirrusSearchFields.tag, addedSysTag.toString());
+                        if (RecipeSystemTags.displayOnly.equals(addedSysTag) || RecipeSystemTags.mirrorDuplicate.equals(addedSysTag)) {
+                            builder.text(CirrusSearchFields.tag, CanonicalRecipeTag.junkOrDuplicate.id());
+                        }
+                    }
+                    for (CanonicalRecipeTag cTag : patch.canonicalTagsToAdd()) {
+                        builder.text(CirrusSearchFields.tag, cTag.id());
+                    }
+                }
+            }
         }
         if (projection != null) {
             addProjection(builder, projection, cache);
@@ -1442,11 +1489,14 @@ public final class RecipeDatabaseIndex {
         DatabaseDefinition database,
         RecipeEntry<?> entry,
         List<Namespace> tags,
-        @Nullable DatabaseRecipeRef ref,
-        String recipeClass
+        @Nullable DatabaseRecipeRef ref
     ) {
         private WorkItem(DatabaseDefinition database, RecipeEntry<?> entry, List<Namespace> tags) {
-            this(database, entry, tags, recipeRef(entry), RecipeDatabaseIndex.recipeClass(entry));
+            this(database, entry, tags, recipeRef(entry));
+        }
+
+        private String recipeClass() {
+            return RecipeDatabaseIndex.recipeClass(entry);
         }
     }
 
@@ -1455,7 +1505,7 @@ public final class RecipeDatabaseIndex {
             return new WorkItemDedupResult(new ArrayList<>(items), 0);
         }
         ArrayList<WorkItem> deduped = new ArrayList<>(items.size());
-        Set<DatabaseRecipeRef> seenRefs = new HashSet<>();
+        Set<DatabaseRecipeRef> seenRefs = HashSet.newHashSet(items.size());
         Set<RecipeEntry<?>> seenEntriesWithoutRef = new HashSet<>();
         int duplicates = 0;
         for (WorkItem item : items) {
@@ -1481,18 +1531,17 @@ public final class RecipeDatabaseIndex {
         if (total <= 0) {
             return;
         }
-        int workers = Math.min(total, Math.max(1, Runtime.getRuntime().availableProcessors() - 1));
+        int workers = Math.min(total, sharedWorkers);
         if (workers <= 1 || total < workers * 2) {
             task.run(0, total);
             return;
         }
         int chunk = Math.max(1, chunkSize);
         AtomicInteger next = new AtomicInteger();
-        ExecutorService executor = Executors.newFixedThreadPool(workers, daemonThreadFactory(threadNamePrefix));
         try {
             ArrayList<Future<?>> futures = new ArrayList<>(workers);
             for (int worker = 0; worker < workers; worker++) {
-                futures.add(executor.submit(() -> {
+                futures.add(sharedPool.submit(() -> {
                     while (true) {
                         int from = next.getAndAdd(chunk);
                         if (from >= total) {
@@ -1510,8 +1559,6 @@ public final class RecipeDatabaseIndex {
             throw new IllegalStateException("Interrupted while building recipe database records", exception);
         } catch (ExecutionException exception) {
             throw new IllegalStateException("Failed to build recipe database records", exception.getCause());
-        } finally {
-            executor.shutdown();
         }
     }
 
@@ -1519,19 +1566,18 @@ public final class RecipeDatabaseIndex {
         if (total <= 0) {
             return;
         }
-        int workers = Math.min(total, Math.max(1, Runtime.getRuntime().availableProcessors() - 1));
+        int workers = Math.min(total, sharedWorkers);
         if (workers <= 1 || total < workers * 2) {
             task.run(0, total);
             return;
         }
-        ExecutorService executor = Executors.newFixedThreadPool(workers, daemonThreadFactory(threadNamePrefix));
         try {
             ArrayList<Future<?>> futures = new ArrayList<>(workers);
             int chunk = (total + workers - 1) / workers;
             for (int from = 0; from < total; from += chunk) {
                 int start = from;
                 int end = Math.min(total, from + chunk);
-                futures.add(executor.submit(() -> task.run(start, end)));
+                futures.add(sharedPool.submit(() -> task.run(start, end)));
             }
             for (Future<?> future : futures) {
                 future.get();
@@ -1541,8 +1587,6 @@ public final class RecipeDatabaseIndex {
             throw new IllegalStateException("Interrupted while building recipe database records", exception);
         } catch (ExecutionException exception) {
             throw new IllegalStateException("Failed to build recipe database records", exception.getCause());
-        } finally {
-            executor.shutdown();
         }
     }
 

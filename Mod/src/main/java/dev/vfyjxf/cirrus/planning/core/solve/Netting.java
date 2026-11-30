@@ -35,7 +35,8 @@ public final class Netting {
     public static final String reasonBudgetTruncated = "BUDGET_TRUNCATED";
     public static final String reasonExplosion = "EXPLOSION";
 
-    private static final long maxTotalBatches = 1_000_000L;
+    public static final String reasonBatchLimitExceeded = "BATCH_LIMIT_EXCEEDED";
+    private static final long maxTotalBatches = 1_000_000_000_000L;
     private static final int maxHeapRounds = 100_000;
 
     private Netting() {}
@@ -191,7 +192,9 @@ public final class Netting {
             );
 
             if (!resolved && vec.need[u] > vec.net[u]) {
-                String reason = classifyUnmetReason(cone, u, guidance);
+                String reason = vec.exploded()
+                        ? reasonBatchLimitExceeded
+                        : classifyUnmetReason(cone, u, guidance);
                 vec.unmetReasons.put(cone.resKeys[u], reason);
                 collectBlocking(cone, u, vec);
             }
@@ -262,17 +265,23 @@ public final class Netting {
             return true;
         }
 
-        // Fallback 2: active producers of u in rank order (excluding already-tried primary).
+        // Fallback 2: active producers of u in rank order (skip only the exact mode already tried by primary;
+        // if primary tried convert mode and stock was insufficient for the full deficit, still allow standard mode).
         for (int pi = cone.prodStart[u]; pi < cone.prodStart[u + 1]; pi++) {
             int r = cone.prodRecipe[pi];
-            if (primary != null && primary.localRecipe() == r) continue;
-            if (cone.isConvertActive(r)) {
+            boolean primaryWasConvert = primary != null
+                    && primary.kind() == Potentials.SourceKind.convert
+                    && primary.localRecipe() == r;
+            boolean primaryWasRecipe = primary != null
+                    && primary.kind() == Potentials.SourceKind.recipe
+                    && primary.localRecipe() == r;
+            if (cone.isConvertActive(r) && !primaryWasConvert) {
                 if (applyConvert(cone, vec, u, r, deficit, activeConvPairs, totalBatchesUsed, heap, inHeap)) {
                     if (vec.need[u] <= vec.net[u]) return true;
                     deficit = vec.need[u] - vec.net[u];
                 }
             }
-            if (cone.isStandardActive(r)) {
+            if (cone.isStandardActive(r) && !primaryWasRecipe) {
                 if (applyStandardRecipe(
                     cone,
                     request,
@@ -533,12 +542,21 @@ public final class Netting {
         PriorityQueue<Integer> heap,
         boolean[] inHeap
     ) {
-        if (r < 0 || deficit <= 0L || maxBatches <= 0L || !cone.isStandardActive(r)) return false;
+        if (r < 0 || deficit <= 0L || maxBatches <= 0L || !cone.isStandardActive(r)) {
+            if (targetOutU >= 0) vec.rejectDetails.put(cone.resKeys[targetOutU], "inactive_or_bad_args(r=" + r + ",def=" + deficit + ",maxB=" + maxBatches + ")");
+            return false;
+        }
         long outPerBatch = outputAmountOf(cone, r, targetOutU);
-        if (outPerBatch <= 0L) return false;
+        if (outPerBatch <= 0L) {
+            vec.rejectDetails.put(cone.resKeys[targetOutU], "outPerBatch<=0(r=" + r + ")");
+            return false;
+        }
         for (int oi = cone.outStart[r]; oi < cone.outStart[r + 1]; oi++) {
             Set<Integer> forb = forbiddenRecipes.get(cone.outRes[oi]);
-            if (forb != null && forb.contains(r)) return false;
+            if (forb != null && forb.contains(r)) {
+                vec.rejectDetails.put(cone.resKeys[targetOutU], "forbiddenRecipe(r=" + r + ")");
+                return false;
+            }
         }
 
         // Resolve input slot bindings.
@@ -554,7 +572,10 @@ public final class Netting {
                 int ce = cone.inClassStart[pos + 1];
                 chosen = cs < ce ? cone.classRep[cs] : -1;
             }
-            if (chosen < 0 || cone.bannedRes[chosen]) return false;
+            if (chosen < 0 || cone.bannedRes[chosen]) {
+                vec.rejectDetails.put(cone.resKeys[targetOutU], "noSlotBind(pos=" + (pos - inS) + ",chosen=" + chosen + ",classes=" + (cone.inClassStart[pos + 1] - cone.inClassStart[pos]) + ")");
+                return false;
+            }
             binds[pos - inS] = chosen;
         }
 
@@ -563,6 +584,7 @@ public final class Netting {
             int inU = binds[0];
             int outU = cone.outRes[cone.outStart[r]];
             if (inU != outU && wouldCreateRoundTrip(activeConvPairs, inU, outU)) {
+                vec.rejectDetails.put(cone.resKeys[targetOutU], "roundTrip(" + cone.resKeys[inU] + "->" + cone.resKeys[outU] + ")");
                 return false;
             }
         }
@@ -656,6 +678,23 @@ public final class Netting {
         }
         long batchesToAdd = Math.min(maxBatches, SafeMath.ceilDiv(remainingDeficit, outPerBatch));
 
+        // Never over-consume a finite-stock-only input (no line, no active producer, no macro, no external acquisition)
+        // beyond what vec.net currently holds; cap batches so tryResolve can fall back to replenishable producers.
+        for (int i = 0; i < binds.length; i++) {
+            int inU = binds[i];
+            long perBatch = cone.inAmount[inS + i];
+            if (perBatch > 0L && !hasReplenishableSource(cone, request, inU)) {
+                long maxFromStock = Math.max(0L, vec.net[inU]) / perBatch;
+                if (maxFromStock <= 0L) {
+                    vec.rejectDetails.put(cone.resKeys[targetOutU], "noReplenSrc(in=" + cone.resKeys[inU] + ",tier=" + cone.tier[inU] + ",prods=" + (cone.prodStart[inU + 1] - cone.prodStart[inU]) + ",acq=" + (cone.acquireOption[inU] != null) + ")");
+                    return false;
+                }
+                if (maxFromStock < batchesToAdd) {
+                    batchesToAdd = maxFromStock;
+                }
+            }
+        }
+
         // Resolve machine & optional SetupLineStep.
         MachineEntry machine = resolveAndProvisionMachine(
             cone,
@@ -672,8 +711,10 @@ public final class Netting {
             inHeap
         );
         if (!cone.recHandCraftable[r]
+                && !cone.recCompatMachines[r].isEmpty()
                 && machine == null
                 && (cone.recCapability[r] == null || !availableCaps.contains(cone.recCapability[r]))) {
+            vec.rejectDetails.put(cone.resKeys[targetOutU], "noMachine(compat=" + cone.recCompatMachines[r].size() + ",cap=" + cone.recCapability[r] + ")");
             return false;
         }
 
@@ -924,7 +965,7 @@ public final class Netting {
                 return override;
             }
             if (guidance.isWillingToBuild(override)) {
-                provisionMachine(cone, vec, override, sysId, sysTags, cap, availableMachines, availableCaps, heap, inHeap);
+                provisionMachine(cone, vec, r, override, sysId, sysTags, cap, availableMachines, availableCaps, heap, inHeap);
                 return override;
             }
         }
@@ -954,7 +995,7 @@ public final class Netting {
         if (picked == null) {
             return null;
         }
-        provisionMachine(cone, vec, picked, sysId, sysTags, cap, availableMachines, availableCaps, heap, inHeap);
+        provisionMachine(cone, vec, r, picked, sysId, sysTags, cap, availableMachines, availableCaps, heap, inHeap);
         return picked;
     }
 
@@ -975,6 +1016,7 @@ public final class Netting {
     private static void provisionMachine(
         ConeModel cone,
         ProductionVector vec,
+        int triggeringRecipe,
         MachineEntry machine,
         Namespace systemId,
         Set<Namespace> systemTags,
@@ -994,7 +1036,19 @@ public final class Netting {
             new ProductionVector.ProvisionMeta(machine, systemId, systemTags, cap, 1)
         );
         int mu = machine.contentKey().map(cone::localRes).orElse(-1);
-        if (mu >= 0 && cone.tier[mu] < ConeModel.infTier && !cone.bannedRes[mu]) {
+        // If a JEI category registers one of the recipe's own outputs as its catalyst icon
+        // (e.g. fluxnetworks:creating_flux registering flux_dust as catalyst for redstone -> flux_dust),
+        // treat it as a player-prepared/in-world workstation rather than creating a self-bootstrapping deadlock.
+        boolean isSelfOutputMachine = false;
+        if (mu >= 0 && triggeringRecipe >= 0) {
+            for (int oi = cone.outStart[triggeringRecipe]; oi < cone.outStart[triggeringRecipe + 1]; oi++) {
+                if (cone.outRes[oi] == mu) {
+                    isSelfOutputMachine = true;
+                    break;
+                }
+            }
+        }
+        if (mu >= 0 && !isSelfOutputMachine && cone.tier[mu] < ConeModel.infTier && !cone.bannedRes[mu]) {
             vec.need[mu] = SafeMath.addSaturating(vec.need[mu], 1L);
             pushIfDeficit(vec, mu, heap, inHeap);
         } else {
@@ -1053,6 +1107,18 @@ public final class Netting {
                 }
             }
         }
+    }
+
+    private static boolean hasReplenishableSource(ConeModel cone, PlanningRequest request, int u) {
+        if (cone.bestLine[u] != null || cone.freeBase[u]) return true;
+        if (cone.prodStart[u] < cone.prodStart[u + 1]) return true;
+        List<CompiledCycleMacro> macros = cone.macrosByLocalOut.get(u);
+        if (macros != null && !macros.isEmpty()) return true;
+        AcquisitionOption opt = cone.acquireOption[u];
+        if (opt != null && !(opt.requiresFieldTrip() && request.profile().modifiers().forbidFieldTrips())) {
+            return true;
+        }
+        return false;
     }
 
     private static long outputAmountOf(ConeModel cone, int r, int outU) {

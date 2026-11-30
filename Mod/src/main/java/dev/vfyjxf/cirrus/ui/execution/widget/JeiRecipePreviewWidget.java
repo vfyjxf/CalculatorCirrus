@@ -272,7 +272,7 @@ public final class JeiRecipePreviewWidget extends Widget implements OreUiTooltip
         );
         rightX = Math.min(rightX, Math.max(leftX + 36, rightX - badgeW)) - 4;
 
-        Component title = category != null ? category.getTitle() : Component.literal("JEI Recipe");
+        Component title = category != null ? category.getTitle() : Component.translatable("cirrus.ui.execution.jei_recipe");
         ChromeText.drawFitted(
             canvas,
             title,
@@ -490,7 +490,7 @@ public final class JeiRecipePreviewWidget extends Widget implements OreUiTooltip
                 cx,
                 y,
                 OreUiPaint.minPillHeight,
-                Component.literal("Anvil Combine / Repair"),
+                Component.translatable("cirrus.ui.execution.anvil_combine"),
                 palette.costH(),
                 palette
             );

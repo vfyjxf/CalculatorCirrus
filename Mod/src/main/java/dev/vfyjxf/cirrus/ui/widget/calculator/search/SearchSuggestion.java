@@ -33,7 +33,6 @@ public record SearchSuggestion(
 
     public String applyTo(String query) {
         Objects.requireNonNull(query, "query");
-        String suffix = replacement.endsWith(":") || replacement.endsWith(" ") ? "" : " ";
-        return query.substring(0, replaceStart) + replacement + suffix + query.substring(replaceEnd);
+        return query.substring(0, replaceStart) + replacement + query.substring(replaceEnd);
     }
 }

@@ -42,6 +42,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexColumn;
@@ -302,11 +304,32 @@ public final class WorkbenchIntegrationProvider implements WorkspaceProvider {
 
         instance;
 
+        private static final int maxCacheEntries = 4096;
+        private final ConcurrentHashMap<ComponentStackKey, Optional<ContentStack<?, ?>>> unitStackCache = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<ComponentStackKey, Component> nameCache = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<MachineEntry, Component> machineNameCache = new ConcurrentHashMap<>();
+
         @Override
         public @Nullable ContentStack<?, ?> stackOf(ComponentStackKey resource, long amount) {
             if (resource == null || amount <= 0L) {
                 return null;
             }
+            if (amount == 1L) {
+                Optional<ContentStack<?, ?>> cached = unitStackCache.get(resource);
+                if (cached != null) {
+                    return cached.orElse(null);
+                }
+                if (unitStackCache.size() >= maxCacheEntries) {
+                    unitStackCache.clear();
+                }
+                ContentStack<?, ?> resolved = resolveStackUncached(resource, 1L);
+                unitStackCache.put(resource, Optional.ofNullable(resolved));
+                return resolved;
+            }
+            return resolveStackUncached(resource, amount);
+        }
+
+        private static @Nullable ContentStack<?, ?> resolveStackUncached(ComponentStackKey resource, long amount) {
             try {
                 return resource.toStack(amount);
             } catch (RuntimeException | LinkageError failure) {
@@ -319,16 +342,27 @@ public final class WorkbenchIntegrationProvider implements WorkspaceProvider {
             if (resource == null) {
                 return Component.empty();
             }
+            Component cached = nameCache.get(resource);
+            if (cached != null) {
+                return cached;
+            }
+            if (nameCache.size() >= maxCacheEntries) {
+                nameCache.clear();
+            }
             Component fallback = Component.literal(resource.displayId());
             ContentStack<?, ?> stack = stackOf(resource, 1L);
+            Component resolved;
             if (stack == null || stack.isEmpty()) {
-                return fallback;
+                resolved = fallback;
+            } else {
+                try {
+                    resolved = CoPilotPaint.stackName(stack, fallback);
+                } catch (RuntimeException | LinkageError failure) {
+                    resolved = fallback;
+                }
             }
-            try {
-                return CoPilotPaint.stackName(stack, fallback);
-            } catch (RuntimeException | LinkageError failure) {
-                return fallback;
-            }
+            nameCache.put(resource, resolved);
+            return resolved;
         }
 
         @Override
@@ -336,11 +370,21 @@ public final class WorkbenchIntegrationProvider implements WorkspaceProvider {
             if (machine == null || machine.isEmpty()) {
                 return Component.empty();
             }
-            try {
-                return CoPilotPaint.machineName(machine);
-            } catch (RuntimeException | LinkageError failure) {
-                return Component.literal(machine.canonicalKey());
+            Component cached = machineNameCache.get(machine);
+            if (cached != null) {
+                return cached;
             }
+            if (machineNameCache.size() >= maxCacheEntries) {
+                machineNameCache.clear();
+            }
+            Component resolved;
+            try {
+                resolved = CoPilotPaint.machineName(machine);
+            } catch (RuntimeException | LinkageError failure) {
+                resolved = Component.literal(machine.canonicalKey());
+            }
+            machineNameCache.put(machine, resolved);
+            return resolved;
         }
     }
 

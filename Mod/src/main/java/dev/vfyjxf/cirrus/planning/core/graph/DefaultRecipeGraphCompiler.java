@@ -86,7 +86,7 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
                 excludedByPolicy++;
                 continue;
             }
-            if (recAdm == SystemAdmission.optInOnly && sysAdm == SystemAdmission.enabled) {
+            if (raw.systemTags().contains(RecipeSystemTags.optIn) && sysAdm == SystemAdmission.enabled) {
                 admissionCache.put(raw.systemId(), SystemAdmission.optInOnly);
             }
             if (raw.outputs().isEmpty()) {

@@ -135,7 +135,13 @@ public class NodeContextMenuWidget extends Widget {
             context.consume();
             return EventDispatch.consumed;
         });
-        onClickOutside(context -> close());
+        onClickOutside(context -> {
+            if (lifecycle().mounted()) {
+                scene().nextTick(this::close);
+            } else {
+                close();
+            }
+        });
     }
 
     private String subjectFor() {

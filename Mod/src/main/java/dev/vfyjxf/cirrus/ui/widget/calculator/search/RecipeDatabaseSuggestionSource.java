@@ -48,11 +48,18 @@ public final class RecipeDatabaseSuggestionSource implements SearchSuggestionSou
             addGeneralValues(out, candidateIndex, token, max * 3);
         }
         String prefix = token.valuePrefix().toLowerCase(Locale.ROOT);
-        out.sort(
-            Comparator.comparingInt((SearchSuggestion suggestion) -> rank(suggestion, prefix))
-                    .thenComparing(Comparator.comparingInt(SearchSuggestion::count).reversed())
-                    .thenComparing(SearchSuggestion::token)
-        );
+        boolean normalTextQuery = context.field() == null
+                && !isPrefixToken(token.body())
+                && !isAmountModifierToken(token.body())
+                && !token.body().isBlank();
+        if (!token.body().isBlank()) {
+            out.sort(
+                Comparator.comparingInt((SearchSuggestion suggestion) -> rank(suggestion, prefix, normalTextQuery))
+                        .thenComparing(Comparator.comparingInt(SearchSuggestion::count).reversed())
+                        .thenComparingInt(suggestion -> SearchSuggestions.syntaxOrder(suggestion.replacement()))
+                        .thenComparing(SearchSuggestion::token)
+            );
+        }
         return out.stream().distinct().limit(max).toList();
     }
 
@@ -311,8 +318,24 @@ public final class RecipeDatabaseSuggestionSource implements SearchSuggestionSou
         return value != null && value.trim().matches("[+-]?\\d+(?:\\.\\d+)?(?:\\s.*|[xX*])?");
     }
 
-    private static int rank(SearchSuggestion suggestion, String prefix) {
+    private static int rank(SearchSuggestion suggestion, String prefix, boolean normalTextQuery) {
         String replacement = suggestion.replacement().toLowerCase(Locale.ROOT);
+        boolean isSyntax = suggestion.description() != null;
+        if (normalTextQuery) {
+            if (!isSyntax) {
+                if (!prefix.isEmpty() && replacement.equals(prefix)) {
+                    return 0;
+                }
+                if (!prefix.isEmpty() && replacement.startsWith(prefix)) {
+                    return 1;
+                }
+                return 2;
+            }
+            if (!prefix.isEmpty() && replacement.startsWith(prefix)) {
+                return 3;
+            }
+            return 4;
+        }
         if (!prefix.isEmpty() && replacement.equals(prefix)) {
             return 0;
         }

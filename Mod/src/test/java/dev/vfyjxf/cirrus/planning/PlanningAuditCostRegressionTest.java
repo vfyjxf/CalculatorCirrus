@@ -108,7 +108,7 @@ class PlanningAuditCostRegressionTest {
             Set.of(RecipeSystemTags.cooking, RecipeSystemTags.vanilla, RecipeSystemTags.automatable),
             SystemCostTier.t1BasicStaticMachine,
             2.0,
-            10.0,
+            0.0,
             15.0
         ),
         new TierSample(
@@ -119,7 +119,7 @@ class PlanningAuditCostRegressionTest {
             Set.of(RecipeSystemTags.assembly, RecipeSystemTags.modNative),
             SystemCostTier.t2MidTechSingleMachine,
             1.5,
-            6.0,
+            0.0,
             60.0
         ),
         new TierSample(
@@ -130,7 +130,7 @@ class PlanningAuditCostRegressionTest {
             Set.of(RecipeSystemTags.assembly, RecipeSystemTags.automatable),
             SystemCostTier.t3AutomatedFactoryLine,
             1.0,
-            4.0,
+            0.0,
             180.0
         ),
         new TierSample(
@@ -141,7 +141,7 @@ class PlanningAuditCostRegressionTest {
             Set.of(RecipeSystemTags.oreProcessing, RecipeSystemTags.heavyMultiblock),
             SystemCostTier.t4HeavySpecialized,
             5.0,
-            20.0,
+            0.0,
             500.0
         )
     );

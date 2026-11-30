@@ -276,8 +276,8 @@ public final class WorkbenchSurfaces {
                     outgoing.setRightDockTab(rightDock.tab().name());
                 }
                 if (activeState != null) {
-                    shell.setLeftDockCollapsed(activeState.leftDockCollapsed());
-                    shell.setRightDockCollapsed(activeState.rightDockCollapsed());
+                    shell.applyLeftDockCollapsedWithoutPersist(activeState.leftDockCollapsed());
+                    shell.applyRightDockCollapsedWithoutPersist(activeState.rightDockCollapsed());
                     leftDock.setMode(
                         "scatter".equals(activeState.leftDockMode())
                                 ? LeftPlanDockWidget.Mode.scatter

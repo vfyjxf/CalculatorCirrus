@@ -9,8 +9,6 @@ import dev.vfyjxf.cirrus.api.planning.graph.RawIngredientSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawOutputSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawRecipeRecord;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
-import dev.vfyjxf.cirrus.api.recipe.classify.ClassifyContent;
-import dev.vfyjxf.cirrus.api.recipe.classify.RecipeClassifyView;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.tags.TagKey;
@@ -104,19 +102,17 @@ public final class RawRecordMapper {
 
     public record MappingResult(
         @Nullable RawRecipeRecord record,
-        @Nullable RecipeClassifyView classifyView,
         @Nullable DropReason dropReason
     ) {
-        public static MappingResult kept(RawRecipeRecord record, RecipeClassifyView view) {
+        public static MappingResult kept(RawRecipeRecord record) {
             return new MappingResult(
                 Objects.requireNonNull(record, "record"),
-                Objects.requireNonNull(view, "view"),
                 null
             );
         }
 
         public static MappingResult dropped(DropReason reason) {
-            return new MappingResult(null, null, Objects.requireNonNull(reason, "reason"));
+            return new MappingResult(null, Objects.requireNonNull(reason, "reason"));
         }
 
         public boolean isKept() {
@@ -159,8 +155,6 @@ public final class RawRecordMapper {
         List<RawOutputSlot> outputs = new ArrayList<>(outputsArr.size());
         List<RawOutputSlot> catalystReturnOutputs = null;
         Map<Namespace, Double> recipeValues = null;
-        List<ClassifyContent> classifyInputs = new ArrayList<>(inputsArr.size());
-        List<ClassifyContent> classifyOutputs = new ArrayList<>(outputsArr.size());
 
         for (int i = 0; i < inputsArr.size(); i++) {
             JsonElement elem = inputsArr.get(i);
@@ -188,8 +182,6 @@ public final class RawRecordMapper {
                         }
                         recipeValues.merge(OfflineContentTypes.parseNamespace(valueType), numeric, Double::sum);
                     }
-                    classifyInputs
-                            .add(new ClassifyContent(ClassifyContent.Kind.value, Set.of(), null, numeric, chance));
                 }
                 case "complex" -> {
                     return MappingResult.dropped(DropReason.complexSlot);
@@ -221,7 +213,6 @@ public final class RawRecordMapper {
                         }
                         catalystReturnOutputs.add(new RawOutputSlot(key, amount));
                     }
-                    classifyInputs.add(ClassifyContent.stack(key.displayId(), amount, chance));
                 }
                 case "tag" -> {
                     Long amount = parseExactPositiveLong(slot.get("amount"));
@@ -270,7 +261,6 @@ public final class RawRecordMapper {
                             new RawIngredientSlot(Optional.of(tagKey), candidates, amount, SlotMatchMode.identity)
                         );
                     }
-                    classifyInputs.add(ClassifyContent.tag(tagId, pool.internIdSet(idStrings), amount, chance));
                 }
                 case "any", "typedAny" -> {
                     Long amount = parseExactPositiveLong(slot.get("amount"));
@@ -313,10 +303,6 @@ public final class RawRecordMapper {
                     } else {
                         inputs.add(new RawIngredientSlot(Optional.empty(), candidates, amount, mode));
                     }
-                    ClassifyContent.Kind cKind = "typedAny".equals(kind)
-                            ? ClassifyContent.Kind.typedAny
-                            : ClassifyContent.Kind.any;
-                    classifyInputs.add(new ClassifyContent(cKind, pool.internIdSet(idStrings), null, amount, chance));
                 }
                 default -> {
                     return MappingResult.dropped(DropReason.unknownKind);
@@ -348,8 +334,6 @@ public final class RawRecordMapper {
                     if (valueType.isEmpty() || numeric == null) {
                         return MappingResult.dropped(DropReason.invalidAmount);
                     }
-                    classifyOutputs
-                            .add(new ClassifyContent(ClassifyContent.Kind.value, Set.of(), null, numeric, chance));
                 }
                 case "complex" -> {
                     return MappingResult.dropped(DropReason.complexSlot);
@@ -369,7 +353,6 @@ public final class RawRecordMapper {
                     }
                     if (!neverProduced) {
                         outputs.add(new RawOutputSlot(key.get(), amount));
-                        classifyOutputs.add(ClassifyContent.stack(key.get().displayId(), amount, chance));
                     }
                 }
                 case "tag" -> {
@@ -402,7 +385,6 @@ public final class RawRecordMapper {
                     ComponentStackKey only = unique.iterator().next();
                     if (!neverProduced) {
                         outputs.add(new RawOutputSlot(only, amount));
-                        classifyOutputs.add(ClassifyContent.stack(only.displayId(), amount, chance));
                     }
                 }
                 case "any", "typedAny" -> {
@@ -435,7 +417,6 @@ public final class RawRecordMapper {
                     ComponentStackKey only = unique.iterator().next();
                     if (!neverProduced) {
                         outputs.add(new RawOutputSlot(only, amount));
-                        classifyOutputs.add(ClassifyContent.stack(only.displayId(), amount, chance));
                     }
                 }
                 default -> {
@@ -461,15 +442,7 @@ public final class RawRecordMapper {
             recipeValues == null ? Map.of() : recipeValues,
             sourceRef
         );
-        RecipeClassifyView view = new RecipeClassifyView(
-            classifyIndex,
-            systemIdStr,
-            explicitId,
-            machineIds,
-            classifyInputs,
-            classifyOutputs
-        );
-        return MappingResult.kept(record, view);
+        return MappingResult.kept(record);
     }
 
     private Optional<ComponentStackKey> mapStackObject(JsonObject stackObj, SlotMatchMode mode) {

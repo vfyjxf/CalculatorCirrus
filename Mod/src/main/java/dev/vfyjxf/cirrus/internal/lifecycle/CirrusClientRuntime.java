@@ -11,7 +11,6 @@ import dev.vfyjxf.cirrus.api.recipe.execution.driver.context.SideContext;
 import dev.vfyjxf.cirrus.internal.integration.jei.JeiIntegration;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
 import dev.vfyjxf.cirrus.planning.bridge.WorldFacilityRegistry;
-import dev.vfyjxf.cirrus.recipe.classify.RecipeClassificationService;
 import dev.vfyjxf.cirrus.recipe.execution.ExecutionDriverApiImpl;
 import dev.vfyjxf.cirrus.recipe.execution.ExecutionTargetRecipeState;
 import dev.vfyjxf.cirrus.recipe.execution.driver.slot.CraftingTableExecutionDriver;
@@ -112,6 +111,5 @@ public final class CirrusClientRuntime {
         ExecutionTargetRecipeState.setPlanStateSource(null);
         CirrusPlanningRuntime.closeShared();
         ComponentCanonicalizer.clear();
-        RecipeClassificationService.clearRuntimeCaches();
     }
 }

@@ -5,6 +5,8 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.function.Consumer;
 
 /**
  * Lifecycle bridge for callers outside the jei integration that must react to
@@ -21,6 +23,7 @@ public final class JeiIntegration {
     private static volatile boolean systemsReady;
     @Nullable
     private static volatile List<Runnable> pendingCallbacks = List.of();
+    private static final CopyOnWriteArrayList<Consumer<Boolean>> readinessListeners = new CopyOnWriteArrayList<>();
 
     private JeiIntegration() {
         throw new AssertionError("This class should not be instantiated!");
@@ -68,7 +71,19 @@ public final class JeiIntegration {
         }
     }
 
-    /** Called by {@code CirrusJeiPlugin.onRuntimeAvailable} after the catalog rebuild. */
+    /**
+     * Registers a persistent listener notified whenever JEI system readiness flips between
+     * ready ({@code true}) and unavailable ({@code false}). If already ready at registration
+     * time, notifies the listener synchronously with {@code true}.
+     */
+    public static void addReadinessListener(Consumer<Boolean> listener) {
+        readinessListeners.add(listener);
+        if (systemsReady) {
+            listener.accept(true);
+        }
+    }
+
+    /** Called by {@code CirrusJeiPlugin.onRuntimeAvailable} after JEI runtime & catalog are live. */
     public static void markSystemsReady() {
         List<Runnable> toRun;
         synchronized (JeiIntegration.class) {
@@ -79,8 +94,26 @@ public final class JeiIntegration {
             toRun = pendingCallbacks;
             pendingCallbacks = List.of();
         }
+        for (Consumer<Boolean> listener : readinessListeners) {
+            listener.accept(true);
+        }
         for (Runnable callback : toRun == null ? List.<Runnable>of() : toRun) {
             callback.run();
+        }
+    }
+
+    /** Called when JEI runtime becomes unavailable (world unload / datapack reload). */
+    public static void markSystemsNotReady() {
+        boolean changed;
+        synchronized (JeiIntegration.class) {
+            changed = systemsReady;
+            systemsReady = false;
+            pendingCallbacks = List.of();
+        }
+        if (changed) {
+            for (Consumer<Boolean> listener : readinessListeners) {
+                listener.accept(false);
+            }
         }
     }
 
@@ -88,6 +121,7 @@ public final class JeiIntegration {
      * Test-only: clears the readiness flag and pending callbacks. The bridge is
      * a process-wide singleton, so tests need a way back to the pristine state.
      */
+
     static void resetForTests() {
         synchronized (JeiIntegration.class) {
             systemsReady = false;

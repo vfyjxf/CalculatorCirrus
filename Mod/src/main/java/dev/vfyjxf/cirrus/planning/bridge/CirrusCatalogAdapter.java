@@ -13,16 +13,20 @@ import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
 import dev.vfyjxf.cirrus.api.recipe.RecipeApi;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
-import dev.vfyjxf.cirrus.api.recipe.classify.ClassifyContent;
-import dev.vfyjxf.cirrus.api.recipe.classify.RecipeClassifyView;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
 import dev.vfyjxf.cirrus.api.recipe.content.constraint.RecipeConstraint;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.api.recipe.projection.ExecutionContext;
 import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionKeys;
+import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionPlugin;
 import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionSlot;
 import dev.vfyjxf.cirrus.api.recipe.projection.RecipeProjection;
+import dev.vfyjxf.cirrus.api.recipe.projection.context.ProjectionContextOption;
+import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionPipeline;
+import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionResult;
+import dev.vfyjxf.cirrus.api.recipe.projection.profile.ProjectionProfileStore;
 import dev.vfyjxf.cirrus.api.recipe.screening.RecipeScreeningHints;
 import dev.vfyjxf.cirrus.api.recipe.screening.RecipeUsePolicy;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystem;
@@ -32,12 +36,11 @@ import dev.vfyjxf.cirrus.api.recipe.system.ResolveResult;
 import dev.vfyjxf.cirrus.api.recipe.system.RoutingRecipeView;
 import dev.vfyjxf.cirrus.api.recipe.system.VanillaRecipeSystem;
 import dev.vfyjxf.cirrus.helper.RecipeHelper;
-import dev.vfyjxf.cirrus.planning.adapter.ClassifierVerdictBridge;
 import dev.vfyjxf.cirrus.planning.adapter.DropReason;
 import dev.vfyjxf.cirrus.planning.core.graph.DefaultSystemAdmissionPolicy;
+import dev.vfyjxf.cirrus.planning.governance.ModpackGovernanceRegistry;
 import dev.vfyjxf.cirrus.planning.normalize.JeiRecipeNormalizer;
 import dev.vfyjxf.cirrus.recipe.RecipeApiImpl;
-import dev.vfyjxf.cirrus.recipe.classify.RecipeClassificationService;
 import dev.vfyjxf.cirrus.recipe.system.jei.JeiCategoryRecipeSystem;
 import dev.vfyjxf.cirrus.util.CirrusNamespaces;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -55,19 +58,43 @@ import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinWorkerThread;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BooleanSupplier;
 
 public final class CirrusCatalogAdapter {
 
     private static final Logger logger = LoggerFactory.getLogger("CalculatorCirrus PlannerBridge");
     private static final int jeiCircuitBreakerThreshold = 8;
+    private static final int captureChunkSize = 256;
+    private static final int parallelCaptureThreshold = 512;
+    private static final int sharedCaptureWorkers = computeSharedWorkers();
+    private static final ForkJoinPool sharedCapturePool = createSharedPool();
+
+    private static int computeSharedWorkers() {
+        int cpus = Runtime.getRuntime().availableProcessors();
+        return cpus <= 1 ? 1 : Math.max(2, cpus - 1);
+    }
+
+    private static ForkJoinPool createSharedPool() {
+        AtomicInteger ids = new AtomicInteger(1);
+        ForkJoinPool.ForkJoinWorkerThreadFactory factory = pool -> {
+            ForkJoinWorkerThread thread = ForkJoinPool.defaultForkJoinWorkerThreadFactory.newThread(pool);
+            thread.setName("cirrus-catalog-capture-" + ids.getAndIncrement());
+            thread.setDaemon(true);
+            return thread;
+        };
+        return new ForkJoinPool(sharedCaptureWorkers, factory, null, false);
+    }
     private static final Namespace recyclingRole = CirrusNamespaces.ofInternal("screening/role/recycling");
 
     public record RecipeContentSource(
@@ -127,7 +154,19 @@ public final class CirrusCatalogAdapter {
         CaptureStats stats
     ) {}
 
-    public CirrusCatalogAdapter() {}
+    private final ProjectionProfileStore profileStore;
+
+    public CirrusCatalogAdapter() {
+        this(ProjectionProfileStore.instance());
+    }
+
+    public CirrusCatalogAdapter(ProjectionProfileStore profileStore) {
+        this.profileStore = Objects.requireNonNull(profileStore, "profileStore");
+    }
+
+    public ProjectionProfileStore profileStore() {
+        return profileStore;
+    }
 
     public SystemCapturePlan prepareCapturePlan() {
         long epoch = RecipeApiImpl.attachEpoch();
@@ -148,19 +187,12 @@ public final class CirrusCatalogAdapter {
             return Optional.empty();
         }
 
-        List<RawRecipeRecord> records = new ArrayList<>(4096);
-        List<RecipeEntry<?>> entriesByRef = new ArrayList<>(4096);
-        List<RecipeClassifyView> classifyViews = new ArrayList<>(4096);
-        Map<Long, RecipeUsePolicy> systemHintPolicies = new HashMap<>();
-        Set<ComponentStackKey> unresolvedOutputs = new TreeSet<>();
-        EnumMap<DropReason, Integer> drops = new EnumMap<>(DropReason.class);
         DefaultSystemAdmissionPolicy defaultPolicy = DefaultSystemAdmissionPolicy.defaults();
 
         int systemsVisited = 0;
         int systemsFailed = 0;
-        int recipesVisited = 0;
-        int recipesResolveFailed = 0;
-        int recipesExceptionFailed = 0;
+        List<CaptureChunkTask> tasks = new ArrayList<>();
+        int totalQueuedRecipes = 0;
 
         for (SystemSnapshot sysSnap : plan.systems()) {
             if (cancelled.getAsBoolean() || RecipeApiImpl.attachEpoch() != plan.attachEpoch()) {
@@ -190,64 +222,119 @@ public final class CirrusCatalogAdapter {
 
             boolean isJeiSystem = rawSystem instanceof JeiCategoryRecipeSystem<?>;
             boolean isVanillaSystem = rawSystem instanceof VanillaRecipeSystem<?>;
-            int sysSuccesses = 0;
-            int consecutiveExceptions = 0;
-
+            ArrayList<Object> recipeList = new ArrayList<>();
             for (Object rawRecipe : allRecipes) {
-                if (cancelled.getAsBoolean()) {
-                    return Optional.empty();
+                if (rawRecipe != null) {
+                    recipeList.add(rawRecipe);
                 }
-                if (rawRecipe == null) {
-                    continue;
-                }
-                recipesVisited++;
-                try {
-                    RecipeEntry<?> entry = createEntryUnchecked(rawSystem, rawRecipe);
-                    Optional<RecipeContentSource> sourceOpt = extractContentSourceOrThrow(entry, isJeiSystem);
-                    if (sourceOpt.isEmpty()) {
-                        recipesResolveFailed++;
-                        if (isVanillaSystem) {
-                            recordVanillaUnresolvedOutput(rawRecipe, unresolvedOutputs);
-                        }
-                        continue;
-                    }
-                    long sourceRef = entriesByRef.size() + 1L;
-                    AdaptOutcome adapted = adaptEntry(
-                        entry,
+            }
+            if (recipeList.isEmpty()) {
+                continue;
+            }
+            totalQueuedRecipes += recipeList.size();
+            // Preserve exact per-system sequential JEI circuit-breaker semantics; chunk large non-JEI systems
+            if (isJeiSystem || recipeList.size() < captureChunkSize * 2) {
+                tasks.add(
+                    new CaptureChunkTask(
+                        rawSystem,
                         systemId,
                         sourceKind,
                         sysSnap.machines(),
                         sysSnap.systemTags(),
-                        sourceOpt.get(),
-                        sourceRef,
-                        classifyViews.size()
-                    );
-                    sysSuccesses++;
-                    consecutiveExceptions = 0;
-                    if (adapted.record != null) {
-                        records.add(adapted.record);
-                        entriesByRef.add(entry);
-                        classifyViews.add(adapted.classifyView);
-                        RecipeUsePolicy hintPolicy = extractRoutingHintPolicy(entry);
-                        if (hintPolicy != null && hintPolicy != RecipeUsePolicy.normal) {
-                            systemHintPolicies.put(sourceRef, hintPolicy);
-                        }
-                    } else if (adapted.dropReason != null) {
-                        drops.merge(adapted.dropReason, 1, Integer::sum);
-                    }
-                } catch (RuntimeException | LinkageError e) {
-                    recipesExceptionFailed++;
-                    consecutiveExceptions++;
-                    if (isJeiSystem && sysSuccesses == 0 && consecutiveExceptions >= jeiCircuitBreakerThreshold) {
-                        systemsFailed++;
-                        logger.warn(
-                            "Circuit-breaking JEI recipe system {} after {} consecutive exceptions: {}",
+                        isJeiSystem,
+                        isVanillaSystem,
+                        recipeList,
+                        0,
+                        recipeList.size()
+                    )
+                );
+            } else {
+                for (int from = 0; from < recipeList.size(); from += captureChunkSize) {
+                    int to = Math.min(recipeList.size(), from + captureChunkSize);
+                    tasks.add(
+                        new CaptureChunkTask(
+                            rawSystem,
                             systemId,
-                            consecutiveExceptions,
-                            e.toString()
-                        );
-                        break;
-                    }
+                            sourceKind,
+                            sysSnap.machines(),
+                            sysSnap.systemTags(),
+                            false,
+                            isVanillaSystem,
+                            recipeList,
+                            from,
+                            to
+                        )
+                    );
+                }
+            }
+        }
+
+        ProjectionPipeline pipeline = ProjectionPipeline.fromRegistry();
+        ProjectionProfileStore.CompiledContexts projectionContexts = snapshotProjectionContexts(profileStore);
+        CaptureChunkResult[] chunkResults = executeCaptureTasks(
+            tasks,
+            totalQueuedRecipes,
+            plan.attachEpoch(),
+            cancelled,
+            pipeline,
+            projectionContexts
+        );
+        if (chunkResults == null) {
+            return Optional.empty();
+        }
+
+        int estimatedKept = Math.max(64, totalQueuedRecipes);
+        List<RawRecipeRecord> records = new ArrayList<>(estimatedKept);
+        List<RecipeEntry<?>> entriesByRef = new ArrayList<>(estimatedKept);
+        Map<Long, RecipeUsePolicy> systemHintPolicies = new HashMap<>();
+        Set<ComponentStackKey> unresolvedOutputs = new TreeSet<>();
+        EnumMap<DropReason, Integer> drops = new EnumMap<>(DropReason.class);
+
+        int recipesVisited = 0;
+        int recipesResolveFailed = 0;
+        int recipesExceptionFailed = 0;
+
+        for (CaptureChunkResult chunk : chunkResults) {
+            if (chunk == null) {
+                continue;
+            }
+            recipesVisited += chunk.recipesVisited;
+            recipesResolveFailed += chunk.recipesResolveFailed;
+            recipesExceptionFailed += chunk.recipesExceptionFailed;
+            if (chunk.systemFailed) {
+                systemsFailed++;
+            }
+            if (chunk.unresolvedOutputs != null) {
+                unresolvedOutputs.addAll(chunk.unresolvedOutputs);
+            }
+            if (chunk.drops != null) {
+                for (Map.Entry<DropReason, Integer> drop : chunk.drops.entrySet()) {
+                    drops.merge(drop.getKey(), drop.getValue(), Integer::sum);
+                }
+            }
+            for (KeptAdapted kept : chunk.kept) {
+                long sourceRef = entriesByRef.size() + 1L;
+                RawRecipeRecord r = kept.record;
+                RawRecipeRecord finalized = new RawRecipeRecord(
+                    r.systemId(),
+                    r.sourceKind(),
+                    r.explicitId(),
+                    r.machines(),
+                    r.inputs(),
+                    r.outputs(),
+                    r.recipeValues(),
+                    sourceRef,
+                    r.systemTags(),
+                    r.canonicalTags(),
+                    r.evidenceTier(),
+                    r.structuralFidelity(),
+                    r.semanticKey(),
+                    r.hasOpaqueConstraint()
+                );
+                records.add(finalized);
+                entriesByRef.add(kept.entry);
+                if (kept.hintPolicy != null) {
+                    systemHintPolicies.put(sourceRef, kept.hintPolicy);
                 }
             }
         }
@@ -259,22 +346,12 @@ public final class CirrusCatalogAdapter {
         // Stage J1-J4 universal JEI normalization, dual-layer canonical tagging, and SPI enrichers.
         JeiRecipeNormalizer.NormalizationResult normalized = JeiRecipeNormalizer.normalize(
             records,
-            List.of(),
+            ModpackGovernanceRegistry.instance().activePatches(),
             PlanningExtensionRegistry.instance().recipeEnrichers()
         );
         List<RawRecipeRecord> finalRecords = normalized.normalizedRecords();
 
-        long[] sourceRefs = new long[finalRecords.size()];
-        for (int i = 0; i < finalRecords.size(); i++) {
-            sourceRefs[i] = finalRecords.get(i).sourceRef();
-        }
-        SystemAdmissionPolicy policy = ClassifierVerdictBridge.classifyToPolicy(
-            defaultPolicy,
-            RecipeClassificationService.classifier(),
-            classifyViews,
-            sourceRefs,
-            systemHintPolicies
-        );
+        SystemAdmissionPolicy policy = defaultPolicy.withSystemHintPolicies(systemHintPolicies);
 
         RawRecipeCatalogSnapshot snapshot = new RawRecipeCatalogSnapshot(catalogVersion, finalRecords, unresolvedOutputs);
         CaptureStats stats = new CaptureStats(
@@ -314,39 +391,95 @@ public final class CirrusCatalogAdapter {
     }
 
     public static Optional<RecipeContentSource> contentSource(RecipeEntry<?> entry) {
-        Objects.requireNonNull(entry, "entry");
-        return extractContentSourceSafe(entry, entry.system() instanceof JeiCategoryRecipeSystem<?>);
+        return contentSource(entry, ProjectionProfileStore.instance());
     }
 
-    private static Optional<RecipeContentSource> extractContentSourceSafe(RecipeEntry<?> entry, boolean isJeiSystem) {
+    public static Optional<RecipeContentSource> contentSource(
+        RecipeEntry<?> entry,
+        ProjectionProfileStore profileStore
+    ) {
+        Objects.requireNonNull(entry, "entry");
+        Objects.requireNonNull(profileStore, "profileStore");
+        ProjectionPipeline pipeline = ProjectionPipeline.fromRegistry();
+        ProjectionProfileStore.CompiledContexts compiledContexts = snapshotProjectionContexts(profileStore);
+        return extractContentSourceSafe(
+            entry,
+            entry.system() instanceof JeiCategoryRecipeSystem<?>,
+            pipeline,
+            compiledContexts
+        );
+    }
+
+    private static ProjectionProfileStore.CompiledContexts snapshotProjectionContexts(
+        ProjectionProfileStore store
+    ) {
+        List<ProjectionPlugin> plugins = new ArrayList<>();
+        List<ProjectionContextOption<?>> options = new ArrayList<>();
         try {
-            return extractContentSourceOrThrow(entry, isJeiSystem);
+            RecipeApi api = RecipeApiImpl.instance();
+            if (api != null) {
+                for (ProjectionPlugin p : api.projectionPlugins()) {
+                    plugins.add(p);
+                }
+                for (ProjectionContextOption<?> o : api.projectionContextOptions()) {
+                    options.add(o);
+                }
+            }
+        } catch (RuntimeException | LinkageError ignored) {}
+        return store.snapshotContexts(plugins, options);
+    }
+
+    private static Optional<RecipeContentSource> extractContentSourceSafe(
+        RecipeEntry<?> entry,
+        boolean isJeiSystem,
+        @Nullable ProjectionPipeline pipeline,
+        ProjectionProfileStore.@Nullable CompiledContexts projectionContexts
+    ) {
+        try {
+            return extractContentSourceOrThrow(entry, isJeiSystem, pipeline, projectionContexts);
         } catch (RuntimeException | LinkageError e) {
             return Optional.empty();
         }
     }
 
+    private static @Nullable ResourceLocation safeEntryId(RecipeEntry<?> entry) {
+        try {
+            return entry.id();
+        } catch (RuntimeException | LinkageError ignored) {
+            return null;
+        }
+    }
+
     private static Optional<RecipeContentSource> extractContentSourceOrThrow(
         RecipeEntry<?> entry,
-        boolean isJeiSystem
+        boolean isJeiSystem,
+        @Nullable ProjectionPipeline pipeline,
+        ProjectionProfileStore.@Nullable CompiledContexts projectionContexts
     ) {
-        RoutingRecipeView view = routingViewUnchecked(entry);
-        if (view != null) {
-            List<InputContent> inputs = toList(view.inputs());
-            List<OutputContent> outputs = toList(view.outputs());
-            Map<Integer, Integer> durabilityCosts = null;
-            for (int i = 0; i < inputs.size(); i++) {
-                if (inputs.get(i) instanceof DurabilityContent durability && durability.durabilityCost() > 0) {
-                    if (durabilityCosts == null) {
-                        durabilityCosts = new HashMap<>(2);
+        boolean hasExplicitProjectionBinding = projectionContexts != null
+                && pipeline != null
+                && !pipeline.isEmpty()
+                && projectionContexts.hasExplicitBinding(entry.systemId(), safeEntryId(entry));
+
+        if (!hasExplicitProjectionBinding) {
+            RoutingRecipeView view = routingViewUnchecked(entry);
+            if (view != null) {
+                List<InputContent> inputs = toList(view.inputs());
+                List<OutputContent> outputs = toList(view.outputs());
+                Map<Integer, Integer> durabilityCosts = null;
+                for (int i = 0; i < inputs.size(); i++) {
+                    if (inputs.get(i) instanceof DurabilityContent durability && durability.durabilityCost() > 0) {
+                        if (durabilityCosts == null) {
+                            durabilityCosts = new HashMap<>(2);
+                        }
+                        durabilityCosts.put(i, durability.durabilityCost());
                     }
-                    durabilityCosts.put(i, durability.durabilityCost());
                 }
+                return Optional.of(new RecipeContentSource(inputs, outputs, durabilityCosts == null ? Map.of() : durabilityCosts));
             }
-            return Optional.of(new RecipeContentSource(inputs, outputs, durabilityCosts == null ? Map.of() : durabilityCosts));
-        }
-        if (isJeiSystem) {
-            return Optional.empty();
+            if (isJeiSystem) {
+                return Optional.empty();
+            }
         }
         ResolveResult resolved = entry.resolveResult(ResolveContext.empty());
         if (resolved == null || !resolved.resolved()) {
@@ -355,6 +488,16 @@ public final class CirrusCatalogAdapter {
         RecipeProjection projection = resolved.projection();
         if (projection == null) {
             return Optional.empty();
+        }
+        if (pipeline != null && !pipeline.isEmpty()) {
+            ExecutionContext evalCtx = projectionContexts != null
+                    ? projectionContexts.contextFor(entry.systemId(), safeEntryId(entry))
+                    : ProjectionProfileStore.instance().snapshotContexts(List.of(), List.of()).activeContext();
+            ProjectionResult evaluated = pipeline.evaluate(evalCtx, projection);
+            if (!evaluated.runnable()) {
+                return Optional.empty();
+            }
+            projection = evaluated.projected();
         }
         List<InputContent> inputs = new ArrayList<>(projection.inputs().size());
         Map<Integer, Integer> durabilityCosts = null;
@@ -413,8 +556,7 @@ public final class CirrusCatalogAdapter {
         List<MachineEntry> machines,
         Set<Namespace> systemTags,
         RecipeContentSource source,
-        long sourceRef,
-        int classifyIndex
+        long sourceRef
     ) {
         if (source.inputs().isEmpty() || source.outputs().isEmpty()) {
             return AdaptOutcome.dropped(DropReason.emptySlotLists);
@@ -423,8 +565,6 @@ public final class CirrusCatalogAdapter {
         List<RawOutputSlot> outputs = new ArrayList<>(source.outputs().size());
         List<RawOutputSlot> catalystReturns = null;
         Map<Namespace, Double> recipeValues = null;
-        List<ClassifyContent> cInputs = new ArrayList<>(source.inputs().size());
-        List<ClassifyContent> cOutputs = new ArrayList<>(source.outputs().size());
 
         for (int i = 0; i < source.inputs().size(); i++) {
             InputContent in = source.inputs().get(i);
@@ -438,9 +578,6 @@ public final class CirrusCatalogAdapter {
                     recipeValues = new LinkedHashMap<>();
                 }
                 recipeValues.merge(mapped.valueTypeId(), mapped.valueAmount(), Double::sum);
-                cInputs.add(
-                    new ClassifyContent(ClassifyContent.Kind.value, Set.of(), null, mapped.valueAmount(), in.chance())
-                );
             } else if (mapped.slot() != null) {
                 inputs.add(mapped.slot());
                 if (mapped.catalystReturnOutput() != null) {
@@ -449,7 +586,6 @@ public final class CirrusCatalogAdapter {
                     }
                     catalystReturns.add(mapped.catalystReturnOutput());
                 }
-                cInputs.add(toClassifyInput(mapped.slot(), in.chance()));
             }
         }
 
@@ -462,15 +598,8 @@ public final class CirrusCatalogAdapter {
             if (mapped.dropReason() != null) {
                 return AdaptOutcome.dropped(mapped.dropReason());
             }
-            if (mapped.valueTypeId() != null) {
-                cOutputs.add(
-                    new ClassifyContent(ClassifyContent.Kind.value, Set.of(), null, mapped.valueAmount(), out.chance())
-                );
-            } else if (mapped.slot() != null) {
+            if (mapped.valueTypeId() == null && mapped.slot() != null) {
                 outputs.add(mapped.slot());
-                cOutputs.add(
-                    ClassifyContent.stack(mapped.slot().resource().displayId(), mapped.slot().amount(), out.chance())
-                );
             }
         }
 
@@ -508,37 +637,7 @@ public final class CirrusCatalogAdapter {
             Optional.empty(),
             opaqueConstraint
         );
-        List<String> classifyMachineIds = new ArrayList<>(machines.size());
-        for (MachineEntry m : machines) {
-            classifyMachineIds.add(m.contentKey().map(ComponentStackKey::displayId).orElseGet(m::canonicalKey));
-        }
-        RecipeClassifyView view = new RecipeClassifyView(
-            classifyIndex,
-            systemId.toString(),
-            rawId == null ? "" : rawId.toString(),
-            classifyMachineIds,
-            cInputs,
-            cOutputs
-        );
-        return AdaptOutcome.kept(record, view);
-    }
-
-    private static ClassifyContent toClassifyInput(RawIngredientSlot slot, float chance) {
-        if (slot.tagKey().isPresent()) {
-            Set<String> ids = new LinkedHashSet<>(slot.candidates().size());
-            for (ComponentStackKey cand : slot.candidates()) {
-                ids.add(cand.displayId());
-            }
-            return ClassifyContent.tag(slot.tagKey().get().location().toString(), ids, slot.amount(), chance);
-        }
-        if (slot.candidates().size() == 1) {
-            return ClassifyContent.stack(slot.candidates().get(0).displayId(), slot.amount(), chance);
-        }
-        Set<String> ids = new LinkedHashSet<>(slot.candidates().size());
-        for (ComponentStackKey cand : slot.candidates()) {
-            ids.add(cand.displayId());
-        }
-        return new ClassifyContent(ClassifyContent.Kind.any, ids, null, slot.amount(), chance);
+        return AdaptOutcome.kept(record);
     }
 
     private static void recordVanillaUnresolvedOutput(Object rawRecipe, Set<ComponentStackKey> unresolvedOutputs) {
@@ -638,15 +737,192 @@ public final class CirrusCatalogAdapter {
 
     private record AdaptOutcome(
         @Nullable RawRecipeRecord record,
-        @Nullable RecipeClassifyView classifyView,
         @Nullable DropReason dropReason
     ) {
-        static AdaptOutcome kept(RawRecipeRecord record, RecipeClassifyView view) {
-            return new AdaptOutcome(record, view, null);
+        static AdaptOutcome kept(RawRecipeRecord record) {
+            return new AdaptOutcome(record, null);
         }
 
         static AdaptOutcome dropped(DropReason reason) {
-            return new AdaptOutcome(null, null, reason);
+            return new AdaptOutcome(null, reason);
         }
     }
+
+    private static CaptureChunkResult @Nullable [] executeCaptureTasks(
+        List<CaptureChunkTask> tasks,
+        int totalRecipes,
+        long attachEpoch,
+        BooleanSupplier cancelled,
+        ProjectionPipeline pipeline,
+        ProjectionProfileStore.CompiledContexts projectionContexts
+    ) {
+        if (tasks.isEmpty()) {
+            return new CaptureChunkResult[0];
+        }
+        CaptureChunkResult[] results = new CaptureChunkResult[tasks.size()];
+        int workers = Math.min(tasks.size(), sharedCaptureWorkers);
+        if (totalRecipes < parallelCaptureThreshold || workers <= 1) {
+            for (int i = 0; i < tasks.size(); i++) {
+                if (cancelled.getAsBoolean() || RecipeApiImpl.attachEpoch() != attachEpoch) {
+                    return null;
+                }
+                CaptureChunkResult res = runCaptureChunk(tasks.get(i), attachEpoch, cancelled, pipeline, projectionContexts);
+                if (res == null) {
+                    return null;
+                }
+                results[i] = res;
+            }
+            return results;
+        }
+        AtomicInteger nextTask = new AtomicInteger();
+        try {
+            ArrayList<Future<Boolean>> futures = new ArrayList<>(workers);
+            for (int w = 0; w < workers; w++) {
+                futures.add(sharedCapturePool.submit(() -> {
+                    while (true) {
+                        int idx = nextTask.getAndIncrement();
+                        if (idx >= tasks.size()) {
+                            return true;
+                        }
+                        if (cancelled.getAsBoolean() || RecipeApiImpl.attachEpoch() != attachEpoch) {
+                            return false;
+                        }
+                        CaptureChunkResult res = runCaptureChunk(tasks.get(idx), attachEpoch, cancelled, pipeline, projectionContexts);
+                        if (res == null) {
+                            return false;
+                        }
+                        results[idx] = res;
+                    }
+                }));
+            }
+            boolean allOk = true;
+            for (Future<Boolean> future : futures) {
+                if (!Boolean.TRUE.equals(future.get())) {
+                    allOk = false;
+                }
+            }
+            return allOk ? results : null;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return null;
+        } catch (ExecutionException e) {
+            throw new IllegalStateException("Failed capturing recipe catalog in parallel", e.getCause());
+        }
+    }
+
+    private static @Nullable CaptureChunkResult runCaptureChunk(
+        CaptureChunkTask task,
+        long attachEpoch,
+        BooleanSupplier cancelled,
+        ProjectionPipeline pipeline,
+        ProjectionProfileStore.CompiledContexts projectionContexts
+    ) {
+        int count = task.to - task.from;
+        ArrayList<KeptAdapted> kept = new ArrayList<>(Math.min(count, 256));
+        Set<ComponentStackKey> unresolvedOutputs = null;
+        EnumMap<DropReason, Integer> drops = null;
+        int recipesVisited = 0;
+        int recipesResolveFailed = 0;
+        int recipesExceptionFailed = 0;
+        int sysSuccesses = 0;
+        int consecutiveExceptions = 0;
+        boolean systemFailed = false;
+
+        for (int idx = task.from; idx < task.to; idx++) {
+            if ((idx & 31) == 0 && (cancelled.getAsBoolean() || RecipeApiImpl.attachEpoch() != attachEpoch)) {
+                return null;
+            }
+            Object rawRecipe = task.recipes.get(idx);
+            recipesVisited++;
+            try {
+                RecipeEntry<?> entry = createEntryUnchecked(task.system, rawRecipe);
+                Optional<RecipeContentSource> sourceOpt = extractContentSourceOrThrow(
+                    entry,
+                    task.isJeiSystem,
+                    pipeline,
+                    projectionContexts
+                );
+                if (sourceOpt.isEmpty()) {
+                    recipesResolveFailed++;
+                    if (task.isVanillaSystem) {
+                        if (unresolvedOutputs == null) {
+                            unresolvedOutputs = new TreeSet<>();
+                        }
+                        recordVanillaUnresolvedOutput(rawRecipe, unresolvedOutputs);
+                    }
+                    continue;
+                }
+                AdaptOutcome adapted = adaptEntry(
+                    entry,
+                    task.systemId,
+                    task.sourceKind,
+                    task.machines,
+                    task.systemTags,
+                    sourceOpt.get(),
+                    0L
+                );
+                sysSuccesses++;
+                consecutiveExceptions = 0;
+                if (adapted.record != null) {
+                    RecipeUsePolicy hintPolicy = extractRoutingHintPolicy(entry);
+                    RecipeUsePolicy effectiveHint = (hintPolicy != null && hintPolicy != RecipeUsePolicy.normal)
+                            ? hintPolicy
+                            : null;
+                    kept.add(new KeptAdapted(adapted.record, entry, effectiveHint));
+                } else if (adapted.dropReason != null) {
+                    if (drops == null) {
+                        drops = new EnumMap<>(DropReason.class);
+                    }
+                    drops.merge(adapted.dropReason, 1, Integer::sum);
+                }
+            } catch (RuntimeException | LinkageError e) {
+                recipesExceptionFailed++;
+                consecutiveExceptions++;
+                if (task.isJeiSystem && sysSuccesses == 0 && consecutiveExceptions >= jeiCircuitBreakerThreshold) {
+                    systemFailed = true;
+                    logger.warn(
+                        "Circuit-breaking JEI recipe system {} after {} consecutive exceptions: {}",
+                        task.systemId,
+                        consecutiveExceptions,
+                        e.toString()
+                    );
+                    break;
+                }
+            }
+        }
+        return new CaptureChunkResult(
+            kept,
+            unresolvedOutputs,
+            drops,
+            recipesVisited,
+            recipesResolveFailed,
+            recipesExceptionFailed,
+            systemFailed
+        );
+    }
+
+    private record CaptureChunkTask(
+        RecipeSystem<?> system,
+        Namespace systemId,
+        String sourceKind,
+        List<MachineEntry> machines,
+        Set<Namespace> systemTags,
+        boolean isJeiSystem,
+        boolean isVanillaSystem,
+        List<Object> recipes,
+        int from,
+        int to
+    ) {}
+
+    private record KeptAdapted(RawRecipeRecord record, RecipeEntry<?> entry, @Nullable RecipeUsePolicy hintPolicy) {}
+
+    private record CaptureChunkResult(
+        List<KeptAdapted> kept,
+        @Nullable Set<ComponentStackKey> unresolvedOutputs,
+        @Nullable EnumMap<DropReason, Integer> drops,
+        int recipesVisited,
+        int recipesResolveFailed,
+        int recipesExceptionFailed,
+        boolean systemFailed
+    ) {}
 }

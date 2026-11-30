@@ -6,6 +6,7 @@ import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
+import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeButtons;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cirrus.ui.workbench.state.WorkbenchUiSnapshot;
@@ -15,8 +16,6 @@ import dev.vfyjxf.cloudlib.api.math.Rect;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
-import dev.vfyjxf.cloudlib.api.ui.floating.FloatingEffect;
-import dev.vfyjxf.cloudlib.api.ui.floating.FloatingPlacement;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
@@ -25,12 +24,13 @@ import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
-import static dev.vfyjxf.cloudlib.api.ui.floating.FloatingMiddlewares.offset;
-import static dev.vfyjxf.cloudlib.api.ui.floating.FloatingMiddlewares.shift;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexGrow;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexShrink;
+import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.insetLeft;
+import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.insetTop;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.minHeight;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.minWidth;
+import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.positionAbsolute;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.sizeOf;
 
 /**
@@ -42,14 +42,15 @@ public class ParetoScatterPlotWidget extends Widget {
     public static final int selectedRing = 12;
     public static final int compareRing = 10;
     public static final int gridDivisions = 4;
-    public static final int headerHeight = 12;
-    public static final int footerHeight = 14;
+    public static final int headerHeight = 14;
+    public static final int footerHeight = 24;
     public static final double dragThresholdPx = 3.0;
 
     private final CoPilotHost host;
     private ParetoGeometry.Axis xAxis = ParetoGeometry.Axis.capital;
     private ParetoGeometry.Axis yAxis = ParetoGeometry.Axis.human;
     private @Nullable AxisPopup popup;
+    private boolean popupForX;
     private @Nullable String pressedPlanId;
     private @Nullable String draggingPlanId;
     private double pressX;
@@ -64,12 +65,11 @@ public class ParetoScatterPlotWidget extends Widget {
                 return EventDispatch.pass;
             }
             FloatPos local = input.mouseRelative(this);
-            if (axisButtonRect(true).contains(local.x(), local.y())) {
-                togglePopup(true);
-                return EventDispatch.consumed;
-            }
-            if (axisButtonRect(false).contains(local.x(), local.y())) {
-                togglePopup(false);
+            if (axisButtonRect(true).contains(local.x(), local.y())
+                    || axisButtonRect(false).contains(local.x(), local.y())) {
+                pressedPlanId = null;
+                draggingPlanId = null;
+                context.consume();
                 return EventDispatch.consumed;
             }
             pressedPlanId = pointAt(local.x(), local.y());
@@ -77,6 +77,25 @@ public class ParetoScatterPlotWidget extends Widget {
             pressY = local.y();
             draggingPlanId = null;
             return pressedPlanId != null ? EventDispatch.consumed : EventDispatch.pass;
+        });
+        onMouseClick((input, clickCount, context) -> {
+            if (!input.isLeftClick()) {
+                return EventDispatch.pass;
+            }
+            FloatPos local = input.mouseRelative(this);
+            if (axisButtonRect(true).contains(local.x(), local.y())) {
+                togglePopup(true);
+                CirrusUiSound.playClickSound();
+                context.consume();
+                return EventDispatch.consumed;
+            }
+            if (axisButtonRect(false).contains(local.x(), local.y())) {
+                togglePopup(false);
+                CirrusUiSound.playClickSound();
+                context.consume();
+                return EventDispatch.consumed;
+            }
+            return EventDispatch.pass;
         });
         onMouseDragged((input, deltaX, deltaY, context) -> {
             if (pressedPlanId == null) {
@@ -117,6 +136,7 @@ public class ParetoScatterPlotWidget extends Widget {
             return EventDispatch.pass;
         });
         onMouseLeave((mouseX, mouseY, context) -> hoveredPlanId = null);
+        onUnmount(this::closePopup);
     }
 
     public CoPilotHost host() {
@@ -174,16 +194,18 @@ public class ParetoScatterPlotWidget extends Widget {
     }
 
     public Rect plotFrame() {
-        int available = Math.min(Math.max(1, width() - 8), Math.max(1, height() - headerHeight - footerHeight - 8));
+        int available = Math.min(Math.max(1, width() - 12), Math.max(1, height() - headerHeight - footerHeight - 10));
         int x = Math.max(0, (width() - available) / 2);
-        int y = headerHeight + Math.max(0, (height() - headerHeight - footerHeight - available) / 2);
+        int y = headerHeight + 4;
         return new Rect(x, y, available, available);
     }
 
     public Rect axisButtonRect(boolean forX) {
-        int btnWidth = Math.min(62, Math.max(40, (width() - 16) / 3));
-        int y = Math.max(0, height() - footerHeight + 1);
-        return new Rect(forX ? 4 : btnWidth + 8, y, btnWidth, footerHeight - 2);
+        Rect frame = plotFrame();
+        int btnHeight = 18;
+        int btnWidth = Math.min(72, Math.max(50, (width() - 16) / 3));
+        int y = Math.min(Math.max(0, height() - btnHeight - 4), frame.bottom() + 6);
+        return new Rect(forX ? 4 : btnWidth + 8, y, btnWidth, btnHeight);
     }
 
     public @Nullable String pointAt(double localX, double localY) {
@@ -208,25 +230,46 @@ public class ParetoScatterPlotWidget extends Widget {
 
     public void togglePopup(boolean forX) {
         if (popup != null) {
+            boolean wasSameAxis = popupForX == forX;
             closePopup();
-            return;
+            if (wasSameAxis) {
+                return;
+            }
         }
         if (!lifecycle().mounted()) {
             return;
         }
-        AxisPopup next = new AxisPopup(host::palette, forX ? xAxis : yAxis, axis -> {
+        AxisPopup next = new AxisPopup(host::palette, forX, forX ? xAxis : yAxis, axis -> {
             if (forX) {
                 setXAxis(axis);
             } else {
                 setYAxis(axis);
             }
+            CirrusUiSound.playClickSound();
+            closePopup();
         });
-        next.setClickGroup(this);
-        next.onClickOutside(context -> scheduleClosePopup());
+        boolean[] armed = {false};
+        next.setClickGroup(next);
+        next.onClickOutside(context -> {
+            if (armed[0]) {
+                scheduleClosePopup();
+            }
+        });
+        scene().nextTick(() -> armed[0] = true);
         Rect anchor = axisButtonRect(forX);
-        next.useEffect(FloatingEffect.create(this, FloatingPlacement.topStart, offset(4, anchor.x()), shift(4)));
+        FloatPos anchorScene = localToScene(anchor.x(), anchor.y());
+        int popupW = AxisPopup.width;
+        int popupH = AxisPopup.popupHeight();
+        int rootW = Math.max(popupW + 8, scene().root().width());
+        int rootH = Math.max(popupH + 8, scene().root().height());
+        int popupX = Math.max(4, Math.min(rootW - popupW - 4, (int) Math.round(anchorScene.x)));
+        int aboveY = (int) Math.round(anchorScene.y) - popupH - 3;
+        int belowY = (int) Math.round(anchorScene.y) + anchor.height() + 3;
+        int popupY = aboveY >= 4 ? aboveY : Math.max(4, Math.min(rootH - popupH - 4, belowY));
+        next.useStyle(positionAbsolute(), insetLeft(popupX), insetTop(popupY), sizeOf(popupW, popupH));
         addRootWidget(scene().root(), next);
         popup = next;
+        popupForX = forX;
     }
 
     public void closePopup() {
@@ -338,13 +381,15 @@ public class ParetoScatterPlotWidget extends Widget {
     private void renderFooter(SceneCanvas canvas, CirrusPalette palette, int mouseX, int mouseY) {
         Rect xButton = axisButtonRect(true);
         Rect yButton = axisButtonRect(false);
-        renderAxisButton(canvas, palette, xButton, "X", xAxis, xButton.contains(mouseX, mouseY));
-        renderAxisButton(canvas, palette, yButton, "Y", yAxis, yButton.contains(mouseX, mouseY));
+        boolean xActive = popup != null && popupForX;
+        boolean yActive = popup != null && !popupForX;
+        renderAxisButton(canvas, palette, xButton, "X", xAxis, xButton.contains(mouseX, mouseY), xActive);
+        renderAxisButton(canvas, palette, yButton, "Y", yAxis, yButton.contains(mouseX, mouseY), yActive);
         CoPilotPaint.textRight(
             canvas,
             CirrusLangs.Workbench.Pareto.betterDir.get(),
             width() - 4,
-            Math.max(0, height() - footerHeight + 3),
+            ChromeText.centeredY(xButton.y(), xButton.height() - 2, canvas),
             palette.textMuted()
         );
     }
@@ -355,30 +400,43 @@ public class ParetoScatterPlotWidget extends Widget {
         Rect rect,
         String prefix,
         ParetoGeometry.Axis axis,
-        boolean hover
+        boolean hover,
+        boolean active
     ) {
-        OreUiPaint.raisedButton(
-            canvas,
-            rect.x(),
-            rect.y(),
-            rect.width(),
-            rect.height(),
-            palette,
-            false,
-            hover,
-            false,
-            false
-        );
+        if (active) {
+            OreUiPaint.selectedToggle(canvas, rect.x(), rect.y(), rect.width(), rect.height(), palette, hover);
+        } else {
+            OreUiPaint.raisedButton(
+                canvas,
+                rect.x(),
+                rect.y(),
+                rect.width(),
+                rect.height(),
+                palette,
+                false,
+                hover,
+                false,
+                false
+            );
+        }
+        int faceH = rect.height() - (active ? 0 : 2);
+        int ink = active ? palette.focusRing() : palette.textPrimary();
         CoPilotPaint.text(
             canvas,
             CoPilotPaint.fit(
                 canvas,
                 Component.literal(prefix + ": " + axis.shortLabel().getString()),
-                Math.max(8, rect.width() - 6)
+                Math.max(8, rect.width() - 18)
             ),
-            rect.x() + 3,
-            ChromeText.centeredY(rect.y(), rect.height() - 1, canvas),
-            palette.textPrimary()
+            rect.x() + 5,
+            ChromeText.centeredY(rect.y(), faceH, canvas),
+            ink
+        );
+        ChromeButtons.caretDown(
+            canvas,
+            rect.right() - 11,
+            rect.y() + Math.max(2, (faceH - 4) / 2),
+            active ? palette.focusRing() : palette.textSecondary()
         );
     }
 
@@ -430,37 +488,49 @@ public class ParetoScatterPlotWidget extends Widget {
     }
 
     private static String costLine(ParetoGeometry.Axis axis, double value) {
-        return axis.shortLabel().getString() + " " + CoPilotPaint.decimal(value, 1);
+        String formatted = axis.inSeconds()
+                ? (value > 0.05 ? CoPilotPaint.decimal(value, 1) + "s" : "-")
+                : CoPilotPaint.decimal(value, 1);
+        return axis.shortLabel().getString() + " " + formatted;
     }
 
-    /** The five-row popup of an axis dropdown. */
+    /** The axis selector popup anchored directly above the clicked X/Y axis button. */
     static final class AxisPopup extends WidgetGroup<Widget> {
 
-        private static final int rowHeight = 14;
-        private static final int width = 66;
+        private static final int headerH = 14;
+        private static final int rowHeight = 15;
+        private static final int width = 88;
         private final @Nullable Supplier<CirrusPalette> paletteSupplier;
+        private final boolean forX;
         private final ParetoGeometry.Axis current;
         private final Consumer<ParetoGeometry.Axis> onPick;
 
+        static int popupHeight() {
+            return headerH + rowHeight * ParetoGeometry.Axis.values().length + 4;
+        }
+
         AxisPopup(ParetoGeometry.Axis current, Consumer<ParetoGeometry.Axis> onPick) {
-            this(null, current, onPick);
+            this(null, true, current, onPick);
         }
 
         AxisPopup(
             @Nullable Supplier<CirrusPalette> paletteSupplier,
+            boolean forX,
             ParetoGeometry.Axis current,
             Consumer<ParetoGeometry.Axis> onPick
         ) {
             this.paletteSupplier = paletteSupplier;
+            this.forX = forX;
             this.current = current;
             this.onPick = onPick;
-            useStyle(sizeOf(width, rowHeight * ParetoGeometry.Axis.values().length + 2));
+            useStyle(sizeOf(width, popupHeight()));
             onMouseClick((input, clickCount, context) -> {
                 if (!input.isLeftClick()) {
                     return EventDispatch.pass;
                 }
                 FloatPos local = input.mouseRelative(this);
-                int index = (int) ((local.y() - 1) / rowHeight);
+                int relY = (int) local.y() - headerH - 2;
+                int index = relY < 0 ? -1 : relY / rowHeight;
                 ParetoGeometry.Axis[] all = ParetoGeometry.Axis.values();
                 if (index >= 0 && index < all.length) {
                     onPick.accept(all[index]);
@@ -474,24 +544,45 @@ public class ParetoScatterPlotWidget extends Widget {
         @Override
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
             CirrusPalette palette = paletteSupplier != null ? paletteSupplier.get() : CirrusUiTheme.palette(this);
-            int width = width();
-            int height = height();
-            OreUiPaint.popover(canvas, 0, 0, width, height, palette);
+            int w = width();
+            int h = height();
+            OreUiPaint.popover(canvas, 0, 0, w, h, palette);
+            OreUiPaint.headerBand(canvas, 1, 1, w - 2, headerH, palette, false);
+            Component title = Component.translatable(
+                forX ? "cirrus.ui.workbench.scatter.pick_x_axis" : "cirrus.ui.workbench.scatter.pick_y_axis"
+            );
+            ChromeText.drawFitted(
+                canvas,
+                title,
+                5,
+                ChromeText.centeredY(1, headerH, canvas),
+                Math.max(12, w - 10),
+                palette.textSecondary()
+            );
             ParetoGeometry.Axis[] all = ParetoGeometry.Axis.values();
-            int hoveredRow = (int) ((mouseY - 1) / rowHeight);
+            int listTop = headerH + 2;
+            int hoveredRow = (mouseX >= 1 && mouseX < w - 1 && mouseY >= listTop)
+                    ? (mouseY - listTop) / rowHeight
+                    : -1;
             for (int index = 0; index < all.length; index++) {
-                int rowY = 1 + index * rowHeight;
+                int rowY = listTop + index * rowHeight;
                 boolean hover = index == hoveredRow;
-                if (hover) {
-                    canvas.fill(1, rowY, width - 2, rowHeight, palette.cardSurfaceHover());
-                }
                 boolean selected = all[index] == current;
-                canvas.drawString(
+                if (selected) {
+                    canvas.fill(2, rowY, w - 4, rowHeight - 1, OreUiPaint.withAlpha(palette.focusRing(), 0.20f));
+                } else if (hover) {
+                    canvas.fill(2, rowY, w - 4, rowHeight - 1, palette.cardSurfaceHover());
+                }
+                if (selected) {
+                    canvas.fill(2, rowY + 2, 2, rowHeight - 5, palette.focusRing());
+                }
+                ChromeText.drawFitted(
+                    canvas,
                     all[index].shortLabel(),
-                    6,
+                    8,
                     ChromeText.centeredY(rowY, rowHeight, canvas),
-                    selected ? palette.focusRing() : palette.textPrimary(),
-                    false
+                    Math.max(12, w - 14),
+                    selected ? palette.focusRing() : palette.textPrimary()
                 );
             }
         }

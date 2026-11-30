@@ -28,6 +28,7 @@ import dev.vfyjxf.cirrus.api.planning.service.PlanningDiagnostics;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningResult;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningStatus;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
+import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
@@ -264,8 +265,10 @@ class WorkbenchLayoutAndMotionContractTest {
             TopCommandDockWidget topDock = chrome(shell, TopCommandDockWidget.class);
             assertEquals(20, topDock.liveStockToggle().width());
             assertEquals(13, topDock.liveStockToggle().height());
+            assertFalse(topDock.searchField().visible());
+            topDock.toggleSearchExpanded();
+            relayout(scene);
             assertTrue(topDock.searchField().visible());
-            assertTrue(topDock.searchRect().width() >= 100);
             assertTrue(topDock.sendSlotRect().width() >= 108);
             assertTrue(topDock.presetSlotRect().width() >= 68);
 
@@ -282,6 +285,8 @@ class WorkbenchLayoutAndMotionContractTest {
             assertEquals(0, topDock.searchRect().width(), "search must collapse cleanly in compact breakpoint");
             assertEquals(24, topDock.sendSlotRect().width());
         } finally {
+            ExecutionOverlayClientConfig.setWorkbenchLeftDockCollapsed(ExecutionOverlayClientConfig.workbenchLeftDockCollapsedDefault);
+            ExecutionOverlayClientConfig.setWorkbenchRightDockPreference(ExecutionOverlayClientConfig.workbenchRightDockPreferenceDefault);
             shell.shutdown();
             scene.destroy();
         }
@@ -369,9 +374,23 @@ class WorkbenchLayoutAndMotionContractTest {
 
     @Test
     void collapsibleDocksTabCloseTrackpadGesturesAndAssistantModesWork() {
+        ExecutionOverlayClientConfig.setWorkbenchLeftDockCollapsed(ExecutionOverlayClientConfig.workbenchLeftDockCollapsedDefault);
+        ExecutionOverlayClientConfig.setWorkbenchRightDockPreference(ExecutionOverlayClientConfig.workbenchRightDockPreferenceDefault);
         WorkbenchShellWidget shell = new WorkbenchShellWidget(paneProvider(), headlessTabs(), WorkbenchMode.planner);
         Scene scene = mount(shell, 1280, 720);
         try {
+            // Left dock (Plans) and right dock (Co-Pilot when no target selected) start collapsed by default
+            assertTrue(shell.leftDockCollapsed());
+            assertTrue(shell.rightDockCollapsed());
+            assertEquals(0f, shell.leftDockWidth(), 0.001f);
+            assertEquals(0f, shell.rightDockWidth(), 0.001f);
+
+            // Expanding both docks opens them and remembers widths
+            shell.setLeftDockCollapsed(false);
+            shell.setRightDockCollapsed(false);
+            relayout(scene);
+            assertFalse(shell.leftDockCollapsed());
+            assertFalse(shell.rightDockCollapsed());
             float leftBefore = shell.leftDockWidth();
             float rightBefore = shell.rightDockWidth();
             assertTrue(leftBefore > 0f);
@@ -690,17 +709,23 @@ class WorkbenchLayoutAndMotionContractTest {
     }
 
     private static Path resolveLangFile(String locale) {
-        String relative = "src/main/resources/assets/calculator_cirrus/lang/" + locale + ".json";
-        String moduleRelative = "Mod/" + relative;
+        String relative = "build/generated/langResources/assets/calculator_cirrus/lang/" + locale + ".json";
+        String[] candidates = {
+                relative,
+                "build/resources/main/assets/calculator_cirrus/lang/" + locale + ".json",
+                "src/main/resources/assets/calculator_cirrus/lang/" + locale + ".json"
+        };
         Path cursor = Path.of("").toAbsolutePath();
         while (cursor != null) {
-            Path local = cursor.resolve(relative);
-            if (Files.exists(local)) {
-                return local;
-            }
-            Path module = cursor.resolve(moduleRelative);
-            if (Files.exists(module)) {
-                return module;
+            for (String cand : candidates) {
+                Path local = cursor.resolve(cand);
+                if (Files.exists(local)) {
+                    return local;
+                }
+                Path module = cursor.resolve("Mod/" + cand);
+                if (Files.exists(module)) {
+                    return module;
+                }
             }
             cursor = cursor.getParent();
         }

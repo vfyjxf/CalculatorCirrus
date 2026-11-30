@@ -9,6 +9,7 @@ import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystem;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveError;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveResult;
 import dev.vfyjxf.cirrus.api.recipe.system.RoutingRecipeView;
+import dev.vfyjxf.cirrus.recipe.InternalIngredientCache;
 import dev.vfyjxf.cloudlib.api.util.MutableLists;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.Ingredient;
@@ -48,7 +49,7 @@ final class VanillaRecipeProjectionSupport {
             }
             int inputCount = 0;
             for (int index = 0; index < ingredients.size(); index++) {
-                InputContent input = InputContent.fromItemIngredient(ingredients.get(index));
+                InputContent input = InternalIngredientCache.fromItemIngredient(ingredients.get(index));
                 if (input.isEmpty()) {
                     continue;
                 }
@@ -95,7 +96,7 @@ final class VanillaRecipeProjectionSupport {
         try {
             MutableList<InputContent> inputs = MutableLists.empty();
             for (Ingredient ingredient : ingredients) {
-                InputContent input = InputContent.fromItemIngredient(ingredient);
+                InputContent input = InternalIngredientCache.fromItemIngredient(ingredient);
                 if (!input.isEmpty()) {
                     inputs.add(input);
                 }

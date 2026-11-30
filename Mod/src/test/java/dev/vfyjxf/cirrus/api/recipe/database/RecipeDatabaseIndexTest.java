@@ -381,9 +381,9 @@ class RecipeDatabaseIndexTest {
             Objects.requireNonNull(second.records().getFirst().recipe().id(), "recipe id").getPath()
         );
         // broken recipes stay skipped on rebuild via the failure registry; working
-        // recipes are resolved again because resolve keeps no cross-build state
+        // recipes hit RecipeApiImpl's context-free resolve cache within the same attach epoch
         assertEquals(1, system.resolveAttempts(broken));
-        assertEquals(2, system.resolveAttempts(working));
+        assertEquals(1, system.resolveAttempts(working));
     }
 
     @Test

@@ -456,4 +456,42 @@ class ComplexRecipeFeasibilityTest {
         );
         assertTrue(bannedOpt.isEmpty());
     }
+
+    @Test
+    void partialStockOnSccMemberStillProducesRemainingDeficit() {
+        CompiledRecipeGraph graph = buildRealisticVanillaAndModdedGraph();
+        PlanningContextFactory factory = new PlanningContextFactory(graph);
+        DefaultPlanningService service = new DefaultPlanningService(graph);
+
+        ComponentStackKey ironIngot = item("minecraft:iron_ingot");
+        assertTrue(graph.sccTopology().isInNonTrivialScc(ironIngot), "iron_ingot should be in a packing SCC");
+
+        // Player carries 2 iron_ingot (< 9 required for iron_block). Partial stock must NOT crush
+        // SCC monotonicity psi to 0 and deactivate raw_iron -> iron_ingot.
+        var partialStockCtx = factory.createContext(
+            null,
+            null,
+            null,
+            StockLedger.empty,
+            ProgressionState.overworldDefault,
+            List.of(),
+            List.of()
+        ).withInventory(new InventorySnapshot(new StockLedger(Map.of(ironIngot, 2L)), StockLedger.empty));
+
+        PlanningResult res = service.planOnce(
+            new PlanningRequest(
+                List.of(new TargetDemand(item("minecraft:iron_block"), 1L)),
+                partialStockCtx,
+                PlanningProfile.defaultAutoSmart(),
+                PlanningBudget.defaultInteractive()
+            )
+        );
+        assertEquals(
+            PlanningStatus.feasible,
+            res.status(),
+            () -> "Expected feasible plan with partial stock on SCC member, unmet=" + res.diagnostics().unmetResources()
+        );
+        assertFalse(res.paretoPlans().isEmpty());
+        assertTrue(res.paretoPlans().get(0).certificate().valid());
+    }
 }

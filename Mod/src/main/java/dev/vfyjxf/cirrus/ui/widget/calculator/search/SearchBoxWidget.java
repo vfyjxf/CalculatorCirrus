@@ -76,6 +76,7 @@ public class SearchBoxWidget extends Widget {
     private @Nullable Supplier<Rect> suggestionViewportSupplier;
     private @Nullable SuggestionPopup suggestionPopup;
     private boolean closeSuggestionPopupScheduled;
+    private boolean suggestionPopupSuppressed;
     private @Nullable WorkbenchThemeMode appliedTheme;
 
     public SearchBoxWidget() {
@@ -146,6 +147,7 @@ public class SearchBoxWidget extends Widget {
 
         onFocusLost(context -> {
             selectedSuggestion = 0;
+            suggestionPopupSuppressed = false;
             scheduleCloseSuggestionPopup();
         });
         onUnmount(this::closeSuggestionPopupNow);
@@ -362,28 +364,44 @@ public class SearchBoxWidget extends Widget {
                 return EventDispatch.consumed;
             }
             case GLFW.GLFW_KEY_UP -> {
-                moveSuggestion(-1);
+                if (suggestionPopupSuppressed) {
+                    suggestionPopupSuppressed = false;
+                    refreshDerivedState();
+                } else {
+                    moveSuggestion(-1);
+                }
                 return EventDispatch.consumed;
             }
             case GLFW.GLFW_KEY_DOWN -> {
-                moveSuggestion(1);
+                if (suggestionPopupSuppressed) {
+                    suggestionPopupSuppressed = false;
+                    refreshDerivedState();
+                } else {
+                    moveSuggestion(1);
+                }
                 return EventDispatch.consumed;
             }
             case GLFW.GLFW_KEY_TAB -> {
-                commitSuggestion(selectedSuggestion);
+                if (!suggestionPopupSuppressed && !suggestions.isEmpty()) {
+                    commitSuggestion(selectedSuggestion);
+                }
                 return EventDispatch.consumed;
             }
             case GLFW.GLFW_KEY_ENTER, GLFW.GLFW_KEY_KP_ENTER -> {
-                if (!suggestions.isEmpty()) {
+                if (!suggestionPopupSuppressed && !suggestions.isEmpty()) {
                     commitSuggestion(selectedSuggestion);
-                } else if (onEnterPressed != null) {
-                    onEnterPressed.accept(text);
+                } else {
+                    suggestionPopupSuppressed = true;
+                    closeSuggestionPopupNow();
+                    if (onEnterPressed != null) {
+                        onEnterPressed.accept(text);
+                    }
                 }
                 return EventDispatch.consumed;
             }
             case GLFW.GLFW_KEY_ESCAPE -> {
-                if (!suggestions.isEmpty()) {
-                    suggestions = List.of();
+                if (!suggestionPopupSuppressed && !suggestions.isEmpty()) {
+                    suggestionPopupSuppressed = true;
                     selectedSuggestion = 0;
                     scheduleCloseSuggestionPopup();
                     return EventDispatch.consumed;
@@ -409,10 +427,15 @@ public class SearchBoxWidget extends Widget {
     }
 
     private void replaceText(String value, int newCursor) {
+        replaceText(value, newCursor, false);
+    }
+
+    private void replaceText(String value, int newCursor, boolean suppressSuggestions) {
         text = Objects.requireNonNull(value, "value");
         cursorPosition = Math.max(0, Math.min(newCursor, text.length()));
         clearSelection();
         cursorBlinkEpoch = System.currentTimeMillis();
+        suggestionPopupSuppressed = suppressSuggestions;
         refreshDerivedState();
         notifyQueryChanged();
     }
@@ -472,11 +495,13 @@ public class SearchBoxWidget extends Widget {
         }
         SearchSuggestion suggestion = suggestions.get(index);
         String applied = suggestion.applyTo(text);
-        int newCursor = suggestion.replaceStart() + suggestion.replacement().length();
-        if (!suggestion.replacement().endsWith(":") && !suggestion.replacement().endsWith(" ")) {
-            newCursor++;
-        }
-        replaceText(applied, Math.min(newCursor, applied.length()));
+        String rep = suggestion.replacement();
+        boolean continuesInToken = rep.endsWith(":")
+                || rep.endsWith(">=")
+                || rep.endsWith("<=")
+                || (rep.length() == 1 && "@$#&%".indexOf(rep.charAt(0)) >= 0);
+        int newCursor = suggestion.replaceStart() + rep.length();
+        replaceText(applied, Math.min(newCursor, applied.length()), !continuesInToken);
     }
 
     private void moveSuggestion(int delta) {
@@ -811,6 +836,7 @@ public class SearchBoxWidget extends Widget {
 
     private void syncSuggestionPopup() {
         if (!focused()
+                || suggestionPopupSuppressed
                 || suggestions.isEmpty()
                 || width() <= 0
                 || !lifecycle().mounted()

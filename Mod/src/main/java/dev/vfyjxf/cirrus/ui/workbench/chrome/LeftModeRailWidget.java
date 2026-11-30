@@ -18,6 +18,7 @@ import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
 import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
 import dev.vfyjxf.cloudlib.ui.widget.RingWidget;
+import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
@@ -203,36 +204,29 @@ public class LeftModeRailWidget extends Widget implements OreUiTooltipProvider {
     @Override
     public @Nullable OreUiRichTooltip richTooltipAt(double localX, double localY) {
         if (shellContext.zenMode()) {
-            return OreUiRichTooltip.builder("Exit Zen Mode").badge("TAB", OreUiRichTooltip.Tone.costP)
-                    .text("Click or press Tab to restore full layout.", OreUiRichTooltip.Tone.secondary).build();
+            return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.rail.exit_focus_title"))
+                    .badge("TAB", OreUiRichTooltip.Tone.costP)
+                    .text(Component.translatable("cirrus.ui.workbench.rail.exit_focus_desc"), OreUiRichTooltip.Tone.secondary).build();
         }
         WorkbenchMode hoveredMode = modeAt(localX, localY);
         if (hoveredMode != null) {
             return switch (hoveredMode) {
                 case planner ->
-                    OreUiRichTooltip.builder("Production Planner").badge("PLANNER", OreUiRichTooltip.Tone.accent)
-                            .text(
-                                "Spatial dependency graph, plan cards and decision co-pilot.",
-                                OreUiRichTooltip.Tone.secondary
-                            ).build();
+                    OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.rail.planner_title"))
+                            .badge(Component.translatable("cirrus.ui.workbench.rail.planner_badge"), OreUiRichTooltip.Tone.accent)
+                            .text(Component.translatable("cirrus.ui.workbench.rail.planner_desc"), OreUiRichTooltip.Tone.secondary).build();
                 case facilities ->
-                    OreUiRichTooltip.builder("Facilities & Rules").badge("RULES", OreUiRichTooltip.Tone.costK)
-                            .text(
-                                "Owned machines, progression and persistent world rules.",
-                                OreUiRichTooltip.Tone.secondary
-                            ).build();
+                    OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.rail.facilities_title"))
+                            .badge(Component.translatable("cirrus.ui.workbench.rail.facilities_badge"), OreUiRichTooltip.Tone.costK)
+                            .text(Component.translatable("cirrus.ui.workbench.rail.facilities_desc"), OreUiRichTooltip.Tone.secondary).build();
                 case database ->
-                    OreUiRichTooltip.builder("Recipe Database").badge("EXPLORER", OreUiRichTooltip.Tone.positive)
-                            .text(
-                                "Browse recipes by mod/system and send targets directly to Planner.",
-                                OreUiRichTooltip.Tone.secondary
-                            ).build();
+                    OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.rail.database_title"))
+                            .badge(Component.translatable("cirrus.ui.workbench.rail.database_badge"), OreUiRichTooltip.Tone.positive)
+                            .text(Component.translatable("cirrus.ui.workbench.rail.database_desc"), OreUiRichTooltip.Tone.secondary).build();
                 case settings ->
-                    OreUiRichTooltip.builder("Settings & Diagnostics").badge("CONFIG", OreUiRichTooltip.Tone.secondary)
-                            .text(
-                                "Theme, default layouts, solver budgets and graph stats.",
-                                OreUiRichTooltip.Tone.secondary
-                            ).build();
+                    OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.rail.settings_title"))
+                            .badge(Component.translatable("cirrus.ui.workbench.rail.settings_badge"), OreUiRichTooltip.Tone.secondary)
+                            .text(Component.translatable("cirrus.ui.workbench.rail.settings_desc"), OreUiRichTooltip.Tone.secondary).build();
             };
         }
         return null;

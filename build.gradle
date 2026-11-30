@@ -12,10 +12,11 @@ allprojects {
     repositories {
         mavenLocal()
         mavenCentral()
+        maven { url = "https://maven.neoforged.net/releases" }
+        maven { url = "https://modmaven.dev" }
+        maven { url = "https://maven.blamejared.com/" }
         maven { url = "https://maven.quiltmc.org/repository/release/" }
         maven { url = "https://jitpack.io" }
-        maven { url = "https://maven.blamejared.com/" }
-        maven { url = "https://modmaven.dev" }
         maven { url = "https://maven.parchmentmc.org" }
         maven { url = "https://maven.shedaniel.me" }
         maven { url = "https://repo.kenzie.mx/releases" }

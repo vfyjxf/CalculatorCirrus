@@ -121,7 +121,6 @@ public class InternalPlugin implements CirrusPlugin, ModPlugin {
         FuelRecipeSystem fueling = new FuelRecipeSystem();
         AnvilRecipeSystem anvil = new AnvilRecipeSystem();
         GrindstoneRecipeSystem grindstone = new GrindstoneRecipeSystem();
-        WorldInteractionRecipeSystem worldInteraction = new WorldInteractionRecipeSystem();
 
         register.registerSystem(crafting);
         register.registerSystem(smelting);
@@ -135,7 +134,9 @@ public class InternalPlugin implements CirrusPlugin, ModPlugin {
         register.registerSystem(fueling);
         register.registerSystem(anvil);
         register.registerSystem(grindstone);
-        register.registerSystem(worldInteraction);
+        for (WorldInteractionRecipeSystem worldSystem : WorldInteractionRecipeSystem.categorizedSystems()) {
+            register.registerSystem(worldSystem);
+        }
 
         registerJeiFallback(register, crafting, RecipeTypes.CRAFTING);
         registerJeiFallback(register, smelting, RecipeTypes.SMELTING);
@@ -185,7 +186,9 @@ public class InternalPlugin implements CirrusPlugin, ModPlugin {
         register.registerSystemTagEntry(RecipeSystemTags.vanilla, FuelRecipeSystem.systemId);
         register.registerSystemTagEntry(RecipeSystemTags.vanilla, AnvilRecipeSystem.systemId);
         register.registerSystemTagEntry(RecipeSystemTags.vanilla, GrindstoneRecipeSystem.systemId);
-        register.registerSystemTagEntry(RecipeSystemTags.vanilla, WorldInteractionRecipeSystem.systemId);
+        for (Namespace worldSystemId : WorldInteractionRecipeSystem.categorizedSystemIds) {
+            register.registerSystemTagEntry(RecipeSystemTags.vanilla, worldSystemId);
+        }
 
         register.registerSystemTagEntry(RecipeSystemTags.folderMinecraft, CraftingRecipeSystem.systemId);
         register.registerSystemTagEntry(RecipeSystemTags.folderMinecraft, CookingRecipeSystem.smeltingSystemId);
@@ -199,9 +202,12 @@ public class InternalPlugin implements CirrusPlugin, ModPlugin {
         register.registerSystemTagEntry(RecipeSystemTags.folderMinecraft, FuelRecipeSystem.systemId);
         register.registerSystemTagEntry(RecipeSystemTags.folderMinecraft, AnvilRecipeSystem.systemId);
         register.registerSystemTagEntry(RecipeSystemTags.folderMinecraft, GrindstoneRecipeSystem.systemId);
-        register.registerSystemTagEntry(RecipeSystemTags.folderMinecraft, WorldInteractionRecipeSystem.systemId);
+        for (Namespace worldSystemId : WorldInteractionRecipeSystem.categorizedSystemIds) {
+            register.registerSystemTagEntry(RecipeSystemTags.folderMinecraftWorldInteraction, worldSystemId);
+        }
 
         register.registerSystemTagEntry(RecipeSystemTags.displayOnly, FuelRecipeSystem.systemId);
+        register.registerSystemTagEntry(RecipeSystemTags.displayOnly, AnvilRecipeSystem.systemId);
 
         register.registerSystemTagEntry(RecipeSystemTags.handOperable, CraftingRecipeSystem.systemId);
         register.registerSystemTagEntry(RecipeSystemTags.handOperable, CookingRecipeSystem.campfireCookingSystemId);
@@ -209,9 +215,10 @@ public class InternalPlugin implements CirrusPlugin, ModPlugin {
         register.registerSystemTagEntry(RecipeSystemTags.handOperable, SmithingRecipeSystem.systemId);
         register.registerSystemTagEntry(RecipeSystemTags.handOperable, AnvilRecipeSystem.systemId);
         register.registerSystemTagEntry(RecipeSystemTags.handOperable, GrindstoneRecipeSystem.systemId);
-        register.registerSystemTagEntry(RecipeSystemTags.handOperable, WorldInteractionRecipeSystem.systemId);
-
-        register.registerSystemTagEntry(RecipeSystemTags.worldInteraction, WorldInteractionRecipeSystem.systemId);
+        for (Namespace worldSystemId : WorldInteractionRecipeSystem.categorizedSystemIds) {
+            register.registerSystemTagEntry(RecipeSystemTags.handOperable, worldSystemId);
+            register.registerSystemTagEntry(RecipeSystemTags.worldInteraction, worldSystemId);
+        }
 
         register.registerSystemTagEntry(RecipeSystemTags.automatable, CookingRecipeSystem.smeltingSystemId);
         register.registerSystemTagEntry(RecipeSystemTags.automatable, CookingRecipeSystem.blastingSystemId);
@@ -329,6 +336,9 @@ public class InternalPlugin implements CirrusPlugin, ModPlugin {
             GrindstoneRecipeSystem.systemId,
             MachineEntry.fromItemStack(new ItemStack(Items.GRINDSTONE))
         );
+        for (WorldInteractionRecipeSystem worldSystem : WorldInteractionRecipeSystem.categorizedSystems()) {
+            register.registerMachineForSystem(worldSystem.systemId(), worldSystem.conventionMachine());
+        }
     }
 
     @Override

@@ -23,6 +23,7 @@ import dev.vfyjxf.cirrus.ui.workbench.value.ValueTypeVisual;
 import dev.vfyjxf.cirrus.ui.workbench.value.ValueTypeVisualRegistry;
 import dev.vfyjxf.cirrus.util.NumberUtils;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
+import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
@@ -111,9 +112,20 @@ public final class ProjectionDiffTemplates {
      * (e.g. {@code Energy: 16K FE}, {@code Time: 50t (2.5s)}, {@code Water 1000 mB},
      * {@code #c:ingots/iron ×2}, {@code Copper Ingot ×4 (25%)}).
      */
+    private static String tr(String key, String fallback, Object... args) {
+        try {
+            if (Language.getInstance().has(key)) {
+                return Component.translatable(key, args).getString();
+            }
+        } catch (Throwable ignored) {
+            // Headless unit test fallback
+        }
+        return args.length == 0 ? fallback : String.format(Locale.ROOT, fallback, args);
+    }
+
     public static String describeContent(@Nullable RecipeContent content) {
         if (content == null || content.isEmpty()) {
-            return "(empty)";
+            return tr("cirrus.ui.projection.empty_value", "(empty)");
         }
         if (content instanceof ValueContent<?> val) {
             return valueMeter.describeSingle(val);
@@ -185,17 +197,21 @@ public final class ProjectionDiffTemplates {
     }
 
     private static String sideTag(SlotAddress address) {
-        return address.channel() == SlotChannel.input ? "IN" : "OUT";
+        return address.channel() == SlotChannel.input
+                ? tr("cirrus.ui.projection.side_in", "IN")
+                : tr("cirrus.ui.projection.side_out", "OUT");
     }
 
     private static String statusVerb(SlotDiff.DiffStatus status, @Nullable SlotAddress movedFrom) {
         return switch (status) {
-            case added -> "added";
-            case removed -> "removed";
-            case transformed -> "transformed";
-            case adjusted -> "adjusted";
-            case moved -> movedFrom == null ? "moved" : "moved from " + movedFrom.shortLabel();
-            case unchanged -> "unchanged";
+            case added -> tr("cirrus.ui.projection.verb_added", "added");
+            case removed -> tr("cirrus.ui.projection.verb_removed", "removed");
+            case transformed -> tr("cirrus.ui.projection.verb_transformed", "transformed");
+            case adjusted -> tr("cirrus.ui.projection.verb_adjusted", "adjusted");
+            case moved -> movedFrom == null
+                    ? tr("cirrus.ui.projection.verb_moved", "moved")
+                    : tr("cirrus.ui.projection.verb_moved_from", "moved from %s", movedFrom.shortLabel());
+            case unchanged -> tr("cirrus.ui.projection.verb_unchanged", "unchanged");
         };
     }
 
@@ -215,7 +231,7 @@ public final class ProjectionDiffTemplates {
             return "";
         }
         if (chance <= RecipeContent.MIN_CHANCE + 0.0001f) {
-            return " (catalyst)";
+            return " " + tr("cirrus.ui.projection.catalyst_suffix", "(catalyst)");
         }
         return " (" + Math.max(1, Math.round(chance * 100f)) + "%)";
     }
@@ -236,7 +252,7 @@ public final class ProjectionDiffTemplates {
         } catch (RuntimeException ignored) {
             // Headless fallback
         }
-        return "Fluid Container";
+        return tr("cirrus.ui.projection.fluid_container", "Fluid Container");
     }
 
     private static String formatScaledBadge(long before, long after, String unit) {
@@ -769,7 +785,7 @@ public final class ProjectionDiffTemplates {
             if (input.movedFrom() != null) {
                 return input.movedFrom().shortLabel() + "\u2192" + input.address().shortLabel();
             }
-            return input.defaultBadge().isEmpty() ? "MOVED" : input.defaultBadge();
+            return input.defaultBadge().isEmpty() ? tr("cirrus.ui.projection.status_moved", "MOVED") : input.defaultBadge();
         }
 
         @Override
@@ -850,29 +866,35 @@ public final class ProjectionDiffTemplates {
         @Override
         public String formatHeader(DiffInput input) {
             return sideTag(input.address()) + " " + input.address().shortLabel()
-                    + " \u00b7 Durability \u00b7 " + statusVerb(input.status(), input.movedFrom());
+                    + " \u00b7 " + tr("cirrus.ui.projection.durability_label", "Durability")
+                    + " \u00b7 " + statusVerb(input.status(), input.movedFrom());
         }
 
         @Override
         public String formatDetail(DiffInput input) {
             RecipeContent before = input.before();
             RecipeContent after = input.after();
+            String durUnit = tr("cirrus.ui.projection.dur_unit", "dur");
             if (before instanceof DurabilityContent bdc && after instanceof DurabilityContent adc) {
                 String toolName = contentTitle(adc.ingredient()).getString();
-                String life = adc.maxDurability() > 0 ? " \u00b7 " + adc.usesPerTool() + " uses/tool" : "";
-                return toolName + " (-" + bdc.durabilityCost() + " dur \u2192 -" + adc.durabilityCost() + " dur" + life + ")";
+                String life = adc.maxDurability() > 0
+                        ? " \u00b7 " + tr("cirrus.ui.projection.uses_per_tool", "%s uses/tool", adc.usesPerTool())
+                        : "";
+                return toolName + " (-" + bdc.durabilityCost() + " " + durUnit + " \u2192 -" + adc.durabilityCost() + " " + durUnit + life + ")";
             }
             if (after instanceof DurabilityContent adc) {
                 String toolName = contentTitle(adc.ingredient()).getString();
-                String life = adc.maxDurability() > 0 ? " \u00b7 " + adc.usesPerTool() + " uses/tool" : "";
+                String life = adc.maxDurability() > 0
+                        ? " \u00b7 " + tr("cirrus.ui.projection.uses_per_tool", "%s uses/tool", adc.usesPerTool())
+                        : "";
                 if (before != null) {
-                    return toolName + " \u2192 " + toolName + " (-" + adc.durabilityCost() + " dur" + life + ")";
+                    return toolName + " \u2192 " + toolName + " (-" + adc.durabilityCost() + " " + durUnit + life + ")";
                 }
-                return toolName + " (-" + adc.durabilityCost() + " dur" + life + ")";
+                return toolName + " (-" + adc.durabilityCost() + " " + durUnit + life + ")";
             }
             if (before instanceof DurabilityContent bdc) {
                 String toolName = contentTitle(bdc.ingredient()).getString();
-                return toolName + " (-" + bdc.durabilityCost() + " dur)";
+                return toolName + " (-" + bdc.durabilityCost() + " " + durUnit + ")";
             }
             return stackSlot.formatDetail(input);
         }
@@ -881,7 +903,7 @@ public final class ProjectionDiffTemplates {
         public String formatBadge(DiffInput input) {
             DurabilityContent dc = activeDurability(input);
             if (dc != null) {
-                return "-" + dc.durabilityCost() + " dur";
+                return "-" + dc.durabilityCost() + " " + tr("cirrus.ui.projection.dur_unit", "dur");
             }
             return input.defaultBadge();
         }
@@ -891,7 +913,7 @@ public final class ProjectionDiffTemplates {
             if (content instanceof DurabilityContent dc) {
                 String toolName = contentTitle(dc.ingredient()).getString();
                 String countTail = dc.amount() > 1L ? " \u00d7" + dc.amount() : "";
-                return toolName + " (-" + dc.durabilityCost() + " dur)" + countTail;
+                return toolName + " (-" + dc.durabilityCost() + " " + tr("cirrus.ui.projection.dur_unit", "dur") + ")" + countTail;
             }
             return stackSlot.describeSingle(content);
         }
@@ -1006,7 +1028,7 @@ public final class ProjectionDiffTemplates {
                 return "+ " + describeSingle(after);
             }
             if (before != null && after == null) {
-                return describeSingle(before) + " (removed)";
+                return describeSingle(before) + " " + tr("cirrus.ui.projection.removed_value", "(removed)");
             }
             if (before != null && after != null) {
                 if (input.status() == SlotDiff.DiffStatus.adjusted && isFluid(before) && isFluid(after)) {
@@ -1102,7 +1124,7 @@ public final class ProjectionDiffTemplates {
 
         @Override
         public String formatHeader(DiffInput input) {
-            String kindTag = (input.primaryContent() instanceof TagStackContent<?>) ? "Tag" : "Variants";
+            String kindTag = (input.primaryContent() instanceof TagStackContent<?>) ? tr("cirrus.ui.projection.kind_tag", "Tag") : tr("cirrus.ui.projection.kind_variants", "Variants");
             return sideTag(input.address()) + " " + input.address().shortLabel()
                     + " \u00b7 " + kindTag + " \u00b7 " + statusVerb(input.status(), input.movedFrom());
         }
@@ -1115,7 +1137,7 @@ public final class ProjectionDiffTemplates {
                 return "+ " + describeSingle(after);
             }
             if (before != null && after == null) {
-                return describeSingle(before) + " (removed)";
+                return describeSingle(before) + " " + tr("cirrus.ui.projection.removed_value", "(removed)");
             }
             if (before != null && after != null) {
                 if (input.status() == SlotDiff.DiffStatus.adjusted) {
@@ -1214,7 +1236,7 @@ public final class ProjectionDiffTemplates {
                 return "+ " + describeSingle(after);
             }
             if (before != null && after == null) {
-                return describeSingle(before) + " (removed)";
+                return describeSingle(before) + " " + tr("cirrus.ui.projection.removed_value", "(removed)");
             }
             if (before != null && after != null) {
                 if (input.status() == SlotDiff.DiffStatus.adjusted) {
@@ -1301,7 +1323,7 @@ public final class ProjectionDiffTemplates {
                 return "+ " + describeSingle(after);
             }
             if (before != null && after == null) {
-                return describeSingle(before) + " (removed)";
+                return describeSingle(before) + " " + tr("cirrus.ui.projection.removed_value", "(removed)");
             }
             if (before != null && after != null) {
                 return describeSingle(before) + " \u2192 " + describeSingle(after);

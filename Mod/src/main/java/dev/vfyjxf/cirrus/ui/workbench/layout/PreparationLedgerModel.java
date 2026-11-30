@@ -128,7 +128,31 @@ public record PreparationLedgerModel(
         List<AcquireRow> filteredAcquire = sortAndFilter(acquireRows, effectiveKey, ascending, query);
         List<AcquireRow> filteredConsumed = sortAndFilter(stockConsumedRows, effectiveKey, ascending, query);
 
-        List<ByproductEntry> byproducts = new ArrayList<>(plan.surplusByproducts());
+        String needle = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        List<MachinePrepRow> filteredMachines = machineRows;
+        if (!needle.isEmpty()) {
+            filteredMachines = new ArrayList<>();
+            for (MachinePrepRow row : machineRows) {
+                if (row.machine().canonicalKey().toLowerCase(Locale.ROOT).contains(needle)
+                        || row.machine().contentKey()
+                                .map(
+                                    k -> k.displayId().toLowerCase(Locale.ROOT).contains(needle)
+                                            || k.canonicalKey().toLowerCase(Locale.ROOT).contains(needle)
+                                )
+                                .orElse(false)) {
+                    filteredMachines.add(row);
+                }
+            }
+        }
+
+        List<ByproductEntry> byproducts = new ArrayList<>();
+        for (ByproductEntry entry : plan.surplusByproducts()) {
+            if (needle.isEmpty()
+                    || entry.resource().displayId().toLowerCase(Locale.ROOT).contains(needle)
+                    || entry.resource().canonicalKey().toLowerCase(Locale.ROOT).contains(needle)) {
+                byproducts.add(entry);
+            }
+        }
         byproducts.sort(
             Comparator.comparing(ByproductEntry::resource).thenComparing(ByproductEntry::producedByStepId)
                     .thenComparingLong(ByproductEntry::amount)
@@ -137,7 +161,7 @@ public record PreparationLedgerModel(
         return new PreparationLedgerModel(
             filteredAcquire,
             filteredConsumed,
-            machineRows,
+            filteredMachines,
             new TreeSet<>(preparation.existingLinesUsed()),
             new TreeSet<>(preparation.catalystsRequired()),
             byproducts,

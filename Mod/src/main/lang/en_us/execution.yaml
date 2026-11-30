@@ -1,0 +1,548 @@
+cirrus:
+  ui:
+    execution:
+      cockpit:
+        audit_checkpoint_resumed: 'Resumed from Step #%s'
+        audit_checkpoint_saved: 'Saved progress at Step #%s'
+        audit_jumped: 'Jumped to Step #%s'
+        audit_queue_added: 'Added to queue: %s ×%s'
+        audit_reset: Reset execution progress
+        audit_skipped: 'Skipped Step #%s'
+        audit_stage_done: 'Completed #%s %s'
+        banner_bp_continue: Continue
+        banner_bp_hit: Paused at Step %s
+        banner_bp_skip: Skip Step
+        banner_continue: Resume
+        banner_cp_found: Saved progress found
+        banner_cp_restart: Restart
+        banner_cp_resume: Resume
+        banner_cp_stage: Saved at Step %s/%s
+        banner_paused_generic: Execution paused
+        banner_paused_missing: 'Paused: missing materials'
+        banner_skip: Skip
+        bp_add: Pause Before This Step
+        bp_desc: Auto-crafting will pause before this step so you can check items or craft by hand.
+        bp_enabled: Enabled (auto-pause on reach)
+        bp_remove: Remove Pause
+        bp_tag: BP
+        btn_auto: ▶ Auto Craft
+        btn_auto_short: ▶ Auto
+        btn_pause: ⏸ Pause
+        btn_reset: Reset
+        btn_resume: ▶ Resume
+        btn_resume_cp: Resume
+        btn_save_cp: Save
+        btn_skip: Skip
+        btn_step: Step
+        diag_breakpoint_detail: Paused at your stop point. Resume or skip when ready.
+        diag_breakpoint_title: 'Paused at Step #%s'
+        diag_generic_title: Execution Paused / Stopped
+        diag_grid_blocked_title: Crafting Grid Interaction Blocked
+        diag_inv_full_detail: Free inventory slots so crafted outputs can be collected safely.
+        diag_inv_full_title: Inventory Full — Paused
+        diag_missing_detail: Gather the missing ingredients shown above, then click Retry or Auto Craft.
+        diag_missing_title: Missing Materials — Paused
+        diag_plan_detail: This recipe could not be translated into slot steps; try re-planning in Calculator.
+        diag_plan_title: Execution Plan Unavailable
+        diag_station_detail: Open the needed crafting block for this step, or skip if you already made it.
+        diag_station_title: Wrong Crafting Station
+        diag_waiting_output_detail: Inputs are placed in the crafting grid; waiting for server recipe sync or click Retry.
+        diag_waiting_output_title: Waiting for Crafting Output
+        drawer_clear: Clear
+        drawer_diagnostics: Issues & Pauses
+        drawer_done_count: Done Steps
+        drawer_elapsed: Elapsed Time
+        drawer_errors: '%s issues'
+        drawer_eta: Time Remaining
+        drawer_filter_all: All
+        drawer_filter_err: Errors
+        drawer_filter_info: Info
+        drawer_filter_warn: Warnings
+        drawer_healthy: System Healthy
+        drawer_no_events: No execution events recorded yet
+        drawer_no_issues: No issues or pauses right now
+        drawer_progress: Progress
+        drawer_rate: Speed
+        drawer_replan: Re-plan
+        drawer_severity_breakdown: Event Breakdown
+        drawer_telemetry: Activity Log
+        edit_path_desc: Open the active target and batch count in the Calculator planner to modify its route.
+        edit_path_title: Edit Path in Calculator
+        flow_collecting: Collecting Output
+        flow_craft_collect: Craft & Collect
+        flow_feeding: Feeding %s/%s
+        flow_missing: Missing %s
+        flow_ready_craft: Ready to Craft
+        flow_waiting_output: Syncing Output...
+        graph_empty_idle: No active execution plan
+        graph_empty_idle_sub: Click 'Send to Execute' in Calculator or pick from JEI
+        graph_empty_planning: Building execution graph...
+        graph_empty_planning_sub: Matching inventory stock & station recipes
+        graph_hint: Click jump · Dot BP
+        graph_tip_expand: Expand Execution Graph
+        graph_tip_fold: Collapse Execution Graph
+        graph_title: Execution Graph
+        graph_title_progress: Execution Graph · %s/%s
+        hide_desc: Progress is saved automatically so you can pick up right where you left off.
+        hide_title: Hide Execution Panel
+        history_clear: Clear
+        history_desc: Browse and reload recent execution paths archived when closing the overlay.
+        history_done: Done
+        history_empty: No recent execution paths yet
+        history_header: Recent Paths (%s)
+        history_load: Load
+        history_paused: Paused
+        history_resume: Resume
+        history_stages: '%s steps · %s'
+        history_title: Recent Execution Paths
+        mat_badge_missing: Short %s
+        mat_badge_ready: Ready
+        mat_empty_none: No materials required
+        mat_empty_ready: All materials ready ✓
+        mat_filter_all: All
+        mat_filter_missing: Short
+        mat_filter_ready: Ready
+        mat_kv_missing: Shortfall
+        mat_kv_owned: In Inventory
+        mat_kv_progress: Stock Ready
+        mat_kv_required: Required
+        mat_no_match: No materials match "%s"
+        mat_order_tip: Toggle Sort Direction
+        mat_search_placeholder: Search materials...
+        mat_search_tip: Search Materials
+        mat_search_tip_desc: Click to expand search bar and filter ingredients by name.
+        mat_sort_name: A-Z
+        mat_sort_progress: Ready%
+        mat_sort_required: Total
+        mat_sort_shortfall: Short
+        mat_sort_stage: Step
+        mat_sort_tip: 'Sort Materials: %s'
+        mat_sort_tip_desc: Click to switch sorting (Missing / Ready% / Total / Name / Step order).
+        mat_summary_missing: Short %s
+        mat_summary_ready: Ready %s/%s
+        mat_tip_expand: Expand Materials
+        mat_tip_filter_desc: Toggle between all plan ingredients and shortfall items only.
+        mat_tip_fold: Fold Materials
+        mat_tip_fold_desc: Click header to collapse materials and give more vertical room to the execution graph.
+        mat_tip_show_all: Show All Materials
+        mat_tip_show_missing: Show Missing Only
+        mat_title: Materials
+        minus_desc: Click -1, hold Shift to -10.
+        minus_title: Decrease Craft Count
+        phase_collecting: Collecting
+        phase_crafting: Crafting
+        phase_gathering: Gathering
+        phase_hit_bp: Breakpoint
+        phase_manual_step: Manual Step
+        phase_paused: Paused
+        phase_paused_full: Inv Full
+        phase_paused_missing: Shortfall
+        phase_paused_station: Need Station
+        phase_placing: Placing
+        phase_prepare_mats: Prepare Materials
+        phase_wait_manual: Manual Action
+        phase_wait_station: Open Station
+        plus_desc: Click +1, hold Shift to +10.
+        plus_title: Increase Craft Count
+        progress_planning: Planning execution stages...
+        progress_stages: Step %s/%s · %s%%
+        progress_waiting: Waiting for a craft plan
+        queue_empty: No queued plans
+        queue_label: Queue %s/%s
+        queue_remove: Remove from Queue
+        queue_tip: Execution Queue (%s plans)
+        queue_tip_desc: Switch between queued crafting plans; each one keeps its own progress.
+        spotlight_follow: Follow
+        spotlight_inspecting: 'Inspecting #%s'
+        spotlight_no_grid: No crafting grid for this step
+        spotlight_tip_expand: Expand Active Recipe
+        spotlight_tip_fold: Fold Active Recipe
+        spotlight_tip_follow: Jump back to the active crafting step.
+        spotlight_title: Active Recipe
+        stage_action_inspect: Inspect full recipe
+        stage_action_jump: Jump to this step
+        stage_action_retry: Retry
+        stage_action_skip: Skip this step
+        stage_deps: From %s
+        stage_footer: Click to jump · Click dot to pause before step
+        stage_kv_bp: Breakpoint
+        stage_kv_formula: Formula
+        stage_kv_state: State
+        stage_kv_times: Batches
+        stage_manual_hint: Complete manually then click Resume
+        stage_prep_hint: Prepare and verify ingredients
+        stage_ready: Stock OK
+        stage_short: Short %s
+        stage_station_crafting: Crafting
+        stage_station_machine: Recipe
+        stage_station_manual: Manual
+        stage_station_smelting: Smelting
+        stage_status_active: Active
+        stage_status_done: Completed
+        stage_status_paused: Paused
+        stage_status_pending: Pending
+        status_breakpoint: Breakpoint
+        status_done: Done
+        status_idle: Idle
+        status_missing: Missing
+        status_paused: Paused
+        status_planning: Planning
+        status_ready: Ready
+        status_running: Running
+        tip_pause_desc: Pause now and keep your place at the current step.
+        tip_pause_title: Pause Auto Execution
+        tip_reset_desc: Start over from Step 1 and clear saved progress.
+        tip_reset_title: Reset Execution
+        tip_resume_cp_desc: Pick up from your last saved progress.
+        tip_resume_cp_stage: Resume directly at Step %s / %s.
+        tip_resume_cp_title: Resume Progress
+        tip_resume_title: Resume Execution
+        tip_run_desc: Auto-craft at the selected speed; auto-pauses on missing items or breakpoints.
+        tip_run_title: Start Auto Execution
+        tip_save_cp_desc: Save your current step so you can grab more materials and continue right here.
+        tip_save_cp_title: Save Progress
+        tip_skip_desc: Skip to the next step if you already crafted this item yourself.
+        tip_skip_title: Skip This Step
+        tip_speed_cycle_desc: Left-click faster · Right-click slower · Scroll to adjust execution rate.
+        tip_speed_desc: Adjust auto-crafting pace. Lower speeds are easier to follow; MAX crafts batches rapidly.
+        tip_speed_title: 'Execution Speed: %s'
+        tip_step_desc: Run one full recipe step at a time.
+        tip_step_title: Run One Step
+        title: Auto-Crafter
+        trace_desc: Show slot highlight guides and transfer lines over the crafting grid.
+        trace_off: Enable Slot Trace
+        trace_on: Disable Slot Trace
+      debug:
+        opened: Opened execution overlay debug screen
+        player_required: No player is available to open the debug screen
+        title: Execution Overlay Debug
+      jei:
+        target:
+          count: x%s
+          prefix: 'Execution target:'
+          tooltip: Set as execution target
+          unsupported: This recipe cannot be used as an execution target
+      overlay:
+        button:
+          auto: Auto
+          auto_active: Auto*
+          burst: B+3
+          reset: Reset
+          step: A
+        calculating: Calculating execution plan...
+        calculating.short: Calc
+        control:
+          panel:
+            close: Close execution overlay
+            open: Open execution overlay
+          playback: Execution
+          playback.pause: Pause execution
+          playback.start: Start execution
+          step: Step
+          step.desc: Advance one execution step
+        current_recipe: Current Recipe
+        current_recipe.none: No recipe is executing
+        current_recipe.simple: Waiting for concrete inputs and outputs
+        dock:
+          ingredients: Ingredients
+          ingredients.desc1: Tracked ingredient list
+          ingredients.desc2: Need, have, and missing counts
+          inspect: Ingredients
+          inspect.desc1: Tracked ingredient list
+          inspect.desc2: Need, have, and missing counts
+          page:
+            next: Next page
+            prev: Previous page
+          recipe: Recipe
+          recipe.desc1: Recipe overview
+          recipe.desc2: Inputs, outputs, and progress
+          timeline: Timeline
+          timeline.desc1: Execution timeline
+          timeline.desc2: Step status and pacing
+          title: Tabs
+        driver: Driver
+        empty: No execution
+        help:
+          dock: Tab buttons switch windows
+          shift_wheel: 'Shift+Wheel: input/path scroll'
+          wheel: 'Wheel: lane scroll'
+        ingredients:
+          group:
+            available: Available
+            catalyst: Catalysts
+            missing: Missing
+          sort: Sort
+          sort.desc: Click to cycle ingredient sorting
+          sort.mode.available: Available First
+          sort.mode.missing: Missing First
+          sort.mode.name: Name
+          view:
+            grid: Grid
+            grid.desc: Show materials in a grid
+            list: List
+            list.desc: Show materials in a list
+        input:
+          hint:
+            page: Wheel or page buttons to browse inputs
+          page:
+            edge: No more pages
+            next: Next inputs
+            prev: Previous inputs
+          title: Inputs
+        material:
+          have: Have
+          miss: Miss
+          more: +%s more
+          need: Need
+          none: No tracked materials
+          none_missing: No missing materials
+          title: Materials
+          unique: Unique
+          view:
+            missing: Missing
+            total: Total needed
+        node:
+          progress: '%s/%s'
+        path:
+          hint:
+            scroll: Shift+Wheel to scroll path
+        rate:
+          hint:
+            drag: Drag slider to tune rate
+            type: Click value box to type exact rate
+        side:
+          any: Any side
+          client: Client
+          player: Player action
+          server: Server
+        status:
+          completed: completed
+          failed: failed
+          paused: paused
+          pending: pending
+          running: running
+        summary:
+          alert: Alerts
+          error: Error
+          execution: Execution
+          have: Have
+          left: Left
+          need: Need
+          queue: Queue
+          rate: Rate
+          target: Target
+          warn: Warn
+        tab:
+          materials: Materials Panel
+          materials.desc: View missing materials and requirement counts
+          overview: Recipe Overview
+          overview.desc: View the current target, progress, and execution controls
+          timeline: Timeline
+          timeline.desc: View the current step and upcoming path
+        target:
+          compatible: OK
+          fixed: Fixed target
+          mismatch: Mismatch
+          none: No target
+          unknown: '?'
+        tooltip:
+          batch: Batch
+          current: Current
+          depth: Depth
+          done: Done
+          edit: Edit
+          executing: Executing
+          executor: Executor
+          kind: Kind
+          next: Next
+          node_kind:
+            operational: Action Step
+            recipe: Crafting Step
+          now: Now
+          order: Order
+          path: Path
+          progress: Progress
+          queued: Queued
+          range: Range
+          run_status: Run Status
+          status: Status
+          step: Step
+          steps: Steps
+          typing: Typing
+        trace: Visual Trace
+        trace.disable: Disable slot and item-flow trace
+        trace.enable: Enable slot and item-flow trace
+        trace.force_reopen: Shift-click to force reopen the current interaction
+        trace.idle: Idle
+        trace.phase.collect: Collect Outputs
+        trace.phase.execute: Execute Recipe
+        trace.phase.open: Open Interaction
+        trace.phase.prepare: Prepare Inputs
+        trace.slot_count: '%s highlighted slots, %s move links'
+        trace.state.disabled: Disabled
+        trace.state.enabled: Enabled
+      routing_failed:
+        detail: 'Target: %s | Reason: %s'
+        detail.generic: 'Target: %s'
+        summary:
+          generic: Unable to build execution plan
+      slot:
+        automatic:
+          available: Automatic execution is available
+        manual:
+          closed: Interaction closed
+          collect: Collect outputs manually
+          execute: Execute recipe manually
+          prepare: Prepare inputs manually
+        pause:
+          collect:
+            click_failed:
+              detail: Paused during output collection because moving the result stack out of the output slot failed.
+              summary: 'Cannot collect outputs automatically: slot click failed'
+            closed:
+              detail: Paused during output collection because the target container is not open.
+              summary: 'Cannot collect outputs automatically: interaction is closed'
+            manual:
+              detail: Paused during output collection because this driver can only guide the player for this step.
+            no_interaction:
+              detail: Paused during output collection because this interaction can observe state but cannot click slots.
+              summary: 'Cannot collect outputs automatically: no click capability is available'
+          execute:
+            click_failed:
+              detail: Paused during recipe execution because the executor failed to finish a required slot click.
+              summary: 'Cannot execute recipe automatically: result click failed'
+            closed:
+              detail: Paused during recipe execution because the target container is not open.
+              summary: 'Cannot execute recipe automatically: interaction is closed'
+            manual:
+              detail: Paused during recipe execution because this driver can only guide the player for this step.
+            missing_output:
+              detail: Paused during recipe execution because the layout has no result slot, or the result slot does not contain the expected output.
+              summary: 'Cannot execute recipe automatically: no result slot is available'
+            no_interaction:
+              detail: Paused during recipe execution because this interaction can observe state but cannot click slots.
+              summary: 'Cannot execute recipe automatically: no click capability is available'
+            no_placements:
+              detail: Paused during recipe execution because the current stock or grid state does not produce a valid placement plan.
+              summary: 'Cannot execute recipe automatically: no valid input placement exists'
+            no_resolver:
+              detail: Paused during recipe execution because the executor cannot map planned inputs to concrete slots.
+              summary: 'Cannot execute recipe automatically: missing slot placement mapping'
+          manual:
+            summary: Paused
+          open:
+            closed:
+              detail: Paused during the open-interaction step because the target container is not open.
+              summary: Waiting for the interaction screen to open
+          prepare:
+            click_failed:
+              detail: Paused during input preparation because clearing or placing items failed on at least one slot click.
+              summary: 'Cannot prepare inputs automatically: slot click failed'
+            closed:
+              detail: Paused during input preparation. Open the target container before continuing.
+              summary: 'Cannot prepare inputs automatically: interaction is closed'
+            manual:
+              detail: Paused during input preparation because this driver can only guide the player for this step.
+            no_interaction:
+              detail: Paused during input preparation because this interaction can observe state but cannot click slots.
+              summary: 'Cannot prepare inputs automatically: no click capability is available'
+            no_placements:
+              detail: Paused during input preparation because the current stock or grid state does not resolve into a valid placement plan.
+              summary: 'Cannot prepare inputs automatically: no usable input placement was found'
+            no_resolver:
+              detail: Paused during input preparation because the executor does not know which slots each input should be placed into.
+              summary: 'Cannot prepare inputs automatically: missing slot placement mapping'
+          validation:
+            missing_input:
+              detail: 'Cannot auto-craft here: no input slots available.'
+            missing_output:
+              detail: 'Cannot auto-craft here: no output slot found.'
+        retranslate:
+          force_reopen:
+            summary: Refreshing execution after reopening the interaction
+          inventory_changed:
+            summary: Refreshing execution because accessible stock changed
+        validation:
+          missing_input: Missing input slots
+          missing_output: Missing output slots
+      step:
+        collect: Collect outputs
+        collect.desc: Collect %s expected output group.
+        ensure_access: Check access
+        ensure_access.desc: Check that %s required resource is accessible.
+        ensure_access.input.desc: Check that %s matching input is accessible.
+        ensure_capacity: Check capacity
+        ensure_capacity.desc: Ensure space for %s output.
+        execute: Execute recipe
+        execute.desc: Execute the recipe %s time(s).
+        manual: Manual step
+        open: Open interaction
+        open.desc: Open the interaction for %s craft batch.
+        prepare: Prepare inputs
+        prepare.desc: Place %s input group into the recipe.
+        reserve: Reserve catalyst
+        reserve.desc: Keep %s catalyst available without consuming it.
+        store: Store outputs
+        store.desc: Store %s produced resource.
+        withdraw: Withdraw resources
+        withdraw.desc: Move %s resource into the execution inventory.
+      target:
+        pause:
+          plan_unavailable:
+            detail: The recipe is not resolvable by the planning runtime; check the recipe's inputs and try again
+            summary: The execution plan for this target cannot be built
+      tooltip:
+        preview:
+          batch: Batch %s
+          catalysts: Catalysts
+          inputs: Inputs
+          outputs: Outputs
+      workbench:
+        flow:
+          cleanup: Take crafted items
+          cleanup.detail: Move crafted planks back to your target storage if needed.
+          craft: Execute craft
+          craft.detail: '%s rounds, each converts logs into planks once.'
+          cycle: Round %s/%s
+          cycle.detail: Place %s log(s) and collect %s plank(s).
+          execute:
+            detail: Press A/B or enable Auto to let the client place inputs and collect this round automatically.
+          gather: Gather materials
+          gather.detail: Check accessible inventory and prepare logs.
+          setup: Prepare workbench
+          setup.detail: Open the workbench and keep enough inventory space.
+          target: Craft %s Oak Planks
+        manual:
+          execute:
+            detail: Execution resumes only after output appears in inventory, result slot, or carried stack.
+            step1: Place %s Oak Log(s) in the grid and take %s Oak Plank(s).
+            step2: Press A to confirm this execution step.
+            summary: Craft and collect %s Oak Planks in this round, then press A
+          open:
+            detail: Machine open/switch is left as manual by default.
+            step1: Open the crafting table screen yourself.
+            step2: Press A to continue once ready.
+            summary: Open a crafting table to continue
+        warning:
+          click_failed:
+            detail: The client failed to complete a slot click. Keep the workbench open and retry.
+            summary: Auto-click execution failed
+          cursor_occupied:
+            detail: Clear the carried cursor stack before continuing auto execution.
+            summary: Cursor is carrying an item, auto-click cannot continue
+          grid_blocked:
+            detail: Clear the 3x3 input grid so at least one slot can accept the log.
+            summary: Crafting grid is blocked
+          inventory_unavailable: Player inventory is unavailable
+          missing_capacity:
+            detail: Need %s more free capacity.
+            summary: Not enough space for %1$s (%2$s / %3$s)
+          missing_stock:
+            detail: Need %s more to continue this step.
+            summary: 'Missing stock: %1$s (%2$s / %3$s)'
+          result_missing:
+            detail: Verify the crafting input layout produces the expected output.
+            summary: No craft result available to collect
+          result_waiting:
+            detail: Click actions were sent, but result slot is not ready yet. Next auto step will retry.
+            summary: Waiting for crafting result refresh

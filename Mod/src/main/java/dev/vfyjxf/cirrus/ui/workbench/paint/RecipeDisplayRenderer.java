@@ -300,18 +300,18 @@ public final class RecipeDisplayRenderer {
 
                 @Override
                 public Component pinnedFooterHint(boolean scrollable) {
-                    return Component.literal(
+                    return Component.translatable(
                         scrollable
-                                ? "Hover to view · Scroll to page · Click to view recipe"
-                                : "Hover to view · Click to view recipe"
+                                ? "cirrus.ui.workbench.tooltip.pinned_scroll_recipe"
+                                : "cirrus.ui.workbench.tooltip.pinned_recipe"
                     );
                 }
             };
             Component gridHeading = tagLabel != null && !tagLabel.isBlank()
                     ? Component.literal(tagLabel + " (" + snapshot.size() + ")")
-                    : Component.literal("Available inputs (" + snapshot.size() + ")");
+                    : Component.translatable("cirrus.ui.workbench.recipe.candidates_heading", snapshot.size());
             builder.itemGrid(gridHeading, snapshot, 10, 4, clampedActive, interaction);
-            builder.footer("Hold [Shift] to pin this hint · Click an ingredient to view its recipe");
+            builder.footer(Component.translatable("cirrus.ui.workbench.recipe.pin_candidates_footer"));
         }
 
         return builder.build();
@@ -339,9 +339,9 @@ public final class RecipeDisplayRenderer {
             builder.subtitle(loc.toString());
         }
         if (tagLabel != null && !tagLabel.isBlank()) {
-            builder.keyValue(Component.literal("Tag"), Component.literal(tagLabel), OreUiRichTooltip.Tone.accent);
+            builder.keyValue(Component.translatable("cirrus.ui.content.cat_tag"), Component.literal(tagLabel), OreUiRichTooltip.Tone.accent);
         }
-        builder.footer("Click to view this ingredient's recipe");
+        builder.footer(Component.translatable("cirrus.ui.workbench.recipe.view_item_recipes_footer"));
         return builder.build();
     }
 

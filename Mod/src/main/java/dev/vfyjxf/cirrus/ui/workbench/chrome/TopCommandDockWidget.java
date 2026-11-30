@@ -4,6 +4,17 @@ import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.planning.cost.CostWeights;
 import dev.vfyjxf.cirrus.api.planning.cost.ObjectivePreset;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
+import dev.vfyjxf.cirrus.api.planning.plan.AcquireStep;
+import dev.vfyjxf.cirrus.api.planning.plan.ConvertStep;
+import dev.vfyjxf.cirrus.api.planning.plan.CraftStep;
+import dev.vfyjxf.cirrus.api.planning.plan.LinePullStep;
+import dev.vfyjxf.cirrus.api.planning.plan.PlanStep;
+import dev.vfyjxf.cirrus.api.planning.plan.ProductionPlan;
+import dev.vfyjxf.cirrus.api.planning.plan.ProvisionMachineStep;
+import dev.vfyjxf.cirrus.api.planning.plan.SetupLineStep;
+import dev.vfyjxf.cirrus.api.recipe.database.CustomRecipeDatabase;
+import dev.vfyjxf.cirrus.api.recipe.database.FileRecipeDatabaseRepository;
+import dev.vfyjxf.cirrus.api.recipe.database.RecipeDatabaseWorkspace;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
@@ -11,20 +22,25 @@ import dev.vfyjxf.cirrus.ui.CirrusThemeIcons;
 import dev.vfyjxf.cirrus.ui.CirrusThemeTextures;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
 import dev.vfyjxf.cirrus.ui.widget.NumberInputWidget;
+import dev.vfyjxf.cirrus.ui.widget.calculator.page.DatabasePage;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchBreakpoint;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellContext;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellLayout;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellWidget;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.CoPilotPaint;
+import dev.vfyjxf.cirrus.ui.workbench.flow.ExecutionChecklistWidget;
+import dev.vfyjxf.cirrus.ui.workbench.flow.FlowStageWidget;
+import dev.vfyjxf.cirrus.ui.workbench.flow.PreparationLedgerWidget;
+import dev.vfyjxf.cirrus.ui.workbench.flow.SpatialDagCanvasWidget;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
-import dev.vfyjxf.cirrus.ui.workbench.state.CommandPaletteEngine;
-import dev.vfyjxf.cirrus.ui.workbench.state.PaletteAction;
+import dev.vfyjxf.cirrus.ui.workbench.state.FlowViewMode;
 import dev.vfyjxf.cirrus.ui.workbench.state.PaletteItem;
 import dev.vfyjxf.cirrus.ui.workbench.state.PlannerWorkbenchController;
 import dev.vfyjxf.cirrus.ui.workbench.state.WorkbenchUiSnapshot;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiTooltipProvider;
 import dev.vfyjxf.cloudlib.api.event.EventDispatch;
+import dev.vfyjxf.cloudlib.api.math.FloatPos;
 import dev.vfyjxf.cloudlib.api.math.Rect;
 import dev.vfyjxf.cloudlib.api.ui.base.Scene;
 import dev.vfyjxf.cloudlib.api.ui.base.SceneContext;
@@ -32,10 +48,7 @@ import dev.vfyjxf.cloudlib.api.ui.base.SceneHandle;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
-import dev.vfyjxf.cloudlib.api.ui.floating.FloatingEffect;
-import dev.vfyjxf.cloudlib.api.ui.floating.FloatingPlacement;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
-import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
 import dev.vfyjxf.cloudlib.api.ui.texture.ColorTexture;
 import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
 import dev.vfyjxf.cloudlib.ui.widget.TextFieldWidget;
@@ -43,13 +56,16 @@ import dev.vfyjxf.cloudlib.ui.widget.ToggleWidget;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
 
-import static dev.vfyjxf.cloudlib.api.ui.floating.FloatingMiddlewares.flip;
-import static dev.vfyjxf.cloudlib.api.ui.floating.FloatingMiddlewares.offset;
-import static dev.vfyjxf.cloudlib.api.ui.floating.FloatingMiddlewares.shift;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.alignItemsCenter;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.background;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.displayFlex;
@@ -61,6 +77,8 @@ import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexRow;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexShrink;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.gap;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.heightOf;
+import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.insetLeft;
+import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.insetTop;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.minWidth;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.padding;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.positionAbsolute;
@@ -84,6 +102,8 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
     private final NumberInputWidget count;
     private final ToggleWidget liveStock;
     private final ChromeSlot targetSlot = new ChromeSlot();
+    private final ChromeSlot databaseSlot = new ChromeSlot();
+    private final ChromeSlot searchToggleSlot = new ChromeSlot();
     private final ChromeSlot presetSlot = new ChromeSlot();
     private final ChromeSlot undoSlot = new ChromeSlot();
     private final ChromeSlot redoSlot = new ChromeSlot();
@@ -95,12 +115,22 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
     private @Nullable WorkbenchBreakpoint appliedBreakpoint;
     private float appliedDockWidth;
     private float appliedDockHeight;
+    private static final long searchAnimDurationMillis = 160L;
+
     private boolean presetMenuOpen;
     private boolean searchExpanded;
-    private List<PaletteItem> preview = List.of();
+    private boolean pressingSearchToggle;
+    private boolean searchExpandedAtTogglePress;
+    private long lastSearchBlurCollapseMillis;
+    private float searchAnimStart;
+    private float searchAnimProgress;
+    private float searchAnimTarget;
+    private long searchAnimStartMillis;
+    private String activeSearchQuery = "";
+    private List<String> matchedPlanStepIds = List.of();
+    private int matchedPlanStepCursor;
     private boolean syncingCount;
-    private @Nullable SearchPreviewPopup previewPopup;
-    private boolean closePreviewScheduled;
+    private @Nullable DatabaseSwitcherPopup databasePopup;
 
     public TopCommandDockWidget(WorkbenchShellContext context) {
         this.shellContext = Objects.requireNonNull(context, "context");
@@ -118,8 +148,8 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
             padding(0, chipPad)
         );
         search = TextFieldWidget.create().setMaxLength(64)
-                .setPlaceholder(CirrusLangs.Workbench.Topbar.searchPlaceholder.string())
-                .onTextChanged(this::setSearchQuery).onEnterPressed(text -> activatePreview(0));
+                .setPlaceholder(Component.translatable("cirrus.ui.workbench.topbar.plan_search_placeholder").getString())
+                .onTextChanged(this::setSearchQuery).onEnterPressed(text -> focusNextSearchMatch());
         search.onMouseClicked((input, clickCtx) -> {
             if (!input.isRightClick()) {
                 return EventDispatch.pass;
@@ -134,13 +164,19 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         });
         search.onFocus(ignored -> updateSearchExpanded(true));
         search.onFocusLost(ignored -> {
-            updateSearchExpanded(false);
-            scheduleClosePreviewPopup();
+            if (!pressingSearchToggle) {
+                if (searchExpanded && search.text().isEmpty()) {
+                    lastSearchBlurCollapseMillis = System.currentTimeMillis();
+                }
+                updateSearchExpanded(false);
+            }
         });
         count = NumberInputWidget.create().setMinValue(1L).setScrollStep(1L).onValueChanged(this::onCountChanged);
         liveStock = ToggleWidget.create(true).onToggle(ignored -> toggleLiveStock());
 
         addWidget(targetSlot);
+        addWidget(databaseSlot);
+        addWidget(searchToggleSlot);
         addWidget(search);
         addWidget(count);
         addWidget(presetSlot);
@@ -162,17 +198,36 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         });
         onUnmount(() -> {
             shellContext.removeListener(themeListener);
-            closePreviewPopupNow();
+            closeDatabasePopup();
         });
         setClickGroup(this);
         onClickOutside(ignored -> {
             if (presetMenuOpen) {
                 presetMenuOpen = false;
             }
-            scheduleClosePreviewPopup();
+            scheduleCloseDatabasePopup();
+            if (searchExpanded && search.text().isEmpty() && !search.focused()) {
+                collapseSearch();
+            }
+        });
+        onMouseClicked((input, clickCtx) -> {
+            if (input.isLeftClick()) {
+                var local = input.mouseRelative(this);
+                if (hits(searchToggleSlot, local.x(), local.y())) {
+                    pressingSearchToggle = true;
+                    searchExpandedAtTogglePress = searchExpanded;
+                    clickCtx.consume();
+                    return EventDispatch.consumed;
+                }
+            }
+            pressingSearchToggle = false;
+            return EventDispatch.pass;
         });
         onMouseClick((input, clickCount, context1) -> {
             var local = input.mouseRelative(this);
+            if (databasePopup != null && !hits(databaseSlot, local.x(), local.y())) {
+                closeDatabasePopup();
+            }
             if (presetMenuOpen) {
                 int cell = presetCellAt(local.x(), local.y());
                 if (cell >= 0) {
@@ -194,6 +249,32 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
                 context1.consume();
                 return EventDispatch.consumed;
             }
+            if (hits(databaseSlot, local.x(), local.y())) {
+                toggleDatabaseMenu();
+                CirrusUiSound.playClickSound();
+                context1.consume();
+                return EventDispatch.consumed;
+            }
+            if (hits(searchToggleSlot, local.x(), local.y())) {
+                boolean recentlyCollapsedByBlur = lastSearchBlurCollapseMillis > 0L
+                        && (System.currentTimeMillis() - lastSearchBlurCollapseMillis) < 250L;
+                boolean shouldCollapse = (pressingSearchToggle ? searchExpandedAtTogglePress : searchExpanded)
+                        || recentlyCollapsedByBlur;
+                pressingSearchToggle = false;
+                lastSearchBlurCollapseMillis = 0L;
+                if (shouldCollapse) {
+                    collapseSearch();
+                    if (lifecycle().mounted() && search.focused()) {
+                        scene().requestUnfocus(search);
+                    }
+                } else {
+                    toggleSearchExpanded();
+                }
+                CirrusUiSound.playClickSound();
+                context1.consume();
+                return EventDispatch.consumed;
+            }
+            pressingSearchToggle = false;
             if (hits(presetSlot, local.x(), local.y())) {
                 togglePresetMenu();
                 context1.consume();
@@ -225,17 +306,86 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
 
     //region layout
 
+    public void toggleSearchExpanded() {
+        if (searchExpanded) {
+            collapseSearch();
+        } else {
+            searchExpanded = true;
+            startSearchAnimation(1f);
+            applySlotStyles(
+                appliedBreakpoint != null ? appliedBreakpoint : shellContext.breakpoint(),
+                appliedDockWidth > 0f ? appliedDockWidth : width(),
+                appliedDockHeight > 0f ? appliedDockHeight : height()
+            );
+            if (lifecycle().mounted()) {
+                scene().requestFocus(search);
+            }
+        }
+    }
+
+    public void collapseSearch() {
+        if (!searchExpanded && search.text().isEmpty() && searchAnimProgress <= 0.001f) {
+            return;
+        }
+        searchExpanded = false;
+        if (!search.text().isEmpty()) {
+            search.setText("");
+        }
+        activeSearchQuery = "";
+        matchedPlanStepIds = List.of();
+        matchedPlanStepCursor = 0;
+        clearAllTabSearches();
+        startSearchAnimation(0f);
+        applySlotStyles(
+            appliedBreakpoint != null ? appliedBreakpoint : shellContext.breakpoint(),
+            appliedDockWidth > 0f ? appliedDockWidth : width(),
+            appliedDockHeight > 0f ? appliedDockHeight : height()
+        );
+    }
+
     private void updateSearchExpanded(boolean focused) {
         boolean next = focused || !search.text().isEmpty();
         if (next == searchExpanded) {
             return;
         }
         searchExpanded = next;
+        startSearchAnimation(next ? 1f : 0f);
         applySlotStyles(
             appliedBreakpoint != null ? appliedBreakpoint : shellContext.breakpoint(),
             appliedDockWidth > 0f ? appliedDockWidth : width(),
             appliedDockHeight > 0f ? appliedDockHeight : height()
         );
+    }
+
+    private void startSearchAnimation(float target) {
+        searchAnimTarget = target;
+        if (!lifecycle().mounted() || ChromeMotion.reducedMotion()) {
+            searchAnimStart = target;
+            searchAnimProgress = target;
+            return;
+        }
+        searchAnimStart = searchAnimProgress;
+        searchAnimStartMillis = System.currentTimeMillis();
+    }
+
+    private void stepSearchAnimation() {
+        if (Math.abs(searchAnimProgress - searchAnimTarget) <= 0.001f) {
+            return;
+        }
+        long elapsed = Math.max(0L, System.currentTimeMillis() - searchAnimStartMillis);
+        float t = ChromeMotion.cubicOutProgress(elapsed, searchAnimDurationMillis, ChromeMotion.reducedMotion());
+        float next = searchAnimStart + (searchAnimTarget - searchAnimStart) * t;
+        if (Math.abs(next - searchAnimTarget) <= 0.005f || t >= 1f) {
+            next = searchAnimTarget;
+        }
+        if (Math.abs(next - searchAnimProgress) > 0.001f) {
+            searchAnimProgress = next;
+            applySlotStyles(
+                appliedBreakpoint != null ? appliedBreakpoint : shellContext.breakpoint(),
+                appliedDockWidth > 0f ? appliedDockWidth : width(),
+                appliedDockHeight > 0f ? appliedDockHeight : height()
+            );
+        }
     }
 
     private void applyBreakpoint(WorkbenchBreakpoint breakpoint, float measuredWidth, float measuredHeight) {
@@ -265,16 +415,28 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         float dockWidth = measuredWidth > 0f ? measuredWidth : (compact ? 380f : (standard ? 560f : 720f));
         float availW = Math.max(60f, dockWidth - chipPad * 2f);
         boolean expanded = !compact && availW >= 260f && (searchExpanded || !search.text().isEmpty());
+        float anim = !compact && availW >= 260f ? Math.max(0f, Math.min(1f, searchAnimProgress)) : 0f;
+        if (expanded && anim <= 0f && (!lifecycle().mounted() || ChromeMotion.reducedMotion())) {
+            anim = 1f;
+            searchAnimProgress = 1f;
+            searchAnimTarget = 1f;
+        }
         float dockHeight = measuredHeight > 0f ? measuredHeight : breakpoint.topDockHeight();
         int chipHeight = Math.max(14, Math.min(20, Math.round(dockHeight) - 6));
 
-        boolean showSearch = !compact && availW >= 240f;
+        boolean showDatabase = !compact && availW >= 260f;
+        boolean showSearchToggle = !compact && availW >= 220f;
+        boolean showSearchInput = showSearchToggle && (expanded || anim > 0.01f);
         boolean showPreset = !compact && availW >= 340f;
-        boolean showSecondary = !compact && !(standard && expanded) && availW >= 460f;
-        boolean showElapsed = !compact && !expanded && availW >= 540f;
+        boolean showSecondary = !compact && !(standard && (expanded || anim > 0.1f)) && availW >= 460f;
+        boolean showElapsed = false;
         boolean compactSend = compact || availW < 390f;
 
         float moreW = 18f;
+        float searchToggleW = showSearchToggle ? 18f : 0f;
+        float dbBaseW = availW >= 540f ? 74f : 64f;
+        float dbExpandedW = 60f;
+        float dbW = showDatabase ? (dbBaseW + (dbExpandedW - dbBaseW) * anim) : 0f;
         float countW = compact || availW < 300f ? 36f : 44f;
         float presetW = showPreset ? (availW < 420f ? 54f : 68f) : 0f;
         float liveW = showSecondary ? 20f : 0f;
@@ -284,11 +446,15 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         float sendW = compactSend ? 24f : (availW < 500f ? 84f : (standard && expanded ? 90f : 108f));
 
         int visibleCount = 4
-                + (showSearch ? 1 : 0)
+                + (showDatabase ? 1 : 0)
+                + (showSearchToggle ? 1 : 0)
+                + (showSearchInput ? 1 : 0)
                 + (showPreset ? 1 : 0)
                 + (showSecondary ? 3 : 0)
                 + (showElapsed ? 1 : 0);
-        float fixedNonTarget = countW
+        float fixedNonTarget = dbW
+                + searchToggleW
+                + countW
                 + presetW
                 + liveW
                 + undoW
@@ -299,32 +465,57 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
                 + Math.max(0, visibleCount - 1) * chipGap;
         float remainingForTargetAndSearch = Math.max(48f, availW - fixedNonTarget);
 
-        float preferredTarget = compact ? 84f : (standard ? (expanded ? 104f : 124f) : 144f);
+        float preferredTarget = compact ? 84f : (standard ? (expanded ? 96f : 124f) : 148f);
         float targetW;
-        if (showSearch) {
-            float minSearch = expanded ? 84f : 56f;
+        if (showSearchInput) {
+            float minSearch = 92f;
             targetW = Math.max(54f, Math.min(preferredTarget, remainingForTargetAndSearch - minSearch));
             if (targetW + minSearch > remainingForTargetAndSearch) {
-                targetW = Math.max(44f, remainingForTargetAndSearch * 0.48f);
+                targetW = Math.max(44f, remainingForTargetAndSearch * 0.45f);
             }
         } else {
-            targetW = Math.max(48f, Math.min(preferredTarget, remainingForTargetAndSearch));
+            targetW = Math.max(54f, Math.min(preferredTarget + 36f, remainingForTargetAndSearch));
         }
 
         targetSlot.useStyle(displayFlex(), widthOf(targetW), heightOf(chipHeight), flexShrink(1), minWidth(0));
-        if (!showSearch) {
+        databaseSlot.useStyle(
+            showDatabase ? displayFlex() : displayNone(),
+            widthOf(dbW),
+            heightOf(chipHeight),
+            flexShrink(0)
+        );
+        databaseSlot.setVisible(showDatabase);
+        searchToggleSlot.useStyle(
+            showSearchToggle ? displayFlex() : displayNone(),
+            widthOf(searchToggleW),
+            heightOf(chipHeight),
+            flexShrink(0)
+        );
+        searchToggleSlot.setVisible(showSearchToggle);
+        if (!showSearchInput) {
             search.useStyle(displayNone());
-        } else {
+        } else if (anim >= 0.995f) {
             search.useStyle(
                 displayFlex(),
                 heightOf(chipHeight),
-                minWidth(0),
+                minWidth(64),
                 flexGrow(1),
                 flexShrink(1),
                 flexBasisPx(0f)
             );
+        } else {
+            float fullSearchW = Math.max(64f, remainingForTargetAndSearch - targetW);
+            float animW = Math.max(4f, fullSearchW * anim);
+            search.useStyle(
+                displayFlex(),
+                widthOf(animW),
+                heightOf(chipHeight),
+                minWidth(0),
+                flexGrow(0),
+                flexShrink(0)
+            );
         }
-        search.setVisible(showSearch);
+        search.setVisible(showSearchInput);
         count.useStyle(sizeOf(countW, Math.min(chipHeight, 16f)), flexShrink(0));
         presetSlot.useStyle(
             showPreset ? displayFlex() : displayNone(),
@@ -417,11 +608,25 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
                 return buildPresetTooltip(ObjectivePreset.values()[cell], true);
             }
         }
+        if (databaseSlot.visible() && hits(databaseSlot, localX, localY)) {
+            return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.topbar.database_title"))
+                    .badge(activeDatabaseLabel(), OreUiRichTooltip.Tone.accent)
+                    .text(Component.translatable("cirrus.ui.workbench.topbar.database_desc"), OreUiRichTooltip.Tone.secondary)
+                    .build();
+        }
+        if (searchToggleSlot.visible() && hits(searchToggleSlot, localX, localY)) {
+            OreUiRichTooltip.Builder b = OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.topbar.plan_search_title"))
+                    .text(Component.translatable("cirrus.ui.workbench.topbar.plan_search_desc"), OreUiRichTooltip.Tone.secondary);
+            if (!matchedPlanStepIds.isEmpty()) {
+                b.badge(Component.translatable("cirrus.ui.workbench.topbar.plan_search_matches", matchedPlanStepIds.size()), OreUiRichTooltip.Tone.positive);
+            }
+            return b.build();
+        }
         if (hits(targetSlot, localX, localY)) {
             WorkbenchUiSnapshot snapshot = shellContext.activeSnapshot();
             List<TargetDemand> targets = snapshot.targets();
-            OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder("Target Basket").badge(
-                targets.size() + (targets.size() == 1 ? " TARGET" : " TARGETS"),
+            OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.topbar.basket_title")).badge(
+                Component.translatable("cirrus.ui.workbench.topbar.targets_badge", targets.size()),
                 OreUiRichTooltip.Tone.accent
             );
             if (!targets.isEmpty()) {
@@ -437,11 +642,11 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
                         )
                     );
                 }
-                builder.itemList(Component.literal("Demands"), rows, 5);
+                builder.itemList(Component.translatable("cirrus.ui.workbench.topbar.demands"), rows, 5);
             } else {
-                builder.text("No planning targets configured yet.", OreUiRichTooltip.Tone.muted);
+                builder.text(Component.translatable("cirrus.ui.workbench.topbar.no_targets"), OreUiRichTooltip.Tone.muted);
             }
-            builder.footer("Click to edit basket & add targets");
+            builder.footer(Component.translatable("cirrus.ui.workbench.topbar.basket_footer"));
             return builder.build();
         }
         if (hits(presetSlot, localX, localY)) {
@@ -451,7 +656,7 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
             boolean enabled = liveStock.toggled();
             return OreUiRichTooltip.builder(CirrusLangs.Workbench.Topbar.liveStock.get())
                     .badge(
-                        enabled ? "ON" : "OFF",
+                        Component.translatable(enabled ? "cirrus.ui.workbench.topbar.on_badge" : "cirrus.ui.workbench.topbar.off_badge"),
                         enabled ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.muted
                     )
                     .text(
@@ -462,26 +667,26 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
                     ).footer(CirrusLangs.Workbench.Topbar.liveStockFooter.get().getString()).build();
         }
         if (hits(undoSlot, localX, localY)) {
-            return OreUiRichTooltip.builder("Undo Decision")
+            return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.topbar.undo_title"))
                     .badge("CTRL+Z", canUndo() ? OreUiRichTooltip.Tone.accent : OreUiRichTooltip.Tone.muted)
                     .text(
-                        canUndo() ? "Revert the latest guidance or target edit." : "Nothing to undo.",
+                        Component.translatable(canUndo() ? "cirrus.ui.workbench.topbar.undo_desc" : "cirrus.ui.workbench.topbar.undo_empty"),
                         OreUiRichTooltip.Tone.secondary
                     ).build();
         }
         if (hits(redoSlot, localX, localY)) {
-            return OreUiRichTooltip.builder("Redo Decision")
+            return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.topbar.redo_title"))
                     .badge("CTRL+Y", canRedo() ? OreUiRichTooltip.Tone.accent : OreUiRichTooltip.Tone.muted)
                     .text(
-                        canRedo() ? "Reapply the undone planning step." : "Nothing to redo.",
+                        Component.translatable(canRedo() ? "cirrus.ui.workbench.topbar.redo_desc" : "cirrus.ui.workbench.topbar.redo_empty"),
                         OreUiRichTooltip.Tone.secondary
                     ).build();
         }
         if (hits(sendSlot, localX, localY)) {
-            return OreUiRichTooltip.builder("Send Plan to Execution HUD")
-                    .badge("EXECUTE", OreUiRichTooltip.Tone.positive)
+            return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.topbar.send_title"))
+                    .badge(Component.translatable("cirrus.ui.workbench.topbar.send_badge"), OreUiRichTooltip.Tone.positive)
                     .text(
-                        "Pins this plan into the live in-world crafting checklist overlay.",
+                        Component.translatable("cirrus.ui.workbench.topbar.send_desc"),
                         OreUiRichTooltip.Tone.secondary
                     ).build();
         }
@@ -694,18 +899,310 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
     }
 
     public List<PaletteItem> previewResults() {
-        return preview;
+        return List.of();
     }
 
     public List<PaletteItem> setSearchQuery(String query) {
         String text = query == null ? "" : query;
-        preview = text.isBlank()
-                ? List.of()
-                : CommandPaletteEngine
-                        .query(text, shellContext.activeSnapshot(), shellContext.activeGraph(), previewLimit);
+        activeSearchQuery = text;
+        updatePlanSearchMatches(text);
+        applySearchToActiveTab(text);
         updateSearchExpanded(search.focused());
-        syncPreviewPopup();
-        return preview;
+        return List.of();
+    }
+
+    public void reapplySearchToActiveView() {
+        applySearchToActiveTab(activeSearchQuery);
+    }
+
+    private FlowViewMode currentFlowViewMode() {
+        if (lifecycle().mounted()) {
+            FlowStageWidget stage = ChromeLookup.find(this, FlowStageWidget.class);
+            if (stage != null) {
+                return stage.currentView();
+            }
+        }
+        FlowViewMode snapMode = shellContext.activeSnapshot().flowViewMode();
+        return snapMode == null ? FlowViewMode.spatialDag : snapMode;
+    }
+
+    private void applySearchToActiveTab(String query) {
+        if (!lifecycle().mounted()) {
+            return;
+        }
+        String text = query == null ? "" : query;
+        FlowViewMode mode = currentFlowViewMode();
+        SpatialDagCanvasWidget canvas = ChromeLookup.find(this, SpatialDagCanvasWidget.class);
+        PreparationLedgerWidget ledger = ChromeLookup.find(this, PreparationLedgerWidget.class);
+        ExecutionChecklistWidget checklist = ChromeLookup.find(this, ExecutionChecklistWidget.class);
+        if (mode == FlowViewMode.spatialDag) {
+            if (canvas != null) {
+                canvas.setSearchHighlightStepIds(text.isBlank() ? Set.of() : new LinkedHashSet<>(matchedPlanStepIds));
+            }
+        } else if (mode == FlowViewMode.preparationLedger) {
+            if (canvas != null) {
+                canvas.setSearchHighlightStepIds(Set.of());
+            }
+            if (ledger != null) {
+                ledger.setQueryFromTopbar(text);
+            }
+        } else if (mode == FlowViewMode.executionChecklist) {
+            if (canvas != null) {
+                canvas.setSearchHighlightStepIds(Set.of());
+            }
+            if (checklist != null) {
+                checklist.setSearchQuery(text);
+            }
+        }
+    }
+
+    private void clearAllTabSearches() {
+        if (!lifecycle().mounted()) {
+            return;
+        }
+        SpatialDagCanvasWidget canvas = ChromeLookup.find(this, SpatialDagCanvasWidget.class);
+        if (canvas != null) {
+            canvas.setSearchHighlightStepIds(Set.of());
+        }
+        PreparationLedgerWidget ledger = ChromeLookup.find(this, PreparationLedgerWidget.class);
+        if (ledger != null) {
+            ledger.setQueryFromTopbar("");
+        }
+        ExecutionChecklistWidget checklist = ChromeLookup.find(this, ExecutionChecklistWidget.class);
+        if (checklist != null) {
+            checklist.setSearchQuery("");
+        }
+    }
+
+    public List<String> matchedPlanStepIds() {
+        return matchedPlanStepIds;
+    }
+
+    private void updatePlanSearchMatches(String query) {
+        String needle = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
+        if (needle.isEmpty()) {
+            matchedPlanStepIds = List.of();
+            matchedPlanStepCursor = 0;
+            return;
+        }
+        ProductionPlan plan = shellContext.activeSnapshot().selectedPlan().orElse(null);
+        if (plan == null) {
+            matchedPlanStepIds = List.of();
+            matchedPlanStepCursor = 0;
+            return;
+        }
+        List<String> matches = new ArrayList<>();
+        for (PlanStep step : plan.steps()) {
+            if (matchesStep(step, needle)) {
+                matches.add(step.stepId());
+            }
+        }
+        matchedPlanStepIds = List.copyOf(matches);
+        matchedPlanStepCursor = 0;
+    }
+
+    private boolean matchesStep(PlanStep step, String needle) {
+        if (step.stepId().toLowerCase(Locale.ROOT).contains(needle)) {
+            return true;
+        }
+        if (step instanceof CraftStep craft) {
+            if (craft.recipeKey().toString().toLowerCase(Locale.ROOT).contains(needle)) {
+                return true;
+            }
+            if (craft.chosenMachine().isPresent()) {
+                String machName = CoPilotPaint.machineName(craft.chosenMachine().get()).getString().toLowerCase(Locale.ROOT);
+                if (machName.contains(needle)) {
+                    return true;
+                }
+            }
+            for (var binding : craft.slotBindings().values()) {
+                if (matchesResource(binding.chosenResource(), needle)) {
+                    return true;
+                }
+            }
+            for (var cat : craft.catalystBindings().values()) {
+                if (matchesResource(cat, needle)) {
+                    return true;
+                }
+            }
+            var graph = shellContext.activeGraph();
+            if (graph != null) {
+                var compiledOpt = graph.recipeByKey(craft.recipeKey());
+                if (compiledOpt.isPresent()) {
+                    for (var out : compiledOpt.get().outputs()) {
+                        if (matchesResource(out.resource(), needle)) {
+                            return true;
+                        }
+                    }
+                }
+            }
+        } else if (step instanceof AcquireStep acquire) {
+            return matchesResource(acquire.resource(), needle);
+        } else if (step instanceof LinePullStep pull) {
+            return matchesResource(pull.resource(), needle);
+        } else if (step instanceof SetupLineStep setup) {
+            return matchesResource(setup.targetOutput(), needle)
+                    || CoPilotPaint.machineName(setup.primaryMachine()).getString().toLowerCase(Locale.ROOT).contains(needle);
+        } else if (step instanceof ProvisionMachineStep provision) {
+            String machName = CoPilotPaint.machineName(provision.machine()).getString().toLowerCase(Locale.ROOT);
+            if (machName.contains(needle)) {
+                return true;
+            }
+            if (provision.machine().contentKey().isPresent()
+                    && matchesResource(provision.machine().contentKey().get(), needle)) {
+                return true;
+            }
+        } else if (step instanceof ConvertStep convert) {
+            if (convert.conversionRecipeKey().toString().toLowerCase(Locale.ROOT).contains(needle)) {
+                return true;
+            }
+            for (var binding : convert.slotBindings().values()) {
+                if (matchesResource(binding.chosenResource(), needle)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean matchesResource(ComponentStackKey key, String needle) {
+        if (key.displayId().toLowerCase(Locale.ROOT).contains(needle)) {
+            return true;
+        }
+        return CoPilotPaint.resourceName(key).getString().toLowerCase(Locale.ROOT).contains(needle);
+    }
+
+    private void applyPlanSearchHighlights(Set<String> stepIds) {
+        if (!lifecycle().mounted()) {
+            return;
+        }
+        SpatialDagCanvasWidget canvas = ChromeLookup.find(this, SpatialDagCanvasWidget.class);
+        if (canvas != null) {
+            canvas.setSearchHighlightStepIds(stepIds);
+        }
+    }
+
+    public boolean focusNextSearchMatch() {
+        FlowViewMode mode = currentFlowViewMode();
+        if (mode != FlowViewMode.spatialDag) {
+            applySearchToActiveTab(activeSearchQuery);
+            return !activeSearchQuery.isBlank();
+        }
+        if (matchedPlanStepIds.isEmpty()) {
+            return false;
+        }
+        String stepId = matchedPlanStepIds.get(Math.floorMod(matchedPlanStepCursor++, matchedPlanStepIds.size()));
+        if (lifecycle().mounted()) {
+            SpatialDagCanvasWidget canvas = ChromeLookup.find(this, SpatialDagCanvasWidget.class);
+            if (canvas != null) {
+                canvas.focusStep(stepId);
+                return true;
+            }
+        }
+        return true;
+    }
+
+    private static @Nullable FileRecipeDatabaseRepository databaseRepository() {
+        try {
+            Path root = DatabasePage.defaultRepositoryRoot();
+            return new FileRecipeDatabaseRepository(root);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private Component activeDatabaseLabel() {
+        DatabasePage dbPage = lifecycle().mounted() ? ChromeLookup.find(this, DatabasePage.class) : null;
+        if (dbPage != null) {
+            CustomRecipeDatabase active = dbPage.activeDatabase();
+            return active.builtin()
+                    ? CirrusLangs.Calculator.Database.builtin.component()
+                    : Component.literal(active.name());
+        }
+        FileRecipeDatabaseRepository repo = databaseRepository();
+        if (repo != null) {
+            CustomRecipeDatabase active = repo.loadWorkspace().activeDatabase();
+            return active.builtin()
+                    ? CirrusLangs.Calculator.Database.builtin.component()
+                    : Component.literal(active.name());
+        }
+        return CirrusLangs.Calculator.Database.builtin.component();
+    }
+
+    public void toggleDatabaseMenu() {
+        if (databasePopup != null) {
+            closeDatabasePopup();
+            return;
+        }
+        if (!lifecycle().mounted()) {
+            return;
+        }
+        FileRecipeDatabaseRepository repo = databaseRepository();
+        RecipeDatabaseWorkspace ws = repo != null
+                ? repo.loadWorkspace()
+                : new RecipeDatabaseWorkspace(List.of(CustomRecipeDatabase.builtinDatabase()), CustomRecipeDatabase.builtinId);
+        DatabaseSwitcherPopup next = new DatabaseSwitcherPopup(
+            shellContext::palette,
+            ws.customDatabases(),
+            ws.activeDatabaseId(),
+            selectedId -> {
+                if (repo != null) {
+                    try {
+                        repo.saveActiveDatabase(selectedId);
+                    } catch (Exception ignored) {}
+                }
+                DatabasePage dbPage = ChromeLookup.find(this, DatabasePage.class);
+                if (dbPage != null) {
+                    dbPage.selectDatabase(selectedId);
+                }
+                CirrusUiSound.playClickSound();
+                closeDatabasePopup();
+            }
+        );
+        if (shellContext instanceof WorkbenchShellWidget shell) {
+            shell.closeTransientOverlays(this);
+        }
+        boolean[] armed = {false};
+        next.setClickGroup(next);
+        next.onClickOutside(ctx -> {
+            if (armed[0]) {
+                scheduleCloseDatabasePopup();
+            }
+        });
+        scene().nextTick(() -> armed[0] = true);
+        Rect anchor = slotRect(databaseSlot);
+        FloatPos anchorScene = localToScene(anchor.x(), anchor.bottom());
+        int popupW = Math.max(108, anchor.width());
+        int popupH = DatabaseSwitcherPopup.popupHeight(ws.customDatabases().size());
+        int rootW = Math.max(popupW + 8, scene().root().width());
+        int popupX = Math.max(4, Math.min(rootW - popupW - 4, (int) Math.round(anchorScene.x)));
+        int popupY = Math.max(4, (int) Math.round(anchorScene.y) + 2);
+        next.useStyle(positionAbsolute(), insetLeft(popupX), insetTop(popupY), sizeOf(popupW, popupH));
+        addRootWidget(scene().root(), next);
+        databasePopup = next;
+    }
+
+    public boolean databaseMenuOpen() {
+        return databasePopup != null;
+    }
+
+    public void scheduleCloseDatabasePopup() {
+        if (databasePopup == null) {
+            return;
+        }
+        if (!lifecycle().mounted()) {
+            closeDatabasePopup();
+            return;
+        }
+        scene().nextTick(this::closeDatabasePopup);
+    }
+
+    public void closeDatabasePopup() {
+        DatabaseSwitcherPopup active = databasePopup;
+        databasePopup = null;
+        if (active != null && active.parent() instanceof WidgetGroup<?> group) {
+            group.remove(active);
+        }
     }
 
     public boolean activatePreview(int index) {
@@ -713,30 +1210,8 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
     }
 
     public boolean activatePreview(int index, boolean addToBasket) {
-        if (index < 0 || index >= preview.size()) {
-            shellContext.openCommandPalette();
-            return false;
-        }
-        PaletteItem item = preview.get(index);
-        if (item.primaryAction() instanceof PaletteAction.SetTarget setTarget) {
-            applyTarget(setTarget.resource(), addToBasket);
-            clearSearchPreview();
-            return true;
-        }
-        if (item.primaryAction() instanceof PaletteAction.AddToBasket add) {
-            applyTarget(add.resource(), true);
-            clearSearchPreview();
-            return true;
-        }
         shellContext.openCommandPalette();
-        return true;
-    }
-
-    private void clearSearchPreview() {
-        search.setText("");
-        preview = List.of();
-        closePreviewPopupNow();
-        updateSearchExpanded(search.focused());
+        return false;
     }
 
     public boolean applyTarget(@Nullable ComponentStackKey resource, boolean addToBasket) {
@@ -791,6 +1266,7 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
 
     @Override
     protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
+        stepSearchAnimation();
         super.renderInternal(canvas, mouseX, mouseY, partialTicks);
         CirrusPalette palette = shellContext.palette();
         WorkbenchUiSnapshot snapshot = shellContext.activeSnapshot();
@@ -803,12 +1279,13 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
             return;
         }
         renderTargetSlot(canvas, palette, snapshot, mouseX, mouseY);
+        renderDatabaseSlot(canvas, palette, mouseX, mouseY);
+        renderSearchToggleSlot(canvas, palette, mouseX, mouseY);
         renderPresetChip(canvas, palette, mouseX, mouseY);
         renderUndoRedo(canvas, palette, snapshot, mouseX, mouseY);
         renderElapsed(canvas, palette);
         renderSend(canvas, palette, mouseX, mouseY);
         renderMore(canvas, palette, mouseX, mouseY);
-        renderPreview(canvas, palette);
     }
 
     private void renderTargetSlot(
@@ -887,6 +1364,162 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
                     palette,
                     palette.focusRing(),
                     palette.focusRing()
+                );
+            }
+        }
+    }
+
+    private void renderDatabaseSlot(SceneCanvas canvas, CirrusPalette palette, int mouseX, int mouseY) {
+        Rect rect = slotRect(databaseSlot);
+        if (!databaseSlot.visible() || rect.width() <= 0 || rect.height() <= 0) {
+            return;
+        }
+        boolean hovered = ChromeText.hit(mouseX, mouseY, rect.x(), rect.y(), rect.width(), rect.height());
+        if (databasePopup != null) {
+            OreUiPaint.selectedToggle(canvas, rect.x(), rect.y(), rect.width(), rect.height(), palette, hovered);
+        } else {
+            OreUiPaint.raisedButton(
+                canvas,
+                rect.x(),
+                rect.y(),
+                rect.width(),
+                rect.height(),
+                palette,
+                false,
+                hovered,
+                false,
+                false
+            );
+        }
+        int faceH = rect.height() - (databasePopup != null ? 0 : 2);
+        int ink = databasePopup != null
+                ? palette.focusRing()
+                : (hovered ? palette.textPrimary() : palette.textSecondary());
+        ChromeText.drawFitted(
+            canvas,
+            activeDatabaseLabel(),
+            rect.x() + 6,
+            ChromeText.centeredY(rect.y(), faceH, canvas),
+            Math.max(8, rect.width() - 20),
+            ink
+        );
+        ChromeButtons.caretDown(
+            canvas,
+            rect.right() - 12,
+            rect.y() + Math.max(2, (faceH - 4) / 2),
+            ink
+        );
+    }
+
+    private void renderSearchToggleSlot(SceneCanvas canvas, CirrusPalette palette, int mouseX, int mouseY) {
+        Rect rect = slotRect(searchToggleSlot);
+        if (!searchToggleSlot.visible() || rect.width() <= 0 || rect.height() <= 0) {
+            return;
+        }
+        boolean hovered = ChromeText.hit(mouseX, mouseY, rect.x(), rect.y(), rect.width(), rect.height());
+        if (searchExpanded) {
+            OreUiPaint.selectedToggle(canvas, rect.x(), rect.y(), rect.width(), rect.height(), palette, hovered);
+        } else {
+            OreUiPaint.raisedButton(
+                canvas,
+                rect.x(),
+                rect.y(),
+                rect.width(),
+                rect.height(),
+                palette,
+                false,
+                hovered,
+                false,
+                false
+            );
+        }
+        int ink = searchExpanded
+                ? palette.focusRing()
+                : (hovered ? palette.textPrimary() : palette.textSecondary());
+        int cx = rect.x() + rect.width() / 2 - 1;
+        int cy = rect.y() + rect.height() / 2 - 1;
+        canvas.strokeRect(cx - 3, cy - 3, 6, 6, ink, 1);
+        canvas.fill(cx + 2, cy + 2, 2, 2, ink);
+        canvas.fill(cx + 3, cy + 3, 2, 2, ink);
+    }
+
+    private static final class DatabaseSwitcherPopup extends WidgetGroup<Widget> {
+        private static final int headerH = 14;
+        private static final int rowH = 16;
+        private final Supplier<CirrusPalette> paletteSupplier;
+        private final List<CustomRecipeDatabase> databases;
+        private final String activeId;
+        private final Consumer<String> onPick;
+
+        static int popupHeight(int count) {
+            return headerH + Math.max(1, count) * rowH + 4;
+        }
+
+        private DatabaseSwitcherPopup(
+            Supplier<CirrusPalette> paletteSupplier,
+            List<CustomRecipeDatabase> databases,
+            String activeId,
+            Consumer<String> onPick
+        ) {
+            this.paletteSupplier = paletteSupplier;
+            this.databases = List.copyOf(databases);
+            this.activeId = activeId;
+            this.onPick = onPick;
+            onMouseClick((input, clickCount, ctx) -> {
+                if (!input.isLeftClick()) {
+                    return EventDispatch.pass;
+                }
+                FloatPos local = input.mouseRelative(this);
+                int relY = (int) local.y() - headerH - 2;
+                int idx = relY < 0 ? -1 : relY / rowH;
+                if (idx >= 0 && idx < this.databases.size()) {
+                    this.onPick.accept(this.databases.get(idx).id());
+                    ctx.consume();
+                    return EventDispatch.consumed;
+                }
+                return EventDispatch.pass;
+            });
+        }
+
+        @Override
+        protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
+            CirrusPalette p = paletteSupplier.get();
+            int w = width();
+            int h = height();
+            OreUiPaint.popover(canvas, 0, 0, w, h, p);
+            OreUiPaint.headerBand(canvas, 1, 1, w - 2, headerH, p, false);
+            ChromeText.drawFitted(
+                canvas,
+                Component.translatable("cirrus.ui.workbench.topbar.database_title"),
+                5,
+                ChromeText.centeredY(1, headerH, canvas),
+                Math.max(12, w - 10),
+                p.textSecondary()
+            );
+            int listTop = headerH + 2;
+            int hoveredRow = (mouseX >= 1 && mouseX < w - 1 && mouseY >= listTop)
+                    ? (mouseY - listTop) / rowH
+                    : -1;
+            for (int i = 0; i < databases.size(); i++) {
+                CustomRecipeDatabase db = databases.get(i);
+                int ry = listTop + i * rowH;
+                boolean selected = db.id().equals(activeId);
+                if (selected) {
+                    canvas.fill(2, ry, w - 4, rowH - 1, OreUiPaint.withAlpha(p.focusRing(), 0.20f));
+                    canvas.fill(2, ry + 2, 2, rowH - 5, p.focusRing());
+                } else if (i == hoveredRow) {
+                    canvas.fill(2, ry, w - 4, rowH - 1, p.cardSurfaceHover());
+                }
+                Component label = db.builtin()
+                        ? CirrusLangs.Calculator.Database.builtin.component()
+                        : Component.literal(db.name());
+                ChromeText.drawFitted(
+                    canvas,
+                    label,
+                    8,
+                    ChromeText.centeredY(ry, rowH, canvas),
+                    Math.max(12, w - 14),
+                    selected ? p.focusRing() : p.textPrimary()
                 );
             }
         }
@@ -1129,154 +1762,9 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         }
     }
 
-    private void syncPreviewPopup() {
-        if (preview.isEmpty() || appliedBreakpoint == WorkbenchBreakpoint.compact || !lifecycle().mounted()) {
-            closePreviewPopupNow();
-            return;
-        }
-        if (previewPopup == null) {
-            SearchPreviewPopup next = new SearchPreviewPopup();
-            next.setClickGroup(this);
-            next.useEffect(FloatingEffect.create(search, FloatingPlacement.bottomStart, offset(2), flip(2), shift(4)));
-            addRootWidget(scene().root(), next);
-            previewPopup = next;
-        }
-        previewPopup.refreshBounds();
-    }
-
-    private void scheduleClosePreviewPopup() {
-        if (previewPopup == null || closePreviewScheduled) {
-            return;
-        }
-        if (!lifecycle().mounted()) {
-            closePreviewPopupNow();
-            return;
-        }
-        closePreviewScheduled = true;
-        scene().nextTick(() -> {
-            closePreviewScheduled = false;
-            if (!search.focused()) {
-                closePreviewPopupNow();
-            }
-        });
-    }
-
-    private void closePreviewPopupNow() {
-        SearchPreviewPopup active = previewPopup;
-        previewPopup = null;
-        closePreviewScheduled = false;
-        if (active != null && active.parent() instanceof WidgetGroup<?> group) {
-            group.remove(active);
-        }
-    }
-
     @SuppressWarnings({"rawtypes", "unchecked"})
     private static void addRootWidget(WidgetGroup<?> root, Widget widget) {
         ((WidgetGroup) root).addWidget(widget);
-    }
-
-    private void renderPreview(SceneCanvas canvas, CirrusPalette palette) {
-        if (previewPopup != null || preview.isEmpty() || appliedBreakpoint == WorkbenchBreakpoint.compact) {
-            return;
-        }
-        int rowWidth = Math.min(previewWidth, Math.max(0, width() - chipPad * 2));
-        int top = height() + 2;
-        int totalHeight = preview.size() * previewRow + 2;
-        OreUiPaint.popover(canvas, chipPad, top, rowWidth, totalHeight, palette);
-        for (int index = 0; index < preview.size(); index++) {
-            PaletteItem item = preview.get(index);
-            int y = top + 1 + index * previewRow;
-            if (index > 0) {
-                canvas.fill(chipPad + 2, y, Math.max(0, rowWidth - 4), 1, OreUiPaint.cardDivider(palette));
-            }
-            Component label = item.iconResource() != null
-                    ? CoPilotPaint.resourceName(item.iconResource())
-                    : Component.literal(item.displayText());
-            ChromeText.drawFitted(
-                canvas,
-                label,
-                chipPad + 6,
-                ChromeText.centeredY(y, previewRow, canvas),
-                rowWidth - 12,
-                palette.textPrimary()
-            );
-        }
-    }
-
-    private final class SearchPreviewPopup extends Widget {
-        private static final int popupRowH = 18;
-
-        private SearchPreviewPopup() {
-            setInteractive(true);
-            useStyle(UIStyles.zIndex(2400));
-            refreshBounds();
-            onMouseClick((input, clickCount, clickCtx) -> {
-                if (!input.isLeftClick()) {
-                    return EventDispatch.pass;
-                }
-                var local = input.mouseRelative(this);
-                int index = (int) ((local.y() - 2) / popupRowH);
-                if (index >= 0 && index < preview.size()) {
-                    activatePreview(index, input.isShiftDown());
-                    clickCtx.consume();
-                    return EventDispatch.consumed;
-                }
-                return EventDispatch.pass;
-            });
-        }
-
-        private void refreshBounds() {
-            int w = Math.max(200, Math.min(previewWidth, Math.max(search.width(), 220)));
-            int h = Math.max(popupRowH, preview.size() * popupRowH) + 4;
-            useStyle(sizeOf(w, h), UIStyles.zIndex(2400));
-        }
-
-        @Override
-        protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
-            if (preview.isEmpty() || width() <= 0 || height() <= 0) {
-                return;
-            }
-            CirrusPalette palette = shellContext.palette();
-            OreUiPaint.popover(canvas, 0, 0, width(), height(), palette);
-            for (int index = 0; index < preview.size(); index++) {
-                PaletteItem item = preview.get(index);
-                int ry = 2 + index * popupRowH;
-                boolean hovered = mouseX >= 2 && mouseX < width() - 2 && mouseY >= ry && mouseY < ry + popupRowH;
-                if (hovered) {
-                    canvas.fill(2, ry, width() - 4, popupRowH, palette.cardSurfaceHover());
-                }
-                if (index > 0) {
-                    canvas.fill(4, ry, Math.max(0, width() - 8), 1, OreUiPaint.cardDivider(palette));
-                }
-                int tx = 6;
-                if (item.iconResource() != null) {
-                    ChromeButtons.drawMiniItem(canvas, item.iconResource(), palette, 6, ry + 3, 12);
-                    tx = 22;
-                }
-                String tag = item.primaryAction() instanceof PaletteAction.SetTarget
-                        ? "Target"
-                        : item.primaryAction() instanceof PaletteAction.FocusStep ? "Step" : "Cmd";
-                int tagW = ChromeText.width(canvas, Component.literal(tag)) + 6;
-                Component label = item.iconResource() != null
-                        ? CoPilotPaint.resourceName(item.iconResource())
-                        : Component.literal(item.displayText());
-                ChromeText.drawFitted(
-                    canvas,
-                    label,
-                    tx,
-                    ChromeText.centeredY(ry, popupRowH, canvas),
-                    Math.max(12, width() - tx - tagW - 8),
-                    hovered ? palette.textPrimary() : palette.textSecondary()
-                );
-                ChromeText.drawRight(
-                    canvas,
-                    Component.literal(tag),
-                    width() - 6,
-                    ChromeText.centeredY(ry, popupRowH, canvas),
-                    item.primaryAction() instanceof PaletteAction.SetTarget ? palette.costS() : palette.textMuted()
-                );
-            }
-        }
     }
 
     private WorkbenchShellLayout shellLayout() {

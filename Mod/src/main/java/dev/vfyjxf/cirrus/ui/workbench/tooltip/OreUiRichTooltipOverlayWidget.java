@@ -2,6 +2,7 @@ package dev.vfyjxf.cirrus.ui.workbench.tooltip;
 
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
+import dev.vfyjxf.cirrus.ui.CirrusScroll;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
 import dev.vfyjxf.cirrus.ui.widget.NumberInputWidget;
 import dev.vfyjxf.cirrus.ui.widget.calculator.search.SearchBoxWidget;
@@ -15,8 +16,11 @@ import dev.vfyjxf.cloudlib.api.math.FloatPos;
 import dev.vfyjxf.cloudlib.api.math.Rect;
 import dev.vfyjxf.cloudlib.api.ui.base.Scene;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
+import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.ui.base.WidgetPath;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
+import dev.vfyjxf.cloudlib.api.ui.effect.UIEffects;
+import dev.vfyjxf.cloudlib.api.ui.scroll.ScrollState;
 import dev.vfyjxf.cloudlib.ui.widget.TextFieldWidget;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.screens.Screen;
@@ -27,16 +31,19 @@ import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
+import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.insetLeft;
+import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.insetTop;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.insetZero;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.positionAbsolute;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.sizeFull;
+import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.sizeOf;
 
 /**
  * Top-most shell overlay that queries hovered {@link OreUiTooltipProvider} widgets, draws styled
  * OreUI tooltips, and manages JEI-style {@code Shift}-pinned interactive tooltips for any tooltip
  * carrying an interactive {@link OreUiRichTooltip.Block.ItemGrid}.
  */
-public class OreUiRichTooltipOverlayWidget extends Widget {
+public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
 
     /** Matches JEI's {@code INTERACTIVE_INGREDIENT_TOOLTIP_SCREEN_DIM} scrim alpha. */
     private static final int pinnedScreenDim = 0x40000000;
@@ -46,7 +53,6 @@ public class OreUiRichTooltipOverlayWidget extends Widget {
         final OreUiRichTooltip.Block.ItemGrid grid;
         final OreUiRichTooltip.GridInteraction interaction;
         final OreUiRichTooltipRenderer.Placement lockedBox;
-        int scrollRow;
         OreUiRichTooltipRenderer.@Nullable GridGeometry lastGridGeometry;
         boolean draggingScrollbar;
         boolean suppressNextClick;
@@ -83,6 +89,9 @@ public class OreUiRichTooltipOverlayWidget extends Widget {
     private boolean suppressPinUntilShiftReleased;
     private final OreUiMotion.SmoothValue smoothAnchorX = new OreUiMotion.SmoothValue();
     private final OreUiMotion.SmoothValue smoothAnchorY = new OreUiMotion.SmoothValue();
+    private final ScrollState pinnedScrollState;
+    private final WidgetGroup<Widget> pinnedScrollHost;
+    private @Nullable Rect lastPinnedHostRect;
 
     public OreUiRichTooltipOverlayWidget(WorkbenchShellContext shellContext) {
         this(
@@ -102,6 +111,19 @@ public class OreUiRichTooltipOverlayWidget extends Widget {
         setInteractive(false);
         setFocusable(false);
         setTickable(true);
+        this.pinnedScrollState = CirrusScroll.longVerticalState(OreUiRichTooltipRenderer.gridCellSize)
+                .smooth(!OreUiMotion.reducedMotion())
+                .smoothSpeed(0.35f)
+                .autoContentSize(false)
+                .showScrollbar(false)
+                .draggable(false)
+                .enabled(false);
+        this.pinnedScrollHost = new WidgetGroup<>();
+        this.pinnedScrollHost.useStyle(positionAbsolute());
+        this.pinnedScrollHost.useEffect(UIEffects.scrollable(this.pinnedScrollState));
+        this.pinnedScrollHost.setInteractive(false);
+        this.pinnedScrollHost.setVisible(false);
+        addWidget(this.pinnedScrollHost);
 
         onTick(this::tickPinnedState);
         onUnmount(this::unpinInteractiveTooltip);
@@ -117,9 +139,9 @@ public class OreUiRichTooltipOverlayWidget extends Widget {
                 if (geom.isOverScrollbar(local.x(), local.y())) {
                     session.draggingScrollbar = true;
                     session.suppressNextClick = true;
-                    session.scrollRow = geom.scrollRowForPointerY(local.y());
+                    pinnedScrollState.jumpTo(0f, geom.scrollPxForPointerY(local.y()));
                 } else {
-                    session.pressedSlotIndex = geom.itemIndexAt(local.x(), local.y(), session.scrollRow);
+                    session.pressedSlotIndex = geom.itemIndexAtPx(local.x(), local.y(), pinnedScrollState.scrollY());
                 }
             }
             ctx.consume();
@@ -132,7 +154,7 @@ public class OreUiRichTooltipOverlayWidget extends Widget {
             }
             if (session.draggingScrollbar && session.lastGridGeometry != null) {
                 FloatPos local = input.mouseRelative(this);
-                session.scrollRow = session.lastGridGeometry.scrollRowForPointerY(local.y());
+                pinnedScrollState.jumpTo(0f, session.lastGridGeometry.scrollPxForPointerY(local.y()));
             }
             ctx.consume();
             return EventDispatch.consumed;
@@ -162,7 +184,7 @@ public class OreUiRichTooltipOverlayWidget extends Widget {
             if (input.isLeftClick()) {
                 FloatPos local = input.mouseRelative(this);
                 OreUiRichTooltipRenderer.GridGeometry geom = session.lastGridGeometry;
-                int idx = geom != null ? geom.itemIndexAt(local.x(), local.y(), session.scrollRow) : -1;
+                int idx = geom != null ? geom.itemIndexAtPx(local.x(), local.y(), pinnedScrollState.scrollY()) : -1;
                 if (idx >= 0 && idx < session.grid.items().size() && (pressedIdx < 0 || pressedIdx == idx)) {
                     ContentStack<?, ?> picked = session.grid.items().get(idx);
                     OreUiRichTooltip.GridInteraction interaction = session.interaction;
@@ -221,7 +243,13 @@ public class OreUiRichTooltipOverlayWidget extends Widget {
 
     public int pinnedInteractiveScrollRow() {
         PinnedSession session = pinnedSession;
-        return session == null ? 0 : session.scrollRow;
+        if (session == null) {
+            return 0;
+        }
+        int cellSize = session.lastGridGeometry != null
+                ? Math.max(1, session.lastGridGeometry.cellSize())
+                : OreUiRichTooltipRenderer.gridCellSize;
+        return Math.round(pinnedScrollState.targetScrollY() / cellSize);
     }
 
     public void stopScrollbarDrag() {
@@ -266,18 +294,34 @@ public class OreUiRichTooltipOverlayWidget extends Widget {
         syncPinnedState(mouseX, mouseY, font, true);
     }
 
-    private static boolean scrollPinnedGrid(PinnedSession session, double delta) {
+    private boolean scrollPinnedGrid(PinnedSession session, double delta) {
         OreUiRichTooltipRenderer.GridGeometry geom = session.lastGridGeometry;
-        if (delta == 0.0 || geom == null || geom.maxRowOffset() <= 0) {
+        if (delta == 0.0 || geom == null || geom.maxScrollPx() <= 0) {
             return false;
         }
-        int step = delta > 0.0 ? -1 : 1;
-        int next = Math.max(0, Math.min(geom.maxRowOffset(), session.scrollRow + step));
-        if (next == session.scrollRow) {
-            return false;
+        syncPinnedScrollHost(geom);
+        float before = pinnedScrollState.targetScrollY();
+        float next = Math.max(0f, Math.min(geom.maxScrollPx(), before + (float) (-delta * pinnedScrollState.scrollSpeed())));
+        pinnedScrollState.scrollY(next);
+        return Math.abs(pinnedScrollState.targetScrollY() - before) >= 0.01f;
+    }
+
+    private void syncPinnedScrollHost(OreUiRichTooltipRenderer.GridGeometry geom) {
+        Rect gridRect = geom.gridRect();
+        int contentW = Math.max(1, gridRect.width());
+        int contentH = Math.max(gridRect.height(), geom.totalRows() * geom.cellSize());
+        boolean scrollable = geom.maxScrollPx() > 0;
+        pinnedScrollState.smooth(!OreUiMotion.reducedMotion());
+        pinnedScrollState.scrollSpeed(Math.max(1, geom.cellSize()));
+        pinnedScrollState.enabled(scrollable);
+        pinnedScrollHost.setVisible(scrollable);
+        pinnedScrollHost.setInteractive(scrollable);
+        Rect hostRect = new Rect(gridRect.x(), gridRect.y(), contentW, Math.max(1, gridRect.height()));
+        if (!hostRect.equals(lastPinnedHostRect)) {
+            lastPinnedHostRect = hostRect;
+            pinnedScrollHost.useStyle(positionAbsolute(), insetLeft(hostRect.x()), insetTop(hostRect.y()), sizeOf(hostRect.width(), hostRect.height()));
         }
-        session.scrollRow = next;
-        return true;
+        pinnedScrollState.contentSize(contentW, contentH);
     }
 
     private void tickPinnedState() {
@@ -370,6 +414,9 @@ public class OreUiRichTooltipOverlayWidget extends Widget {
         }
 
         pinnedSession = new PinnedSession(tooltipToPin, grid, interaction, lockedBox);
+        pinnedScrollState.resetScroll();
+        pinnedScrollState.enabled(true);
+        setActive(true);
         setInteractive(true);
     }
 
@@ -378,6 +425,11 @@ public class OreUiRichTooltipOverlayWidget extends Widget {
             return;
         }
         pinnedSession = null;
+        pinnedScrollState.enabled(false);
+        pinnedScrollState.resetScroll();
+        pinnedScrollHost.setVisible(false);
+        pinnedScrollHost.setInteractive(false);
+        lastPinnedHostRect = null;
         setInteractive(false);
         lastRendered = null;
         lastPlacement = null;
@@ -503,8 +555,12 @@ public class OreUiRichTooltipOverlayWidget extends Widget {
         canvas.fill(0, 0, viewW, viewH, pinnedScreenDim);
 
         OreUiRichTooltipRenderer.GridGeometry prevGeom = session.lastGridGeometry;
+        if (prevGeom != null) {
+            syncPinnedScrollHost(prevGeom);
+        }
+        float scrollPx = pinnedScrollState.scrollY();
         int hoveredIdx = prevGeom != null && !session.draggingScrollbar
-                ? prevGeom.itemIndexAt(mouseX, mouseY, session.scrollRow)
+                ? prevGeom.itemIndexAtPx(mouseX, mouseY, scrollPx)
                 : -1;
         boolean sbHover = prevGeom != null && prevGeom.isOverScrollbar(mouseX, mouseY);
         boolean scrollable = prevGeom != null && prevGeom.maxRowOffset() > 0;
@@ -515,7 +571,7 @@ public class OreUiRichTooltipOverlayWidget extends Widget {
             session.tooltip,
             session.lockedBox,
             new OreUiRichTooltipRenderer.GridRenderState(
-                session.scrollRow,
+                scrollPx,
                 hoveredIdx,
                 sbHover,
                 session.draggingScrollbar
@@ -524,12 +580,15 @@ public class OreUiRichTooltipOverlayWidget extends Widget {
             palette
         );
         session.lastGridGeometry = result.interactiveGrid();
+        if (result.interactiveGrid() != null) {
+            syncPinnedScrollHost(result.interactiveGrid());
+        }
         lastRendered = session.tooltip;
         lastPlacement = result.placement();
         lastRenderedSlideY = 0f;
 
         if (prevGeom == null && result.interactiveGrid() != null && !session.draggingScrollbar) {
-            hoveredIdx = result.interactiveGrid().itemIndexAt(mouseX, mouseY, session.scrollRow);
+            hoveredIdx = result.interactiveGrid().itemIndexAtPx(mouseX, mouseY, pinnedScrollState.scrollY());
         }
         if (hoveredIdx >= 0 && hoveredIdx < session.grid.items().size() && !session.draggingScrollbar) {
             OreUiRichTooltip subTip = session.interaction.tooltipForItem(hoveredIdx, session.grid.items().get(hoveredIdx));

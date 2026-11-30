@@ -66,17 +66,25 @@ public final class OreUiRichTooltipRenderer {
         int itemCount
     ) {
 
+        public int maxScrollPx() {
+            return Math.max(0, maxRowOffset) * Math.max(1, cellSize);
+        }
+
         public int itemIndexAt(double px, double py, int scrollRow) {
+            return itemIndexAtPx(px, py, Math.max(0, Math.min(maxRowOffset, scrollRow)) * (float) cellSize);
+        }
+
+        public int itemIndexAtPx(double px, double py, float scrollOffsetPx) {
             if (columns <= 0 || visibleRows <= 0 || cellSize <= 0 || !gridRect.contains(px, py)) {
                 return -1;
             }
-            int col = (int) ((px - gridRect.x()) / cellSize);
-            int row = (int) ((py - gridRect.y()) / cellSize);
-            if (col < 0 || col >= columns || row < 0 || row >= visibleRows) {
+            int col = (int) Math.floor((px - gridRect.x()) / cellSize);
+            float clampedPx = Math.max(0f, Math.min(maxScrollPx(), scrollOffsetPx));
+            int row = (int) Math.floor((py - gridRect.y() + clampedPx) / cellSize);
+            if (col < 0 || col >= columns || row < 0 || row >= totalRows) {
                 return -1;
             }
-            int clampedScroll = Math.max(0, Math.min(maxRowOffset, scrollRow));
-            int index = (clampedScroll + row) * columns + col;
+            int index = row * columns + col;
             return index >= 0 && index < itemCount ? index : -1;
         }
 
@@ -85,23 +93,31 @@ public final class OreUiRichTooltipRenderer {
             return sb != null && sb.contains(px, py);
         }
 
-        public int scrollRowForPointerY(double py) {
+        public float scrollPxForPointerY(double py) {
             Rect sb = scrollbarRect;
-            if (sb == null || maxRowOffset <= 0) {
-                return 0;
+            int maxPx = maxScrollPx();
+            if (sb == null || maxPx <= 0) {
+                return 0f;
             }
             int innerTop = sb.y() + 1;
             int innerH = Math.max(1, sb.height() - 2);
             int thumbH = Math.max(12, Math.round(innerH * (visibleRows / (float) Math.max(1, totalRows))));
             int travel = Math.max(1, innerH - thumbH);
             double ratio = Math.max(0.0, Math.min(1.0, (py - innerTop - thumbH * 0.5) / travel));
-            return Math.max(0, Math.min(maxRowOffset, (int) Math.round(ratio * maxRowOffset)));
+            return (float) (ratio * maxPx);
+        }
+
+        public int scrollRowForPointerY(double py) {
+            if (maxRowOffset <= 0 || cellSize <= 0) {
+                return 0;
+            }
+            return Math.max(0, Math.min(maxRowOffset, Math.round(scrollPxForPointerY(py) / cellSize)));
         }
     }
 
-    public record GridRenderState(int scrollRow, int hoveredIndex, boolean scrollbarHovered, boolean scrollbarDragging) {
+    public record GridRenderState(float scrollOffsetPx, int hoveredIndex, boolean scrollbarHovered, boolean scrollbarDragging) {
 
-        public static final GridRenderState passive = new GridRenderState(0, -1, false, false);
+        public static final GridRenderState passive = new GridRenderState(0f, -1, false, false);
     }
 
     public record RenderResult(Placement placement, @Nullable GridGeometry interactiveGrid) {}
@@ -612,45 +628,56 @@ public final class OreUiRichTooltipRenderer {
         int gridH = gm.visibleRows() * gridCellSize;
         Rect gridRect = new Rect(gridX, gridY, gridW, gridH);
 
-        int clampedScroll = Math.max(0, Math.min(gm.maxRowOffset(), state.scrollRow()));
+        float maxScrollPx = gm.maxRowOffset() * (float) gridCellSize;
+        float clampedPx = Math.max(0f, Math.min(maxScrollPx, state.scrollOffsetPx()));
         int count = grid.items().size();
         int hoveredIdx = pinned ? state.hoveredIndex() : -1;
 
-        for (int r = 0; r < gm.visibleRows(); r++) {
-            for (int c = 0; c < gm.columns(); c++) {
-                int idx = (clampedScroll + r) * gm.columns() + c;
-                if (idx >= count) {
-                    break;
+        int firstRow = Math.max(0, (int) Math.floor(clampedPx / gridCellSize));
+        int lastRow = Math.min(gm.totalRows() - 1, (int) Math.ceil((clampedPx + gridH) / gridCellSize));
+        canvas.pushClip(gridX, gridY, gridW, gridH);
+        try {
+            for (int r = firstRow; r <= lastRow; r++) {
+                int cy = Math.round(gridY + r * gridCellSize - clampedPx);
+                if (cy + gridCellSize <= gridY || cy >= gridY + gridH) {
+                    continue;
                 }
-                int cx = gridX + c * gridCellSize;
-                int cy = gridY + r * gridCellSize;
-                OreUiPaint.slot(canvas, cx, cy, gridCellSize, palette);
-                boolean isHover = idx == hoveredIdx;
-                boolean isActive = idx == grid.activeIndex();
-                if (isHover) {
-                    canvas.fill(
-                        cx + 1,
-                        cy + 1,
-                        gridCellSize - 2,
-                        gridCellSize - 2,
-                        OreUiPaint.withAlpha(palette.focusRing(), 0.24f)
-                    );
-                }
-                ContentStack<?, ?> stack = grid.items().get(idx);
-                CoPilotPaint.icon(canvas, stack, cx + 1, cy + 1, 16, palette);
-                if (isHover) {
-                    canvas.strokeRect(cx, cy, gridCellSize, gridCellSize, palette.focusRing(), 1);
-                } else if (isActive) {
-                    canvas.strokeRect(
-                        cx,
-                        cy,
-                        gridCellSize,
-                        gridCellSize,
-                        OreUiPaint.withAlpha(palette.costS(), 0.65f),
-                        1
-                    );
+                for (int c = 0; c < gm.columns(); c++) {
+                    int idx = r * gm.columns() + c;
+                    if (idx >= count) {
+                        break;
+                    }
+                    int cx = gridX + c * gridCellSize;
+                    OreUiPaint.slot(canvas, cx, cy, gridCellSize, palette);
+                    boolean isHover = idx == hoveredIdx;
+                    boolean isActive = idx == grid.activeIndex();
+                    if (isHover) {
+                        canvas.fill(
+                            cx + 1,
+                            cy + 1,
+                            gridCellSize - 2,
+                            gridCellSize - 2,
+                            OreUiPaint.withAlpha(palette.focusRing(), 0.24f)
+                        );
+                    }
+                    ContentStack<?, ?> stack = grid.items().get(idx);
+                    CoPilotPaint.icon(canvas, stack, cx + 1, cy + 1, 16, palette);
+                    if (isHover) {
+                        canvas.strokeRect(cx, cy, gridCellSize, gridCellSize, palette.focusRing(), 1);
+                    } else if (isActive) {
+                        canvas.strokeRect(
+                            cx,
+                            cy,
+                            gridCellSize,
+                            gridCellSize,
+                            OreUiPaint.withAlpha(palette.costS(), 0.65f),
+                            1
+                        );
+                    }
                 }
             }
+        } finally {
+            canvas.popClip();
         }
 
         Rect scrollbarRect = null;
@@ -662,7 +689,8 @@ public final class OreUiRichTooltipRenderer {
             int innerH = Math.max(4, gridH - 2);
             int thumbH = Math.max(12, Math.round(innerH * (gm.visibleRows() / (float) Math.max(1, gm.totalRows()))));
             int travel = Math.max(0, innerH - thumbH);
-            int thumbY = gridY + 1 + Math.round(travel * (clampedScroll / (float) gm.maxRowOffset()));
+            float ratio = maxScrollPx > 0f ? (clampedPx / maxScrollPx) : 0f;
+            int thumbY = gridY + 1 + Math.round(travel * ratio);
             boolean thumbActive = pinned && (state.scrollbarDragging() || state.scrollbarHovered());
             int thumbColor = thumbActive
                     ? palette.focusRing()

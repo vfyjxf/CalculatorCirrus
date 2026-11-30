@@ -22,11 +22,11 @@ public final class MaterialCategories {
     public static final Namespace catalystId = CirrusNamespaces.ofInternal("catalyst");
     public static final Namespace unknownId = CirrusNamespaces.ofInternal("unknown");
 
-    public static final MaterialCategory item = register(itemId, Component.literal("Item"), 0xFFA8BAD8);
-    public static final MaterialCategory fluid = register(fluidId, Component.literal("Fluid"), 0xFF8EC3DC);
-    public static final MaterialCategory value = register(valueId, Component.literal("Value"), 0xFFB4A3E8);
-    public static final MaterialCategory catalyst = register(catalystId, Component.literal("Catalyst"), 0xFFC1B3E8);
-    public static final MaterialCategory unknown = register(unknownId, Component.literal("Unknown"), 0xFF9EA7AF);
+    public static final MaterialCategory item = register(itemId, Component.translatable("cirrus.ui.content.cat_item"), 0xFFA8BAD8);
+    public static final MaterialCategory fluid = register(fluidId, Component.translatable("cirrus.ui.content.cat_fluid"), 0xFF8EC3DC);
+    public static final MaterialCategory value = register(valueId, Component.translatable("cirrus.ui.content.cat_value"), 0xFFB4A3E8);
+    public static final MaterialCategory catalyst = register(catalystId, Component.translatable("cirrus.ui.content.cat_catalyst"), 0xFFC1B3E8);
+    public static final MaterialCategory unknown = register(unknownId, Component.translatable("cirrus.ui.content.cat_unknown"), 0xFF9EA7AF);
 
     private MaterialCategories() {}
 

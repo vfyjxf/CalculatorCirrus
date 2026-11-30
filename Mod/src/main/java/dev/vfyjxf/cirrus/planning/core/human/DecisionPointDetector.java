@@ -120,7 +120,6 @@ public final class DecisionPointDetector {
         detectReusableCatalyst(plans.get(0), graph, guidance, dismissed, queryScaleA, byId);
         detectTagDefault(request, plans.get(0), graph, guidance, dismissed, queryScaleA, byId);
         detectUnverifiedRecipe(plans.get(0), graph, guidance, dismissed, queryScaleA, byId);
-        detectFieldTrip(plans.get(0), guidance, dismissed, queryScaleA, byId);
 
         List<DecisionPrompt> filtered = new ArrayList<>(byId.size());
         for (DecisionPrompt p : byId.values()) {
@@ -140,10 +139,19 @@ public final class DecisionPointDetector {
                     .thenComparingInt(p -> p.kind().ordinal())
                     .thenComparing(DecisionPrompt::promptId)
         );
-        if (filtered.size() > maxPrompts) {
-            return List.copyOf(filtered.subList(0, maxPrompts));
+        List<DecisionPrompt> deduped = new ArrayList<>(filtered.size());
+        Set<String> seenSubjects = new LinkedHashSet<>();
+        for (DecisionPrompt p : filtered) {
+            String subject = p.questionKey().subjectId();
+            if (subject != null && !subject.isEmpty() && !seenSubjects.add(subject)) {
+                continue;
+            }
+            deduped.add(p);
+            if (deduped.size() >= maxPrompts) {
+                break;
+            }
         }
-        return List.copyOf(filtered);
+        return List.copyOf(deduped);
     }
 
     /** Heavy machine availability confirmation (skips owned and trivialToBuild machines). */
@@ -276,7 +284,11 @@ public final class DecisionPointDetector {
                 a.stepCost().totalActiveSeconds() / totalActive,
                 a.stepCost().materialScarcity() / totalScarcity
             );
-            boolean significant = a.stepCost().materialScarcity() >= 12.0 || a.stepCost().totalActiveSeconds() >= 18.0;
+            boolean manualTrip = a.acquisitionKind() == AcquisitionKind.manualGather
+                    && a.stepCost().tripActiveSeconds() >= 15.0;
+            boolean significant = a.stepCost().materialScarcity() >= 12.0
+                    || a.stepCost().totalActiveSeconds() >= 18.0
+                    || manualTrip;
             if (share < 0.35 || (!significant && primary.steps().size() < 4)) {
                 continue;
             }
@@ -294,19 +306,34 @@ public final class DecisionPointDetector {
                 VoICounterfactualEngine.defaultAskCostSeconds,
                 queryScaleA
             );
-            List<DecisionOption> options = List.of(
+            List<DecisionOption> options = new ArrayList<>(4);
+            options.add(
                 new DecisionOption(
                     "set_world_base",
                     "cirrus.prompt.supply_boundary.option.set_base",
                     a.stepCost(),
                     List.of(new ResourceRule("rule:base:" + resKey, GuidanceScope.worldSave, RuleStrength.hardPin, a.resource(), true))
-                ),
+                )
+            );
+            options.add(
                 new DecisionOption(
                     "avoid_resource",
                     "cirrus.prompt.supply_boundary.option.avoid_resource",
                     CostVector.zero,
                     List.of(new ResourceRule("rule:avoid:" + resKey, GuidanceScope.worldSave, RuleStrength.softPenalize, a.resource(), false))
-                ),
+                )
+            );
+            if (manualTrip) {
+                options.add(
+                    new DecisionOption(
+                        "forbid_gather",
+                        "cirrus.prompt.field_trip.option.stay_in_base",
+                        CostVector.zero,
+                        List.of(new ResourceRule("rule:no_trip:" + resKey, GuidanceScope.worldSave, RuleStrength.hardBan, a.resource(), false))
+                    )
+                );
+            }
+            options.add(
                 new DecisionOption(
                     "keep_current",
                     "cirrus.prompt.supply_boundary.option.keep_current",
@@ -325,7 +352,7 @@ public final class DecisionPointDetector {
                     SafeMath.clamp01(share),
                     voi,
                     GuidanceScope.worldSave,
-                    options
+                    List.copyOf(options)
                 )
             );
         }

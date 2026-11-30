@@ -36,6 +36,9 @@ class WorkbenchDatabaseHostingTest {
     void databaseWorkspaceFillsTheAreaBelowTheTabBarWithoutClosingSessions() {
         HostingFixture fixture = HostingFixture.mount(width, height);
         try {
+            fixture.shell.setLeftDockCollapsed(false);
+            fixture.shell.setRightDockWidth(310f);
+            fixture.relayout();
             PlannerWorkbenchController controller = fixture.openTab();
             controller.setSelectedSteps(Set.of("step-a", "step-b"));
             controller.setFlowViewMode(FlowViewMode.preparationLedger);
@@ -70,7 +73,14 @@ class WorkbenchDatabaseHostingTest {
             fixture.shell.setMode(WorkbenchMode.planner);
             fixture.relayout();
 
-            WorkbenchShellLayout plannerLayout = WorkbenchShellLayout.compute(width, height);
+            WorkbenchShellLayout plannerLayout = WorkbenchShellLayout.compute(
+                width,
+                height,
+                WorkbenchBreakpoint.classify(width),
+                false,
+                228f,
+                310f
+            );
             assertEquals(
                 new Rect(
                     (int) plannerLayout.stage().x(),

@@ -77,10 +77,10 @@ public record PlanningBudget(
 
     public static PlanningBudget defaultInteractive() {
         return new PlanningBudget(
-            Duration.ofMillis(80),
             Duration.ofMillis(250),
-            2500,
-            6000,
+            Duration.ofMillis(1500),
+            4000,
+            10000,
             3,
             3,
             true,

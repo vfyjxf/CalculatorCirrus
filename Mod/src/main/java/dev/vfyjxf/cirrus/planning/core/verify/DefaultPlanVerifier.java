@@ -435,7 +435,7 @@ public final class DefaultPlanVerifier implements PlanVerifier {
         }
 
         MachineRequirement req = rec.machineRequirement();
-        if (!req.handCraftable()) {
+        if (!req.handCraftable() && !req.compatibleMachines().isEmpty()) {
             boolean hasM = cs.chosenMachine().map(m -> ownedMachines.contains(m) || facilities.ownsMachineFor(m)).orElse(false);
             boolean hasC = req.capabilityId().map(ownedCaps::contains).orElse(false);
             if (!hasM && !hasC) {
@@ -695,7 +695,7 @@ public final class DefaultPlanVerifier implements PlanVerifier {
                 flags[2] = false;
             }
             MachineRequirement req = rec.machineRequirement();
-            if (!req.handCraftable()) {
+            if (!req.handCraftable() && !req.compatibleMachines().isEmpty()) {
                 boolean hasM = inner.chosenMachine().map(m -> ownedMachines.contains(m) || facilities.ownsMachineFor(m)).orElse(false);
                 boolean hasC = req.capabilityId().map(ownedCaps::contains).orElse(false);
                 if (!hasM && !hasC) {

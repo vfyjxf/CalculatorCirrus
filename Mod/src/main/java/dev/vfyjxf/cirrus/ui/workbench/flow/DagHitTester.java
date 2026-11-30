@@ -8,9 +8,6 @@ import dev.vfyjxf.cirrus.ui.workbench.state.DagLayoutMode;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
@@ -137,19 +134,33 @@ public final class DagHitTester {
         if (node == null) {
             return List.of();
         }
-        List<InlineSlot> slots = new ArrayList<>(Math.max(0, inputCount) + Math.max(0, outputCount));
+        int safeIn = Math.max(0, inputCount);
+        int safeOut = Math.max(0, outputCount);
+        List<InlineSlot> slots = new ArrayList<>(safeIn + safeOut);
         float panelY = node.maxY() + panelGap;
-        float slotY = panelY + (panelHeight - slotSize) * 0.5f;
-        for (int index = 0; index < inputCount; index++) {
-            float x = node.x() + slotPad + index * (slotSize + slotGap);
+        float baseSlotY = panelY + (panelHeight - slotSize) * 0.5f;
+        int step = slotSize + slotGap;
+        // Partition available width symmetrically around center machine well so multi-input/output never overflows
+        float halfSpan = Math.max(slotSize, (node.width() - slotPad * 2.0f - machineWidth - 8.0f) * 0.5f);
+        int maxColsPerSide = Math.max(1, (int) Math.floor((halfSpan + slotGap) / step));
+        for (int index = 0; index < safeIn; index++) {
+            int col = index % maxColsPerSide;
+            int row = index / maxColsPerSide;
+            float x = node.x() + slotPad + col * step;
+            float y = baseSlotY + row * step;
             slots.add(
-                new InlineSlot(node.stepId(), SlotSide.input, index, new RectF(x, slotY, slotSize, slotSize), null)
+                new InlineSlot(node.stepId(), SlotSide.input, index, new RectF(x, y, slotSize, slotSize), null)
             );
         }
-        for (int index = 0; index < outputCount; index++) {
-            float x = node.maxX() - slotPad - (outputCount - index) * (slotSize + slotGap) + slotGap;
+        int outCols = Math.min(Math.max(1, safeOut), maxColsPerSide);
+        for (int index = 0; index < safeOut; index++) {
+            int col = index % maxColsPerSide;
+            int row = index / maxColsPerSide;
+            int rowCols = Math.min(outCols, safeOut - row * maxColsPerSide);
+            float x = node.maxX() - slotPad - (rowCols - col) * step + slotGap;
+            float y = baseSlotY + row * step;
             slots.add(
-                new InlineSlot(node.stepId(), SlotSide.output, index, new RectF(x, slotY, slotSize, slotSize), null)
+                new InlineSlot(node.stepId(), SlotSide.output, index, new RectF(x, y, slotSize, slotSize), null)
             );
         }
         return slots;
@@ -160,6 +171,20 @@ public final class DagHitTester {
             return new RectF(0, 0, 0, 0);
         }
         return new RectF(node.x(), node.maxY() + panelGap, node.width(), panelHeight);
+    }
+
+    public static RectF inlinePanelBounds(DagNodeBox node, int inputCount, int outputCount) {
+        if (node == null) {
+            return new RectF(0, 0, 0, 0);
+        }
+        int step = slotSize + slotGap;
+        float halfSpan = Math.max(slotSize, (node.width() - slotPad * 2.0f - machineWidth - 8.0f) * 0.5f);
+        int maxColsPerSide = Math.max(1, (int) Math.floor((halfSpan + slotGap) / step));
+        int inRows = Math.max(1, (Math.max(0, inputCount) + maxColsPerSide - 1) / maxColsPerSide);
+        int outRows = Math.max(1, (Math.max(0, outputCount) + maxColsPerSide - 1) / maxColsPerSide);
+        int rows = Math.max(inRows, outRows);
+        float height = Math.max(panelHeight, (panelHeight - slotSize) + rows * slotSize + Math.max(0, rows - 1) * slotGap);
+        return new RectF(node.x(), node.maxY() + panelGap, node.width(), height);
     }
 
     public static RectF machineBounds(DagNodeBox node) {
@@ -217,6 +242,20 @@ public final class DagHitTester {
         DagEdgeStyle style,
         DagLayoutMode layoutMode
     ) {
+        return edgeAt(screenX, screenY, edges, viewport, tolerancePx, samples, style, layoutMode, null);
+    }
+
+    public static @Nullable DagEdgeRoute edgeAt(
+        double screenX,
+        double screenY,
+        List<DagEdgeRoute> edges,
+        DagViewport viewport,
+        float tolerancePx,
+        int samples,
+        DagEdgeStyle style,
+        DagLayoutMode layoutMode,
+        @Nullable Map<DagEdgeRoute, Float> precomputedChannelRatios
+    ) {
         if (edges == null || edges.isEmpty() || viewport == null) {
             return null;
         }
@@ -224,12 +263,33 @@ public final class DagHitTester {
         DagLayoutMode layout = layoutMode == null ? DagLayoutMode.horizontalLr : layoutMode;
         int steps = Math.max(2, samples);
         float tolerance = Math.max(0.5f, tolerancePx);
+        double worldMouseX = viewport.screenToWorldX(screenX);
+        double worldMouseY = viewport.screenToWorldY(screenY);
+        double worldMargin = tolerance / Math.max(0.05f, viewport.zoom()) + 28.0;
         DagEdgeRoute best = null;
         double bestDistance = Double.MAX_VALUE;
         Map<DagEdgeRoute, Float> channelRatios = routing == DagEdgeStyle.orthogonal
-                ? orthogonalChannelRatios(edges, layout)
+                ? (precomputedChannelRatios != null ? precomputedChannelRatios : orthogonalChannelRatios(edges, layout))
                 : Map.of();
         for (DagEdgeRoute edge : edges) {
+            float minX = Math.min(edge.x0(), edge.x1());
+            float maxX = Math.max(edge.x0(), edge.x1());
+            float minY = Math.min(edge.y0(), edge.y1());
+            float maxY = Math.max(edge.y0(), edge.y1());
+            if (routing == DagEdgeStyle.curved) {
+                minX = Math.min(minX, Math.min(edge.cx0(), edge.cx1()));
+                maxX = Math.max(maxX, Math.max(edge.cx0(), edge.cx1()));
+                minY = Math.min(minY, Math.min(edge.cy0(), edge.cy1()));
+                maxY = Math.max(maxY, Math.max(edge.cy0(), edge.cy1()));
+            } else if (edge.kind() == DagEdgeRoute.EdgeKind.loopBack) {
+                maxY += 24.0f;
+            }
+            if (worldMouseX < minX - worldMargin
+                    || worldMouseX > maxX + worldMargin
+                    || worldMouseY < minY - worldMargin
+                    || worldMouseY > maxY + worldMargin) {
+                continue;
+            }
             if (routing == DagEdgeStyle.curved) {
                 double previousX = viewport.worldToScreenX(bezier(edge.x0(), edge.cx0(), edge.cx1(), edge.x1(), 0.0));
                 double previousY = viewport.worldToScreenY(bezier(edge.y0(), edge.cy0(), edge.cy1(), edge.y1(), 0.0));
@@ -267,44 +327,7 @@ public final class DagHitTester {
     }
 
     public static Map<DagEdgeRoute, Float> orthogonalChannelRatios(List<DagEdgeRoute> edges, DagLayoutMode layoutMode) {
-        if (edges == null || edges.isEmpty()) {
-            return Map.of();
-        }
-        boolean vertical = layoutMode != null && layoutMode.isVertical();
-        Map<String, List<DagEdgeRoute>> groups = new HashMap<>();
-        for (DagEdgeRoute edge : edges) {
-            if (edge == null || edge.kind() == DagEdgeRoute.EdgeKind.loopBack) {
-                continue;
-            }
-            float a = vertical ? edge.y0() : edge.x0();
-            float b = vertical ? edge.y1() : edge.x1();
-            String bucket = Math.round(Math.min(a, b) / 28f) + ":" + Math.round(Math.max(a, b) / 28f);
-            groups.computeIfAbsent(bucket, ignored -> new ArrayList<>()).add(edge);
-        }
-        Map<DagEdgeRoute, Float> ratios = new IdentityHashMap<>(edges.size());
-        Comparator<DagEdgeRoute> order = Comparator.comparingInt((DagEdgeRoute e) -> {
-            float p0 = vertical ? e.x0() : e.y0();
-            float p1 = vertical ? e.x1() : e.y1();
-            return Float.compare(p1, p0);
-        }).thenComparingDouble((DagEdgeRoute e) -> {
-            float p0 = vertical ? e.x0() : e.y0();
-            float p1 = vertical ? e.x1() : e.y1();
-            return (p0 + p1) * 0.5;
-        }).thenComparing(DagEdgeRoute::fromStepId).thenComparing(DagEdgeRoute::toStepId);
-        for (List<DagEdgeRoute> bucket : groups.values()) {
-            if (bucket.size() <= 1) {
-                ratios.put(bucket.get(0), 0.5f);
-                continue;
-            }
-            bucket.sort(order);
-            int count = bucket.size();
-            float span = Math.min(0.72f, (count - 1) * 0.10f);
-            float start = 0.5f - span * 0.5f;
-            for (int index = 0; index < count; index++) {
-                ratios.put(bucket.get(index), start + span * (index / (float) (count - 1)));
-            }
-        }
-        return ratios;
+        return DagMainBusRouter.compute(edges, layoutMode).channelRatios();
     }
 
     public static float[] orthogonalPoints(DagEdgeRoute edge, DagLayoutMode layoutMode, float offsetX, float offsetY) {

@@ -56,7 +56,7 @@ public final class ParetoGeometry {
         }
 
         public boolean inSeconds() {
-            return this == human || this == passive;
+            return this == passive;
         }
 
         public Axis next() {

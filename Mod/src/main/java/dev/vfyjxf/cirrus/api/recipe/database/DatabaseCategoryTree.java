@@ -1,8 +1,12 @@
 package dev.vfyjxf.cirrus.api.recipe.database;
 
+import dev.vfyjxf.cirrus.api.recipe.RecipeApi;
 import dev.vfyjxf.cirrus.api.recipe.search.CirrusSearchFields;
+import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystem;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystemTags;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
+import net.minecraft.locale.Language;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import org.jspecify.annotations.Nullable;
 
@@ -104,6 +108,25 @@ public final class DatabaseCategoryTree {
      * avoiding redundant mod/source prefixes already shown on parent folders.
      */
     public static String systemLeafLabel(Namespace systemId, List<String> folderPath) {
+        try {
+            RecipeApi api = RecipeApi.instance();
+            if (api != null) {
+                RecipeSystem<?> sys = api.findSystem(systemId);
+                if (sys != null) {
+                    String title = sys.displayName().getString();
+                    if (!title.isBlank()) {
+                        return title;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // Headless fallback
+        }
+        String key = "cirrus.system." + systemId.root() + "." + systemId.path().replace('/', '.');
+        String localized = tryTranslate(key);
+        if (localized != null) {
+            return localized;
+        }
         String path = systemId.path();
         if ("jei".equalsIgnoreCase(systemId.root()) && path.startsWith("category/")) {
             String rest = path.substring("category/".length());
@@ -117,6 +140,48 @@ public final class DatabaseCategoryTree {
         int lastSlash = path.lastIndexOf('/');
         String tail = lastSlash >= 0 && lastSlash + 1 < path.length() ? path.substring(lastSlash + 1) : path;
         return humanizeSegment(tail.isEmpty() ? systemId.root() : tail);
+    }
+
+    public static String formatFolderTag(String rawTag) {
+        if (rawTag == null || rawTag.isBlank()) {
+            return "";
+        }
+        String marker = "database/folder/";
+        int idx = rawTag.indexOf(marker);
+        if (idx >= 0) {
+            String rest = rawTag.substring(idx + marker.length());
+            String[] segs = rest.split("/");
+            StringBuilder out = new StringBuilder();
+            for (int i = 0; i < segs.length; i++) {
+                if (segs[i].isBlank()) continue;
+                if (!out.isEmpty()) out.append(" · ");
+                out.append(folderDisplayLabel(segs[i], i));
+            }
+            if (!out.isEmpty()) {
+                return out.toString();
+            }
+        }
+        int colon = rawTag.indexOf(':');
+        if (colon > 0 && colon + 1 < rawTag.length()) {
+            Namespace ns = Namespace.of(rawTag.substring(0, colon), rawTag.substring(colon + 1));
+            return systemLeafLabel(ns, List.of());
+        }
+        return humanizeSegment(rawTag);
+    }
+
+    private static @Nullable String tryTranslate(String key) {
+        try {
+            Language lang = Language.getInstance();
+            if (lang != null && lang.has(key)) {
+                String value = Component.translatable(key).getString();
+                if (!value.isBlank() && !value.equals(key)) {
+                    return value;
+                }
+            }
+        } catch (Throwable ignored) {
+            // Headless test fallback
+        }
+        return null;
     }
 
     /**
@@ -566,18 +631,27 @@ public final class DatabaseCategoryTree {
     private static String folderDisplayLabel(String segment, int depth) {
         if (depth == 0) {
             return switch (segment) {
-                case "minecraft" -> "Minecraft";
+                case "minecraft" -> translateOr("cirrus.ui.workbench.database.folder_minecraft", "Minecraft");
                 case "jei" -> "JEI";
-                case "native" -> "Mod Native";
-                case "debug" -> "Debug";
+                case "native" -> translateOr("cirrus.ui.workbench.database.folder_native", "Mod Native");
+                case "debug" -> translateOr("cirrus.ui.workbench.database.folder_debug", "Debug");
                 default -> humanizeSegment(segment);
             };
         }
         return switch (segment) {
-            case "minecraft" -> "Minecraft";
+            case "minecraft" -> translateOr("cirrus.ui.workbench.database.folder_minecraft", "Minecraft");
+            case "world_interaction" -> translateOr(
+                "cirrus.ui.workbench.database.folder_world_interaction",
+                "World Interaction"
+            );
             case "jei" -> "JEI";
             default -> humanizeSegment(segment);
         };
+    }
+
+    private static String translateOr(String key, String fallback) {
+        String translated = tryTranslate(key);
+        return translated != null ? translated : fallback;
     }
 
     private static String tagAxisLabel(RecipeSystemTags.TagAxis axis) {

@@ -34,6 +34,7 @@ public final class ProductionVector {
     public final Map<Namespace, SetupLineMeta> setupLines = new TreeMap<>(Comparator.comparing(Namespace::toString));
     public final Set<Integer> automatedLocalRecipes = new TreeSet<>();
     public final Map<ComponentStackKey, String> unmetReasons = new TreeMap<>();
+    public final Map<ComponentStackKey, String> rejectDetails = new TreeMap<>();
     public final Set<String> hitRuleIds = new TreeSet<>();
     private boolean exploded;
 

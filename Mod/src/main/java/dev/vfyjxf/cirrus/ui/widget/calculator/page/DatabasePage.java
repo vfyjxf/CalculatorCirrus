@@ -4,9 +4,9 @@ import com.mojang.blaze3d.platform.InputConstants;
 import dev.vfyjxf.cirrus.api.CirrusTypes;
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
+import dev.vfyjxf.cirrus.api.planning.tag.CanonicalRecipeTag;
 import dev.vfyjxf.cirrus.api.recipe.RecipeApi;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
-import dev.vfyjxf.cirrus.api.recipe.classify.ClassificationTags;
 import dev.vfyjxf.cirrus.api.recipe.content.BatchableRecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
@@ -54,6 +54,8 @@ import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionEffect;
 import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionPipeline;
 import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionResult;
 import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.SlotDiff;
+import dev.vfyjxf.cirrus.api.recipe.projection.profile.ProjectionProfile;
+import dev.vfyjxf.cirrus.api.recipe.projection.profile.ProjectionProfileStore;
 import dev.vfyjxf.cirrus.api.recipe.search.CirrusSearchFields;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystem;
 import dev.vfyjxf.cirrus.api.search.SearchExpression;
@@ -73,6 +75,7 @@ import dev.vfyjxf.cirrus.ui.CirrusThemeTextures;
 import dev.vfyjxf.cirrus.ui.CirrusUiAsync;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
+import dev.vfyjxf.cirrus.ui.execution.overlay.ExecutionOverlayOpenState;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayUi;
 import dev.vfyjxf.cirrus.ui.execution.tooltip.ExecutionRecipeTooltipPreview;
@@ -82,7 +85,6 @@ import dev.vfyjxf.cirrus.ui.tooltip.RichTooltipComponent;
 import dev.vfyjxf.cirrus.ui.widget.NumberInputWidget;
 import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorScreen;
 import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorTargetRecipeState;
-import dev.vfyjxf.cirrus.ui.widget.calculator.RecipeDatabaseKeyMappings;
 import dev.vfyjxf.cirrus.ui.widget.calculator.calc.RecipeContentSlotWidget;
 import dev.vfyjxf.cirrus.ui.widget.calculator.calc.RecipeContentSlotsWidget;
 import dev.vfyjxf.cirrus.ui.widget.calculator.search.RecipeDatabaseSuggestionSource;
@@ -142,6 +144,7 @@ import dev.vfyjxf.taffy.style.TaffyDimension;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
@@ -351,6 +354,9 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
     private final @Nullable Runnable recipeDetailBackAction;
     private final DatabasePageChrome pageChrome;
     private final Map<Namespace, Object> projectionContextValues = new LinkedHashMap<>();
+    private final ProjectionProfileStore projectionProfileStore = ProjectionProfileStore.instance();
+    private String activeProjectionProfileId = ProjectionProfile.defaultId;
+    private boolean projectionProfileDirty;
     private Map<String, List<RecipeEntry<?>>> explicitEntries;
     private final boolean databaseScopedIndex;
     private String activeDatabaseId;
@@ -375,6 +381,11 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
     private SortDirection sortDirection = SortDirection.ascending;
     private boolean createDatabaseEditorOpen;
     private boolean sourcesPageOpen;
+    private SourceFilterMode sourceFilterMode = SourceFilterMode.all;
+
+    private enum SourceFilterMode {
+        all, enabled, disabled
+    }
     private @Nullable String pendingDeleteDatabaseId;
     private @Nullable Namespace selectedSystemRecipeSource;
     private @Nullable RecipeDatabaseRecord selectedRecipeDetail;
@@ -425,16 +436,19 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
     public record ExplorerCategorySummary(String key, String label, int count, String namespace) {}
 
     public enum QuickFeatureFilter {
-        all("All"), multiOutput("Multi-Out"), simpleInputs("Simple \u22642"), withClauses("Special");
+        all("cirrus.ui.workbench.database.filter_all"),
+        multiOutput("cirrus.ui.workbench.database.filter_multi_out"),
+        simpleInputs("cirrus.ui.workbench.database.filter_simple"),
+        withClauses("cirrus.ui.workbench.database.filter_special");
 
-        private final String label;
+        private final String key;
 
-        QuickFeatureFilter(String label) {
-            this.label = label;
+        QuickFeatureFilter(String key) {
+            this.key = key;
         }
 
         public String label() {
-            return label;
+            return Component.translatable(key).getString();
         }
     }
 
@@ -575,7 +589,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
 
     public String categoryBreadcrumb(@Nullable String filterKey) {
         if (filterKey == null || filterKey.isBlank()) {
-            return "All Recipes";
+            return Component.translatable("cirrus.ui.workbench.database.all_recipes").getString();
         }
         ensureCategoryTreesCached();
         String found = DatabaseCategoryTree.findBreadcrumb(cachedSystemTree, filterKey);
@@ -584,11 +598,11 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         }
         found = DatabaseCategoryTree.findBreadcrumb(cachedTagTree, filterKey);
         if (found != null) {
-            return "Tag: " + found;
+            return Component.translatable("cirrus.ui.workbench.database.crumb_tag", found).getString();
         }
         found = DatabaseCategoryTree.findBreadcrumb(cachedModTree, filterKey);
         if (found != null) {
-            return "Mod: " + found;
+            return Component.translatable("cirrus.ui.workbench.database.crumb_mod", found).getString();
         }
         return filterKey;
     }
@@ -2388,6 +2402,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                 .useStyle(heightOf(10), minWidth(0));
         header.addWidget(title);
         header.addWidget(detailMetadataStrip(record, result));
+        header.addWidget(detailActionButtons(record));
         card.addContent(header);
     }
 
@@ -2575,6 +2590,29 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             )
         );
         return row;
+    }
+
+    private Widget detailActionButtons(RecipeDatabaseRecord record) {
+        WidgetGroup<Widget> actions = new WidgetGroup<>();
+        actions.useStyle(flexRow(), flexNoWrap(), alignItemsCenter(), gap(3), flexShrink(0));
+
+        CirrusButtonWidget planButton = new CirrusButtonWidget(detailIconButtonSize, detailIconButtonSize)
+                .icon(CirrusTextures.Icon.calculatorTarget)
+                .tooltip(() -> recipeActionTooltip(record, ResultCardAction.setCalculatorTarget))
+                .clickSound(false)
+                .onPress(() -> activateRecipeCard(record, ResultCardAction.setCalculatorTarget, true, true));
+        planButton.useStyle(sizeOf(detailIconButtonSize, detailIconButtonSize), flexShrink(0));
+        actions.addWidget(planButton);
+
+        CirrusButtonWidget executeButton = new CirrusButtonWidget(detailIconButtonSize, detailIconButtonSize)
+                .icon(CirrusTextures.Icon.start)
+                .tooltip(() -> recipeActionTooltip(record, ResultCardAction.setExecutionTarget))
+                .clickSound(false)
+                .onPress(() -> activateRecipeCard(record, ResultCardAction.setExecutionTarget, true, true));
+        executeButton.useStyle(sizeOf(detailIconButtonSize, detailIconButtonSize), flexShrink(0));
+        actions.addWidget(executeButton);
+
+        return actions;
     }
 
     private Widget detailMetadataChip(
@@ -2808,6 +2846,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             return viewport;
         }
 
+        viewport.addWidget(projectionProfilePanel(selectedRecipeDetail));
         viewport.addWidget(projectionPluginPanel(result, detailPlugins));
         if (selected != null) {
             viewport.addWidget(projectionConfigurationPanel(selected, detailPlugins, projection));
@@ -2846,6 +2885,227 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             case 2 -> CirrusPalette::costH;
             default -> CirrusPalette::costP;
         };
+    }
+
+    private Widget projectionProfilePanel(@Nullable RecipeDatabaseRecord record) {
+        WidgetGroup<Widget> panel = detailSubPanel(Component.translatable("cirrus.ui.projection.profiles_title"));
+
+        List<ProjectionProfile> profiles = projectionProfileStore.profiles();
+        ProjectionProfile current = projectionProfileStore.findProfile(activeProjectionProfileId)
+                .orElseGet(projectionProfileStore::activeProfile);
+        activeProjectionProfileId = current.id();
+
+        WidgetGroup<Widget> selectRow = new WidgetGroup<>();
+        selectRow.useStyle(flexRow(), alignItemsCenter(), gap(3), minWidth(0));
+
+        CirrusChoiceBoxWidget<String> profileChoice = new CirrusChoiceBoxWidget<>(72);
+        for (ProjectionProfile profile : profiles) {
+            Component label = profile.isDefault()
+                    ? Component.translatable("cirrus.ui.projection.profile_default_name")
+                    : Component.literal(profile.name());
+            profileChoice.option(profile.id(), label);
+        }
+        profileChoice.value(current.id());
+        profileChoice.tooltip(() -> Tooltip.create().add(Component.translatable("cirrus.ui.projection.profile_select_tip")));
+        profileChoice.onChanged(this::selectProjectionProfile);
+        profileChoice.useStyle(flexGrow(1), heightOf(16), minWidth(40));
+        selectRow.addWidget(profileChoice);
+
+        CirrusButtonWidget saveBtn = new CirrusButtonWidget(34, 16)
+                .label(Component.translatable(projectionProfileDirty ? "cirrus.ui.projection.profile_save_dirty" : "cirrus.ui.projection.profile_save"))
+                .clickSound(true).onPress(this::saveCurrentProjectionProfile);
+        saveBtn.useStyle(flexShrink(0));
+        saveBtn.onHoverTooltip((mx, my) -> Tooltip.create().add(Component.translatable("cirrus.ui.projection.profile_save_tip")));
+        selectRow.addWidget(saveBtn);
+
+        CirrusButtonWidget saveAsBtn = new CirrusButtonWidget(44, 16)
+                .label(Component.translatable("cirrus.ui.projection.profile_save_as"))
+                .clickSound(true).onPress(this::saveAsNewProjectionProfile);
+        saveAsBtn.useStyle(flexShrink(0));
+        saveAsBtn.onHoverTooltip((mx, my) -> Tooltip.create().add(Component.translatable("cirrus.ui.projection.profile_save_as_tip")));
+        selectRow.addWidget(saveAsBtn);
+
+        if (!current.isDefault()) {
+            CirrusButtonWidget delBtn = new CirrusButtonWidget(16, 16)
+                    .label(Component.literal("×"))
+                    .clickSound(true).onPress(() -> deleteProjectionProfile(current.id()));
+            delBtn.useStyle(flexShrink(0));
+            delBtn.onHoverTooltip((mx, my) -> Tooltip.create().add(Component.translatable("cirrus.ui.projection.profile_delete_tip")));
+            selectRow.addWidget(delBtn);
+        }
+        panel.addWidget(selectRow);
+
+        // Scope binding row: [Recipe Default] [System Default] [Global Default]
+        WidgetGroup<Widget> bindRow = new WidgetGroup<>();
+        bindRow.useStyle(flexRow(), alignItemsCenter(), gap(3), minWidth(0));
+
+        Namespace recSysId = record == null ? null : record.recipe().systemId();
+        ResourceLocation recId = record == null ? null : record.recipe().id();
+        boolean isRecipeBound = recSysId != null
+                && recId != null
+                && Objects.equals(
+                    projectionProfileStore.recipeDefaultProfileId(recSysId, recId).orElse(null),
+                    current.id()
+                );
+        boolean isSystemBound = recSysId != null
+                && Objects.equals(
+                    projectionProfileStore.systemDefaultProfileId(recSysId).orElse(null),
+                    current.id()
+                );
+        boolean isGlobalActive = Objects.equals(projectionProfileStore.activeProfileId(), current.id());
+
+        if (recSysId != null && recId != null) {
+            CirrusButtonWidget recipeDefaultBtn = new CirrusButtonWidget(48, 15)
+                    .label(
+                        Component.translatable(
+                            isRecipeBound
+                                    ? "cirrus.ui.projection.bind_recipe_active"
+                                    : "cirrus.ui.projection.bind_recipe"
+                        )
+                    )
+                    .clickSound(true).onPress(() -> toggleRecipeDefaultProjectionProfile(recSysId, recId));
+            recipeDefaultBtn.useStyle(flexGrow(1), minWidth(0));
+            recipeDefaultBtn.onHoverTooltip(
+                (mx, my) -> Tooltip.create().add(Component.translatable("cirrus.ui.projection.bind_recipe_tip"))
+            );
+            bindRow.addWidget(recipeDefaultBtn);
+        }
+        if (recSysId != null) {
+            CirrusButtonWidget systemDefaultBtn = new CirrusButtonWidget(48, 15)
+                    .label(
+                        Component.translatable(
+                            isSystemBound
+                                    ? "cirrus.ui.projection.bind_system_active"
+                                    : "cirrus.ui.projection.bind_system"
+                        )
+                    )
+                    .clickSound(true).onPress(() -> toggleSystemDefaultProjectionProfile(recSysId));
+            systemDefaultBtn.useStyle(flexGrow(1), minWidth(0));
+            systemDefaultBtn.onHoverTooltip(
+                (mx, my) -> Tooltip.create().add(Component.translatable("cirrus.ui.projection.bind_system_tip"))
+            );
+            bindRow.addWidget(systemDefaultBtn);
+        }
+        CirrusButtonWidget globalDefaultBtn = new CirrusButtonWidget(48, 15)
+                .label(
+                    Component.translatable(
+                        isGlobalActive
+                                ? "cirrus.ui.projection.bind_global_active"
+                                : "cirrus.ui.projection.bind_global"
+                    )
+                )
+                .clickSound(true).onPress(this::setGlobalDefaultProjectionProfile);
+        globalDefaultBtn.useStyle(flexGrow(1), minWidth(0));
+        globalDefaultBtn.onHoverTooltip(
+            (mx, my) -> Tooltip.create().add(Component.translatable("cirrus.ui.projection.bind_global_tip"))
+        );
+        bindRow.addWidget(globalDefaultBtn);
+        panel.addWidget(bindRow);
+
+        return panel;
+    }
+
+    private void loadProjectionProfileIntoEditor(ProjectionProfile profile) {
+        activeProjectionProfileId = profile.id();
+        projectionContextValues.clear();
+        for (ProjectionPlugin plugin : projectionPlugins) {
+            projectionContextValues.put(plugin.id(), profile.isPluginEnabled(plugin));
+        }
+        for (ProjectionContextOption<?> option : projectionContextOptions) {
+            projectionContextValues.put(option.id(), profile.resolveOptionValue(option));
+        }
+        projectionProfileDirty = false;
+    }
+
+    private ProjectionProfile captureCurrentEditorAsProfile(String id, String name) {
+        Map<Namespace, Boolean> pluginMap = new LinkedHashMap<>();
+        for (ProjectionPlugin plugin : projectionPlugins) {
+            boolean enabled = projectionPluginEnabled(plugin);
+            if (enabled != plugin.enabledKey().defaultValue()) {
+                pluginMap.put(plugin.id(), enabled);
+            }
+        }
+        Map<Namespace, String> optionMap = new LinkedHashMap<>();
+        for (ProjectionContextOption<?> option : projectionContextOptions) {
+            Object raw = projectionContextValues.get(option.id());
+            if (raw != null && !Objects.equals(raw, option.defaultValue())) {
+                optionMap.put(option.id(), String.valueOf(raw));
+            }
+        }
+        return new ProjectionProfile(id, name, pluginMap, optionMap);
+    }
+
+    private void selectProjectionProfile(String profileId) {
+        projectionProfileStore.findProfile(profileId).ifPresent(profile -> {
+            loadProjectionProfileIntoEditor(profile);
+            preserveScrollOnNextApply = true;
+            requestApplyQuery();
+        });
+    }
+
+    private void saveCurrentProjectionProfile() {
+        ProjectionProfile existing = projectionProfileStore.findProfile(activeProjectionProfileId)
+                .orElseGet(projectionProfileStore::activeProfile);
+        ProjectionProfile updated = captureCurrentEditorAsProfile(existing.id(), existing.name());
+        projectionProfileStore.saveProfile(updated);
+        projectionProfileDirty = false;
+        preserveScrollOnNextApply = true;
+        requestApplyQuery();
+    }
+
+    private void saveAsNewProjectionProfile() {
+        int nextNum = projectionProfileStore.profiles().size();
+        String baseName = Component.translatable("cirrus.ui.projection.profile_new_name", nextNum).getString();
+        ProjectionProfile template = captureCurrentEditorAsProfile("tmp", baseName);
+        ProjectionProfile created = projectionProfileStore.createProfile(baseName, template);
+        loadProjectionProfileIntoEditor(created);
+        preserveScrollOnNextApply = true;
+        requestApplyQuery();
+    }
+
+    private void deleteProjectionProfile(String profileId) {
+        if (projectionProfileStore.deleteProfile(profileId)) {
+            loadProjectionProfileIntoEditor(projectionProfileStore.activeProfile());
+            preserveScrollOnNextApply = true;
+            requestApplyQuery();
+        }
+    }
+
+    private void toggleRecipeDefaultProjectionProfile(Namespace systemId, ResourceLocation recipeId) {
+        if (projectionProfileDirty) {
+            saveCurrentProjectionProfile();
+        }
+        String bound = projectionProfileStore.recipeDefaultProfileId(systemId, recipeId).orElse(null);
+        if (Objects.equals(bound, activeProjectionProfileId)) {
+            projectionProfileStore.bindRecipeDefaultProfile(systemId, recipeId, null);
+        } else {
+            projectionProfileStore.bindRecipeDefaultProfile(systemId, recipeId, activeProjectionProfileId);
+        }
+        preserveScrollOnNextApply = true;
+        requestApplyQuery();
+    }
+
+    private void toggleSystemDefaultProjectionProfile(Namespace systemId) {
+        if (projectionProfileDirty) {
+            saveCurrentProjectionProfile();
+        }
+        String bound = projectionProfileStore.systemDefaultProfileId(systemId).orElse(null);
+        if (Objects.equals(bound, activeProjectionProfileId)) {
+            projectionProfileStore.bindSystemDefaultProfile(systemId, null);
+        } else {
+            projectionProfileStore.bindSystemDefaultProfile(systemId, activeProjectionProfileId);
+        }
+        preserveScrollOnNextApply = true;
+        requestApplyQuery();
+    }
+
+    private void setGlobalDefaultProjectionProfile() {
+        if (projectionProfileDirty) {
+            saveCurrentProjectionProfile();
+        }
+        projectionProfileStore.setActiveProfile(activeProjectionProfileId);
+        preserveScrollOnNextApply = true;
+        requestApplyQuery();
     }
 
     private Widget projectionPluginPanel(@Nullable ProjectionResult result, List<ProjectionPlugin> detailPlugins) {
@@ -3213,6 +3473,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
 
     private <T> void setProjectionContextValue(ProjectionContextOption<T> option, T value) {
         projectionContextValues.put(option.id(), option.normalize(value));
+        projectionProfileDirty = true;
         preserveScrollOnNextApply = true;
         requestApplyQuery();
     }
@@ -3233,6 +3494,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
 
     private void setProjectionPluginEnabled(ProjectionPlugin plugin, boolean enabled) {
         projectionContextValues.put(plugin.id(), enabled);
+        projectionProfileDirty = true;
         preserveScrollOnNextApply = true;
         requestApplyQuery();
     }
@@ -3287,17 +3549,10 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             selectedProjectionPluginId = null;
             return;
         }
+        if (selectedProjectionPluginId != null && containsPlugin(detailPlugins, selectedProjectionPluginId)) {
+            return;
+        }
         if (result != null) {
-            for (PipelineStepTrace step : result.steps()) {
-                if (!step.hasChanges()) {
-                    continue;
-                }
-                ProjectionPlugin effectPlugin = step.plugin();
-                if (Objects.equals(effectPlugin.id(), selectedProjectionPluginId)
-                        && containsPlugin(detailPlugins, effectPlugin.id())) {
-                    return;
-                }
-            }
             for (PipelineStepTrace step : result.steps()) {
                 if (!step.hasChanges()) {
                     continue;
@@ -3310,9 +3565,6 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                     }
                 }
             }
-        }
-        if (selectedProjectionPluginId != null && containsPlugin(detailPlugins, selectedProjectionPluginId)) {
-            return;
         }
         for (ProjectionPlugin plugin : detailPlugins) {
             if (!optionsForPlugin(plugin, projection).isEmpty()) {
@@ -3396,8 +3648,10 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         Map<Namespace, Set<ExecutionContextKey<?>>> watchedByPlugin = watchedKeysByPlugin(projection, result);
         ArrayList<ProjectionPlugin> out = new ArrayList<>();
         for (ProjectionPlugin plugin : projectionPlugins) {
-            if (watchedByPlugin.containsKey(plugin.id())
-                    || (result != null && result.pluginSummary(plugin).hasChanges())) {
+            boolean hasChanges = result != null && result.pluginSummary(plugin).hasChanges();
+            boolean hasRelevantOptions = !visibleProjectionOptionsByPlugin.getOrDefault(plugin.id(), List.of()).isEmpty();
+            boolean disabledApplicable = !projectionPluginEnabled(plugin) && watchedByPlugin.containsKey(plugin.id());
+            if (hasChanges || hasRelevantOptions || disabledApplicable) {
                 out.add(plugin);
             }
         }
@@ -3464,6 +3718,59 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         return tooltip;
     }
 
+    public CustomRecipeDatabase activeDatabase() {
+        return workspace.activeDatabase();
+    }
+
+    public void selectDatabase(String id) {
+        if (id == null || id.isBlank() || id.equals(activeDatabaseId)) {
+            return;
+        }
+        setActiveDatabase(id);
+    }
+
+    private Component systemDisplayTitle(Namespace source) {
+        for (RecipeSystem<?> sys : systems) {
+            if (sys.systemId().equals(source)) {
+                return sys.displayName();
+            }
+        }
+        return Component.literal(source.path());
+    }
+
+    private int systemRecipeCount(Namespace source) {
+        if (systemCatalogIndex != null) {
+            int count = 0;
+            for (RecipeDatabaseRecord rec : systemCatalogIndex.records()) {
+                if (rec.recipe().systemId().equals(source)) {
+                    count++;
+                }
+            }
+            if (count > 0) {
+                return count;
+            }
+        }
+        for (RecipeSystem<?> sys : systems) {
+            if (sys.systemId().equals(source)) {
+                try {
+                    return sys.allRecipes().size();
+                } catch (RuntimeException ignored) {
+                    return 0;
+                }
+            }
+        }
+        return 0;
+    }
+
+    private void setSourceFilterMode(SourceFilterMode mode) {
+        if (this.sourceFilterMode == mode) {
+            return;
+        }
+        this.sourceFilterMode = mode;
+        rememberScrollPosition();
+        requestApplyQueryWithSavedScroll();
+    }
+
     private void addSourceOverviewPage() {
         visibleResultCount = 0;
         visibleSystemRecipeSelectionCount = 0;
@@ -3489,6 +3796,31 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         ).textPadding(2, 1);
         active.useStyle(flexGrow(1), heightOf(12), minWidth(0));
         header.addWidget(active);
+
+        CirrusButtonWidget filterAll = new CirrusButtonWidget(34, 15)
+                .label(Component.translatable("cirrus.ui.workbench.database.sources_filter_all"))
+                .selected(() -> sourceFilterMode == SourceFilterMode.all)
+                .clickSound(true)
+                .onPress(() -> setSourceFilterMode(SourceFilterMode.all));
+        filterAll.useStyle(flexShrink(0));
+        header.addWidget(filterAll);
+
+        CirrusButtonWidget filterEnabled = new CirrusButtonWidget(42, 15)
+                .label(Component.translatable("cirrus.ui.workbench.database.sources_filter_enabled"))
+                .selected(() -> sourceFilterMode == SourceFilterMode.enabled)
+                .clickSound(true)
+                .onPress(() -> setSourceFilterMode(SourceFilterMode.enabled));
+        filterEnabled.useStyle(flexShrink(0));
+        header.addWidget(filterEnabled);
+
+        CirrusButtonWidget filterDisabled = new CirrusButtonWidget(42, 15)
+                .label(Component.translatable("cirrus.ui.workbench.database.sources_filter_disabled"))
+                .selected(() -> sourceFilterMode == SourceFilterMode.disabled)
+                .clickSound(true)
+                .onPress(() -> setSourceFilterMode(SourceFilterMode.disabled));
+        filterDisabled.useStyle(flexShrink(0));
+        header.addWidget(filterDisabled);
+
         section.body().addWidget(header);
         VirtualizedSourceGroupsWidget groups = new VirtualizedSourceGroupsWidget(
             groupedSourcesByRoot(searchBox.text())
@@ -3504,9 +3836,17 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
     private Map<String, List<Namespace>> groupedSourcesByRoot(String query) {
         LinkedHashMap<String, List<Namespace>> groups = new LinkedHashMap<>();
         String[] tokens = systemQueryTokens(query);
+        CustomRecipeDatabase activeDb = workspace.activeDatabase();
         for (RecipeSystem<?> system : sortedSystems()) {
             Namespace source = system.systemId();
-            if (!matchesSystemQuery(source, tokens)) {
+            boolean enabled = activeDb.sourceEnabled(source);
+            if (sourceFilterMode == SourceFilterMode.enabled && !enabled) {
+                continue;
+            }
+            if (sourceFilterMode == SourceFilterMode.disabled && enabled) {
+                continue;
+            }
+            if (!matchesSystemQuery(system, tokens)) {
                 continue;
             }
             groups.computeIfAbsent(source.root(), ignored -> new ArrayList<>()).add(source);
@@ -3546,18 +3886,20 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         return value;
     }
 
-    private static boolean matchesSystemQuery(Namespace source, String[] tokens) {
+    private static boolean matchesSystemQuery(RecipeSystem<?> system, String[] tokens) {
         if (tokens.length == 0) {
             return true;
         }
+        Namespace source = system.systemId();
         String full = source.toString().toLowerCase(Locale.ROOT);
         String root = source.root().toLowerCase(Locale.ROOT);
         String path = source.path().toLowerCase(Locale.ROOT);
+        String display = system.displayName().getString().toLowerCase(Locale.ROOT);
         for (String token : tokens) {
             if (token.isBlank()) {
                 continue;
             }
-            if (!full.contains(token) && !root.contains(token) && !path.contains(token)) {
+            if (!full.contains(token) && !root.contains(token) && !path.contains(token) && !display.contains(token)) {
                 return false;
             }
         }
@@ -3699,12 +4041,15 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             WidgetGroup<Widget> labels = new WidgetGroup<>();
             labels.useStyle(flexColumn(), gap(0), flexGrow(1), minWidth(0));
 
-            CirrusFittedTextWidget path = CirrusFittedTextWidget.primary(Component.literal(source.path()));
+            CirrusFittedTextWidget path = CirrusFittedTextWidget.primary(systemDisplayTitle(source));
             path.textPadding(1, 1);
             path.useStyle(heightOf(11), minWidth(0));
             labels.addWidget(path);
 
-            CirrusFittedTextWidget root = CirrusFittedTextWidget.muted(Component.literal(source.root()));
+            int recipeCount = systemRecipeCount(source);
+            CirrusFittedTextWidget root = CirrusFittedTextWidget.muted(
+                Component.translatable("cirrus.ui.workbench.database.source_row_meta", source.toString(), recipeCount)
+            );
             root.textPadding(1, 1);
             root.useStyle(heightOf(10), minWidth(0));
             labels.addWidget(root);
@@ -3840,7 +4185,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             return;
         }
 
-        CirrusSectionWidget section = resultSection(Component.literal(source.toString()));
+        CirrusSectionWidget section = resultSection(systemDisplayTitle(source));
         results.addWidget(section);
         section.body().useStyle(flexColumn(), gap(2), minWidth(0));
 
@@ -4283,13 +4628,13 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         return switch (sortMode) {
             case system -> {
                 String key = systemGroupKey(record);
-                yield new ResultCategory("system:" + key, CirrusLangs.Calculator.Database.systemGroup.component(key));
+                yield new ResultCategory("system:" + key, CirrusLangs.Calculator.Database.systemGroup.component(DatabaseCategoryTree.formatFolderTag(key)));
             }
             case database ->
                 new ResultCategory("database:" + record.database().id(), Component.literal(record.database().name()));
             default -> {
                 String key = naturalResultCategoryStatic(record);
-                yield new ResultCategory("category:" + key, CirrusLangs.Calculator.Database.systemGroup.component(key));
+                yield new ResultCategory("category:" + key, CirrusLangs.Calculator.Database.systemGroup.component(DatabaseCategoryTree.formatFolderTag(key)));
             }
         };
     }
@@ -4414,7 +4759,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                 pressedTarget = new PressedResultCardTarget(
                     hit.globalIndex(),
                     actionAt(hit, local.x(), local.y()),
-                    RecipeDatabaseKeyMappings.openRecipeInCalculatorPressed(input.key())
+                    isShiftDown()
                 );
                 pressedTargetDragged = false;
                 context.consume();
@@ -4574,12 +4919,14 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         public @Nullable OreUiRichTooltip richTooltipAt(double localX, double localY) {
             VirtualResultCategory catHeader = categoryToggleAt(localX, localY);
             if (catHeader != null) {
-                return OreUiRichTooltip.builder(catHeader.title().getString())
-                        .badge(catHeader.records().size() + " RECIPES", OreUiRichTooltip.Tone.accent)
+                return OreUiRichTooltip.builder(catHeader.title())
+                        .badge(Component.translatable("cirrus.ui.workbench.basket.recipes_badge", catHeader.records().size()), OreUiRichTooltip.Tone.accent)
                         .text(
-                            catHeader.collapsed()
-                                    ? "Click anywhere on this header bar to expand recipes in this group."
-                                    : "Click anywhere on this header bar to collapse this group.",
+                            Component.translatable(
+                                catHeader.collapsed()
+                                        ? "cirrus.ui.workbench.database.group_expand_hint"
+                                        : "cirrus.ui.workbench.database.group_collapse_hint"
+                            ),
                             OreUiRichTooltip.Tone.secondary
                         ).build();
             }
@@ -4666,17 +5013,17 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(shortRecipeLabel(record))
                     .subtitle(action.labelEntry().string()).icon(RecipeContentSlotWidget.previewStack(card.preview()));
             if (action == ResultCardAction.setCalculatorTarget) {
-                builder.badge("PLAN TARGET", OreUiRichTooltip.Tone.accent)
+                builder.badge(Component.translatable("cirrus.ui.calculator.database.badge_plan_target"), OreUiRichTooltip.Tone.accent)
                         .text(
                             CirrusLangs.Calculator.Database.actionSetCalculatorDesc.component(),
                             OreUiRichTooltip.Tone.secondary
-                        ).footer("Click: Set planner target \u00b7 Shift+Click: Open in Planner");
+                        ).footer(Component.translatable("cirrus.ui.calculator.database.footer_plan_target"));
             } else {
-                builder.badge("EXECUTION HUD", OreUiRichTooltip.Tone.positive)
+                builder.badge(Component.translatable("cirrus.ui.calculator.database.badge_crafting_hud"), OreUiRichTooltip.Tone.positive)
                         .text(
                             CirrusLangs.Calculator.Database.actionSetExecutionDesc.component(),
                             OreUiRichTooltip.Tone.secondary
-                        ).footer("Click: Pin recipe to in-world Execution HUD");
+                        ).footer(Component.translatable("cirrus.ui.calculator.database.footer_crafting_hud"));
             }
             return builder.build();
         }
@@ -4686,17 +5033,24 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             boolean excluded = false;
             boolean advisory = false;
             for (String tag : record.searchDocument().rawText(CirrusSearchFields.tag)) {
-                if (ClassificationTags.isExclusionTag(tag)) {
+                CanonicalRecipeTag cTag = CanonicalRecipeTag.fromIdOrNull(tag);
+                if (cTag == null) {
+                    continue;
+                }
+                if (cTag.isExcludedByDefault()) {
                     excluded = true;
                 } else
-                    if (ClassificationTags.recolor.equals(tag)
-                            || ClassificationTags.exchange.equals(tag)
-                            || ClassificationTags.recycling.equals(tag)
-                            || ClassificationTags.generation.equals(tag)) {
+                    if (cTag.isDiscouragedByDefault()
+                            || cTag.isLastResortByDefault()
+                            || cTag == CanonicalRecipeTag.resourceGeneration) {
                                 advisory = true;
                             }
             }
-            String systemBadge = excluded ? "EXCLUDED" : advisory ? "ADVISORY" : humanizeTag(card.systemTypeTag());
+            Component systemBadge = excluded
+                    ? Component.translatable("cirrus.ui.workbench.database.badge_excluded")
+                    : advisory
+                            ? Component.translatable("cirrus.ui.workbench.database.badge_advisory")
+                            : Component.literal(DatabaseCategoryTree.systemLeafLabel(record.recipe().systemId(), List.of()));
             OreUiRichTooltip.Tone badgeTone = excluded
                     ? OreUiRichTooltip.Tone.warning
                     : advisory ? OreUiRichTooltip.Tone.costH : OreUiRichTooltip.Tone.accent;
@@ -4707,18 +5061,18 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             List<OreUiRichTooltip.ItemBadge> ins = toItemBadges(card.inputs());
             List<OreUiRichTooltip.ItemBadge> outs = toItemBadges(displayOutputs(card));
             if (!ins.isEmpty() || !outs.isEmpty()) {
-                builder.itemFlow(Component.literal("Formula"), ins, outs);
+                builder.itemFlow(Component.translatable("cirrus.ui.workbench.common.formula"), ins, outs);
             }
-            builder.keyValue("System", card.systemLabel(), OreUiRichTooltip.Tone.secondary);
+            builder.keyValue(Component.translatable("cirrus.ui.workbench.database.system_label"), Component.literal(DatabaseCategoryTree.systemLeafLabel(record.recipe().systemId(), List.of())), OreUiRichTooltip.Tone.secondary);
             GridSpec grid = card.gridSize();
             if (grid != null) {
-                builder.keyValue("Grid", grid.width() + "\u00d7" + grid.height(), OreUiRichTooltip.Tone.secondary);
+                builder.keyValue(Component.translatable("cirrus.ui.workbench.database.grid_label"), Component.literal(grid.width() + "\u00d7" + grid.height()), OreUiRichTooltip.Tone.secondary);
             }
             if (card.energyAmount() > 0L) {
-                builder.keyValue("Energy", formatCompactEnergy(card.energyAmount()), OreUiRichTooltip.Tone.costK);
+                builder.keyValue(Component.translatable("cirrus.ui.workbench.database.energy_label"), Component.literal(formatCompactEnergy(card.energyAmount())), OreUiRichTooltip.Tone.costK);
             }
             if (card.timeTicks() > 0L) {
-                builder.keyValue("Duration", formatCompactTicks(card.timeTicks()), OreUiRichTooltip.Tone.costP);
+                builder.keyValue(Component.translatable("cirrus.ui.workbench.database.duration_label"), Component.literal(formatCompactTicks(card.timeTicks())), OreUiRichTooltip.Tone.costP);
             }
             List<String> traits = new ArrayList<>();
             if (card.hasGuaranteed()) {
@@ -4747,7 +5101,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                     OreUiRichTooltip.Tone.costH
                 );
             }
-            return builder.footer("Click pipeline \u00b7 Icons set target").build();
+            return builder.footer(Component.translatable("cirrus.ui.calculator.database.footer_card_actions")).build();
         }
 
         private void renderSectionChrome(SceneCanvas canvas) {
@@ -4885,7 +5239,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             int maxRight = visible.textX() + visible.textWidth();
             boolean first = true;
 
-            String typeLabel = humanizeTag(card.systemTypeTag());
+            String typeLabel = DatabaseCategoryTree.systemLeafLabel(card.record().recipe().systemId(), List.of());
             GridSpec gridSize = card.gridSize();
             if (gridSize != null) {
                 String gridText = gridSize.width() + "\u00d7" + gridSize.height();
@@ -5050,7 +5404,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             int bodyX = categoryInnerX();
             int titleX = bodyX + resultCategoryHeaderPaddingLeft + 14;
             int countRight = categoryToggleX() - resultCategoryToggleGap;
-            String countLabel = category.records().size() + " recipes";
+            String countLabel = Component.translatable("cirrus.ui.workbench.assistant.recipes_count", category.records().size()).getString();
             int countW = font.width(countLabel);
             if (countRight - countW <= titleX + 36) {
                 countLabel = String.valueOf(category.records().size());
@@ -7478,7 +7832,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
     ) {}
 
     private void activateRecipeCard(RecipeDatabaseRecord record, ResultCardAction action, boolean clickSound) {
-        activateRecipeCard(record, action, RecipeDatabaseKeyMappings.openRecipeInCalculatorDown(), clickSound);
+        activateRecipeCard(record, action, isShiftDown(), clickSound);
     }
 
     private void activateRecipeCard(
@@ -7489,7 +7843,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
     ) {
         switch (action) {
             case setCalculatorTarget -> activateCalculatorRecipeAction(record, openRecipeInCalculator);
-            case setExecutionTarget -> ExecutionTargetRecipeState.setWithAutoPlan(record.recipe(), 1);
+            case setExecutionTarget -> activateExecutionRecipeAction(record, openRecipeInCalculator);
         }
         if (clickSound) {
             CirrusUiSound.playClickSound();
@@ -7511,7 +7865,21 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             return;
         }
         if (openRecipeInCalculator) {
-            Minecraft.getInstance().setScreen(new CalculatorScreen());
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null) {
+                mc.setScreen(new CalculatorScreen());
+            }
+        }
+    }
+
+    private void activateExecutionRecipeAction(RecipeDatabaseRecord record, boolean openExecutionOverlay) {
+        ExecutionTargetRecipeState.setWithAutoPlan(record.recipe(), 1);
+        ExecutionOverlayOpenState.setOpen(true);
+        if (openExecutionOverlay) {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc != null && mc.screen != null) {
+                mc.setScreen(null);
+            }
         }
     }
 
@@ -7532,10 +7900,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         tooltip.add(Component.empty());
         tooltip.add(keyUsage(null, CirrusLangs.Calculator.Database.shortcutSetCalculatorTarget.component()));
         tooltip.add(
-            keyUsage(
-                RecipeDatabaseKeyMappings.openRecipeInCalculator,
-                CirrusLangs.Calculator.Database.shortcutOpenCalculator.component()
-            )
+            Component.literal("[Shift + Click] ").append(CirrusLangs.Calculator.Database.shortcutOpenCalculator.component())
         );
     }
 
@@ -7572,13 +7937,16 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         boolean excluded = false;
         boolean advisory = false;
         for (String tag : record.searchDocument().rawText(CirrusSearchFields.tag)) {
-            if (ClassificationTags.isExclusionTag(tag)) {
+            CanonicalRecipeTag cTag = CanonicalRecipeTag.fromIdOrNull(tag);
+            if (cTag == null) {
+                continue;
+            }
+            if (cTag.isExcludedByDefault()) {
                 excluded = true;
             } else
-                if (ClassificationTags.recolor.equals(tag)
-                        || ClassificationTags.exchange.equals(tag)
-                        || ClassificationTags.recycling.equals(tag)
-                        || ClassificationTags.generation.equals(tag)) {
+                if (cTag.isDiscouragedByDefault()
+                        || cTag.isLastResortByDefault()
+                        || cTag == CanonicalRecipeTag.resourceGeneration) {
                             advisory = true;
                         }
         }
@@ -7589,10 +7957,18 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         }
     }
 
+    private static boolean isShiftDown() {
+        try {
+            return Screen.hasShiftDown();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     private static MutableComponent keyUsage(@Nullable KeyMapping keyMapping, Component usage) {
         Component key = keyMapping == null
                 ? InputConstants.Type.MOUSE.getOrCreate(0).getDisplayName()
-                : RecipeDatabaseKeyMappings.keyName(keyMapping);
+                : keyMapping.getTranslatedKeyMessage();
         return Component.empty().append(Component.literal("[").withColor(ExecutionOverlayUi.tooltipTextSecondary))
                 .append(key.copy().withColor(ExecutionOverlayUi.tooltipAccent))
                 .append(Component.literal("] ").withColor(ExecutionOverlayUi.tooltipTextSecondary))
@@ -8061,6 +8437,11 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         selectedSystemRecipeSource = null;
         sourcesPageOpen = false;
         selectedProjectionPluginId = null;
+        if (!projectionProfileDirty) {
+            loadProjectionProfileIntoEditor(
+                projectionProfileStore.resolveProfileFor(record.recipe().systemId(), record.recipe().id())
+            );
+        }
         syncSearchSuggestionSource();
         if (clickSound) {
             CirrusUiSound.playClickSound();
@@ -9195,10 +9576,10 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         List<OreUiRichTooltip.ItemBadge> inBadges = toItemBadges(ins);
         List<OreUiRichTooltip.ItemBadge> outBadges = toItemBadges(outs);
         if (!inBadges.isEmpty() || !outBadges.isEmpty()) {
-            builder.itemFlow(Component.literal("Formula"), inBadges, outBadges);
+            builder.itemFlow(Component.translatable("cirrus.ui.workbench.common.formula"), inBadges, outBadges);
         }
-        return builder.keyValue("System", systemLabel(record), OreUiRichTooltip.Tone.secondary)
-                .footer("Click to toggle recipe in active database").build();
+        return builder.keyValue(Component.translatable("cirrus.ui.workbench.database.system_label"), Component.literal(systemLabel(record)), OreUiRichTooltip.Tone.secondary)
+                .footer(Component.translatable("cirrus.ui.calculator.database.footer_toggle_recipe")).build();
     }
 
     private Tooltip systemRecipeSelectionTooltip(RecipeDatabaseRecord record, DatabaseRecipeRef ref) {

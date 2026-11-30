@@ -20,12 +20,14 @@ import dev.vfyjxf.cirrus.internal.integration.jei.JeiPlanBookmarkBridge;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
+import dev.vfyjxf.cirrus.ui.CirrusScroll;
+import dev.vfyjxf.cirrus.ui.CirrusThemeTextures;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
+import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeButtons;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.CoPilotPaint;
-import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiMotion;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiTooltipProvider;
@@ -33,8 +35,11 @@ import dev.vfyjxf.cloudlib.api.event.EventDispatch;
 import dev.vfyjxf.cloudlib.api.math.FloatPos;
 import dev.vfyjxf.cloudlib.api.ui.base.CompositeWidget;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
+import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
+import dev.vfyjxf.cloudlib.api.ui.effect.UIEffects;
 import dev.vfyjxf.cloudlib.api.ui.event.WidgetEvent;
+import dev.vfyjxf.cloudlib.api.ui.scroll.ScrollState;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
 import dev.vfyjxf.cloudlib.data.lang.LangEntry;
@@ -46,6 +51,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -152,8 +158,9 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
     private int popupY;
     private int popupW;
     private int popupH;
-    private float targetScrollPx;
-    private final OreUiMotion.SmoothValue smoothScrollPx = new OreUiMotion.SmoothValue();
+    private String searchQuery = "";
+    private final ScrollState scrollState;
+    private final WidgetGroup<Widget> scrollPane;
 
     public ExecutionChecklistWidget(FlowViewHost host) {
         this(host, null);
@@ -168,24 +175,20 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
             InfoBarWidget.segmented(InfoBarWidget.Segment.of(this::completionFraction, InfoBarWidget.styleOk))
         );
         completionBar.addStyleClass("cirrus-meter");
-        onMount((scene, context, handle) -> refresh());
-        onEvent(WidgetEvent.onSizeChanged, (size, context) -> relayout());
-        onMouseScrolled((mouseX, mouseY, scrollX, scrollY, context) -> {
-            if (scrollY == 0.0) {
-                return EventDispatch.pass;
-            }
-            float maxScroll = maxScrollPx();
-            if (maxScroll <= 0.5f) {
-                return EventDispatch.pass;
-            }
-            float next = Math.max(0f, Math.min(maxScroll, targetScrollPx - (float) (scrollY * 38.0)));
-            if (Math.abs(next - targetScrollPx) < 0.01f) {
-                return EventDispatch.pass;
-            }
-            targetScrollPx = next;
-            context.consume();
-            return EventDispatch.consumed;
+        CirrusThemeTextures initialTextures = CirrusUiTheme.textures(this);
+        scrollState = CirrusScroll.longVerticalState(14).smooth(true).smoothSpeed(0.35f).autoContentSize(false)
+                .trackTexture(initialTextures.scrollTrack()).thumbTexture(initialTextures.scrollThumb())
+                .scrollbarWidth(5).minThumbSize(14).viewportInset(0, 0, 0, 0);
+        scrollPane = addWidget(new WidgetGroup<>());
+        scrollPane.useEffect(UIEffects.scrollable(scrollState));
+        onMount((scene, context, handle) -> {
+            CirrusUiTheme.bindThemeListener(this, handle, () -> {
+                CirrusThemeTextures textures = CirrusUiTheme.textures(this);
+                scrollState.trackTexture(textures.scrollTrack()).thumbTexture(textures.scrollThumb());
+            });
+            refresh();
         });
+        onEvent(WidgetEvent.onSizeChanged, (size, context) -> relayout());
         onMouseClick((input, clickCount, context) -> {
             if (!input.isLeftClick()) {
                 return EventDispatch.pass;
@@ -236,22 +239,24 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
                             region.checked() ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.accent
                         )
                         .pills(
-                            OreUiRichTooltip.Pill.of(
-                                "Work " + WorkbenchFormatters.formatSeconds(step.stepCost().humanActiveSeconds()),
-                                OreUiRichTooltip.Tone.costH
-                            ),
-                            OreUiRichTooltip.Pill.of(
-                                "Wait " + WorkbenchFormatters.formatSeconds(step.stepCost().passiveWaitSeconds()),
-                                OreUiRichTooltip.Tone.costP
-                            )
+                            step.stepCost().passiveWaitSeconds() > 0.05
+                                    ? List.of(
+                                        OreUiRichTooltip.Pill.of(
+                                            CirrusLangs.Workbench.Flow.timeWait
+                                                    .get(WorkbenchFormatters.formatSeconds(step.stepCost().passiveWaitSeconds()))
+                                                    .getString(),
+                                            OreUiRichTooltip.Tone.costP
+                                        )
+                                    )
+                                    : List.of()
                         )
                         .keyValue(
-                            Component.literal("Readiness"),
+                            Component.translatable("cirrus.ui.workbench.checklist.readiness"),
                             Component.literal(CoPilotPaint.humanizeId(readiness.name())),
                             readiness == ExecutionReadiness.autoReady
                                     ? OreUiRichTooltip.Tone.positive
                                     : OreUiRichTooltip.Tone.warning
-                        ).footer("Click checkbox to mark done \u00b7 Click card to focus step");
+                        ).footer(Component.translatable("cirrus.ui.workbench.checklist.card_footer"));
                 return builder.build();
             }
         }
@@ -282,6 +287,10 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
         }
         CirrusPlanningRuntime runtime = CirrusPlanningRuntime.sharedIfCreated();
         return runtime == null ? null : runtime.currentGraph().orElse(null);
+    }
+
+    Set<String> checkedStepIds() {
+        return Set.copyOf(checkedStepIds);
     }
 
     public void refresh() {
@@ -363,9 +372,64 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
     public void setFilter(StepFilter next) {
         if (next != null && next != filter) {
             filter = next;
-            targetScrollPx = 0f;
-            smoothScrollPx.snap(0f, System.nanoTime());
+            scrollState.jumpTo(0f, 0f);
+            syncScrollContentSize();
         }
+    }
+
+    public String searchQuery() {
+        return searchQuery;
+    }
+
+    public void setSearchQuery(@Nullable String query) {
+        String next = query == null ? "" : query.trim();
+        if (next.equals(searchQuery)) {
+            return;
+        }
+        searchQuery = next;
+        scrollState.jumpTo(0f, 0f);
+        syncScrollContentSize();
+    }
+
+    private boolean matchesSearchQuery(PlanStep step, String needle) {
+        if (needle.isEmpty()) {
+            return true;
+        }
+        if (step.stepId().toLowerCase(Locale.ROOT).contains(needle)) {
+            return true;
+        }
+        ComponentStackKey icon = iconResourceOf(step);
+        if (icon != null
+                && (icon.displayId().toLowerCase(Locale.ROOT).contains(needle)
+                        || CoPilotPaint.resourceName(icon).getString().toLowerCase(Locale.ROOT).contains(needle))) {
+            return true;
+        }
+        if (step instanceof CraftStep craft) {
+            if (craft.recipeKey().toString().toLowerCase(Locale.ROOT).contains(needle)) {
+                return true;
+            }
+            if (craft.chosenMachine().isPresent()
+                    && CoPilotPaint.machineName(craft.chosenMachine().get()).getString().toLowerCase(Locale.ROOT)
+                            .contains(needle)) {
+                return true;
+            }
+            for (var binding : craft.slotBindings().values()) {
+                ComponentStackKey k = binding.chosenResource();
+                if (k.displayId().toLowerCase(Locale.ROOT).contains(needle)
+                        || CoPilotPaint.resourceName(k).getString().toLowerCase(Locale.ROOT).contains(needle)) {
+                    return true;
+                }
+            }
+        } else if (step instanceof ProvisionMachineStep prov) {
+            if (CoPilotPaint.machineName(prov.machine()).getString().toLowerCase(Locale.ROOT).contains(needle)) {
+                return true;
+            }
+        } else if (step instanceof ConvertStep conv) {
+            if (conv.conversionRecipeKey().toString().toLowerCase(Locale.ROOT).contains(needle)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public int checkedCount() {
@@ -569,7 +633,7 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
             }
         }
         lines = List.copyOf(next);
-        targetScrollPx = Math.max(0f, Math.min(targetScrollPx, maxScrollPx()));
+        syncScrollContentSize();
         readinessCache.clear();
         for (Line line : lines) {
             if (line.step() != null) {
@@ -591,7 +655,8 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
     }
 
     private List<Line> filteredLines() {
-        if (filter == StepFilter.all) {
+        String needle = searchQuery.toLowerCase(Locale.ROOT);
+        if (filter == StepFilter.all && needle.isEmpty()) {
             return lines;
         }
         List<Line> out = new ArrayList<>();
@@ -607,7 +672,7 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
                     case autoOnly -> readiness == ExecutionReadiness.autoReady;
                     case manualOnly -> readiness != ExecutionReadiness.autoReady;
                 };
-                if (keep) {
+                if (keep && matchesSearchQuery(step, needle)) {
                     matched.add(step);
                 }
             }
@@ -621,24 +686,22 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
         return out;
     }
 
-    private float maxScrollPx() {
-        List<Line> active = filteredLines();
+    private int totalContentHeight(List<Line> active) {
         int totalH = 0;
         for (Line line : active) {
             totalH += line.step() == null ? phaseHeaderHeight : cardHeight;
         }
-        return Math.max(0f, totalH + 6 - contentHeight());
+        return totalH + 6;
+    }
+
+    private void syncScrollContentSize() {
+        int w = Math.max(1, width() - 4);
+        int h = Math.max(0, contentHeight());
+        scrollState.contentSize(w, Math.max(h, totalContentHeight(filteredLines())));
     }
 
     private float currentScrollPx() {
-        float max = maxScrollPx();
-        if (targetScrollPx > max) {
-            targetScrollPx = max;
-        }
-        if (!smoothScrollPx.initialized()) {
-            smoothScrollPx.snap(targetScrollPx, System.nanoTime());
-        }
-        return smoothScrollPx.update(targetScrollPx, 18.0f);
+        return scrollState.scrollY();
     }
 
     private int visibleLineCount() {
@@ -661,6 +724,9 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
             return;
         }
         place(completionBar, contentPadding, headerHeight - 8, Math.max(1, width() - contentPadding * 2), 5);
+        int ch = Math.max(0, contentHeight());
+        place(scrollPane, 2, contentTop(), Math.max(0, width() - 4), ch);
+        syncScrollContentSize();
     }
 
     private static void place(Widget widget, int x, int y, int width, int height) {
@@ -719,39 +785,6 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
         int btnY = 3;
         int rx = width - contentPadding;
 
-        if (cachedPlan != null) {
-            boolean bookmarked = JeiPlanBookmarkBridge.isPlanBookmarked(cachedPlan);
-            int bmW = width >= 360 ? 68 : 20;
-            int bmX = rx - bmW;
-            boolean bmHov = ChromeText.hit(mouseX, mouseY, bmX, btnY, bmW, btnH);
-            if (bookmarked) {
-                OreUiPaint.selectedToggle(canvas, bmX, btnY, bmW, btnH, palette, bmHov);
-            } else {
-                OreUiPaint.raisedButton(canvas, bmX, btnY, bmW, btnH, palette, false, bmHov, false, false);
-            }
-            int bmInk = bookmarked ? palette.focusRing() : (bmHov ? palette.textPrimary() : palette.textSecondary());
-            if (font != null) {
-                String txt = bmW >= 54
-                        ? (bookmarked ? "\u2605 Saved" : "\u2606 Bookmark")
-                        : (bookmarked ? "\u2605" : "\u2606");
-                String fitted = ChromeText.fitText(txt, Math.max(8, bmW - 6), font::width, "...");
-                canvas.text(
-                    fitted,
-                    bmX + Math.max(3, (bmW - font.width(fitted)) / 2),
-                    ChromeText.centeredButtonY(btnY, btnH, canvas),
-                    bmInk,
-                    false
-                );
-            }
-            hotspots.add(new Hotspot(bmX, btnY, bmW, btnH, () -> {
-                if (cachedPlan != null) {
-                    JeiPlanBookmarkBridge.togglePlanBookmark(cachedPlan, null, checkedStepIds);
-                    CirrusUiSound.playClickSound();
-                }
-            }));
-            rx = bmX - 4;
-        }
-
         String filterTxt = "Filter: " + filterLabel(filter);
         int filterW = font == null ? 68 : Math.min(104, Math.max(48, font.width(filterTxt) + 18));
         int filterX = Math.max(contentPadding + 40, rx - filterW);
@@ -807,7 +840,7 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
         int innerW = popupW - pad * 2;
         int y = popupY + pad;
         if (font != null) {
-            canvas.text("Show Steps", popupX + pad, y, palette.textMuted(), false);
+            canvas.text(Component.translatable("cirrus.ui.workbench.checklist.show_steps").getString(), popupX + pad, y, palette.textMuted(), false);
         }
         y += 10;
         StepFilter[] allFilters = StepFilter.values();
@@ -932,10 +965,9 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
             );
             return;
         }
-        float maxScroll = maxScrollPx();
-        float scrollPx = currentScrollPx();
-        int scrollOff = Math.round(scrollPx);
-        int barReserve = maxScroll > 0.5f ? 6 : 0;
+        scrollState.contentSize(Math.max(1, width - 4), Math.max(available, totalContentHeight(active)));
+        int scrollOff = Math.round(currentScrollPx());
+        int barReserve = scrollState.canScrollVertically() ? 7 : 0;
         int clipX = contentPadding / 2;
         canvas.withClip(clipX, top, Math.max(0, width - clipX * 2), available, () -> {
             int cursor = top - scrollOff;
@@ -965,14 +997,7 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
                 cursor += lineHeight;
             }
         });
-        if (maxScroll > 0.5f && available >= 16) {
-            float total = available + maxScroll;
-            int thumbH = Math.max(14, Math.round(available * (available / total)));
-            int thumbY = top + Math.round((available - thumbH) * (scrollPx / maxScroll));
-            int sbX = width - 5;
-            canvas.fill(sbX, top + 2, 3, available - 4, OreUiPaint.withAlpha(palette.recessedSurface(), 0.7f));
-            canvas.fill(sbX, thumbY, 3, thumbH, palette.hairlineHighlight());
-        }
+        // Scrollbar is rendered natively by CloudLib ScrollEffect on scrollPane.
     }
 
     private void renderPhaseHeader(
@@ -1170,14 +1195,7 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
         if (step instanceof CraftStep craft) {
             String machine = craft.chosenMachine().map(m -> StepNodeCardRenderer.machineNameOf(m, null).getString())
                     .orElseGet(() -> CirrusLangs.Workbench.Flow.nodeHandCraft.get().getString());
-            double human = craft.stepCost().humanActiveSeconds();
             double wait = craft.stepCost().passiveWaitSeconds();
-            if (human > 0.05 && wait > 0.05) {
-                return machine + " · "
-                        + CirrusLangs.Workbench.Flow.timeBoth
-                                .get(WorkbenchFormatters.formatSeconds(human), WorkbenchFormatters.formatSeconds(wait))
-                                .getString();
-            }
             if (wait > 0.05) {
                 return machine + " · "
                         + CirrusLangs.Workbench.Flow.timeWait.get(WorkbenchFormatters.formatSeconds(wait)).getString();

@@ -1819,7 +1819,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         if (index < 0 || index >= prompt.options().size()) {
             return null;
         }
-        double savedSec = prompt.options().get(index).raw().estimatedDelta().totalActiveSeconds();
+        double savedSec = prompt.options().get(index).raw().estimatedDelta().passiveWaitSeconds();
         if (savedSec < 1.0) {
             return null;
         }

@@ -14,6 +14,7 @@ public final class CirrusLifecycleStates {
     public static final LifecycleState<Void> tagsReady = states.event("tags_ready");
     public static final LifecycleState<Void> recipesReady = states.event("recipes_ready");
     public static final LifecycleState<Void> dataMapsReady = states.event("data_maps_ready");
+    public static final LifecycleState<Void> jeiReady = states.context("jei_ready");
     public static final LifecycleState<Void> serverStarted = states.context("server_started");
     public static final LifecycleState<Void> serverDataReady = states.event("server_data_ready");
 

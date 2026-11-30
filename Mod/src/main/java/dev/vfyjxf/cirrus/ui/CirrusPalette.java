@@ -79,6 +79,13 @@ public record CirrusPalette(
     public static final int slotGreenInkLight = 0xFF15803D;
     public static final int slotRedInkDark = 0xFFF87171;
     public static final int slotRedInkLight = 0xFFDC2626;
+    public static final int tagVoltAccent = 0xFFC084FC;
+    public static final int tagHeatAccent = 0xFFFB923C;
+    public static final int tagCleanAccent = 0xFF2DD4BF;
+    public static final int tagDefaultAccent = 0xFF7DD3FC;
+    public static final int badgeReversibleAccent = 0xFF60A5FA;
+    public static final int badgeDiscouragedAccent = 0xFFF59E0B;
+    public static final int badgeLastResortAccent = 0xFFF43F5E;
 
     public record StepTint(int accent, int tintBg, int borderIdle, int borderSelected) {}
 

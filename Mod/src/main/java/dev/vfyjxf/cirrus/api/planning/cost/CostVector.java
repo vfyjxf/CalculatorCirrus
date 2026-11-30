@@ -47,6 +47,30 @@ public record CostVector(
         return humanActiveSeconds + tripActiveSeconds;
     }
 
+    /** Dimensionless manual crafting / setup effort factor (internal solver metric, not real wall-clock seconds). */
+    public double manualEffortFactor() {
+        return humanActiveSeconds;
+    }
+
+    /** Dimensionless field-trip / manual gathering penalty factor (internal solver metric, not real wall-clock seconds). */
+    public double fieldTripFactor() {
+        return tripActiveSeconds;
+    }
+
+    /** Combined dimensionless manual + field-trip effort factor. */
+    public double totalEffortFactor() {
+        return humanActiveSeconds + tripActiveSeconds;
+    }
+
+    /** Real recipe processing time in seconds (strictly from timed recipes; 0 for untimed recipes). */
+    public double recipeTimeSeconds() {
+        return passiveWaitSeconds;
+    }
+
+    public boolean hasRealRecipeTime() {
+        return passiveWaitSeconds > 0.05;
+    }
+
     public double[] asArray() {
         return new double[]{
                 humanActiveSeconds,

@@ -49,8 +49,16 @@ public final class SessionTabState {
     private float cameraZoom = 1.0f;
     private @Nullable String anchorStepId;
     private @Nullable ComponentStackKey anchorResource;
-    private boolean leftDockCollapsed;
-    private boolean rightDockCollapsed;
+    private boolean leftDockCollapsed = ExecutionOverlayClientConfig.workbenchLeftDockCollapsed();
+    private boolean rightDockCollapsed = defaultRightDockCollapsed(false);
+
+    private static boolean defaultRightDockCollapsed(boolean hasTargets) {
+        return switch (ExecutionOverlayClientConfig.workbenchRightDockPreference()) {
+            case open -> false;
+            case collapsed -> true;
+            case auto -> !hasTargets;
+        };
+    }
     private String leftDockMode = "cards";
     private String rightDockTab = "prompts";
     private boolean minimapVisible = true;

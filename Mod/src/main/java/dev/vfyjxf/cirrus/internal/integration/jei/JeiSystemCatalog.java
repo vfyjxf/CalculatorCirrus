@@ -5,10 +5,13 @@ import dev.vfyjxf.cirrus.recipe.system.jei.JeiCategoryRecipeSystem;
 import mezz.jei.api.recipe.IRecipeManager;
 import mezz.jei.api.recipe.RecipeType;
 import org.jspecify.annotations.Nullable;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import java.util.List;
 
 public final class JeiSystemCatalog {
+    private static final Logger logger = LoggerFactory.getLogger("CalculatorCirrus JEI");
     private volatile List<RecipeSystem<?>> systems = List.of();
     private volatile long version;
 
@@ -18,7 +21,8 @@ public final class JeiSystemCatalog {
                     .filter(category -> JeiRecipeCategoryFilter.include(category.getRecipeType()))
                     .<RecipeSystem<?>>map(category -> JeiCategoryRecipeSystem.create(category.getRecipeType()))
                     .toList();
-        } catch (RuntimeException | LinkageError ignored) {
+        } catch (RuntimeException | LinkageError e) {
+            logger.warn("Failed rebuilding JEI system catalog from IRecipeManager", e);
             systems = List.of();
         }
         version++;

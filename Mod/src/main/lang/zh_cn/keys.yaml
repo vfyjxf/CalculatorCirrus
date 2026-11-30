@@ -1,0 +1,8 @@
+key:
+  calculator_cirrus:
+    calculator:
+      browse_hovered_recipes: 长按筛选悬停物品配方
+      open_workbench: 打开规划工作台
+      toggle_execution_panel: 开关执行器浮层
+  categories:
+    calculator_cirrus: Calculator Cirrus

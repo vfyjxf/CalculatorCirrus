@@ -10,14 +10,24 @@ import dev.vfyjxf.cirrus.api.planning.context.BaseContract;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningContext;
 import dev.vfyjxf.cirrus.api.planning.context.ProgressionState;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
+import dev.vfyjxf.cirrus.api.planning.graph.CatalystSlot;
+import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
+import dev.vfyjxf.cirrus.api.planning.graph.InputSlot;
+import dev.vfyjxf.cirrus.api.planning.graph.SystemAdmission;
 import dev.vfyjxf.cirrus.api.planning.human.HumanGuidanceView;
 import dev.vfyjxf.cirrus.api.planning.spi.AcquisitionEstimatorSpi;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -70,6 +80,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
     );
 
     private final Set<ComponentStackKey> producibleResources;
+    private final Set<ComponentStackKey> sourcePackingLeaves;
     private final Set<ComponentStackKey> unresolvedOutputs;
     private final Set<ComponentStackKey> dormantResources;
     private final BaseBoundarySnapshot baseBoundary;
@@ -114,8 +125,11 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         Objects.requireNonNull(graph, "graph");
         this.producibleResources = graph.allProducibleResources();
         this.unresolvedOutputs = graph.unresolvedOutputs();
-        this.dormantResources = Set.of();
         this.baseBoundary = baseBoundary == null ? BaseBoundarySnapshot.empty : baseBoundary;
+        this.sourcePackingLeaves = allowFallbackLeafGather
+                ? computeClosedSourceSccLeaves(graph, this.baseBoundary, this.unresolvedOutputs)
+                : Set.of();
+        this.dormantResources = Set.of();
         this.guidance = guidance;
         this.estimatorSpis = sortSpis(estimatorSpis);
         this.spiContext = spiContext;
@@ -124,6 +138,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
 
     public DefaultAcquisitionOracle(Set<ComponentStackKey> producibleResources) {
         this.producibleResources = Set.copyOf(Objects.requireNonNull(producibleResources, "producibleResources"));
+        this.sourcePackingLeaves = Set.of();
         this.unresolvedOutputs = Set.of();
         this.dormantResources = Set.of();
         this.baseBoundary = BaseBoundarySnapshot.empty;
@@ -135,6 +150,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
 
     private DefaultAcquisitionOracle(
         Set<ComponentStackKey> producibleResources,
+        Set<ComponentStackKey> sourcePackingLeaves,
         Set<ComponentStackKey> unresolvedOutputs,
         Set<ComponentStackKey> dormantResources,
         BaseBoundarySnapshot baseBoundary,
@@ -144,6 +160,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         boolean allowFallbackLeafGather
     ) {
         this.producibleResources = producibleResources;
+        this.sourcePackingLeaves = sourcePackingLeaves;
         this.unresolvedOutputs = unresolvedOutputs;
         this.dormantResources = dormantResources;
         this.baseBoundary = baseBoundary;
@@ -166,9 +183,513 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         return List.copyOf(sorted);
     }
 
+    /**
+     * Identifies natural base leaves trapped inside closed multi-node source SCCs via global
+     * Horn-SAT (AND-OR) reachability followed by Tarjan SCC condensation on the residual
+     * unreachable subgraph.
+     *
+     * <p>Why Horn-SAT + residual SCC instead of raw graph SCC: in large modpacks, shared
+     * reusable bowls/catalysts or recycling loops (e.g., Occultism's {@code golden_sacrificial_bowl}
+     * returned alongside {@code book_of_calling_djinni}, or AE2's {@code sky_stone_block} in a
+     * multi-block decorative/storage cycle) merge uncraftable cycles into larger Tarjan SCCs
+     * containing craftable items. Running global AND-OR reachability first eliminates all
+     * craftable nodes, exposing the true isolated multi-node source SCCs ({@code size >= 2})
+     * whose canonical base leaf (unpacking leaf or highest intra-SCC out-degree hub) must be
+     * acquired externally. Single-node self-duplicating loops (e.g., smithing templates) and
+     * downstream target SCCs (e.g., {@code atm_star}) are never admitted.
+     */
+    private static Set<ComponentStackKey> computeClosedSourceSccLeaves(
+        CompiledRecipeGraph graph,
+        BaseBoundarySnapshot boundary,
+        Set<ComponentStackKey> unresolvedOutputs
+    ) {
+        Set<ComponentStackKey> producible = graph.allProducibleResources();
+        if (producible.isEmpty()) {
+            return Set.of();
+        }
+
+        // 1. Collect all unique enabled recipes and index all referenced resources.
+        Map<Integer, CompiledRecipe> enabledById = new HashMap<>();
+        Map<ComponentStackKey, Integer> resToId = new HashMap<>(producible.size() * 2);
+        List<ComponentStackKey> idToRes = new ArrayList<>(producible.size() * 2);
+        for (ComponentStackKey prod : producible) {
+            resToId.computeIfAbsent(prod, k -> {
+                int id = idToRes.size();
+                idToRes.add(k);
+                return id;
+            });
+            for (CompiledRecipe r : graph.producersOf(prod)) {
+                if (graph.admissionOf(r.key().systemId()) == SystemAdmission.optInOnly) {
+                    continue;
+                }
+                if (enabledById.putIfAbsent(r.compactId(), r) == null) {
+                    for (InputSlot slot : r.inputs()) {
+                        for (ComponentStackKey c : slot.candidates()) {
+                            resToId.computeIfAbsent(c, k -> {
+                                int id = idToRes.size();
+                                idToRes.add(k);
+                                return id;
+                            });
+                        }
+                    }
+                    for (CatalystSlot cat : r.catalysts()) {
+                        for (ComponentStackKey c : cat.candidates()) {
+                            resToId.computeIfAbsent(c, k -> {
+                                int id = idToRes.size();
+                                idToRes.add(k);
+                                return id;
+                            });
+                        }
+                    }
+                    for (var out : r.outputs()) {
+                        resToId.computeIfAbsent(out.resource(), k -> {
+                            int id = idToRes.size();
+                            idToRes.add(k);
+                            return id;
+                        });
+                    }
+                }
+            }
+        }
+        int nRes = idToRes.size();
+        List<CompiledRecipe> recipes = new ArrayList<>(enabledById.values());
+        int nRec = recipes.size();
+
+        // 2. Global Horn-SAT (AND-OR) forward reachability.
+        boolean[] reachable = new boolean[nRes];
+        ArrayDeque<Integer> queue = new ArrayDeque<>();
+        for (int u = 0; u < nRes; u++) {
+            ComponentStackKey k = idToRes.get(u);
+            if (unresolvedOutputs.contains(k)) {
+                continue;
+            }
+            boolean isContract = boundary.activeContractFor(k).filter(c -> c.capacityLimit() > 0L).isPresent();
+            boolean isNatural = boundary.isCertifiedNatural(k);
+            boolean isZeroProdLeaf = !producible.contains(k) && !boundary.isProtectedRare(k);
+            if (isContract || isNatural || isZeroProdLeaf) {
+                reachable[u] = true;
+                queue.add(u);
+            }
+        }
+
+        int[] unmetSlots = new int[nRec];
+        int totalSlots = 0;
+        int[] recSlotStart = new int[nRec + 1];
+        for (int r = 0; r < nRec; r++) {
+            CompiledRecipe rec = recipes.get(r);
+            recSlotStart[r] = totalSlots;
+            int cnt = rec.inputs().size() + rec.catalysts().size();
+            unmetSlots[r] = cnt;
+            totalSlots += cnt;
+        }
+        recSlotStart[nRec] = totalSlots;
+
+        boolean[] slotSatisfied = new boolean[totalSlots];
+        int[] slotToRec = new int[totalSlots];
+        List<List<Integer>> resToSlots = new ArrayList<>(nRes);
+        for (int u = 0; u < nRes; u++) {
+            resToSlots.add(null);
+        }
+        for (int r = 0; r < nRec; r++) {
+            CompiledRecipe rec = recipes.get(r);
+            int sIdx = recSlotStart[r];
+            for (InputSlot slot : rec.inputs()) {
+                slotToRec[sIdx] = r;
+                for (ComponentStackKey c : slot.candidates()) {
+                    int u = Objects.requireNonNull(resToId.get(c));
+                    List<Integer> list = resToSlots.get(u);
+                    if (list == null) {
+                        list = new ArrayList<>(4);
+                        resToSlots.set(u, list);
+                    }
+                    list.add(sIdx);
+                }
+                sIdx++;
+            }
+            for (CatalystSlot cat : rec.catalysts()) {
+                slotToRec[sIdx] = r;
+                for (ComponentStackKey c : cat.candidates()) {
+                    int u = Objects.requireNonNull(resToId.get(c));
+                    List<Integer> list = resToSlots.get(u);
+                    if (list == null) {
+                        list = new ArrayList<>(4);
+                        resToSlots.set(u, list);
+                    }
+                    list.add(sIdx);
+                }
+                sIdx++;
+            }
+            // Seed 0-input, 0-catalyst recipes immediately.
+            if (unmetSlots[r] == 0) {
+                for (var out : rec.outputs()) {
+                    int v = Objects.requireNonNull(resToId.get(out.resource()));
+                    if (!reachable[v] && !unresolvedOutputs.contains(out.resource())) {
+                        reachable[v] = true;
+                        queue.add(v);
+                    }
+                }
+            }
+        }
+
+        // Fixed-point loop: propagate Horn-SAT forward, condense residual unreachable multi-node
+        // source SCCs, admit their canonical base leaves, and re-propagate so secondary source SCCs
+        // that depended on a primary source SCC (e.g. a rune taking a secondary closed-SCC reagent,
+        // or sky_stone_block taking a closed-SCC catalyst) are exposed cleanly on the next pass.
+        Set<ComponentStackKey> leaves = new HashSet<>();
+        int[] globalToResid = new int[nRes];
+        for (int pass = 0; pass < 8; pass++) {
+            while (!queue.isEmpty()) {
+                int u = queue.poll();
+                List<Integer> slots = resToSlots.get(u);
+                if (slots == null) {
+                    continue;
+                }
+                for (int sIdx : slots) {
+                    if (slotSatisfied[sIdx]) {
+                        continue;
+                    }
+                    slotSatisfied[sIdx] = true;
+                    int r = slotToRec[sIdx];
+                    if (--unmetSlots[r] == 0) {
+                        CompiledRecipe rec = recipes.get(r);
+                        for (var out : rec.outputs()) {
+                            int v = Objects.requireNonNull(resToId.get(out.resource()));
+                            if (!reachable[v] && !unresolvedOutputs.contains(out.resource())) {
+                                reachable[v] = true;
+                                queue.add(v);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Collect residual unreachable producible nodes (excluding unresolved & protectedRare).
+            Arrays.fill(globalToResid, -1);
+            List<Integer> residToGlobal = new ArrayList<>();
+            for (int u = 0; u < nRes; u++) {
+                if (reachable[u]) {
+                    continue;
+                }
+                ComponentStackKey k = idToRes.get(u);
+                if (producible.contains(k) && !unresolvedOutputs.contains(k) && !boundary.isProtectedRare(k)) {
+                    globalToResid[u] = residToGlobal.size();
+                    residToGlobal.add(u);
+                }
+            }
+            int nResid = residToGlobal.size();
+            if (nResid < 2) {
+                break;
+            }
+
+            // 4. Build residual dependency graph (u -> v iff an enabled recipe producing v has u in an unsatisfied slot).
+            List<Set<Integer>> fwdAdj = new ArrayList<>(nResid);
+            List<Set<Integer>> revAdj = new ArrayList<>(nResid);
+            List<List<CompiledRecipe>> residProds = new ArrayList<>(nResid);
+            for (int i = 0; i < nResid; i++) {
+                fwdAdj.add(new HashSet<>());
+                revAdj.add(new HashSet<>());
+                residProds.add(new ArrayList<>(2));
+            }
+
+            for (int r = 0; r < nRec; r++) {
+                if (unmetSlots[r] <= 0) {
+                    continue;
+                }
+                CompiledRecipe rec = recipes.get(r);
+                List<Integer> outResids = null;
+                for (var out : rec.outputs()) {
+                    int ru = globalToResid[Objects.requireNonNull(resToId.get(out.resource()))];
+                    if (ru >= 0) {
+                        if (outResids == null) {
+                            outResids = new ArrayList<>(2);
+                        }
+                        outResids.add(ru);
+                    }
+                }
+                if (outResids == null) {
+                    continue;
+                }
+                boolean dead = false;
+                List<Integer> depResids = new ArrayList<>(4);
+                int sIdx = recSlotStart[r];
+                for (InputSlot slot : rec.inputs()) {
+                    if (!slotSatisfied[sIdx]) {
+                        boolean anyResid = false;
+                        for (ComponentStackKey c : slot.candidates()) {
+                            int cu = globalToResid[Objects.requireNonNull(resToId.get(c))];
+                            if (cu >= 0) {
+                                anyResid = true;
+                                depResids.add(cu);
+                            }
+                        }
+                        if (!anyResid) {
+                            dead = true;
+                            break;
+                        }
+                    }
+                    sIdx++;
+                }
+                if (!dead) {
+                    for (CatalystSlot cat : rec.catalysts()) {
+                        if (!slotSatisfied[sIdx]) {
+                            boolean anyResid = false;
+                            for (ComponentStackKey c : cat.candidates()) {
+                                int cu = globalToResid[Objects.requireNonNull(resToId.get(c))];
+                                if (cu >= 0) {
+                                    anyResid = true;
+                                    depResids.add(cu);
+                                }
+                            }
+                            if (!anyResid) {
+                                dead = true;
+                                break;
+                            }
+                        }
+                        sIdx++;
+                    }
+                }
+                if (dead || depResids.isEmpty()) {
+                    continue;
+                }
+                for (int ov : outResids) {
+                    residProds.get(ov).add(rec);
+                    for (int du : depResids) {
+                        if (du != ov) {
+                            fwdAdj.get(du).add(ov);
+                            revAdj.get(ov).add(du);
+                        }
+                    }
+                }
+            }
+
+            // 5. Iterative Tarjan SCC on the residual dependency graph.
+            int[] disc = new int[nResid];
+            Arrays.fill(disc, -1);
+            int[] low = new int[nResid];
+            boolean[] onStack = new boolean[nResid];
+            int[] tarjanStack = new int[nResid];
+            int stackTop = 0;
+            int[] residScc = new int[nResid];
+            Arrays.fill(residScc, -1);
+            List<List<Integer>> sccMembers = new ArrayList<>();
+            int timer = 0;
+
+            int[] callNode = new int[nResid];
+            @SuppressWarnings("unchecked")
+            Iterator<Integer>[] callIter = new Iterator[nResid];
+            for (int start = 0; start < nResid; start++) {
+                if (disc[start] != -1) {
+                    continue;
+                }
+                int depth = 0;
+                disc[start] = low[start] = timer++;
+                tarjanStack[stackTop++] = start;
+                onStack[start] = true;
+                callNode[0] = start;
+                callIter[0] = fwdAdj.get(start).iterator();
+
+                while (depth >= 0) {
+                    int v = callNode[depth];
+                    if (callIter[depth].hasNext()) {
+                        int w = callIter[depth].next();
+                        if (disc[w] == -1) {
+                            disc[w] = low[w] = timer++;
+                            tarjanStack[stackTop++] = w;
+                            onStack[w] = true;
+                            depth++;
+                            callNode[depth] = w;
+                            callIter[depth] = fwdAdj.get(w).iterator();
+                        } else if (onStack[w]) {
+                            if (disc[w] < low[v]) {
+                                low[v] = disc[w];
+                            }
+                        }
+                    } else {
+                        if (low[v] == disc[v]) {
+                            int cid = sccMembers.size();
+                            List<Integer> comp = new ArrayList<>();
+                            while (true) {
+                                int w = tarjanStack[--stackTop];
+                                onStack[w] = false;
+                                residScc[w] = cid;
+                                comp.add(w);
+                                if (w == v) {
+                                    break;
+                                }
+                            }
+                            sccMembers.add(comp);
+                        }
+                        depth--;
+                        if (depth >= 0) {
+                            int parent = callNode[depth];
+                            if (low[v] < low[parent]) {
+                                low[parent] = low[v];
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 6. Identify multi-node residual source SCCs in topological order (Tarjan emits reverse
+            //    topological order, so cid = size-1 down to 0 visits ancestors before descendants).
+            boolean[] sccHasLiveSource = new boolean[sccMembers.size()];
+            List<Integer> newlyAdmittedGlobal = new ArrayList<>();
+            for (int cid = sccMembers.size() - 1; cid >= 0; cid--) {
+                List<Integer> comp = sccMembers.get(cid);
+                boolean hasLiveAncestor = false;
+                for (int u : comp) {
+                    for (int pred : revAdj.get(u)) {
+                        int predCid = residScc[pred];
+                        if (predCid != cid && sccHasLiveSource[predCid]) {
+                            hasLiveAncestor = true;
+                            break;
+                        }
+                    }
+                    if (hasLiveAncestor) {
+                        break;
+                    }
+                }
+                if (comp.size() < 2) {
+                    sccHasLiveSource[cid] = hasLiveAncestor;
+                    continue;
+                }
+                sccHasLiveSource[cid] = true;
+                if (hasLiveAncestor) {
+                    continue;
+                }
+
+                // Prefer pure same-SCC reversible unpacking leaves (e.g. piglich_heart in piglich_heart <-> block).
+                List<Integer> unpackingGlobal = new ArrayList<>();
+                for (int u : comp) {
+                    List<CompiledRecipe> prods = residProds.get(u);
+                    if (isPureResidualUnpackingOnly(prods, resToId, globalToResid, residScc, cid)) {
+                        unpackingGlobal.add(residToGlobal.get(u));
+                    }
+                }
+                if (!unpackingGlobal.isEmpty()) {
+                    newlyAdmittedGlobal.addAll(unpackingGlobal);
+                    continue;
+                }
+
+                // Otherwise select canonical hub(s) with highest intra-SCC recipe consumer count.
+                int maxIntraDeg = -1;
+                List<Integer> hubGlobals = new ArrayList<>();
+                for (int u : comp) {
+                    int gIdx = residToGlobal.get(u);
+                    ComponentStackKey uk = idToRes.get(gIdx);
+                    int intraDeg = 0;
+                    for (CompiledRecipe cons : graph.consumersOf(uk)) {
+                        if (graph.admissionOf(cons.key().systemId()) == SystemAdmission.optInOnly) {
+                            continue;
+                        }
+                        for (var out : cons.outputs()) {
+                            Integer gid = resToId.get(out.resource());
+                            if (gid != null) {
+                                int ru = globalToResid[gid];
+                                if (ru >= 0 && residScc[ru] == cid) {
+                                    intraDeg++;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    if (intraDeg > maxIntraDeg) {
+                        maxIntraDeg = intraDeg;
+                        hubGlobals.clear();
+                        hubGlobals.add(gIdx);
+                    } else if (intraDeg == maxIntraDeg) {
+                        hubGlobals.add(gIdx);
+                    }
+                }
+                // Do not admit a symmetric regenerative CycleMacro catalyst ring (all members tied
+                // with no strict hub) whose net positive output is still unreachable; those loops
+                // require an explicit inventory working seed (e.g. CoreCycleMacrosTest).
+                if (hubGlobals.size() == comp.size() && !graph.allCycleMacros().isEmpty()) {
+                    boolean isSymmetricMacroSeedRing = false;
+                    for (var macro : graph.allCycleMacros()) {
+                        boolean producesUnreachable = false;
+                        for (var e : macro.netDeltaPerIter().entrySet()) {
+                            if (e.getValue() > 0L) {
+                                Integer outGid = resToId.get(e.getKey());
+                                if (outGid == null || !reachable[outGid]) {
+                                    producesUnreachable = true;
+                                    break;
+                                }
+                            }
+                        }
+                        if (!producesUnreachable) {
+                            continue;
+                        }
+                        for (int u : comp) {
+                            if (macro.workingSeeds().containsKey(idToRes.get(residToGlobal.get(u)))) {
+                                isSymmetricMacroSeedRing = true;
+                                break;
+                            }
+                        }
+                        if (isSymmetricMacroSeedRing) {
+                            break;
+                        }
+                    }
+                    if (isSymmetricMacroSeedRing) {
+                        continue;
+                    }
+                }
+                newlyAdmittedGlobal.addAll(hubGlobals);
+            }
+
+            if (newlyAdmittedGlobal.isEmpty()) {
+                break;
+            }
+            for (int gIdx : newlyAdmittedGlobal) {
+                leaves.add(idToRes.get(gIdx));
+                if (!reachable[gIdx]) {
+                    reachable[gIdx] = true;
+                    queue.add(gIdx);
+                }
+            }
+        }
+        return leaves.isEmpty() ? Set.of() : Set.copyOf(leaves);
+    }
+
+    private static boolean isPureResidualUnpackingOnly(
+        List<CompiledRecipe> producers,
+        Map<ComponentStackKey, Integer> resToId,
+        int[] globalToResid,
+        int[] residScc,
+        int cid
+    ) {
+        if (producers.isEmpty()) {
+            return false;
+        }
+        for (CompiledRecipe r : producers) {
+            if (!r.isReversibleConversion()
+                    || r.inputs().size() != 1
+                    || r.outputs().size() != 1
+                    || !r.catalysts().isEmpty()) {
+                return false;
+            }
+            InputSlot inSlot = r.inputs().get(0);
+            if (inSlot.amountPerBatch() >= r.outputs().get(0).amountPerBatch() || inSlot.candidates().isEmpty()) {
+                return false;
+            }
+            for (ComponentStackKey cand : inSlot.candidates()) {
+                Integer gid = resToId.get(cand);
+                if (gid == null) {
+                    return false;
+                }
+                int ru = globalToResid[gid];
+                if (ru < 0 || residScc[ru] != cid) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
     public DefaultAcquisitionOracle withGuidance(@Nullable HumanGuidanceView newGuidance) {
         return new DefaultAcquisitionOracle(
             producibleResources,
+            sourcePackingLeaves,
             unresolvedOutputs,
             dormantResources,
             baseBoundary,
@@ -183,6 +704,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         Set<ComponentStackKey> copy = (dormant == null || dormant.isEmpty()) ? Set.of() : Set.copyOf(dormant);
         return new DefaultAcquisitionOracle(
             producibleResources,
+            sourcePackingLeaves,
             unresolvedOutputs,
             copy,
             baseBoundary,
@@ -196,6 +718,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
     public DefaultAcquisitionOracle withSpiContext(@Nullable PlanningContext context) {
         return new DefaultAcquisitionOracle(
             producibleResources,
+            sourcePackingLeaves,
             unresolvedOutputs,
             dormantResources,
             baseBoundary,
@@ -301,8 +824,10 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
             return Optional.empty();
         }
 
-        // 6. Producible resources (unless dormant) must be crafted rather than gathered directly.
-        boolean hasActiveProducer = producibleResources.contains(key) && !dormantResources.contains(key);
+        // 6. Producible resources (unless dormant or a closed source-SCC unpacked base leaf) must be crafted.
+        boolean hasActiveProducer = producibleResources.contains(key)
+                && !dormantResources.contains(key)
+                && !sourcePackingLeaves.contains(key);
         if (hasActiveProducer) {
             return Optional.empty();
         }
@@ -346,7 +871,9 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         if (baseBoundary.isProtectedRare(key)) {
             return "protected_rare";
         }
-        if (producibleResources.contains(key) && !dormantResources.contains(key)) {
+        if (producibleResources.contains(key)
+                && !dormantResources.contains(key)
+                && !sourcePackingLeaves.contains(key)) {
             return "has_producer_not_base";
         }
         if (unresolvedOutputs.contains(key)) {
@@ -365,6 +892,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
                 && Objects.equals(dormantResources, other.dormantResources)
                 && Objects.equals(estimatorSpis, other.estimatorSpis)
                 && Objects.equals(producibleResources, other.producibleResources)
+                && Objects.equals(sourcePackingLeaves, other.sourcePackingLeaves)
                 && Objects.equals(unresolvedOutputs, other.unresolvedOutputs);
     }
 
@@ -377,6 +905,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
             estimatorSpis,
             allowFallbackLeafGather,
             producibleResources.size(),
+            sourcePackingLeaves.size(),
             unresolvedOutputs.size()
         );
     }

@@ -21,11 +21,13 @@ public final class SystemCostTiers {
         double lineSetupHumanSeconds
     ) {}
 
+    // passiveSecondsPerBatch is 0.0: real recipe time comes strictly from recipe metadata;
+    // humanSecondsPerBatch / setup fields act as dimensionless effort factors for solver ranking.
     private static final TierDefaults t0 = new TierDefaults(3.0, 0.0, 2.0, 5.0, 18.0, 35.0);
-    private static final TierDefaults t1 = new TierDefaults(2.0, 10.0, 15.0, 20.0, 35.0, 55.0);
-    private static final TierDefaults t2 = new TierDefaults(1.5, 6.0, 60.0, 90.0, 90.0, 140.0);
-    private static final TierDefaults t3 = new TierDefaults(1.0, 4.0, 180.0, 300.0, 220.0, 360.0);
-    private static final TierDefaults t4 = new TierDefaults(5.0, 20.0, 500.0, 900.0, 600.0, 1000.0);
+    private static final TierDefaults t1 = new TierDefaults(2.0, 0.0, 15.0, 20.0, 35.0, 55.0);
+    private static final TierDefaults t2 = new TierDefaults(1.5, 0.0, 60.0, 90.0, 90.0, 140.0);
+    private static final TierDefaults t3 = new TierDefaults(1.0, 0.0, 180.0, 300.0, 220.0, 360.0);
+    private static final TierDefaults t4 = new TierDefaults(5.0, 0.0, 500.0, 900.0, 600.0, 1000.0);
 
     private SystemCostTiers() {}
 

@@ -195,10 +195,10 @@ public final class OreUiRichTooltip {
         default void onItemClick(int index, ContentStack<?, ?> item) {}
 
         default Component pinnedFooterHint(boolean scrollable) {
-            return Component.literal(
+            return Component.translatable(
                 scrollable
-                        ? "Hover slot · Scroll · Click to filter"
-                        : "Hover slot to inspect · Click to filter"
+                        ? "cirrus.ui.workbench.tooltip.pinned_scroll_filter"
+                        : "cirrus.ui.workbench.tooltip.pinned_filter"
             );
         }
     }

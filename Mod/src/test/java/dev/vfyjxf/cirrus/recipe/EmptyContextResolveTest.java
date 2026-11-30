@@ -17,6 +17,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 
 /**
  * {@link RecipeApiImpl#resolve} keeps no cross-call state: every request, with or without a
@@ -25,7 +26,7 @@ import static org.junit.jupiter.api.Assertions.assertNotSame;
 class EmptyContextResolveTest {
 
     @Test
-    void repeatedEmptyContextResolvesRecomputeEveryTime() {
+    void repeatedEmptyContextResolvesAreCached() {
         TestRecipeSystem system = new TestRecipeSystem();
         RecipeApiImpl api = api(system);
         TestRecipe recipe = new TestRecipe("target", false);
@@ -33,8 +34,8 @@ class EmptyContextResolveTest {
         ResolveResult first = api.resolve(ResolveContext.empty(), system, recipe);
         ResolveResult second = api.resolve(ResolveContext.empty(), system, recipe);
 
-        assertNotSame(first, second);
-        assertEquals(2, system.computationCount());
+        assertSame(first, second);
+        assertEquals(1, system.computationCount());
     }
 
     @Test

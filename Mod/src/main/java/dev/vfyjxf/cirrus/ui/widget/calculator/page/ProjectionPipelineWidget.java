@@ -35,6 +35,7 @@ import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import org.eclipse.collections.api.factory.Lists;
 import org.jspecify.annotations.Nullable;
@@ -364,18 +365,26 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
             );
         }
         if (change instanceof ProjectionChange.AttributeChange ac) {
-            String target = ac.targetSlot() == null ? "Recipe" : ac.targetSlot().shortLabel();
-            String before = ac.before() == null ? "(none)" : String.valueOf(ac.before());
-            String after = ac.after() == null ? "(removed)" : String.valueOf(ac.after());
+            String target = ac.targetSlot() == null
+                    ? tr("cirrus.ui.projection.recipe_target", "Recipe")
+                    : ac.targetSlot().shortLabel();
+            String before = ac.before() == null
+                    ? tr("cirrus.ui.projection.none_value", "(none)")
+                    : String.valueOf(ac.before());
+            String after = ac.after() == null
+                    ? tr("cirrus.ui.projection.removed_value", "(removed)")
+                    : String.valueOf(ac.after());
             return new StepEntry.MetaEntry(
-                "ATTR",
+                tr("cirrus.ui.projection.badge_attr", "ATTR"),
                 target + " · " + shortPath(ac.key().id()) + ": " + before + " \u2192 " + after
             );
         }
         ProjectionChange.TagChange tc = (ProjectionChange.TagChange) change;
-        String target = tc.targetSlot() == null ? "Recipe" : tc.targetSlot().shortLabel();
+        String target = tc.targetSlot() == null
+                ? tr("cirrus.ui.projection.recipe_target", "Recipe")
+                : tc.targetSlot().shortLabel();
         return new StepEntry.MetaEntry(
-            "TAG",
+            tr("cirrus.ui.projection.badge_tag", "TAG"),
             target + " · " + (tc.added() ? "+" : "-") + tc.tag()
         );
     }
@@ -395,14 +404,18 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
                         : c.skippedByGuard() ? OreUiRichTooltip.Tone.warning : OreUiRichTooltip.Tone.accent;
                 return OreUiRichTooltip.builder(Component.literal(c.displayName()))
                         .badge(
-                            c.blocked() ? "BLOCKED" : c.skippedByGuard() ? "SKIPPED" : "PRIO " + c.trace().priority(),
+                            c.blocked()
+                                    ? Component.translatable("cirrus.ui.calculator.database.pipeline.blocked")
+                                    : c.skippedByGuard()
+                                            ? Component.translatable("cirrus.ui.calculator.database.pipeline.skipped")
+                                            : Component.translatable("cirrus.ui.projection.badge_prio", c.trace().priority()),
                             tone
                         )
                         .subtitle(c.effectIdText())
-                        .keyValue("Plugin", c.pluginLabel(), OreUiRichTooltip.Tone.secondary)
-                        .keyValue("Stage", stageTitle(c.trace().stage()), OreUiRichTooltip.Tone.accent)
-                        .keyValue("Changes", String.valueOf(c.trace().changes().size()), OreUiRichTooltip.Tone.positive)
-                        .footer("Click to select plugin and inspect its parameters")
+                        .keyValue(Component.translatable("cirrus.ui.calculator.database.pipeline.plugin_label"), Component.literal(c.pluginLabel()), OreUiRichTooltip.Tone.secondary)
+                        .keyValue(Component.translatable("cirrus.ui.calculator.database.pipeline.stage_label"), Component.literal(stageTitle(c.trace().stage())), OreUiRichTooltip.Tone.accent)
+                        .keyValue(Component.translatable("cirrus.ui.calculator.database.pipeline.changes_label"), Component.literal(String.valueOf(c.trace().changes().size())), OreUiRichTooltip.Tone.positive)
+                        .footer(Component.translatable("cirrus.ui.calculator.database.pipeline.select_footer"))
                         .build();
             }
         }
@@ -411,20 +424,22 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
                 ProjectionPlugin plugin = hit.plugin();
                 if (plugin == null) {
                     return OreUiRichTooltip.builder(CirrusLangs.Calculator.Database.pipelineAllChanges.component())
-                            .badge("ALL +" + hit.changeCount(), OreUiRichTooltip.Tone.accent)
-                            .keyValue("Plugins", String.valueOf(plugins.size()), OreUiRichTooltip.Tone.secondary)
-                            .keyValue("Total Changes", String.valueOf(hit.changeCount()), OreUiRichTooltip.Tone.positive)
-                            .footer("Click to show combined changes from all plugins")
+                            .badge(Component.translatable("cirrus.ui.projection.badge_all_changes", hit.changeCount()), OreUiRichTooltip.Tone.accent)
+                            .keyValue(Component.translatable("cirrus.ui.calculator.database.pipeline.plugins_count"), Component.literal(String.valueOf(plugins.size())), OreUiRichTooltip.Tone.secondary)
+                            .keyValue(Component.translatable("cirrus.ui.calculator.database.pipeline.total_changes"), Component.literal(String.valueOf(hit.changeCount())), OreUiRichTooltip.Tone.positive)
+                            .footer(Component.translatable("cirrus.ui.calculator.database.pipeline.all_footer"))
                             .build();
                 }
                 return OreUiRichTooltip.builder(Component.translatable(plugin.labelKey()))
                         .badge(
-                            hit.enabled() ? "ACTIVE +" + hit.changeCount() : "DISABLED",
+                            hit.enabled()
+                                    ? Component.translatable("cirrus.ui.projection.badge_active_changes", hit.changeCount())
+                                    : Component.translatable("cirrus.ui.projection.badge_disabled"),
                             hit.enabled() ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.muted
                         )
                         .subtitle(plugin.id().toString())
-                        .keyValue("Changes Applied", String.valueOf(hit.changeCount()), OreUiRichTooltip.Tone.accent)
-                        .footer("Click to filter changes to this plugin & configure parameters")
+                        .keyValue(Component.translatable("cirrus.ui.calculator.database.pipeline.applied_changes"), Component.literal(String.valueOf(hit.changeCount())), OreUiRichTooltip.Tone.accent)
+                        .footer(Component.translatable("cirrus.ui.calculator.database.pipeline.filter_footer"))
                         .build();
             }
         }
@@ -435,10 +450,19 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
                         ? OreUiRichTooltip.Tone.danger
                         : m.active() ? OreUiRichTooltip.Tone.accent : OreUiRichTooltip.Tone.muted;
                 return OreUiRichTooltip.builder(Component.literal(m.title()))
-                        .badge(m.blocked() ? "BLOCKED" : m.active() ? "ACTIVE" : "PASS", tone)
+                        .badge(
+                            Component.translatable(
+                                m.blocked()
+                                        ? "cirrus.ui.calculator.database.pipeline.blocked"
+                                        : m.active()
+                                                ? "cirrus.ui.projection.badge_active"
+                                                : "cirrus.ui.projection.badge_pass"
+                            ),
+                            tone
+                        )
                         .subtitle(m.subtitle())
-                        .keyValue("Active Effects", String.valueOf(m.effectCards().size()), OreUiRichTooltip.Tone.accent)
-                        .keyValue("Total Changes", String.valueOf(m.changeCount()), OreUiRichTooltip.Tone.secondary)
+                        .keyValue(Component.translatable("cirrus.ui.projection.kv_active_effects"), Component.literal(String.valueOf(m.effectCards().size())), OreUiRichTooltip.Tone.accent)
+                        .keyValue(Component.translatable("cirrus.ui.projection.kv_total_changes"), Component.literal(String.valueOf(m.changeCount())), OreUiRichTooltip.Tone.secondary)
                         .build();
             }
         }
@@ -453,44 +477,49 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
                         ? Component.literal(se.headerText())
                         : ProjectionDiffTemplates.contentTitle(primary);
                 OreUiRichTooltip.Tone tone = statusTone(se.status());
-                String badgeText = se.status().name().toUpperCase() + (se.badge().isEmpty() ? "" : " " + se.badge());
+                String statusName = statusBadgeName(se.status());
+                String badgeText = statusName + (se.badge().isEmpty() ? "" : " " + se.badge());
                 OreUiRichTooltip.Builder b = OreUiRichTooltip.builder(title)
                         .badge(badgeText, tone)
                         .subtitle(se.headerText());
-                b.keyValue("Effect", owner.effectIdText(), OreUiRichTooltip.Tone.accent);
-                b.keyValue("Plugin", owner.pluginLabel(), OreUiRichTooltip.Tone.secondary);
+                b.keyValue(Component.translatable("cirrus.ui.projection.kv_effect"), Component.literal(owner.effectIdText()), OreUiRichTooltip.Tone.accent);
+                b.keyValue(Component.translatable("cirrus.ui.projection.kv_plugin"), Component.literal(owner.pluginLabel()), OreUiRichTooltip.Tone.secondary);
                 b.keyValue(
-                    "Before",
-                    se.before() == null ? "(empty)" : ProjectionDiffTemplates.describeContent(se.before()),
+                    Component.translatable("cirrus.ui.projection.kv_before"),
+                    Component.literal(se.before() == null ? tr("cirrus.ui.projection.empty_value", "(empty)") : ProjectionDiffTemplates.describeContent(se.before())),
                     OreUiRichTooltip.Tone.secondary
                 );
                 b.keyValue(
-                    "After",
-                    se.after() == null ? "(removed)" : ProjectionDiffTemplates.describeContent(se.after()),
+                    Component.translatable("cirrus.ui.projection.kv_after"),
+                    Component.literal(se.after() == null ? tr("cirrus.ui.projection.removed_value", "(removed)") : ProjectionDiffTemplates.describeContent(se.after())),
                     tone
                 );
                 if (se.movedFrom() != null) {
-                    b.keyValue("Moved From", se.movedFrom().shortLabel(), OreUiRichTooltip.Tone.costP);
+                    b.keyValue(Component.translatable("cirrus.ui.projection.kv_moved_from"), Component.literal(se.movedFrom().shortLabel()), OreUiRichTooltip.Tone.costP);
                 }
                 yield b.build();
             }
             case StepEntry.MetaEntry me -> OreUiRichTooltip.builder(Component.literal(me.text()))
                     .badge(me.kindBadge(), OreUiRichTooltip.Tone.secondary)
-                    .keyValue("Effect", owner.effectIdText(), OreUiRichTooltip.Tone.accent)
-                    .keyValue("Plugin", owner.pluginLabel(), OreUiRichTooltip.Tone.secondary)
+                    .keyValue(Component.translatable("cirrus.ui.projection.kv_effect"), Component.literal(owner.effectIdText()), OreUiRichTooltip.Tone.accent)
+                    .keyValue(Component.translatable("cirrus.ui.projection.kv_plugin"), Component.literal(owner.pluginLabel()), OreUiRichTooltip.Tone.secondary)
                     .build();
             case StepEntry.GuardEntry ge -> {
                 ProjectionGuard.Finding f = ge.finding();
                 yield OreUiRichTooltip.builder(Component.literal(f.guardId().toString()))
                         .badge(
-                            f.blocking() ? "BLOCKED" : "SKIPPED",
+                            Component.translatable(
+                                f.blocking()
+                                        ? "cirrus.ui.calculator.database.pipeline.blocked"
+                                        : "cirrus.ui.calculator.database.pipeline.skipped"
+                            ),
                             f.blocking() ? OreUiRichTooltip.Tone.danger : OreUiRichTooltip.Tone.warning
                         )
-                        .keyValue("Effect", owner.effectIdText(), OreUiRichTooltip.Tone.accent)
-                        .keyValue("Plugin", owner.pluginLabel(), OreUiRichTooltip.Tone.secondary)
+                        .keyValue(Component.translatable("cirrus.ui.projection.kv_effect"), Component.literal(owner.effectIdText()), OreUiRichTooltip.Tone.accent)
+                        .keyValue(Component.translatable("cirrus.ui.projection.kv_plugin"), Component.literal(owner.pluginLabel()), OreUiRichTooltip.Tone.secondary)
                         .keyValue(
-                            "Reason",
-                            f.reasonCode().isEmpty() ? "guard_failed" : f.reasonCode(),
+                            Component.translatable("cirrus.ui.projection.kv_reason"),
+                            Component.literal(f.reasonCode().isEmpty() ? tr("cirrus.ui.projection.guard_failed", "guard_failed") : f.reasonCode()),
                             f.blocking() ? OreUiRichTooltip.Tone.danger : OreUiRichTooltip.Tone.warning
                         )
                         .build();
@@ -675,7 +704,7 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
     private void renderHeaderStrip(SceneCanvas canvas, CirrusPalette palette, int x, int y, int width) {
         int rightX = x + width;
         boolean runnable = result == null || result.runnable();
-        Component statusComp = runnable ? Component.literal("RUNNABLE") : Component.literal("BLOCKED");
+        Component statusComp = runnable ? Component.translatable("cirrus.ui.calculator.database.pipeline.runnable") : Component.translatable("cirrus.ui.calculator.database.pipeline.blocked");
         int statusW = ChromeText.width(canvas, statusComp) + 10;
         OreUiPaint.tagPill(
             canvas,
@@ -689,7 +718,9 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
         rightX -= statusW + 5;
 
         int totalChanges = result == null ? 0 : result.allChanges().size();
-        Component changesComp = Component.literal(totalChanges == 0 ? "No edits" : "+" + totalChanges + " changes");
+        Component changesComp = totalChanges == 0
+                ? Component.translatable("cirrus.ui.projection.no_edits")
+                : Component.translatable("cirrus.ui.projection.changes_plus", totalChanges);
         int changesW = ChromeText.width(canvas, changesComp) + 10;
         if (rightX - changesW > x + 80) {
             OreUiPaint.tagPill(
@@ -1059,7 +1090,7 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
                 }
             }
             case StepEntry.MetaEntry me -> {
-                int accent = "TAG".equals(me.kindBadge()) ? palette.costC() : palette.focusRing();
+                int accent = tr("cirrus.ui.projection.badge_tag", "TAG").equals(me.kindBadge()) ? palette.costC() : palette.focusRing();
                 canvas.fill(x, y, w, h, hovered ? palette.cardSurfaceHover() : OreUiPaint.cardFooter(palette));
                 canvas.strokeRect(
                     x,
@@ -1329,7 +1360,37 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
         return slash >= 0 && slash + 1 < p.length() ? p.substring(slash + 1) : p;
     }
 
+    private static String tr(String key, String fallback) {
+        try {
+            if (Language.getInstance().has(key)) {
+                return Component.translatable(key).getString();
+            }
+        } catch (Throwable ignored) {
+            // Headless unit test fallback
+        }
+        return fallback;
+    }
+
+    private static String statusBadgeName(SlotDiff.DiffStatus status) {
+        return switch (status) {
+            case added -> tr("cirrus.ui.projection.status_added", "ADDED");
+            case removed -> tr("cirrus.ui.projection.status_removed", "REMOVED");
+            case adjusted -> tr("cirrus.ui.projection.status_adjusted", "ADJUSTED");
+            case transformed -> tr("cirrus.ui.projection.status_transformed", "TRANSFORMED");
+            case moved -> tr("cirrus.ui.projection.status_moved", "MOVED");
+            case unchanged -> tr("cirrus.ui.projection.status_unchanged", "UNCHANGED");
+        };
+    }
+
     private static String humanizeEffectName(Namespace id) {
+        String key = "cirrus.projection.effect." + id.root() + "." + id.path().replace('/', '.');
+        try {
+            if (Language.getInstance().has(key)) {
+                return Component.translatable(key).getString();
+            }
+        } catch (Throwable ignored) {
+            // Headless unit test fallback
+        }
         String tail = shortPath(id);
         String cleaned = tail.replace('_', ' ').replace('-', ' ').trim();
         if (cleaned.isEmpty()) {
@@ -1354,31 +1415,34 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
 
     private static String stageTitle(ProjectionStage stage) {
         return switch (stage) {
-            case prepare -> "Prepare";
-            case transform -> "Transform";
-            case finalize -> "Finalize";
-            case validate -> "Validate";
+            case prepare -> tr("cirrus.ui.projection.stage_prepare", "Prepare");
+            case transform -> tr("cirrus.ui.projection.stage_transform", "Transform");
+            case finalize -> tr("cirrus.ui.projection.stage_finalize", "Finalize");
+            case validate -> tr("cirrus.ui.projection.stage_validate", "Validate");
         };
     }
 
     private static String stageSubtitle(ProjectionStage stage) {
         return switch (stage) {
-            case prepare -> "Unpack & normalize";
-            case transform -> "Modify slots & amounts";
-            case finalize -> "Filter & finalize";
-            case validate -> "Guards & runnability";
+            case prepare -> tr("cirrus.ui.projection.stage_prepare_desc", "Unpack & normalize");
+            case transform -> tr("cirrus.ui.projection.stage_transform_desc", "Modify slots & amounts");
+            case finalize -> tr("cirrus.ui.projection.stage_finalize_desc", "Filter & finalize");
+            case validate -> tr("cirrus.ui.projection.stage_validate_desc", "Guards & runnability");
         };
     }
 
     private static Component effectStatusBadge(EffectCardModel card) {
         if (card.blocked()) {
-            return Component.literal("BLOCKED");
+            return Component.translatable("cirrus.ui.calculator.database.pipeline.blocked");
         }
         if (card.skippedByGuard()) {
-            return Component.literal("SKIPPED");
+            return Component.translatable("cirrus.ui.calculator.database.pipeline.skipped");
         }
         int n = card.trace().changes().size();
-        return Component.literal(n == 1 ? "1 edit" : n + " edits");
+        return Component.translatable(
+            n == 1 ? "cirrus.ui.projection.edits_one" : "cirrus.ui.projection.edits_many",
+            n
+        );
     }
 
     private Component stageBadgeText(StageModel model) {
@@ -1388,11 +1452,9 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
         int fx = model.effectCards().size();
         int ch = model.changeCount();
         if (ch == 0 && model.guardFailureCount() > 0) {
-            return Component.literal(fx + " fx · " + model.guardFailureCount() + " guard");
+            return Component.translatable("cirrus.ui.projection.stage_guard_summary", fx, model.guardFailureCount());
         }
-        String fxLabel = fx == 1 ? "1 effect" : fx + " effects";
-        String chLabel = ch == 1 ? "1 change" : ch + " changes";
-        return Component.literal(fxLabel + " · " + chLabel);
+        return Component.translatable("cirrus.ui.projection.stage_summary", fx, ch);
     }
 
     private int pluginAccent(ProjectionPlugin plugin, CirrusPalette palette) {

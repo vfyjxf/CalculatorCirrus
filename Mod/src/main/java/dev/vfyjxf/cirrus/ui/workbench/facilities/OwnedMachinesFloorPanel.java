@@ -149,14 +149,14 @@ public class OwnedMachinesFloorPanel extends FacilitiesAndRulesWorkspace.Panel {
                         group.automatedFeeding() ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.accent
                     ).subtitle(CoPilotPaint.humanizeId(group.capability().id().toString()))
                     .meter(
-                        "Passive Speed",
+                        Component.translatable("cirrus.ui.workbench.facilities.passive_speed"),
                         Math.min(1.0, group.passiveSpeedMultiplier() / speedGaugeCeiling),
-                        "\u00d7" + formatMultiplier(group.passiveSpeedMultiplier()),
+                        Component.literal("\u00d7" + formatMultiplier(group.passiveSpeedMultiplier())),
                         group.passiveSpeedMultiplier() >= 2.0
                                 ? OreUiRichTooltip.Tone.positive
                                 : OreUiRichTooltip.Tone.costP
-                    ).keyValue("Owned Units", String.valueOf(group.count()), OreUiRichTooltip.Tone.primary)
-                    .footer("Adjust unit count or toggle auto-feed below").build()
+                    ).keyValue(Component.translatable("cirrus.ui.workbench.facilities.owned_units"), Component.literal(String.valueOf(group.count())), OreUiRichTooltip.Tone.primary)
+                    .footer(Component.translatable("cirrus.ui.workbench.facilities.machine_footer")).build()
         );
         RingWidget gauge = RingWidget
                 .of(() -> Math.max(0.0, Math.min(1.0, group.passiveSpeedMultiplier() / speedGaugeCeiling)))

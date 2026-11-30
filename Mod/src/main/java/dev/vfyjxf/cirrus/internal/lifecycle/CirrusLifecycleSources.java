@@ -1,5 +1,6 @@
 package dev.vfyjxf.cirrus.internal.lifecycle;
 
+import dev.vfyjxf.cirrus.internal.integration.jei.JeiIntegration;
 import dev.vfyjxf.cloudlib.api.lifecycle.LifecycleReceiver;
 import dev.vfyjxf.cloudlib.api.lifecycle.LifecycleSource;
 import dev.vfyjxf.cloudlib.api.lifecycle.LifecycleState;
@@ -44,8 +45,18 @@ public final class CirrusLifecycleSources {
             NeoForge.EVENT_BUS.addListener((ClientPlayerNetworkEvent.LoggingOut event) -> {
                 if (event.getPlayer() != null) {
                     receiver.clear(CirrusLifecycleStates.clientConnection, "clientLoggingOut");
+                    receiver.clear(CirrusLifecycleStates.jeiReady, "clientLoggingOut");
                 }
             });
+            if (!JeiIntegration.jeiAbsent()) {
+                JeiIntegration.addReadinessListener(ready -> {
+                    if (ready) {
+                        receiver.context(CirrusLifecycleStates.jeiReady, "jeiRuntimeAvailable");
+                    } else {
+                        receiver.clear(CirrusLifecycleStates.jeiReady, "jeiRuntimeUnavailable");
+                    }
+                });
+            }
             modBus.addListener(
                 (RegisterClientReloadListenersEvent event) -> event
                         .registerReloadListener((ResourceManagerReloadListener) resourceManager -> {

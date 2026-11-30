@@ -548,7 +548,8 @@ class DragPayloadDispatchTest {
         RightCoPilotDockWidget.MachineStrip strip = dock.new MachineStrip();
         assertEquals(List.of(furnace), strip.machines());
         assertEquals(furnace, strip.machineAt(8, strip.chipRect(0).y() + 4));
-        assertEquals(26, strip.chipRect(0).width());
+        assertEquals(RightCoPilotDockWidget.MachineStrip.chipWidth, strip.chipRect(0).width());
+        assertEquals(RightCoPilotDockWidget.MachineStrip.chipWidth, strip.chipRect(0).height());
     }
 
     @Test

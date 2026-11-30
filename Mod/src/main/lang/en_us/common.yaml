@@ -1,0 +1,55 @@
+cirrus:
+  calculator:
+    set_value: Set Value
+  ui:
+    content:
+      durability_cost: Durability Requirement
+      durability_cost.desc: Requires this tool and consumes %s durability per craft
+      durability_cost.name: '%s (-%s Durability)'
+      durability_cost.uses: '%s crafts per tool (%s max durability)'
+      fluid_container: Fluid container
+      fluid_container.desc: Any container holding the required fluid
+    launcher:
+      dock:
+        calculator_hint: Press [%s] to open · Hold [%s] on items to filter recipes
+        drag_hint: Drag to snap along any GUI edge
+      focus:
+        plan_action: Plan
+        role_any: All
+        role_input: Uses
+        role_output: Recipes
+      hold_to_plan:
+        charging: Opening recipe picker...
+        hint: Hold to browse recipes
+      toast:
+        execution_closed: Execution Overlay closed
+        execution_no_driver_closed: No execution driver here (Overlay set to Closed)
+        execution_no_driver_open: No execution driver here (Overlay set to Open)
+        execution_opened: Execution Overlay opened
+    summary:
+      catalysts: Catalysts
+      inputs: Inputs
+      outputs: Outputs
+      progress: 'Have: %s / Need: %s'
+      progress.pct: 'Progress: %s'
+      spec:
+        energy: Energy
+        time: Time
+      specs: Operational Specs
+      title: Resource Summary
+    value_type:
+      ae: AE Energy
+      direction:
+        input: Consumed (Input)
+        output: Produced (Output)
+      energy: Forge Energy
+      eu: EU Power
+      label:
+        chance: Chance
+        role: Role
+        value: Value
+      mana: Mana
+      time: Processing Time
+      tooltip:
+        amount: 'Value: %s'
+      vis: Vis

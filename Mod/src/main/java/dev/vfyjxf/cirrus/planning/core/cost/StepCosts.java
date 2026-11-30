@@ -1,5 +1,6 @@
 package dev.vfyjxf.cirrus.planning.core.cost;
 
+import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionOption;
 import dev.vfyjxf.cirrus.api.planning.context.AutomatedLine;
@@ -27,11 +28,27 @@ public final class StepCosts {
 
     private StepCosts() {}
 
+    public static double unitScale(@Nullable ComponentStackKey resource) {
+        if (resource == null) {
+            return 1.0;
+        }
+        return (double) Math.max(1L, resource.stackType().quantity());
+    }
+
     public static CostVector acquireCost(AcquisitionOption opt, long quantity, boolean treatedAsFreeBase) {
+        return acquireCost(null, opt, quantity, treatedAsFreeBase);
+    }
+
+    public static CostVector acquireCost(
+        @Nullable ComponentStackKey resource,
+        AcquisitionOption opt,
+        long quantity,
+        boolean treatedAsFreeBase
+    ) {
         if (treatedAsFreeBase) {
             return freeBaseCost;
         }
-        double q = Math.max(0L, quantity);
+        double q = Math.max(0L, quantity) / unitScale(resource);
         double active = opt.fixedTripHumanSeconds() + q * opt.humanSecondsPerUnit();
         double p = q * opt.passiveSecondsPerUnit();
         double s = q * opt.scarcityPerUnit();
@@ -42,17 +59,27 @@ public final class StepCosts {
     }
 
     public static CostVector acquireUnitEstimate(AcquisitionOption opt, long demandScale, boolean treatedAsFreeBase) {
+        return acquireUnitEstimate(null, opt, demandScale, treatedAsFreeBase);
+    }
+
+    public static CostVector acquireUnitEstimate(
+        @Nullable ComponentStackKey resource,
+        AcquisitionOption opt,
+        long demandScale,
+        boolean treatedAsFreeBase
+    ) {
         if (treatedAsFreeBase) {
             return freeBaseCost;
         }
+        double invScale = 1.0 / unitScale(resource);
         double scale = Math.max(1L, demandScale);
-        double active = opt.fixedTripHumanSeconds() / scale + opt.humanSecondsPerUnit();
-        double p = opt.passiveSecondsPerUnit();
-        double s = opt.scarcityPerUnit();
+        double active = (opt.fixedTripHumanSeconds() / scale + opt.humanSecondsPerUnit()) * invScale;
+        double p = opt.passiveSecondsPerUnit() * invScale;
+        double s = opt.scarcityPerUnit() * invScale;
         if (opt.kind() == AcquisitionKind.manualGather) {
-            return new CostVector(0.0, active, p, 0.0, s, 1.5 / scale);
+            return new CostVector(0.0, active, p, 0.0, s, (1.5 / scale) * invScale);
         }
-        return new CostVector(active, 0.0, p, 0.0, s, 0.5 / scale);
+        return new CostVector(active, 0.0, p, 0.0, s, (0.5 / scale) * invScale);
     }
 
     public static CostVector linePullCost(AutomatedLine line, long quantity) {
@@ -97,11 +124,12 @@ public final class StepCosts {
             hBase = 1.0;
         } else {
             double hPerBatch = meta.estimateHumanSecondsPerBatch(systemId, systemTags, chosenMachine, false);
-            long effBatches = Math.min(batches, 64L);
+            long normalizedBatches = normalizeHumanCraftBatches(recipe, batches);
+            long effBatches = Math.min(normalizedBatches, 64L);
             double factor = effBatches > 1L ? (1.0 + Math.log(effBatches)) / effBatches : 1.0;
             hBase = effBatches * hPerBatch * factor;
-            if (batches > 64L) {
-                long extraStacks = SafeMath.ceilDiv(batches - 64L, 64L);
+            if (normalizedBatches > 64L) {
+                long extraStacks = SafeMath.ceilDiv(normalizedBatches - 64L, 64L);
                 hBase += extraStacks * (hPerBatch * 2.0);
             }
         }
@@ -110,6 +138,32 @@ public final class StepCosts {
         long waves = SafeMath.ceilDiv(batches, machineCount);
         pBase = (waves * passivePerBatch) / speed;
         return new CostVector(hBase, pBase, 0.0, 0.0, 1.0);
+    }
+
+    /**
+     * Converts raw sub-unit fluid/chemical batch counts (e.g. 1 mB/batch continuous machine recipes)
+     * into standard-unit equivalent batches (e.g. per bucket = 1000 mB) for manual-handling effort,
+     * leaving item recipes (stackType.quantity == 1) completely unchanged.
+     */
+    private static long normalizeHumanCraftBatches(CompiledRecipe recipe, long batches) {
+        if (batches <= 1L || recipe.outputs().isEmpty()) {
+            return batches;
+        }
+        long maxScaleDivisor = 1L;
+        for (var out : recipe.outputs()) {
+            long stdUnit = out.resource().stackType().quantity();
+            if (stdUnit <= 1L) {
+                return batches;
+            }
+            long perBatch = Math.max(1L, out.amountPerBatch());
+            if (perBatch < stdUnit) {
+                long divisor = stdUnit / perBatch;
+                if (divisor > maxScaleDivisor) {
+                    maxScaleDivisor = divisor;
+                }
+            }
+        }
+        return maxScaleDivisor > 1L ? SafeMath.ceilDiv(batches, maxScaleDivisor) : batches;
     }
 
     public static CostVector provisionMachineCost(

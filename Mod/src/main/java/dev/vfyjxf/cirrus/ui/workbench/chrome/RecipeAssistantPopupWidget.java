@@ -23,6 +23,7 @@ import dev.vfyjxf.cirrus.api.planning.plan.CraftStep;
 import dev.vfyjxf.cirrus.api.planning.plan.PlanStep;
 import dev.vfyjxf.cirrus.api.planning.plan.ProductionPlan;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
@@ -855,17 +856,16 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
                             view.recipe().key().explicitRecipeId().map(ResourceLocation::toString)
                                     .orElseGet(() -> view.recipe().key().systemId().toString())
                         )
-                        .itemFlow(Component.literal("Recipe Formula"), ins, outs)
+                        .itemFlow(Component.translatable("cirrus.ui.workbench.assistant.formula"), ins, outs)
                         .keyValue(
-                            "Est. Work",
-                            WorkbenchFormatters.formatSeconds(view.estWorkSeconds()),
-                            OreUiRichTooltip.Tone.costH
-                        )
-                        .keyValue(
-                            "Est. Wait",
-                            WorkbenchFormatters.formatSeconds(view.estWaitSeconds()),
+                            Component.translatable("cirrus.ui.workbench.assistant.est_wait"),
+                            Component.literal(
+                                view.estWaitSeconds() > 0.05
+                                        ? WorkbenchFormatters.formatSeconds(view.estWaitSeconds())
+                                        : "-"
+                            ),
                             OreUiRichTooltip.Tone.costP
-                        ).footer("Click Pin to apply to plan \u00b7 Click Ban to exclude").build();
+                        ).footer(Component.translatable("cirrus.ui.workbench.assistant.pin_ban_footer")).build();
             }
         }
         return null;
@@ -922,7 +922,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         ChromeButtons.searchLens(canvas, pad + 3, 12, p.focusRing());
         ChromeText.drawFitted(
             canvas,
-            Component.literal("Catalog Target & Recipe Picker"),
+            Component.translatable("cirrus.ui.workbench.assistant.picker_title"),
             pad + 18,
             6,
             Math.max(60, w - 180),
@@ -931,13 +931,13 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         List<ComponentStackKey> items = catalogItems();
         ChromeText.drawFitted(
             canvas,
-            Component.literal("Search any item (@mod supported) and pick its recipe directly in Planner"),
+            Component.translatable("cirrus.ui.workbench.assistant.picker_subtitle"),
             pad + 18,
             18,
             Math.max(60, w - 180),
             p.textMuted()
         );
-        Component countPill = Component.literal(items.size() + " items");
+        Component countPill = Component.translatable("cirrus.ui.workbench.assistant.items_count", items.size());
         int pillW = ChromeText.width(canvas, countPill) + 10;
         Rect close = closeRect();
         OreUiPaint.tagPill(canvas, close.x() - pillW - 8, 9, OreUiPaint.minPillHeight, countPill, p.focusRing(), p);
@@ -979,7 +979,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         if (items.isEmpty()) {
             ChromeText.drawFitted(
                 canvas,
-                Component.literal("No items match"),
+                Component.translatable("cirrus.ui.workbench.assistant.no_items"),
                 leftX + 8,
                 listTop + 10,
                 leftW - 16,
@@ -1029,7 +1029,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         if (targetResource == null) {
             ChromeText.draw(
                 canvas,
-                Component.literal("Select an item on the left"),
+                Component.translatable("cirrus.ui.workbench.assistant.select_left"),
                 rightX + 10,
                 bodyTop + 14,
                 p.textMuted()
@@ -1051,7 +1051,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         );
         ChromeText.drawFitted(
             canvas,
-            Component.literal("Qty: \u00d7" + WorkbenchFormatters.formatAmount(pickerAmount)),
+            Component.translatable("cirrus.ui.workbench.assistant.qty_label", WorkbenchFormatters.formatAmount(pickerAmount)),
             rightX + 34,
             topBarY + 13,
             Math.max(40, rightW - 170),
@@ -1101,7 +1101,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         if (recipes.isEmpty()) {
             ChromeText.drawFitted(
                 canvas,
-                Component.literal("Base / raw resource (0 crafting recipes) — click Set Target to plan acquisition"),
+                Component.translatable("cirrus.ui.workbench.assistant.raw_resource_hint"),
                 rightX + 8,
                 recTop + 8,
                 rightW - 16,
@@ -1153,8 +1153,11 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
                 int fy = card.y() + 20;
                 OreUiRecipeGrid.render(canvas, inputs, outputs, grid, card.x() + 6, fy, p);
                 int my = fy + grid.height() + 4;
-                String meta = "Work " + WorkbenchFormatters.formatSeconds(view.estWorkSeconds()) + " \u00b7 Wait "
-                        + WorkbenchFormatters.formatSeconds(view.estWaitSeconds()) + " \u00b7 " + view.namespace();
+                String meta = view.estWaitSeconds() > 0.05
+                        ? CirrusLangs.Workbench.Flow.timeWait
+                                .get(WorkbenchFormatters.formatSeconds(view.estWaitSeconds()))
+                                .getString() + " \u00b7 " + view.namespace()
+                        : view.namespace();
                 ChromeText.drawFitted(
                     canvas,
                     Component.literal(meta),
@@ -1182,10 +1185,10 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         drawCloseButton(canvas, p, close, mouseX, mouseY);
 
         if (prompts.isEmpty()) {
-            ChromeText.draw(canvas, Component.literal("Guided Decision Workbench"), pad + 4, 11, p.textPrimary());
+            ChromeText.draw(canvas, Component.translatable("cirrus.ui.workbench.assistant.guided_title"), pad + 4, 11, p.textPrimary());
             ChromeText.draw(
                 canvas,
-                Component.literal("All high-leverage decisions are resolved — ready to continue!"),
+                Component.translatable("cirrus.ui.workbench.assistant.all_resolved"),
                 pad + 10,
                 headerHeight + 24,
                 p.costS()
@@ -1206,7 +1209,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         int impactPct = Math.round(PromptDeltaFormat.leverageFraction(prompt.raw().leverageScore()) * 100f);
         ChromeText.drawFitted(
             canvas,
-            Component.literal("Human-in-the-Loop Checkpoint \u00b7 " + impactPct + "% Impact \u00b7 Anchor Locked"),
+            Component.translatable("cirrus.ui.workbench.assistant.choice_subtitle", impactPct),
             pad + 26,
             18,
             Math.max(60, w - 210),
@@ -1248,7 +1251,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         } else {
             ChromeText.drawFitted(
                 canvas,
-                Component.literal("Compare 5-axis trade-offs below; hovering highlights affected DAG steps."),
+                Component.translatable("cirrus.ui.workbench.assistant.compare_hint"),
                 pad + 8,
                 y + 17,
                 innerW - 16,
@@ -1304,7 +1307,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
             if (chips.isEmpty()) {
                 ChromeText.draw(
                     canvas,
-                    Component.literal("Baseline / Neutral trade-off"),
+                    Component.translatable("cirrus.ui.workbench.assistant.baseline"),
                     chipX,
                     chipY + 2,
                     p.textMuted()
@@ -1441,12 +1444,12 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
             p
         );
         Component targetName = targetResource == null
-                ? Component.literal("Recipe Assistant")
+                ? Component.translatable("cirrus.ui.workbench.assistant.title")
                 : CoPilotPaint.resourceName(targetResource);
         ChromeText.drawFitted(canvas, targetName, slotX + 26, 6, Math.max(40, w - 210), p.textPrimary());
         ChromeText.drawFitted(
             canvas,
-            Component.literal("Recipe Decision & Route Comparison"),
+            Component.translatable("cirrus.ui.workbench.assistant.route_subtitle"),
             slotX + 26,
             18,
             Math.max(40, w - 210),
@@ -1454,7 +1457,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         );
 
         List<RecipeEntryView> shown = candidates();
-        Component countPill = Component.literal(shown.size() + " recipes");
+        Component countPill = Component.translatable("cirrus.ui.workbench.assistant.recipes_count", shown.size());
         int pillW = ChromeText.width(canvas, countPill) + 10;
         Rect close = closeRect();
         OreUiPaint.tagPill(canvas, close.x() - pillW - 8, 9, OreUiPaint.minPillHeight, countPill, p.focusRing(), p);
@@ -1554,7 +1557,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         if (rightX - 30 > cursor) {
             ChromeText.drawRight(
                 canvas,
-                Component.literal("Sort:"),
+                Component.translatable("cirrus.ui.workbench.assistant.sort"),
                 rightX - 2,
                 ChromeText.centeredY(chipY, chipH, canvas),
                 p.textMuted()
@@ -1573,7 +1576,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
             OreUiPaint.searchField(canvas, pad, top, w - pad * 2, Math.max(36, bottom - top), p, false);
             ChromeText.draw(
                 canvas,
-                Component.literal("No matching recipes under current filter."),
+                Component.translatable("cirrus.ui.workbench.assistant.no_recipes"),
                 pad + 10,
                 top + 14,
                 p.textMuted()
@@ -1623,8 +1626,8 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
             mx += Math.min(132, ChromeText.width(canvas, machComp) + 8);
 
             Component statusLabel = view.handCraft()
-                    ? Component.literal("HAND")
-                    : view.machineNeededInPlan() ? Component.literal("NEED MACH") : Component.literal("READY");
+                    ? Component.translatable("cirrus.ui.workbench.assistant.hand_badge")
+                    : view.machineNeededInPlan() ? Component.translatable("cirrus.ui.workbench.assistant.need_mach") : Component.translatable("cirrus.ui.workbench.assistant.ready_badge");
             int statusColor = view.handCraft() ? p.costP() : view.machineNeededInPlan() ? p.costK() : p.costS();
             mx += OreUiPaint.tagPill(canvas, mx, row1Y, OreUiPaint.minPillHeight, statusLabel, statusColor, p) + 4;
             OreUiPaint.tagPill(
@@ -1657,7 +1660,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
                 false,
                 banHover
             );
-            Component banComp = Component.literal("Ban");
+            Component banComp = Component.translatable("cirrus.ui.workbench.assistant.ban");
             ChromeText.draw(
                 canvas,
                 banComp,
@@ -1673,7 +1676,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
                     pinBtn.x(),
                     pinBtn.y() + 1,
                     OreUiPaint.minPillHeight,
-                    Component.literal("Active"),
+                    Component.translatable("cirrus.ui.workbench.assistant.active"),
                     p.costS(),
                     p
                 );
@@ -1690,7 +1693,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
                     true,
                     false
                 );
-                Component pinComp = Component.literal("Pin Use");
+                Component pinComp = Component.translatable("cirrus.ui.workbench.assistant.pin_use");
                 ChromeText.draw(
                     canvas,
                     pinComp,
@@ -1707,24 +1710,19 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
             // Bottom row: quantitative human reference metrics & deltas vs active recipe.
             int my = fy + grid.height() + 5;
             int mc = card.x() + 7;
-            String workStr = "Work " + WorkbenchFormatters.formatSeconds(view.estWorkSeconds());
-            if (activeBaseline != null && !view.active()) {
-                double dw = view.estWorkSeconds() - activeBaseline.estWorkSeconds();
-                if (Math.abs(dw) >= 0.1) {
-                    workStr += (dw < 0 ? " (-" : " (+") + WorkbenchFormatters.formatSeconds(Math.abs(dw)) + ")";
+            if (view.estWaitSeconds() > 0.05) {
+                String waitStr = CirrusLangs.Workbench.Flow.timeWait
+                        .get(WorkbenchFormatters.formatSeconds(view.estWaitSeconds()))
+                        .getString();
+                if (activeBaseline != null && !view.active()) {
+                    double dp = view.estWaitSeconds() - activeBaseline.estWaitSeconds();
+                    if (Math.abs(dp) >= 0.1) {
+                        waitStr += (dp < 0 ? " (-" : " (+") + WorkbenchFormatters.formatSeconds(Math.abs(dp)) + ")";
+                    }
                 }
+                mc += OreUiPaint.tagPill(canvas, mc, my, OreUiPaint.minPillHeight, Component.literal(waitStr), p.costP(), p)
+                        + 4;
             }
-            mc += OreUiPaint.tagPill(canvas, mc, my, OreUiPaint.minPillHeight, Component.literal(workStr), p.costH(), p)
-                    + 4;
-            String waitStr = "Wait " + WorkbenchFormatters.formatSeconds(view.estWaitSeconds());
-            if (activeBaseline != null && !view.active()) {
-                double dp = view.estWaitSeconds() - activeBaseline.estWaitSeconds();
-                if (Math.abs(dp) >= 0.1) {
-                    waitStr += (dp < 0 ? " (-" : " (+") + WorkbenchFormatters.formatSeconds(Math.abs(dp)) + ")";
-                }
-            }
-            mc += OreUiPaint.tagPill(canvas, mc, my, OreUiPaint.minPillHeight, Component.literal(waitStr), p.costP(), p)
-                    + 4;
             OreUiPaint.tagPill(
                 canvas,
                 mc,
@@ -1744,11 +1742,11 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         OreUiPaint.footerBand(canvas, 0, fy, w, footerHeight - 2, p, false);
         Rect sRect = sessionScopeRect();
         Rect wRect = worldScopeRect();
-        drawScopeButton(canvas, p, sRect, "Session", !persistToWorld, sRect.contains(mouseX, mouseY));
-        drawScopeButton(canvas, p, wRect, "World Save", persistToWorld, wRect.contains(mouseX, mouseY));
+        drawScopeButton(canvas, p, sRect, Component.translatable("cirrus.ui.workbench.assistant.scope_plan").getString(), !persistToWorld, sRect.contains(mouseX, mouseY));
+        drawScopeButton(canvas, p, wRect, Component.translatable("cirrus.ui.workbench.assistant.scope_world").getString(), persistToWorld, wRect.contains(mouseX, mouseY));
         ChromeText.drawRight(
             canvas,
-            Component.literal("\u2191\u2193 Select \u00b7 \u21b5 Pin \u00b7 Type Filter \u00b7 Esc Close"),
+            Component.translatable("cirrus.ui.workbench.assistant.footer_keys"),
             w - pad,
             ChromeText.centeredY(fy + 1, footerHeight - 2, canvas),
             p.textMuted()

@@ -6,6 +6,7 @@ plugins {
     id 'maven-publish'
     id 'net.neoforged.moddev'
     id "me.champeau.jmh" version "0.7.2"
+    id 'dev.vfyjxf.cloudlib.lang'
     id 'dev.vfyjxf.cloudlib.style'
     id 'dev.vfyjxf.cloudlib.pmd'
     id "net.ltgt.errorprone" version "4.4.0"
@@ -25,6 +26,13 @@ spotless {
     java {
         targetExclude 'build/generated/**'
     }
+}
+
+cloudLang {
+    modId = mod_id
+    packageName = 'dev.vfyjxf.cirrus.lang'
+    className = 'CirrusGeneratedLangs'
+    constantNameStyle = 'camel'
 }
 
 // Cirrus keeps its enums one constant per line; the shared profile defaults to compact.
@@ -229,7 +237,7 @@ dependencies {
     localRuntime "net.mezzdev.config:mezz_config-${minecraft_version}-neoforge:${mezz_config_version}"
     localRuntime "net.mezzdev.config:mezz_config_gui-${minecraft_version}-neoforge:${mezz_config_gui_version}"
     compileOnly("mezz.jei:jei-${minecraft_version}-neoforge:${jei_version}")
-//    jarJar(project(":Integration"))
+    jarJar(project(":Integration"))
     compileOnly("mezz.jei:jei-${minecraft_version}-common-api:${jei_version}")
     compileOnly("mezz.jei:jei-${minecraft_version}-neoforge-api:${jei_version}")
 

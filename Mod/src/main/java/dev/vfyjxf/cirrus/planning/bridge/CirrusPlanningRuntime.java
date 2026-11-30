@@ -7,10 +7,12 @@ import dev.vfyjxf.cirrus.api.planning.human.HumanGuidanceStore;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningService;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
+import dev.vfyjxf.cirrus.api.recipe.projection.profile.ProjectionProfileStore;
 import dev.vfyjxf.cirrus.planning.core.cost.DefaultCostMetadataProvider;
 import dev.vfyjxf.cirrus.planning.core.graph.DefaultRecipeGraphCompiler;
 import dev.vfyjxf.cirrus.planning.core.human.LayeredHumanGuidanceStore;
 import dev.vfyjxf.cirrus.planning.core.service.DefaultPlanningService;
+import dev.vfyjxf.cirrus.planning.governance.ModpackGovernanceRegistry;
 import dev.vfyjxf.cirrus.recipe.RecipeApiImpl;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -52,6 +54,7 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
     private final LayeredHumanGuidanceStore guidanceStore;
     private final Consumer<DeclareOwnedMachineFeedback> machinePersistenceListener;
     private final ExecutorService executor;
+    private final Runnable unsubscribeProjectionProfiles;
 
     private final AtomicReference<PublishedSnapshot> published = new AtomicReference<>();
     private final AtomicLong generation = new AtomicLong(0L);
@@ -78,6 +81,11 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
             t.setDaemon(true);
             return t;
         });
+        this.unsubscribeProjectionProfiles = ProjectionProfileStore.instance().addChangeListener(() -> {
+            if (!closed.get() && published.get() != null) {
+                reloadFromRuntimeAsync();
+            }
+        });
     }
 
     public static CirrusPlanningRuntime sharedOrCreate() {
@@ -87,6 +95,7 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
         }
         CirrusPlanningRuntime created = new CirrusPlanningRuntime();
         if (shared.compareAndSet(existing, created)) {
+            ModpackGovernanceRegistry.instance().applyRulesTo(created.guidanceStore);
             WorldFacilityRegistry.installed().ifPresent(reg -> reg.applyRulesTo(created.guidanceStore));
             return created;
         }
@@ -257,6 +266,7 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
         if (!closed.compareAndSet(false, true)) {
             return;
         }
+        unsubscribeProjectionProfiles.run();
         generation.incrementAndGet();
         published.set(null);
         // Non-blocking shutdown so game lifecycle unload never stalls the main thread.

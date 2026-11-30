@@ -49,7 +49,8 @@ public final class DefaultCostMetadataProvider implements CostMetadataProvider {
                 return ticks / 20.0;
             }
         }
-        return SystemCostTiers.defaultsFor(tierOfSystem(systemId, systemTags)).passiveSecondsPerBatch();
+        // Only recipes with an explicit time attribute contribute real processing seconds.
+        return 0.0;
     }
 
     @Override

@@ -42,18 +42,21 @@ public final class WorkbenchPaint {
             return;
         }
         if (zoom >= 0.55f) {
-            for (int y = 0; y < height; y += 16) {
-                for (int x = 0; x < width; x += 16) {
-                    canvas.fill(x, y, 1, 1, palette.canvasGridMinor());
-                }
+            int minor = palette.canvasGridMinor();
+            for (int x = 0; x < width; x += 24) {
+                canvas.fill(x, 0, 1, height, minor);
+            }
+            for (int y = 0; y < height; y += 24) {
+                canvas.fill(0, y, width, 1, minor);
             }
         }
         if (zoom >= 0.35f) {
-            for (int y = 0; y < height; y += 80) {
-                for (int x = 0; x < width; x += 80) {
-                    canvas.fill(x - 2, y, 5, 1, palette.canvasGridMajor());
-                    canvas.fill(x, y - 2, 1, 5, palette.canvasGridMajor());
-                }
+            int major = palette.canvasGridMajor();
+            for (int x = 0; x < width; x += 96) {
+                canvas.fill(x, 0, 1, height, major);
+            }
+            for (int y = 0; y < height; y += 96) {
+                canvas.fill(0, y, width, 1, major);
             }
         }
     }

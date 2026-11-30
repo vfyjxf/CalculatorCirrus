@@ -47,7 +47,11 @@ public final class JeiRecipeNormalizer {
         NormalizationStats stats
     ) {}
 
+    private static final int massSinkMinGroupSize = 64;
+
     private record PackingPair(ComponentStackKey in, long inAmt, ComponentStackKey out, long outAmt) {}
+
+    private record MassSinkGroupKey(Namespace systemId, ComponentStackKey primaryOutput) {}
 
     private JeiRecipeNormalizer() {}
 
@@ -69,6 +73,8 @@ public final class JeiRecipeNormalizer {
         Map<Namespace, Integer> systemMissingIdCount = new HashMap<>();
         Map<ComponentStackKey, List<FidelityScorer.SiblingSample>> siblingSamplesByOut = new HashMap<>();
         Map<ComponentStackKey, Integer> producerCountByOut = new HashMap<>();
+        Map<ComponentStackKey, Integer> nonColonyProducerCountByOut = new HashMap<>();
+        Map<MassSinkGroupKey, List<Integer>> massSinkGroups = new HashMap<>();
         Set<PackingPair> singlePairs = new HashSet<>();
         int patchesApplied = 0;
 
@@ -134,8 +140,17 @@ public final class JeiRecipeNormalizer {
             boolean feasibleAnchor = !cur.hasOpaqueConstraint()
                     && !cur.canonicalTags().contains(CanonicalRecipeTag.junkOrDuplicate)
                     && !cur.systemTags().contains(RecipeSystemTags.displayOnly);
+            boolean isColonyView = isColonyViewSystem(cur.systemId());
+            if (!cur.outputs().isEmpty() && !cur.inputs().isEmpty()) {
+                massSinkGroups
+                        .computeIfAbsent(new MassSinkGroupKey(cur.systemId(), cur.outputs().get(0).resource()), k -> new ArrayList<>())
+                        .add(idx);
+            }
             for (RawOutputSlot out : cur.outputs()) {
                 producerCountByOut.merge(out.resource(), 1, Integer::sum);
+                if (!isColonyView) {
+                    nonColonyProducerCountByOut.merge(out.resource(), 1, Integer::sum);
+                }
                 double normalizedOut = normalizedQuantity(out.resource(), out.amount());
                 siblingSamplesByOut.computeIfAbsent(out.resource(), k -> new ArrayList<>())
                         .add(
@@ -148,6 +163,9 @@ public final class JeiRecipeNormalizer {
                         );
             }
         }
+
+        // Precompute global mass-sink recipe indices (e.g., composting / nutritional liquifier).
+        boolean[] massSinkFlags = detectMassSinks(staged, massSinkGroups);
 
         // Precompute contamination-proof sibling anchors per output.
         Map<ComponentStackKey, FidelityScorer.SiblingAnchor> anchorByOut = new HashMap<>(siblingSamplesByOut.size() * 2);
@@ -244,9 +262,27 @@ public final class JeiRecipeNormalizer {
             var assignments = DualTagClassifier.classify(cur, mirrorDup, suspectJei, hasReversePacking);
             EnumSet<CanonicalRecipeTag> finalTags = EnumSet.copyOf(DualTagClassifier.tagSet(assignments));
 
+            if (massSinkFlags[idx]) {
+                finalTags.remove(CanonicalRecipeTag.normalProduction);
+                finalTags.add(CanonicalRecipeTag.recycling);
+            }
+
+            boolean colonyMirror = false;
+            if (isColonyViewSystem(cur.systemId()) && !cur.outputs().isEmpty()) {
+                ComponentStackKey primaryOut = cur.outputs().get(0).resource();
+                if (nonColonyProducerCountByOut.getOrDefault(primaryOut, 0) > 0) {
+                    colonyMirror = true;
+                    finalTags.remove(CanonicalRecipeTag.normalProduction);
+                    finalTags.add(CanonicalRecipeTag.junkOrDuplicate);
+                } else {
+                    finalTags.remove(CanonicalRecipeTag.normalProduction);
+                    finalTags.add(CanonicalRecipeTag.variantSwap);
+                }
+            }
+
             // Unique producer safety net: never silently drop the sole producer as junk;
             // keep it inspectable as suspiciousJei so planner produces conditional verification.
-            if (isUniqueProducer && finalTags.contains(CanonicalRecipeTag.junkOrDuplicate) && !mirrorDup) {
+            if (isUniqueProducer && finalTags.contains(CanonicalRecipeTag.junkOrDuplicate) && !mirrorDup && !colonyMirror) {
                 finalTags.remove(CanonicalRecipeTag.junkOrDuplicate);
                 finalTags.add(CanonicalRecipeTag.suspiciousJei);
                 uniqueProtected++;
@@ -283,6 +319,50 @@ public final class JeiRecipeNormalizer {
             List.copyOf(outRecords),
             new NormalizationStats(rawRecords.size(), outRecords.size(), mirrorCount, suspectCount, uniqueProtected, patchesApplied)
         );
+    }
+
+    private static boolean[] detectMassSinks(
+        List<RawRecipeRecord> staged,
+        Map<MassSinkGroupKey, List<Integer>> groups
+    ) {
+        boolean[] flags = new boolean[staged.size()];
+        for (List<Integer> group : groups.values()) {
+            if (group.size() < massSinkMinGroupSize) {
+                continue;
+            }
+            int tagInputRecipes = 0;
+            for (int idx : group) {
+                for (RawIngredientSlot in : staged.get(idx).inputs()) {
+                    if (in.tagKey().isPresent()) {
+                        tagInputRecipes++;
+                        break;
+                    }
+                }
+            }
+            if (tagInputRecipes * 2 >= group.size()) {
+                continue;
+            }
+            Set<ComponentStackKey> distinctInputs = new HashSet<>();
+            for (int idx : group) {
+                for (RawIngredientSlot in : staged.get(idx).inputs()) {
+                    if (!in.catalyst()) {
+                        distinctInputs.addAll(in.candidates());
+                    }
+                }
+            }
+            if (distinctInputs.size() < group.size()) {
+                continue;
+            }
+            for (int idx : group) {
+                flags[idx] = true;
+            }
+        }
+        return flags;
+    }
+
+    private static boolean isColonyViewSystem(Namespace systemId) {
+        String s = systemId.toString();
+        return s.startsWith("jei:category/minecolonies/");
     }
 
     private static boolean isJeiFallback(RawRecipeRecord rec) {

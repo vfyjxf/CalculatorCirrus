@@ -19,6 +19,7 @@ import mezz.jei.api.recipe.IRecipeManager;
 import mezz.jei.api.recipe.RecipeIngredientRole;
 import mezz.jei.api.recipe.RecipeType;
 import mezz.jei.api.recipe.category.IRecipeCategory;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -75,6 +76,25 @@ public final class JeiCategoryRecipeSystem<T> implements RecipeSystem<T> {
     @Override
     public Namespace systemId() {
         return systemId;
+    }
+
+    @Override
+    public Component displayName() {
+        try {
+            IRecipeManager manager = CirrusJeiPlugin.recipeManager();
+            if (manager != null) {
+                IRecipeCategory<T> category = manager.getRecipeCategory(recipeType);
+                if (category != null) {
+                    Component title = category.getTitle();
+                    if (title != null && !title.getString().isBlank()) {
+                        return title;
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+            // Headless or JEI not yet ready
+        }
+        return RecipeSystem.super.displayName();
     }
 
     @Override

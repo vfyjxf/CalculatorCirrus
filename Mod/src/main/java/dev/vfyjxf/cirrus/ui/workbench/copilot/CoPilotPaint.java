@@ -4,6 +4,7 @@ import dev.vfyjxf.cirrus.api.content.render.StackRenderer;
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.api.recipe.machine.WorldInteractionMachineEntry;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
@@ -246,6 +247,9 @@ public final class CoPilotPaint {
     public static Component machineName(@Nullable MachineEntry machine) {
         if (machine == null || machine.isEmpty()) {
             return Component.literal("-");
+        }
+        if (machine instanceof WorldInteractionMachineEntry special) {
+            return special.displayName();
         }
         ComponentStackKey key = machine.contentKey().orElse(null);
         if (key != null) {

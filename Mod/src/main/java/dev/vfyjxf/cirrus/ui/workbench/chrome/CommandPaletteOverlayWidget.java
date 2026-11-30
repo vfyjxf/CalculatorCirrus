@@ -737,11 +737,16 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
         }
         for (ModeChipHit chip : modeChipHits) {
             if (chip.rect().contains((int) localX, (int) localY)) {
-                String desc = chip.prefix().isEmpty()
-                        ? "Search everything: items, steps, prompts, and commands."
-                        : "Filter spotlight by prefix '" + chip.prefix() + "'";
-                return OreUiRichTooltip.builder("Quick Filter")
-                        .badge(chip.prefix().isEmpty() ? "ALL" : chip.prefix(), OreUiRichTooltip.Tone.accent)
+                Component desc = chip.prefix().isEmpty()
+                        ? Component.translatable("cirrus.ui.workbench.palette.filter_all_desc")
+                        : Component.translatable("cirrus.ui.workbench.palette.filter_prefix_desc", chip.prefix());
+                return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.palette.quick_filter"))
+                        .badge(
+                            chip.prefix().isEmpty()
+                                    ? Component.translatable("cirrus.ui.workbench.palette.filter_all_badge")
+                                    : Component.literal(chip.prefix()),
+                            OreUiRichTooltip.Tone.accent
+                        )
                         .text(desc, OreUiRichTooltip.Tone.secondary).build();
             }
         }
@@ -915,7 +920,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
         if (item == null) {
             ChromeText.drawFitted(
                 canvas,
-                Component.literal("Select an item to preview"),
+                Component.translatable("cirrus.ui.workbench.palette.select_preview"),
                 x + 10,
                 y + 14,
                 w - 20,
@@ -969,7 +974,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
             true,
             false
         );
-        Component runLabel = Component.literal("Execute");
+        Component runLabel = Component.translatable("cirrus.ui.workbench.palette.execute");
         int runTextW = ChromeText.width(canvas, runLabel);
         int runGroupW = runTextW + 5 + 8;
         int runStartX = runBtn.x() + Math.max(4, (runBtn.width() - runGroupW) / 2);
@@ -1024,14 +1029,14 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
         int bottomLimit = y + h - 24;
         ChromeText.drawFitted(
             canvas,
-            Component.literal("Recipes (" + producers.size() + ")"),
+            Component.translatable("cirrus.ui.workbench.palette.recipes_count", producers.size()),
             x,
             cy,
             Math.max(20, w - 76),
             palette.textSecondary()
         );
         if (!producers.isEmpty() && shellContext instanceof WorkbenchShellWidget shell) {
-            Component cmp = Component.literal("Compare...");
+            Component cmp = Component.translatable("cirrus.ui.workbench.common.compare_ellipsis");
             int cw = ChromeText.width(canvas, cmp) + 8;
             Rect cmpBtn = new Rect(x + w - cw, cy - 2, cw, 13);
             boolean cmpHover = cmpBtn.contains(mouseX, mouseY);
@@ -1085,7 +1090,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
                     ? "Hand Craft"
                     : StepNodeCardRenderer
                             .machineNameOf(recipe.machineRequirement().compatibleMachines().get(0), null).getString();
-            Component pinText = Component.literal("Pin");
+            Component pinText = Component.translatable("cirrus.ui.workbench.common.pin");
             int pinW = ChromeText.width(canvas, pinText) + 10;
             Rect pinBtn = new Rect(card.right() - pinW - 4, card.y() + 3, pinW, 13);
             boolean pinHover = pinBtn.contains(mouseX, mouseY);
@@ -1131,7 +1136,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
         if (producers.isEmpty()) {
             ChromeText.drawFitted(
                 canvas,
-                Component.literal("Leaf / raw resource (no craft recipes)"),
+                Component.translatable("cirrus.ui.workbench.palette.raw_resource"),
                 x,
                 cy,
                 w,
@@ -1158,7 +1163,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
             true,
             false
         );
-        Component setLbl = Component.literal("Set Target");
+        Component setLbl = Component.translatable("cirrus.ui.workbench.palette.set_target");
         int setTextW = ChromeText.width(canvas, setLbl);
         int setGroupW = setTextW + 4 + 8;
         int setStartX = setBtn.x() + Math.max(3, (setBtn.width() - setGroupW) / 2);
@@ -1192,7 +1197,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
             false,
             false
         );
-        Component addLbl = Component.literal("Basket");
+        Component addLbl = Component.translatable("cirrus.ui.workbench.palette.basket");
         int addTextW = ChromeText.width(canvas, addLbl);
         int addGroupW = 5 + 4 + addTextW;
         int addStartX = addBtn.x() + Math.max(3, (addBtn.width() - addGroupW) / 2);

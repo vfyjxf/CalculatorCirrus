@@ -5,9 +5,9 @@ license = "${mod_license}"
 [[mods]]
 modId = "cirrus_integration"
 version = "${mod_version}"
-displayName = "Calcalator Cirrus Integration"
+displayName = "Calculator Cirrus Integrations"
 authors = "${mod_authors}"
-description = '''The internal support for the Calcalator mod.'''
+description = '''Mod integrations for Calculator Cirrus.'''
 
 [[dependencies.cirrus_integration]]
 modId = "neoforge"
@@ -27,6 +27,18 @@ side = "BOTH"
 modId = "calculator_cirrus"
 type = "required"
 versionRange = "[${mod_version},)"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.cirrus_integration]]
+modId = "mekanism"
+type = "optional"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.cirrus_integration]]
+modId = "jei"
+type = "optional"
 ordering = "AFTER"
 side = "BOTH"
 

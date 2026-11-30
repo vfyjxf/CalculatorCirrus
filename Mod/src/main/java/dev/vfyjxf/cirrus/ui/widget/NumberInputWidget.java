@@ -4,7 +4,6 @@ import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
-import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorInputKeyMappings;
 import dev.vfyjxf.cirrus.ui.widget.common.CirrusControlChrome;
 import dev.vfyjxf.cloudlib.api.event.EventDispatch;
 import dev.vfyjxf.cloudlib.api.math.Rect;
@@ -88,9 +87,7 @@ public class NumberInputWidget extends Widget {
 
     private void setupEvents() {
         onMouseClick((input, clickCount, context) -> {
-            if (onCalculatorOpen != null
-                    && (input.key().getValue() == GLFW.GLFW_MOUSE_BUTTON_MIDDLE
-                            || CalculatorInputKeyMappings.openAmountCalculatorPopupPressed(input.key()))) {
+            if (onCalculatorOpen != null && input.key().getValue() == GLFW.GLFW_MOUSE_BUTTON_MIDDLE) {
                 openCalculator((int) input.mouseX(), (int) input.mouseY());
                 return EventDispatch.consumed;
             }
@@ -118,10 +115,6 @@ public class NumberInputWidget extends Widget {
 
         onKeyPressed((input, context) -> {
             if (!focused()) return EventDispatch.pass;
-            if (onCalculatorOpen != null && CalculatorInputKeyMappings.openAmountCalculatorPopupPressed(input.key())) {
-                openCalculator(absolutePos().x(), absolutePos().y());
-                return EventDispatch.consumed;
-            }
             return handleKeyInput(input.key().getValue(), input.isCtrlDown());
         });
 
@@ -512,10 +505,7 @@ public class NumberInputWidget extends Widget {
             if (tooltip.notEmpty()) {
                 tooltip.add(Component.empty());
             }
-            tooltip.add(
-                CalculatorInputKeyMappings
-                        .openAmountCalculatorPopupUsage(CirrusLangs.Calc.amountMiddleClick.component())
-            );
+            tooltip.add(CirrusLangs.Calc.amountMiddleClick.component());
             return tooltip;
         };
         return this;

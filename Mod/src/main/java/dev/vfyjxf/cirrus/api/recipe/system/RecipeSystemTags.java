@@ -65,6 +65,7 @@ public final class RecipeSystemTags {
 
     //region Technical Database Folder Hierarchy
     public static final Namespace folderMinecraft = folder("minecraft");
+    public static final Namespace folderMinecraftWorldInteraction = folder("minecraft", "world_interaction");
     public static final Namespace folderJei = folder("jei");
     public static final Namespace folderNative = folder("native");
     public static final Namespace folderDebug = folder("debug");

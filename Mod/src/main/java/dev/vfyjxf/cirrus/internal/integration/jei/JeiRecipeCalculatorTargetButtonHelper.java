@@ -7,6 +7,8 @@ import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusContentBridge;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
+import dev.vfyjxf.cirrus.ui.CirrusThemeIcons;
+import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorScreen;
 import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorTargetRecipeState;
 import mezz.jei.api.gui.IRecipeLayoutDrawable;
@@ -106,7 +108,7 @@ public final class JeiRecipeCalculatorTargetButtonHelper {
                 IIconButtonController {
         @Override
         public void initState(IButtonState state) {
-            state.setIcon(JeiTargetButtonHelper.drawable(CirrusTextures.Icon.calculatorTarget));
+            state.setIcon(JeiTargetButtonHelper.drawable(CirrusThemeIcons.resolve(CirrusTextures.Icon.calculatorTarget, WorkbenchThemeMode.obsidianBlueprint)));
             updateState(state);
         }
 

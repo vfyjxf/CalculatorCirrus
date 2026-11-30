@@ -98,7 +98,13 @@ public class SessionTabBarWidget extends Widget implements OreUiTooltipProvider 
         setInteractive(true);
         setFocusable(true);
         setClickGroup(this);
-        onClickOutside(ignored -> closeContextMenu());
+        onClickOutside(ignored -> {
+            if (lifecycle().mounted()) {
+                scene().nextTick(this::closeContextMenu);
+            } else {
+                closeContextMenu();
+            }
+        });
         onUnmount(this::removeContextMenuPopup);
         onMouseClick((input, clickCount, context1) -> {
             var local = input.mouseRelative(this);
@@ -518,35 +524,32 @@ public class SessionTabBarWidget extends Widget implements OreUiTooltipProvider 
                             )
                         );
                     }
-                    builder.itemList(Component.literal("Targets"), rows, 4);
+                    builder.itemList(Component.translatable("cirrus.ui.workbench.tab.targets"), rows, 4);
                 }
-                builder.footer("Click to switch \u00b7 Right-click to fork, rename, or close");
+                builder.footer(Component.translatable("cirrus.ui.workbench.tab.switch_footer"));
                 return builder.build();
             }
         }
         Rect plus = plusRect();
         if (ChromeText.hit(localX, localY, plus.x(), plus.y(), plus.width(), plus.height())) {
-            return OreUiRichTooltip.builder("New Planning Tab")
+            return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.tab.new_title"))
                     .badge(tabCount() + "/" + maxTabs, OreUiRichTooltip.Tone.accent)
-                    .text("Opens an independent target & recipe planning session.", OreUiRichTooltip.Tone.secondary)
+                    .text(Component.translatable("cirrus.ui.workbench.tab.new_desc"), OreUiRichTooltip.Tone.secondary)
                     .build();
         }
         Rect themeBtn = themeRect();
         if (ChromeText.hit(localX, localY, themeBtn.x(), themeBtn.y(), themeBtn.width(), themeBtn.height())) {
             boolean dark = shellContext.theme() == WorkbenchThemeMode.obsidianBlueprint;
             return OreUiRichTooltip
-                    .builder(dark ? "Switch to Atelier Stone (Light)" : "Switch to Obsidian Blueprint (Dark)")
-                    .badge("THEME", OreUiRichTooltip.Tone.accent)
-                    .text(
-                        "Toggles between dark blueprint slate and bright drafting stone.",
-                        OreUiRichTooltip.Tone.secondary
-                    ).build();
+                    .builder(Component.translatable(dark ? "cirrus.ui.workbench.tab.theme_to_light" : "cirrus.ui.workbench.tab.theme_to_dark"))
+                    .badge(Component.translatable("cirrus.ui.workbench.tab.theme_badge"), OreUiRichTooltip.Tone.accent)
+                    .text(Component.translatable("cirrus.ui.workbench.tab.theme_desc"), OreUiRichTooltip.Tone.secondary).build();
         }
         Rect zenBtn = zenRect();
         if (ChromeText.hit(localX, localY, zenBtn.x(), zenBtn.y(), zenBtn.width(), zenBtn.height())) {
-            return OreUiRichTooltip.builder(shellContext.zenMode() ? "Exit Zen Canvas" : "Enter Zen Canvas")
-                    .badge("ZEN", OreUiRichTooltip.Tone.costP)
-                    .text("Hides side docks to maximize the production flow canvas.", OreUiRichTooltip.Tone.secondary)
+            return OreUiRichTooltip.builder(Component.translatable(shellContext.zenMode() ? "cirrus.ui.workbench.tab.focus_exit" : "cirrus.ui.workbench.tab.focus_enter"))
+                    .badge(Component.translatable("cirrus.ui.workbench.tab.focus_badge"), OreUiRichTooltip.Tone.costP)
+                    .text(Component.translatable("cirrus.ui.workbench.tab.focus_desc"), OreUiRichTooltip.Tone.secondary)
                     .build();
         }
         return null;
@@ -887,7 +890,7 @@ public class SessionTabBarWidget extends Widget implements OreUiTooltipProvider 
             dark,
             dark ? palette.costH() : palette.costH()
         );
-        Component themeLabel = dark ? Component.literal("Dark") : Component.literal("Light");
+        Component themeLabel = dark ? Component.translatable("cirrus.ui.workbench.theme.dark_short") : Component.translatable("cirrus.ui.workbench.theme.light_short");
         ChromeText.drawFitted(
             canvas,
             themeLabel,
@@ -920,7 +923,7 @@ public class SessionTabBarWidget extends Widget implements OreUiTooltipProvider 
         ChromeButtons.zenGlyph(canvas, zen.x() + 5, zen.y() + Math.max(2, (zen.height() - 2 - 8) / 2), zenInk);
         ChromeText.drawFitted(
             canvas,
-            Component.literal("Zen"),
+            Component.translatable("cirrus.ui.workbench.topbar.zen_short"),
             zen.x() + 16,
             ChromeText.centeredButtonY(zen.y(), zen.height(), canvas),
             Math.max(8, zen.width() - 20),

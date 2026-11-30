@@ -39,6 +39,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class RecipeApiImpl implements RecipeApi {
 
@@ -63,6 +64,7 @@ public class RecipeApiImpl implements RecipeApi {
         instance = recipeApi;
         attachEpoch++;
         RecipeLookupIndex.invalidateAll();
+        InternalIngredientCache.invalidateAll();
     }
 
     /**
@@ -74,6 +76,98 @@ public class RecipeApiImpl implements RecipeApi {
      */
     public static long attachEpoch() {
         return attachEpoch;
+    }
+
+    /**
+     * Merges dynamically discovered recipe systems (such as modded JEI categories that only become
+     * available in {@code onRuntimeAvailable}, after {@code Cirrus.load()} has already attached
+     * {@link RecipeApiImpl}) into the currently attached {@link RecipeApiImpl} without overwriting
+     * any already-registered native system.
+     *
+     * @return number of newly added systems (0 if no instance is attached or all were already present)
+     */
+    public static synchronized int syncDynamicSystems(
+        Map<Namespace, RecipeSystem<?>> extraSystems,
+        Map<Namespace, Set<Namespace>> extraTagsBySystem,
+        Map<Namespace, Set<RecipeType<?>>> extraJeiBridges
+    ) {
+        RecipeApiImpl current = instance;
+        if (current == null || extraSystems == null || extraSystems.isEmpty()) {
+            return 0;
+        }
+        int addedCount = 0;
+        boolean changed = false;
+
+        LinkedHashMap<Namespace, RecipeSystem<?>> mergedSystems = new LinkedHashMap<>();
+        current.systems.forEachKeyValue(mergedSystems::put);
+        for (Map.Entry<Namespace, RecipeSystem<?>> entry : extraSystems.entrySet()) {
+            Namespace id = entry.getKey();
+            RecipeSystem<?> sys = entry.getValue();
+            if (id != null && sys != null && !mergedSystems.containsKey(id)) {
+                mergedSystems.put(id, sys);
+                addedCount++;
+                changed = true;
+            }
+        }
+
+        LinkedHashMap<Namespace, MutableSet<RecipeType<?>>> mergedJeiTypes = new LinkedHashMap<>();
+        current.jeiRecipeTypes.forEachKeyValue((id, types) -> mergedJeiTypes.put(id, Sets.mutable.withAll(types)));
+        if (extraJeiBridges != null) {
+            for (Map.Entry<Namespace, Set<RecipeType<?>>> entry : extraJeiBridges.entrySet()) {
+                Namespace id = entry.getKey();
+                if (id == null || !mergedSystems.containsKey(id) || entry.getValue() == null) continue;
+                MutableSet<RecipeType<?>> set = mergedJeiTypes.computeIfAbsent(id, ignored -> Sets.mutable.empty());
+                for (RecipeType<?> rt : entry.getValue()) {
+                    if (rt != null && set.add(rt)) {
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        LinkedHashMap<Namespace, MutableSet<Namespace>> mergedTagsBySys = new LinkedHashMap<>();
+        current.tagsByRecipeSystem.forEachKeyValue((id, tags) -> mergedTagsBySys.put(id, Sets.mutable.withAll(tags)));
+        if (extraTagsBySystem != null) {
+            for (Map.Entry<Namespace, Set<Namespace>> entry : extraTagsBySystem.entrySet()) {
+                Namespace id = entry.getKey();
+                if (id == null || !mergedSystems.containsKey(id) || entry.getValue() == null) continue;
+                MutableSet<Namespace> set = mergedTagsBySys.computeIfAbsent(id, ignored -> Sets.mutable.empty());
+                for (Namespace tag : entry.getValue()) {
+                    if (tag != null && set.add(tag)) {
+                        changed = true;
+                    }
+                }
+            }
+        }
+
+        if (!changed) {
+            return 0;
+        }
+
+        ImmutableMap<Namespace, RecipeSystem<?>> newSystems = Maps.immutable.ofMap(mergedSystems);
+        ImmutableMap<Namespace, ImmutableSet<RecipeType<?>>> newJeiTypes = mergedJeiTypes.entrySet().stream()
+                .collect(Collectors2.toImmutableMap(Map.Entry::getKey, e -> e.getValue().toImmutable()));
+        ImmutableMap<Namespace, ImmutableSet<Namespace>> newTagsBySys = mergedTagsBySys.entrySet().stream()
+                .collect(Collectors2.toImmutableMap(Map.Entry::getKey, e -> e.getValue().toImmutable()));
+
+        LinkedHashMap<Namespace, MutableSet<RecipeSystem<?>>> tagToSystems = new LinkedHashMap<>();
+        mergedTagsBySys.forEach((sysId, tags) -> {
+            RecipeSystem<?> sys = mergedSystems.get(sysId);
+            if (sys == null) return;
+            for (Namespace tag : tags) {
+                tagToSystems.computeIfAbsent(tag, ignored -> Sets.mutable.empty()).add(sys);
+            }
+        });
+        ImmutableMap<Namespace, ImmutableSet<RecipeSystem<?>>> newRecipeSystemTags = tagToSystems.entrySet().stream()
+                .collect(Collectors2.toImmutableMap(Map.Entry::getKey, e -> e.getValue().toImmutable()));
+
+        RecipeApiImpl merged = new RecipeApiImpl(current, newSystems, newJeiTypes, newRecipeSystemTags, newTagsBySys);
+        boolean wasCanonical = canonicalInstance == current;
+        attach(merged);
+        if (wasCanonical) {
+            canonicalInstance = merged;
+        }
+        return addedCount;
     }
 
     private final ImmutableMap<Namespace, RecipeSystem<?>> systems;
@@ -88,6 +182,8 @@ public class RecipeApiImpl implements RecipeApi {
     private final ImmutableMap<Namespace, ProjectionPlugin> projectionPlugins;
     private final ImmutableMap<Namespace, ProjectionContextOption<?>> projectionContextOptions;
     private final Map<Namespace, List<RecipeApiRegistryBuilder.SubsystemEntry<?>>> recipeSubsystems;
+    private static final int maxPerSystemResolveCache = 131_072;
+    private final ConcurrentHashMap<IdentityKey<RecipeSystem<?>>, ConcurrentHashMap<IdentityKey<Object>, ResolveResult>> contextFreeResolveCache = new ConcurrentHashMap<>();
 
     public RecipeApiImpl(RecipeApiRegistryBuilder builder) {
         this.systems = Maps.immutable.ofMap(builder.recipeSystems);
@@ -130,6 +226,27 @@ public class RecipeApiImpl implements RecipeApi {
         this.vanillaRecipeSystemByType = MapAdapter.adapt(builder.recipeSystems)
                 .select((k, v) -> v instanceof VanillaRecipeSystem)
                 .toImmutableMap(v -> ((VanillaRecipeSystem<?>) v).recipeType(), v -> (VanillaRecipeSystem<?>) v);
+    }
+
+    private RecipeApiImpl(
+        RecipeApiImpl base,
+        ImmutableMap<Namespace, RecipeSystem<?>> systems,
+        ImmutableMap<Namespace, ImmutableSet<RecipeType<?>>> jeiRecipeTypes,
+        ImmutableMap<Namespace, ImmutableSet<RecipeSystem<?>>> recipeSystemTags,
+        ImmutableMap<Namespace, ImmutableSet<Namespace>> tagsByRecipeSystem
+    ) {
+        this.systems = systems;
+        this.projectionEffects = base.projectionEffects;
+        this.handlerEntries = base.handlerEntries;
+        this.jeiRecipeTypes = jeiRecipeTypes;
+        this.ingredientResolvers = base.ingredientResolvers;
+        this.recipeFilters = base.recipeFilters;
+        this.projectionPlugins = base.projectionPlugins;
+        this.projectionContextOptions = base.projectionContextOptions;
+        this.recipeSubsystems = base.recipeSubsystems;
+        this.recipeSystemTags = recipeSystemTags;
+        this.tagsByRecipeSystem = tagsByRecipeSystem;
+        this.vanillaRecipeSystemByType = base.vanillaRecipeSystemByType;
     }
 
     private static Map<Namespace, List<RecipeApiRegistryBuilder.SubsystemEntry<?>>> sortSubsystems(
@@ -256,12 +373,74 @@ public class RecipeApiImpl implements RecipeApi {
         return systems.get(systemId);
     }
 
+    private static final ThreadLocal<SystemCacheEntry> lastSystemCache = new ThreadLocal<>();
+
+    private record SystemCacheEntry(
+        RecipeApiImpl owner,
+        RecipeSystem<?> system,
+        ConcurrentHashMap<IdentityKey<Object>, ResolveResult> recipes
+    ) {}
+
     @Override
     public <R> ResolveResult resolve(ResolveContext context, RecipeSystem<R> system, R recipe) {
         Checks.checkNotNull(context, "context");
         Checks.checkNotNull(system, "system");
         Checks.checkNotNull(recipe, "recipe");
-        return resolveRecipe(context, system, recipe);
+        if (context != ResolveContext.empty() && !context.values().isEmpty()) {
+            return resolveRecipe(context, system, recipe);
+        }
+        ConcurrentHashMap<IdentityKey<Object>, ResolveResult> perSystem;
+        SystemCacheEntry last = lastSystemCache.get();
+        if (last != null && last.owner == this && last.system == system) {
+            perSystem = last.recipes;
+        } else {
+            IdentityKey<RecipeSystem<?>> systemKey = new IdentityKey<>(system);
+            perSystem = contextFreeResolveCache.get(systemKey);
+            if (perSystem == null) {
+                perSystem = new ConcurrentHashMap<>(256);
+                ConcurrentHashMap<IdentityKey<Object>, ResolveResult> existing = contextFreeResolveCache.putIfAbsent(
+                    systemKey,
+                    perSystem
+                );
+                if (existing != null) {
+                    perSystem = existing;
+                }
+            }
+            lastSystemCache.set(new SystemCacheEntry(this, system, perSystem));
+        }
+        IdentityKey<Object> recipeKey = new IdentityKey<>(recipe);
+        ResolveResult cached = perSystem.get(recipeKey);
+        if (cached != null) {
+            return cached;
+        }
+        ResolveResult computed = resolveRecipe(context, system, recipe);
+        if (computed != null && perSystem.size() < maxPerSystemResolveCache) {
+            ResolveResult raced = perSystem.putIfAbsent(recipeKey, computed);
+            if (raced != null) {
+                return raced;
+            }
+        }
+        return computed;
+    }
+
+    private static final class IdentityKey<T> {
+        private final T value;
+        private final int hash;
+
+        private IdentityKey(T value) {
+            this.value = value;
+            this.hash = System.identityHashCode(value);
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            return this == obj || (obj instanceof IdentityKey<?> other && this.value == other.value);
+        }
     }
 
     private <R> ResolveResult resolveRecipe(ResolveContext context, RecipeSystem<R> system, R recipe) {

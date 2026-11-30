@@ -1,0 +1,72 @@
+{
+  "schemaVersion": 1,
+  "packId": "cirrus_builtin_displays",
+  "description": "Minimal built-in display-only JEI category patches (no regexes, overridable by datapacks or config/calculator_cirrus/modpack_governance.json).",
+  "patches": [
+    {
+      "patchId": "cirrus:display/ftbquests",
+      "matchSystemIds": [
+        "jei:category/ftbquests/quest",
+        "jei:category/ftbquests/loot_crate"
+      ],
+      "systemTagsToAdd": [
+        "calculator_cirrus:system/display_only"
+      ],
+      "canonicalTagsToAdd": [
+        "cirrus:recipe/junk_or_duplicate"
+      ]
+    },
+    {
+      "patchId": "cirrus:display/jeresources",
+      "matchSystemIds": [
+        "jei:category/jeresources/plant",
+        "jei:category/jeresources/mob",
+        "jei:category/jeresources/fluid",
+        "jei:category/jeresources/dungeon",
+        "jei:category/jeresources/ore",
+        "jei:category/jeresources/villager"
+      ],
+      "systemTagsToAdd": [
+        "calculator_cirrus:system/display_only"
+      ],
+      "canonicalTagsToAdd": [
+        "cirrus:recipe/junk_or_duplicate"
+      ]
+    },
+    {
+      "patchId": "cirrus:display/breeding_and_villagers",
+      "matchSystemIds": [
+        "jei:category/easy_villagers/trading",
+        "jei:category/easy_villagers/breeding",
+        "jei:category/justenoughbreeding/breeding",
+        "jei:category/justenoughbreeding/taming",
+        "jei:category/justenoughbreeding/transformation",
+        "jei:category/farmingforblockheads/market",
+        "jei:category/pneumaticcraft/amadron_offers"
+      ],
+      "systemTagsToAdd": [
+        "calculator_cirrus:system/display_only"
+      ],
+      "canonicalTagsToAdd": [
+        "cirrus:recipe/junk_or_duplicate"
+      ]
+    },
+    {
+      "patchId": "cirrus:display/loot_and_archaeology",
+      "matchSystemIds": [
+        "jei:category/hostilenetworks/sim_chamber",
+        "jei:category/hostilenetworks/loot_fabricator",
+        "jei:category/industrialforegoing/machine_produce",
+        "jei:category/jearchaeology/brush",
+        "jei:category/jearchaeology/sniff"
+      ],
+      "systemTagsToAdd": [
+        "calculator_cirrus:system/display_only"
+      ],
+      "canonicalTagsToAdd": [
+        "cirrus:recipe/junk_or_duplicate"
+      ]
+    }
+  ],
+  "rules": []
+}

@@ -3,6 +3,8 @@ package dev.vfyjxf.cirrus.internal.integration.jei;
 import dev.vfyjxf.cirrus.recipe.execution.ExecutionTargetRecipeState;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
+import dev.vfyjxf.cirrus.ui.CirrusThemeIcons;
+import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.execution.overlay.ExecutionOverlayOpenState;
 import dev.vfyjxf.cloudlib.api.ui.texture.SizedTexture;
 import mezz.jei.api.gui.IRecipeLayoutDrawable;
@@ -71,7 +73,7 @@ public final class JeiTargetButtonHelper {
                 IIconButtonController {
         @Override
         public void initState(IButtonState state) {
-            state.setIcon(drawable(CirrusTextures.Icon.start));
+            state.setIcon(drawable(CirrusThemeIcons.resolve(CirrusTextures.Icon.start, WorkbenchThemeMode.obsidianBlueprint)));
             updateState(state);
         }
 

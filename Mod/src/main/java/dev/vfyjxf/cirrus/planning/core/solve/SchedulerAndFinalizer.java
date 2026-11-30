@@ -123,7 +123,7 @@ public final class SchedulerAndFinalizer {
         Map<Integer, Long> extraPresence = new HashMap<>();
         Set<MachineEntry> forcedPlayerPrepared = new HashSet<>();
 
-        for (int attempt = 0; attempt < 4; attempt++) {
+        for (int attempt = 0; attempt < 12; attempt++) {
             ProductionVector vec = Netting.settle(cone, request, potentials, choices, extraPresence);
             if (!vec.isFeasible()) {
                 return null;
@@ -137,20 +137,55 @@ public final class SchedulerAndFinalizer {
                     }
                 }
             }
-            AssembleOutcome out = scheduleAndFinalize(cone, request, vec, meta, strategyLabel);
-            if (out.plan() != null) {
-                return out.plan();
+            // Fast inner loop: detach cyclic machine bootstrap edges directly on vec without re-running Netting
+            // (large modpacks like ATM 10 Lite can have 5-15 interdependent modded machine tiers).
+            AssembleOutcome out = null;
+            for (int detachIter = 0; detachIter < 32; detachIter++) {
+                out = scheduleAndFinalize(cone, request, vec, meta, strategyLabel);
+                if (out.plan() != null) {
+                    return out.plan();
+                }
+                if (out.cycleMachineToDetach() != null && forcedPlayerPrepared.add(out.cycleMachineToDetach())) {
+                    MachineEntry detached = out.cycleMachineToDetach();
+                    if (vec.provisionedMachines.containsKey(detached)) {
+                        vec.playerPreparedMachines.add(detached);
+                        int mu = detached.contentKey().map(cone::localRes).orElse(-1);
+                        if (mu >= 0 && vec.need[mu] > 0L) {
+                            vec.need[mu] = Math.max(0L, vec.need[mu] - 1L);
+                        }
+                    }
+                    continue;
+                }
+                break;
             }
-            if (out.cycleMachineToDetach() != null && forcedPlayerPrepared.add(out.cycleMachineToDetach())) {
-                continue;
-            }
-            if (out.repairResLocalId() >= 0 && out.repairExtraAmount() > 0L) {
+            if (out != null && out.repairResLocalId() >= 0 && out.repairExtraAmount() > 0L) {
                 extraPresence.merge(out.repairResLocalId(), out.repairExtraAmount(), SafeMath::addSaturating);
                 continue;
             }
             return null;
         }
         return null;
+    }
+
+    /** Diagnoses why {@link #assembleWithRepair} failed on a feasible {@link ProductionVector}. */
+    public static String diagnoseAssemblyFailure(
+        ConeModel cone,
+        PlanningRequest request,
+        ProductionVector vec,
+        CostMetadataProvider meta,
+        String strategyLabel
+    ) {
+        AssembleOutcome out = scheduleAndFinalize(cone, request, vec, meta, strategyLabel);
+        if (out.plan() != null) {
+            return "succeeded_on_retry";
+        }
+        if (out.cycleMachineToDetach() != null) {
+            return "cyclicMachine:" + out.cycleMachineToDetach();
+        }
+        if (out.repairResLocalId() >= 0) {
+            return "presenceRepairNeeded:" + cone.resKeys[out.repairResLocalId()] + "(+" + out.repairExtraAmount() + ")";
+        }
+        return "schedulerDagOrReplayFail";
     }
 
     public static AssembleOutcome scheduleAndFinalize(
@@ -458,7 +493,7 @@ public final class SchedulerAndFinalizer {
                             ? AcquisitionKind.baseSupply
                             : opt.kind();
                     CostVector sc = opt != null
-                            ? StepCosts.acquireCost(opt, amt, cone.freeBase[u])
+                            ? StepCosts.acquireCost(rk, opt, amt, cone.freeBase[u])
                             : StepCosts.freeBaseCost;
                     String tripEp = (opt != null && !cone.freeBase[u]) ? opt.tripEpisodeId() : "";
                     double fixedTrip = (opt != null && !cone.freeBase[u] && kind == AcquisitionKind.manualGather)

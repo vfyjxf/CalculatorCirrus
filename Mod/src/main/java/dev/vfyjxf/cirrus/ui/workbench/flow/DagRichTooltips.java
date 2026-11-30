@@ -9,6 +9,7 @@ import dev.vfyjxf.cirrus.api.planning.plan.LinePullStep;
 import dev.vfyjxf.cirrus.api.planning.plan.PlanStep;
 import dev.vfyjxf.cirrus.api.planning.plan.ProvisionMachineStep;
 import dev.vfyjxf.cirrus.api.planning.plan.SetupLineStep;
+import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.CoPilotPaint;
@@ -76,29 +77,26 @@ public final class DagRichTooltips {
                     )
                 );
             }
-            builder.itemFlow(Component.literal("Flow"), inputs, outputs);
+            builder.itemFlow(Component.translatable("cirrus.ui.workbench.flow.tip_flow"), inputs, outputs);
         }
 
         // Semantic metric pills.
         List<OreUiRichTooltip.Pill> pills = new ArrayList<>();
-        double work = step.stepCost().humanActiveSeconds();
         double wait = step.stepCost().passiveWaitSeconds();
         double equip = step.stepCost().machineSetupCapital();
-        if (work > 0.0) {
+        if (wait > 0.05) {
             pills.add(
-                OreUiRichTooltip.Pill.of("Work " + WorkbenchFormatters.formatSeconds(work), OreUiRichTooltip.Tone.costH)
-            );
-        }
-        if (wait > 0.0) {
-            pills.add(
-                OreUiRichTooltip.Pill.of("Wait " + WorkbenchFormatters.formatSeconds(wait), OreUiRichTooltip.Tone.costP)
+                OreUiRichTooltip.Pill.of(
+                    CirrusLangs.Workbench.Flow.timeWait.get(WorkbenchFormatters.formatSeconds(wait)).getString(),
+                    OreUiRichTooltip.Tone.costP
+                )
             );
         }
         if (equip > 0.0) {
             pills.add(OreUiRichTooltip.Pill.of("Equip " + CoPilotPaint.decimal(equip, 1), OreUiRichTooltip.Tone.costK));
         }
         if (critical) {
-            pills.add(OreUiRichTooltip.Pill.colored(Component.literal("Critical"), palette.edgeCriticalPath()));
+            pills.add(OreUiRichTooltip.Pill.colored(Component.translatable("cirrus.ui.workbench.flow.tip_critical"), palette.edgeCriticalPath()));
         }
         if (hasBeacon) {
             pills.add(OreUiRichTooltip.Pill.of("Decision !", OreUiRichTooltip.Tone.warning));
@@ -118,17 +116,17 @@ public final class DagRichTooltips {
 
         if (visuals.machine() != null && !visuals.machine().isEmpty()) {
             builder.keyValue(
-                Component.literal("Machine"),
+                Component.translatable("cirrus.ui.workbench.database.machine"),
                 CoPilotPaint.machineName(visuals.machine()),
                 OreUiRichTooltip.Tone.primary
             );
         }
         builder.keyValue(
-            Component.literal("Topology"),
+            Component.translatable("cirrus.ui.workbench.flow.tip_topology"),
             Component.literal("\u2191 " + upstreamCount + " in \u00b7 \u2193 " + downstreamCount + " out"),
             OreUiRichTooltip.Tone.secondary
         );
-        builder.footer("Click inspect \u00b7 Drag move \u00b7 Right-click actions");
+        builder.footer(Component.translatable("cirrus.ui.workbench.flow.tip_step_footer"));
         return builder.build();
     }
 
@@ -167,8 +165,10 @@ public final class DagRichTooltips {
             totalWork += step.stepCost().humanActiveSeconds();
             totalWait += step.stepCost().passiveWaitSeconds();
             Component name = stepTitle(step, data, resolver);
-            String trailing = kindShort(step) + " \u00b7 " + WorkbenchFormatters
-                    .formatSeconds(step.stepCost().humanActiveSeconds() + step.stepCost().passiveWaitSeconds());
+            double stepWait = step.stepCost().passiveWaitSeconds();
+            String trailing = stepWait > 0.05
+                    ? kindShort(step) + " \u00b7 " + WorkbenchFormatters.formatSeconds(stepWait)
+                    : kindShort(step);
             rows.add(
                 OreUiRichTooltip.ItemEntry.of(
                     CoPilotPaint.stackOf(primaryIconOf(step, data), 1L),
@@ -185,105 +185,106 @@ public final class DagRichTooltips {
                     hasCritical ? palette.edgeCriticalPath() : accent
                 );
 
-        builder.itemList(Component.literal("Steps"), rows, 5);
-
-        double stageTime = totalWork + totalWait;
-        double share = planTotalTime > 0.0 ? Math.min(1.0, stageTime / planTotalTime) : 0.0;
-        builder.meter(
-            Component.literal("Stage Time Share"),
-            share,
-            Component.literal(WorkbenchFormatters.formatSeconds(stageTime) + " (" + CoPilotPaint.percent(share) + ")"),
-            hasCritical ? palette.edgeCriticalPath() : accent
-        );
+        builder.itemList(Component.translatable("cirrus.ui.workbench.flow.tip_steps"), rows, 5);
 
         List<OreUiRichTooltip.Pill> pills = new ArrayList<>();
-        pills.add(
-            OreUiRichTooltip.Pill
-                    .of("Work " + WorkbenchFormatters.formatSeconds(totalWork), OreUiRichTooltip.Tone.costH)
-        );
-        pills.add(
-            OreUiRichTooltip.Pill
-                    .of("Wait " + WorkbenchFormatters.formatSeconds(totalWait), OreUiRichTooltip.Tone.costP)
-        );
+        if (totalWait > 0.05) {
+            double share = planTotalTime > 0.0 ? Math.min(1.0, totalWait / planTotalTime) : 0.0;
+            builder.meter(
+                Component.translatable("cirrus.ui.workbench.flow.tip_time_share"),
+                share,
+                Component.literal(WorkbenchFormatters.formatSeconds(totalWait) + " (" + CoPilotPaint.percent(share) + ")"),
+                hasCritical ? palette.edgeCriticalPath() : accent
+            );
+            pills.add(
+                OreUiRichTooltip.Pill.of(
+                    CirrusLangs.Workbench.Flow.timeWait.get(WorkbenchFormatters.formatSeconds(totalWait)).getString(),
+                    OreUiRichTooltip.Tone.costP
+                )
+            );
+        }
         if (hasBeacon) {
             pills.add(OreUiRichTooltip.Pill.of("Needs Choice", OreUiRichTooltip.Tone.warning));
         }
         builder.pills(pills);
-        builder.footer("Click stage to frame \u00b7 Click icon to focus");
+        builder.footer(Component.translatable("cirrus.ui.workbench.flow.tip_stage_footer"));
         return builder.build();
     }
 
     public static OreUiRichTooltip capsuleAction(SpatialDagCanvasWidget.CapsuleAction action) {
         return switch (action) {
             case viewDag ->
-                OreUiRichTooltip.builder("Spatial Flow Graph").badge("VIEW [1]", OreUiRichTooltip.Tone.accent)
-                        .text("Interactive node & conduit production blueprint.", OreUiRichTooltip.Tone.secondary)
-                        .footer("Shortcut: Key 1").build();
+                OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.cap.flow_title"))
+                        .badge(Component.translatable("cirrus.ui.workbench.flow.cap.flow_badge"), OreUiRichTooltip.Tone.accent)
+                        .text(Component.translatable("cirrus.ui.workbench.flow.cap.flow_desc"), OreUiRichTooltip.Tone.secondary)
+                        .footer(Component.translatable("cirrus.ui.workbench.flow.cap.key1")).build();
             case viewLedger ->
-                OreUiRichTooltip.builder("Preparation Ledger").badge("VIEW [2]", OreUiRichTooltip.Tone.costS)
-                        .text(
-                            "Raw materials, owned stock progress, and machine checklist.",
-                            OreUiRichTooltip.Tone.secondary
-                        ).footer("Shortcut: Key 2").build();
+                OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.cap.ledger_title"))
+                        .badge(Component.translatable("cirrus.ui.workbench.flow.cap.ledger_badge"), OreUiRichTooltip.Tone.costS)
+                        .text(Component.translatable("cirrus.ui.workbench.flow.cap.ledger_desc"), OreUiRichTooltip.Tone.secondary)
+                        .footer(Component.translatable("cirrus.ui.workbench.flow.cap.key2")).build();
             case viewChecklist ->
-                OreUiRichTooltip.builder("Execution Checklist").badge("VIEW [3]", OreUiRichTooltip.Tone.positive)
-                        .text("Step-by-step build order ready to send to HUD overlay.", OreUiRichTooltip.Tone.secondary)
-                        .footer("Shortcut: Key 3").build();
-            case layoutLr -> OreUiRichTooltip.builder("Left \u2192 Right Layout")
-                    .badge("LAYOUT", OreUiRichTooltip.Tone.accent)
-                    .text("Flow progresses left to right with bottom stage locator.", OreUiRichTooltip.Tone.secondary)
-                    .footer("Shortcut: R cycles layout").build();
+                OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.cap.list_title"))
+                        .badge(Component.translatable("cirrus.ui.workbench.flow.cap.list_badge"), OreUiRichTooltip.Tone.positive)
+                        .text(Component.translatable("cirrus.ui.workbench.flow.cap.list_desc"), OreUiRichTooltip.Tone.secondary)
+                        .footer(Component.translatable("cirrus.ui.workbench.flow.cap.key3")).build();
+            case layoutLr -> OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.cap.lr_title"))
+                    .badge(Component.translatable("cirrus.ui.workbench.flow.cap.layout_badge"), OreUiRichTooltip.Tone.accent)
+                    .text(Component.translatable("cirrus.ui.workbench.flow.cap.lr_desc"), OreUiRichTooltip.Tone.secondary)
+                    .footer(Component.translatable("cirrus.ui.workbench.flow.cap.key_r")).build();
             case layoutTb ->
-                OreUiRichTooltip.builder("Top \u2193 Bottom Layout").badge("LAYOUT", OreUiRichTooltip.Tone.accent)
-                        .text("Vertical tree flow with left IDE-style stage gutter.", OreUiRichTooltip.Tone.secondary)
-                        .footer("Shortcut: R cycles layout").build();
-            case layoutRl -> OreUiRichTooltip.builder("Right \u2190 Left Layout")
-                    .badge("LAYOUT", OreUiRichTooltip.Tone.accent)
-                    .text("Target anchored on the left, dependencies fanning right.", OreUiRichTooltip.Tone.secondary)
-                    .footer("Shortcut: R cycles layout").build();
+                OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.cap.tb_title"))
+                        .badge(Component.translatable("cirrus.ui.workbench.flow.cap.layout_badge"), OreUiRichTooltip.Tone.accent)
+                        .text(Component.translatable("cirrus.ui.workbench.flow.cap.tb_desc"), OreUiRichTooltip.Tone.secondary)
+                        .footer(Component.translatable("cirrus.ui.workbench.flow.cap.key_r")).build();
+            case layoutRl -> OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.cap.rl_title"))
+                    .badge(Component.translatable("cirrus.ui.workbench.flow.cap.layout_badge"), OreUiRichTooltip.Tone.accent)
+                    .text(Component.translatable("cirrus.ui.workbench.flow.cap.rl_desc"), OreUiRichTooltip.Tone.secondary)
+                    .footer(Component.translatable("cirrus.ui.workbench.flow.cap.key_r")).build();
             case layoutBt ->
-                OreUiRichTooltip.builder("Bottom \u2191 Top Layout").badge("LAYOUT", OreUiRichTooltip.Tone.accent)
-                        .text("Raw materials at bottom climbing up to final targets.", OreUiRichTooltip.Tone.secondary)
-                        .footer("Shortcut: R cycles layout").build();
+                OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.cap.bt_title"))
+                        .badge(Component.translatable("cirrus.ui.workbench.flow.cap.layout_badge"), OreUiRichTooltip.Tone.accent)
+                        .text(Component.translatable("cirrus.ui.workbench.flow.cap.bt_desc"), OreUiRichTooltip.Tone.secondary)
+                        .footer(Component.translatable("cirrus.ui.workbench.flow.cap.key_r")).build();
             case layoutSwimlane ->
-                OreUiRichTooltip.builder("System Swimlanes").badge("LAYOUT", OreUiRichTooltip.Tone.costC)
-                        .text(
-                            "Groups steps by machine system (Smelting, Crafting, Machines).",
-                            OreUiRichTooltip.Tone.secondary
-                        ).footer("Shortcut: R cycles layout").build();
+                OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.cap.lane_title"))
+                        .badge(Component.translatable("cirrus.ui.workbench.flow.cap.layout_badge"), OreUiRichTooltip.Tone.costC)
+                        .text(Component.translatable("cirrus.ui.workbench.flow.cap.lane_desc"), OreUiRichTooltip.Tone.secondary)
+                        .footer(Component.translatable("cirrus.ui.workbench.flow.cap.key_r")).build();
             case edgeOrthogonal ->
-                OreUiRichTooltip.builder("Orthogonal Conduits").badge("EDGES", OreUiRichTooltip.Tone.accent)
-                        .text("Staggered bus lanes with crisp 45\u00b0 beveled turns.", OreUiRichTooltip.Tone.secondary)
+                OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.cap.edge_ortho_title"))
+                        .badge(Component.translatable("cirrus.ui.workbench.flow.cap.edges_badge"), OreUiRichTooltip.Tone.accent)
+                        .text(Component.translatable("cirrus.ui.workbench.flow.cap.edge_ortho_desc"), OreUiRichTooltip.Tone.secondary)
                         .build();
             case edgeStraight ->
-                OreUiRichTooltip.builder("Direct Straight Lines").badge("EDGES", OreUiRichTooltip.Tone.accent)
-                        .text(
-                            "Shortest direct connections with clean perpendicular port stubs.",
-                            OreUiRichTooltip.Tone.secondary
-                        ).build();
+                OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.cap.edge_straight_title"))
+                        .badge(Component.translatable("cirrus.ui.workbench.flow.cap.edges_badge"), OreUiRichTooltip.Tone.accent)
+                        .text(Component.translatable("cirrus.ui.workbench.flow.cap.edge_straight_desc"), OreUiRichTooltip.Tone.secondary)
+                        .build();
             case edgeCurved ->
-                OreUiRichTooltip.builder("Curved Bezier Conduits").badge("EDGES", OreUiRichTooltip.Tone.accent)
-                        .text("Smooth cubic S-curves fanned across distributed ports.", OreUiRichTooltip.Tone.secondary)
+                OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.cap.edge_curved_title"))
+                        .badge(Component.translatable("cirrus.ui.workbench.flow.cap.edges_badge"), OreUiRichTooltip.Tone.accent)
+                        .text(Component.translatable("cirrus.ui.workbench.flow.cap.edge_curved_desc"), OreUiRichTooltip.Tone.secondary)
                         .build();
             case fit ->
-                OreUiRichTooltip.builder("Fit Graph to Viewport").badge("CAMERA [F]", OreUiRichTooltip.Tone.positive)
-                        .text("Smoothly frames all stages inside the active canvas.", OreUiRichTooltip.Tone.secondary)
-                        .footer("Shortcut: F").build();
-            case zoomReadout -> OreUiRichTooltip.builder("Canvas Zoom Level").badge("ZOOM", OreUiRichTooltip.Tone.muted)
-                    .text("Scroll wheel to zoom around cursor; middle-drag to pan.", OreUiRichTooltip.Tone.secondary)
+                OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.cap.fit_title"))
+                        .badge(Component.translatable("cirrus.ui.workbench.flow.cap.fit_badge"), OreUiRichTooltip.Tone.positive)
+                        .text(Component.translatable("cirrus.ui.workbench.flow.cap.fit_desc"), OreUiRichTooltip.Tone.secondary)
+                        .footer(Component.translatable("cirrus.ui.workbench.flow.cap.key_f")).build();
+            case zoomReadout -> OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.cap.zoom_title"))
+                    .badge(Component.translatable("cirrus.ui.workbench.flow.cap.zoom_badge"), OreUiRichTooltip.Tone.muted)
+                    .text(Component.translatable("cirrus.ui.workbench.flow.cap.zoom_desc"), OreUiRichTooltip.Tone.secondary)
                     .build();
             case autoLayout ->
-                OreUiRichTooltip.builder("Reset Manual Offsets").badge("RESET [L]", OreUiRichTooltip.Tone.warning)
-                        .text(
-                            "Clears manually dragged node positions back to auto layout.",
-                            OreUiRichTooltip.Tone.secondary
-                        ).footer("Shortcut: L").build();
+                OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.cap.reset_title"))
+                        .badge(Component.translatable("cirrus.ui.workbench.flow.cap.reset_badge"), OreUiRichTooltip.Tone.warning)
+                        .text(Component.translatable("cirrus.ui.workbench.flow.cap.reset_desc"), OreUiRichTooltip.Tone.secondary)
+                        .footer(Component.translatable("cirrus.ui.workbench.flow.cap.key_l")).build();
             case viewMenu ->
-                OreUiRichTooltip.builder("Layout & View Settings").badge("CONTROLS", OreUiRichTooltip.Tone.accent)
-                        .text(
-                            "Switch flow direction, conduit style, trackpad/mouse mode, minimap and reset controls.",
-                            OreUiRichTooltip.Tone.secondary
-                        ).footer("Click to open view menu").build();
+                OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.cap.menu_title"))
+                        .badge(Component.translatable("cirrus.ui.workbench.flow.cap.menu_badge"), OreUiRichTooltip.Tone.accent)
+                        .text(Component.translatable("cirrus.ui.workbench.flow.cap.menu_desc"), OreUiRichTooltip.Tone.secondary)
+                        .footer(Component.translatable("cirrus.ui.workbench.flow.cap.menu_footer")).build();
         };
     }
 

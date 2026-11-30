@@ -7,6 +7,7 @@ import dev.vfyjxf.cirrus.api.planning.graph.SystemAdmissionPolicy;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.tag.CanonicalRecipeTag;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.api.recipe.screening.RecipeUsePolicy;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystemTags;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 
@@ -63,6 +64,38 @@ public final class DefaultSystemAdmissionPolicy implements SystemAdmissionPolicy
             recipeAdmissions == null ? Map.of() : Map.copyOf(recipeAdmissions),
             recipeAdvisories == null ? Map.of() : Map.copyOf(recipeAdvisories)
         );
+    }
+
+    public DefaultSystemAdmissionPolicy withSystemHintPolicies(Map<Long, RecipeUsePolicy> systemHintPolicies) {
+        if (systemHintPolicies == null || systemHintPolicies.isEmpty()) {
+            return this;
+        }
+        Map<Long, SystemAdmission> admissions = new HashMap<>(externalRecipeAdmissions);
+        Map<Long, RecipeAdvisory> advisories = new HashMap<>(externalRecipeAdvisories);
+        for (Map.Entry<Long, RecipeUsePolicy> entry : systemHintPolicies.entrySet()) {
+            Long ref = entry.getKey();
+            RecipeUsePolicy policy = entry.getValue();
+            if (ref == null || ref == 0L || policy == null || policy == RecipeUsePolicy.normal) {
+                continue;
+            }
+            if (admissions.get(ref) == SystemAdmission.excludedDisplay) {
+                continue;
+            }
+            switch (policy) {
+                case disabledByDefault -> {
+                    admissions.put(ref, SystemAdmission.excludedDisplay);
+                    advisories.remove(ref);
+                }
+                case targetOnly -> advisories.merge(ref, RecipeAdvisory.lastResort, RecipeAdvisory::max);
+                case lastResort -> advisories.merge(ref, RecipeAdvisory.lastResort, RecipeAdvisory::max);
+                case discouraged -> advisories.merge(ref, RecipeAdvisory.discouraged, RecipeAdvisory::max);
+                case normal -> {}
+            }
+        }
+        if (admissions.isEmpty() && advisories.isEmpty()) {
+            return this;
+        }
+        return withExternalVerdicts(admissions, advisories);
     }
 
     @Override

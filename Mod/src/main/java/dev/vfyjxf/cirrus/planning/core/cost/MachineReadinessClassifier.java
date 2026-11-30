@@ -9,6 +9,7 @@ import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.graph.OutputSlot;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.api.recipe.machine.WorldInteractionMachineEntry;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Collections;
@@ -74,7 +75,9 @@ public final class MachineReadinessClassifier {
         Set<MachineCapabilityId> lightAvailableCaps = new HashSet<>(ownedCaps);
 
         for (MachineEntry machine : candidateMachines) {
-            if (ownedMachines.contains(machine) || facilities.ownsMachineFor(machine)) {
+            if ((machine instanceof WorldInteractionMachineEntry special && !special.requiresProvisioning())
+                    || ownedMachines.contains(machine)
+                    || facilities.ownsMachineFor(machine)) {
                 result.put(
                     machine, new MachineReadiness.Classification(
                         machine,

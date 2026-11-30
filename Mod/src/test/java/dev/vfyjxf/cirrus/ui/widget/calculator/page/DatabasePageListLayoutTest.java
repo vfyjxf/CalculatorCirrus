@@ -1,6 +1,5 @@
 package dev.vfyjxf.cirrus.ui.widget.calculator.page;
 
-import com.mojang.blaze3d.platform.InputConstants;
 import dev.vfyjxf.cirrus.api.content.type.ValueType;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.recipe.RecipeApi;
@@ -36,7 +35,6 @@ import dev.vfyjxf.cirrus.recipe.execution.ExecutionTargetRecipeState;
 import dev.vfyjxf.cirrus.ui.execution.widget.ExecutionRecipeLayoutPreviewWidget;
 import dev.vfyjxf.cirrus.ui.execution.widget.JeiRecipePreviewWidget;
 import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorTargetRecipeState;
-import dev.vfyjxf.cirrus.ui.widget.calculator.RecipeDatabaseKeyMappings;
 import dev.vfyjxf.cirrus.ui.widget.calculator.calc.RecipeContentSlotsWidget;
 import dev.vfyjxf.cirrus.ui.widget.common.CirrusButtonWidget;
 import dev.vfyjxf.cirrus.ui.widget.common.CirrusCardWidget;
@@ -62,14 +60,12 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
-import net.neoforged.neoforge.client.settings.KeyModifier;
 import org.eclipse.collections.api.RichIterable;
 import org.eclipse.collections.api.factory.Lists;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
-import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -319,7 +315,7 @@ class DatabasePageListLayoutTest {
 
         assertFalse(hasLine(cardLines, "Shortcuts", "快捷键", "calculator.database.shortcut.header")); // NOPMD - expected zh_cn lang text
         assertTrue(
-            hasLine(cardLines, "View projection details", "查看投射详情", "calculator.database.shortcut.default_click") // NOPMD - expected zh_cn lang text
+            hasLine(cardLines, "View recipe rule details", "查看规则详情", "View projection details", "查看投射详情", "calculator.database.shortcut.default_click") // NOPMD - expected zh_cn lang text
         );
         assertFalse(hasLine(cardLines, "Set execution target", "设置执行目标", "calculator.database.action.set_execution")); // NOPMD - expected zh_cn lang text
         assertTrue(
@@ -337,21 +333,6 @@ class DatabasePageListLayoutTest {
         assertTrue(
             hasLine(executionLines, "Set execution target", "设置执行器目标", "calculator.database.action.set_execution") // NOPMD - expected zh_cn lang text
         );
-    }
-
-    @Test
-    void openRecipeInCalculatorShortcutDefaultsToShiftLeftClick() {
-        assertEquals(KeyModifier.SHIFT, RecipeDatabaseKeyMappings.openRecipeInCalculator.getDefaultKeyModifier());
-        assertEquals(
-            InputConstants.Type.MOUSE,
-            RecipeDatabaseKeyMappings.openRecipeInCalculator.getDefaultKey().getType()
-        );
-        assertEquals(
-            GLFW.GLFW_MOUSE_BUTTON_LEFT,
-            RecipeDatabaseKeyMappings.openRecipeInCalculator.getDefaultKey().getValue()
-        );
-        String keyName = RecipeDatabaseKeyMappings.keyName(RecipeDatabaseKeyMappings.openRecipeInCalculator)
-                .getString();
     }
 
     @Test
@@ -823,7 +804,8 @@ class DatabasePageListLayoutTest {
             assertTrue(page.debugProjectionDiffShowAll());
             assertEquals(8, DatabasePage.detailProjectionPanelGap());
             assertEquals(3, DatabasePage.detailProjectionControlMarginLeft());
-            WidgetGroup<?> parameters = (WidgetGroup<?>) controls.children().get(2);
+            assertTrue(controls.children().size() >= 4);
+            WidgetGroup<?> parameters = (WidgetGroup<?>) controls.children().get(3);
             // children: 0 = caption, 1 = selected plugin banner, 2 = scale (Long), 3 = extra_output (Boolean)
             assertTrue(parameters.children().size() >= 4);
             WidgetGroup<?> booleanRow = (WidgetGroup<?>) parameters.children().get(3);
@@ -832,6 +814,14 @@ class DatabasePageListLayoutTest {
 
             page.debugSetProjectionEffectsMerged(false);
             assertFalse(page.debugProjectionEffectsMerged());
+
+            // Verify recipe detail header exposes direct Planner & Execution action buttons
+            CirrusCardWidget showcaseHeaderCard = (CirrusCardWidget) showcaseShell.children().getFirst();
+            WidgetGroup<?> showcaseHeaderRow = (WidgetGroup<?>) showcaseHeaderCard.body().children().getFirst();
+            WidgetGroup<?> showcaseActionButtons = (WidgetGroup<?>) showcaseHeaderRow.children().getLast();
+            assertEquals(2, showcaseActionButtons.children().size());
+            assertTrue(showcaseActionButtons.children().get(0) instanceof CirrusButtonWidget);
+            assertTrue(showcaseActionButtons.children().get(1) instanceof CirrusButtonWidget);
         } finally {
             if (previous instanceof RecipeApiImpl impl) {
                 RecipeApiImpl.attach(impl);

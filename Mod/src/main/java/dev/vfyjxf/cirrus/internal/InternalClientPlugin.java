@@ -4,6 +4,7 @@ import dev.vfyjxf.cirrus.api.CirrusTypes;
 import dev.vfyjxf.cirrus.api.plugin.ClientCirrusPlugin;
 import dev.vfyjxf.cirrus.api.recipe.machine.EmptyMachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.machine.ItemMachineEntry;
+import dev.vfyjxf.cirrus.api.recipe.machine.WorldInteractionMachineEntry;
 import dev.vfyjxf.cirrus.api.register.ContentRendererRegister;
 import dev.vfyjxf.cirrus.api.register.ExecutionDriverRegister;
 import dev.vfyjxf.cirrus.api.register.MachineEntryRendererRegister;
@@ -12,6 +13,7 @@ import dev.vfyjxf.cirrus.content.renderer.ItemStackRenderer;
 import dev.vfyjxf.cirrus.recipe.execution.driver.slot.CraftingTableExecutionDriver;
 import dev.vfyjxf.cirrus.recipe.handler.EmptyMachineEntryRenderer;
 import dev.vfyjxf.cirrus.recipe.handler.ItemMachineEntryRenderer;
+import dev.vfyjxf.cirrus.recipe.handler.WorldInteractionMachineEntryRenderer;
 import dev.vfyjxf.cloudlib.api.plugin.ModPlugin;
 import dev.vfyjxf.cloudlib.api.plugin.PluginMarker;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -34,6 +36,7 @@ public class InternalClientPlugin implements ClientCirrusPlugin, ModPlugin {
     public void registerHandlerEntryRenderer(MachineEntryRendererRegister register) {
         register.registerHandlerRenderer(EmptyMachineEntry.class, EmptyMachineEntryRenderer.instance);
         register.registerHandlerRenderer(ItemMachineEntry.class, ItemMachineEntryRenderer.instance);
+        register.registerHandlerRenderer(WorldInteractionMachineEntry.class, WorldInteractionMachineEntryRenderer.instance);
     }
 
     @Override

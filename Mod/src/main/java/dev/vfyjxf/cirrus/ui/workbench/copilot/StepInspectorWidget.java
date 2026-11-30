@@ -540,6 +540,40 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
 
     @Override
     public @Nullable OreUiRichTooltip richTooltipAt(double localX, double localY) {
+        Rect scope = scopeRect();
+        if (scope.contains((int) localX, (int) localY)) {
+            int half = Math.max(20, (scope.width() - 4) / 2);
+            boolean hoveringWorld = localX >= scope.x() + half + 2;
+            if (hoveringWorld) {
+                return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.inspector.scope_world_title"))
+                        .badge(
+                            Component.translatable(persistToWorld ? "cirrus.ui.workbench.inspector.scope_active_badge" : "cirrus.ui.workbench.inspector.scope_saved_badge"),
+                            persistToWorld ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.accent
+                        )
+                        .text(Component.translatable("cirrus.ui.workbench.inspector.scope_world_desc"), OreUiRichTooltip.Tone.secondary)
+                        .footer(Component.translatable("cirrus.ui.workbench.inspector.scope_world_footer"))
+                        .build();
+            }
+            return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.inspector.scope_session_title"))
+                    .badge(
+                        Component.translatable(!persistToWorld ? "cirrus.ui.workbench.inspector.scope_active_badge" : "cirrus.ui.workbench.inspector.scope_temp_badge"),
+                        !persistToWorld ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.accent
+                    )
+                    .text(Component.translatable("cirrus.ui.workbench.inspector.scope_session_desc"), OreUiRichTooltip.Tone.secondary)
+                    .footer(Component.translatable("cirrus.ui.workbench.inspector.scope_session_footer"))
+                    .build();
+        }
+        List<Action> actions = availableActions();
+        for (int i = 0; i < actions.size(); i++) {
+            if (actionRect(i).contains((int) localX, (int) localY)) {
+                return buildActionTooltip(actions.get(i));
+            }
+        }
+        if (recipeAssistantOpener != null && compareRecipesRect().contains((int) localX, (int) localY)) {
+            return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.inspector.compare_title"))
+                    .text(Component.translatable("cirrus.ui.workbench.inspector.compare_desc"), OreUiRichTooltip.Tone.secondary)
+                    .build();
+        }
         List<SlotRow> slots = slotRows();
         for (int i = 0; i < slots.size(); i++) {
             if (slotRect(i).contains((int) localX, (int) localY)) {
@@ -547,23 +581,23 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
                 ComponentStackKey hoveredAlt = alternativeAt(row, (int) localX);
                 if (hoveredAlt != null) {
                     return OreUiRichTooltip.builder(CoPilotPaint.resourceName(hoveredAlt)).icon(hoveredAlt)
-                            .badge("SUBSTITUTE", OreUiRichTooltip.Tone.costC)
-                            .footer("Click to switch ingredient variant").build();
+                            .badge(Component.translatable("cirrus.ui.workbench.inspector.substitute_badge"), OreUiRichTooltip.Tone.costC)
+                            .footer(Component.translatable("cirrus.ui.workbench.inspector.switch_variant_footer")).build();
                 }
                 OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(CoPilotPaint.resourceName(row.chosen()))
                         .icon(row.chosen())
                         .badge(row.kind().name().toUpperCase(Locale.ROOT), OreUiRichTooltip.Tone.accent).keyValue(
-                            Component.literal("Slot Index"),
+                            Component.translatable("cirrus.ui.workbench.inspector.slot_index"),
                             Component.literal("#" + (row.slotIndex() + 1)),
                             OreUiRichTooltip.Tone.primary
                         );
                 if (!row.alternatives().isEmpty()) {
                     builder.keyValue(
-                        Component.literal("Substitutes"),
-                        Component.literal(row.alternatives().size() + " variants"),
+                        Component.translatable("cirrus.ui.workbench.inspector.substitutes"),
+                        Component.translatable("cirrus.ui.workbench.inspector.variants_count", row.alternatives().size()),
                         OreUiRichTooltip.Tone.costC
                     );
-                    builder.footer("Click a variant slot on the right to switch");
+                    builder.footer(Component.translatable("cirrus.ui.workbench.inspector.switch_slot_footer"));
                 }
                 return builder.build();
             }
@@ -573,7 +607,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
             if (alternativeRect(i).contains((int) localX, (int) localY)) {
                 CompiledRecipe recipe = alts.get(i);
                 String machine = recipe.machineRequirement().compatibleMachines().isEmpty()
-                        ? "Hand / Crafting"
+                        ? Component.translatable("cirrus.ui.workbench.inspector.hand_crafting").getString()
                         : StepNodeCardRenderer
                                 .machineNameOf(recipe.machineRequirement().compatibleMachines().get(0), null)
                                 .getString();
@@ -603,12 +637,35 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
                                         .map(ResourceLocation::toString)
                                         .orElseGet(() -> recipe.key().systemId().toString())
                             )
-                        ).icon(outKey).subtitle(machine).badge("ALTERNATIVE", OreUiRichTooltip.Tone.positive)
-                        .itemFlow(Component.literal("Recipe"), inputs, outputs)
-                        .footer("Click to pin this recipe for target").build();
+                        ).icon(outKey).subtitle(machine).badge(Component.translatable("cirrus.ui.workbench.inspector.alt_recipe_badge"), OreUiRichTooltip.Tone.positive)
+                        .itemFlow(Component.translatable("cirrus.ui.workbench.inspector.recipe"), inputs, outputs)
+                        .footer(Component.translatable("cirrus.ui.workbench.basket.pin_recipe_footer")).build();
             }
         }
         return null;
+    }
+
+    private OreUiRichTooltip buildActionTooltip(Action action) {
+        String keyBase = switch (action) {
+            case answer -> "cirrus.ui.workbench.inspector.tip_action_answer";
+            case applyRules -> "cirrus.ui.workbench.inspector.tip_action_ban";
+            case overrideStock -> "cirrus.ui.workbench.inspector.tip_action_stock";
+            case declareOwned -> "cirrus.ui.workbench.inspector.tip_action_owned";
+            case rejectStep -> "cirrus.ui.workbench.inspector.tip_action_reject";
+            case pinRecipe -> "cirrus.ui.workbench.inspector.tip_action_pin";
+        };
+        OreUiRichTooltip.Tone tone = switch (action) {
+            case applyRules, rejectStep -> OreUiRichTooltip.Tone.warning;
+            case declareOwned, pinRecipe -> OreUiRichTooltip.Tone.positive;
+            default -> OreUiRichTooltip.Tone.accent;
+        };
+        return OreUiRichTooltip.builder(actionLabel(action))
+                .badge(
+                    Component.translatable(persistToWorld ? "cirrus.ui.workbench.assistant.scope_world" : "cirrus.ui.workbench.assistant.scope_plan"),
+                    tone
+                )
+                .text(Component.translatable(keyBase), OreUiRichTooltip.Tone.secondary)
+                .build();
     }
 
     public boolean selectAlternativeRecipe(CompiledRecipeKey recipeKey) {
@@ -869,16 +926,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
     }
 
     private Component plainCostLine(PlanStep step) {
-        var cost = step.stepCost();
-        double human = cost.humanActiveSeconds();
-        double passive = cost.passiveWaitSeconds();
-        if (human > 0.05 && passive > 0.05) {
-            return CirrusLangs.Workbench.Flow.timeBoth
-                    .get(WorkbenchFormatters.formatSeconds(human), WorkbenchFormatters.formatSeconds(passive));
-        }
-        if (human > 0.05) {
-            return CirrusLangs.Workbench.Flow.timeWork.get(WorkbenchFormatters.formatSeconds(human));
-        }
+        double passive = step.stepCost().passiveWaitSeconds();
         if (passive > 0.05) {
             return CirrusLangs.Workbench.Flow.timeWait.get(WorkbenchFormatters.formatSeconds(passive));
         }
@@ -1070,7 +1118,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
                 false,
                 false
             );
-            Component cmpLabel = Component.literal("Compare...");
+            Component cmpLabel = Component.translatable("cirrus.ui.workbench.common.compare_ellipsis");
             int lw = canvas.font().width(cmpLabel);
             CoPilotPaint.text(
                 canvas,

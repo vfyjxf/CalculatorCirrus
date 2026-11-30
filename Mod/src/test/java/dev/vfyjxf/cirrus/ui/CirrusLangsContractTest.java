@@ -189,17 +189,23 @@ class CirrusLangsContractTest {
     }
 
     private static Path resolveLangFile(String locale) {
-        String relative = "src/main/resources/assets/calculator_cirrus/lang/" + locale + ".json";
-        String moduleRelative = "Mod/" + relative;
+        String relative = "build/generated/langResources/assets/calculator_cirrus/lang/" + locale + ".json";
+        String[] candidates = {
+                relative,
+                "build/resources/main/assets/calculator_cirrus/lang/" + locale + ".json",
+                "src/main/resources/assets/calculator_cirrus/lang/" + locale + ".json"
+        };
         Path cursor = Path.of("").toAbsolutePath();
         while (cursor != null) {
-            Path local = cursor.resolve(relative);
-            if (Files.exists(local)) {
-                return local;
-            }
-            Path module = cursor.resolve(moduleRelative);
-            if (Files.exists(module)) {
-                return module;
+            for (String cand : candidates) {
+                Path local = cursor.resolve(cand);
+                if (Files.exists(local)) {
+                    return local;
+                }
+                Path module = cursor.resolve("Mod/" + cand);
+                if (Files.exists(module)) {
+                    return module;
+                }
             }
             cursor = cursor.getParent();
         }
