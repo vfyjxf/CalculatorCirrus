@@ -95,6 +95,7 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
     private List<CompiledCycleMacro> allMacros = List.of();
     private Map<CompiledCycleMacroKey, CompiledCycleMacro> macroByKey = Map.of();
     private Map<Integer, List<CompiledCycleMacro>> macrosByOutputRes = Map.of();
+    private Map<Integer, Map<ComponentStackKey, Long>> selfAmpSeedsByRecipe = Map.of();
 
     IndexedRecipeGraph(
         long catalogVersion,
@@ -222,6 +223,32 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
         }
         this.macroByKey = Map.copyOf(byKey);
         this.macrosByOutputRes = frozenByOut;
+    }
+
+    void attachSelfAmplifyingSeeds(Map<Integer, Map<Integer, Long>> rawSeedsByRecipe) {
+        if (rawSeedsByRecipe == null || rawSeedsByRecipe.isEmpty()) {
+            this.selfAmpSeedsByRecipe = Map.of();
+            return;
+        }
+        Map<Integer, Map<ComponentStackKey, Long>> mapped = new HashMap<>(rawSeedsByRecipe.size() * 2);
+        for (var entry : rawSeedsByRecipe.entrySet()) {
+            Map<Integer, Long> raw = entry.getValue();
+            if (raw == null || raw.isEmpty()) continue;
+            Map<ComponentStackKey, Long> perRec = new HashMap<>(raw.size() * 2);
+            for (var se : raw.entrySet()) {
+                if (se.getValue() > 0L) {
+                    perRec.put(dict.keyOf(se.getKey()), se.getValue());
+                }
+            }
+            if (!perRec.isEmpty()) {
+                mapped.put(entry.getKey(), Collections.unmodifiableMap(perRec));
+            }
+        }
+        this.selfAmpSeedsByRecipe = mapped.isEmpty() ? Map.of() : Collections.unmodifiableMap(mapped);
+    }
+
+    public Map<ComponentStackKey, Long> selfAmplifyingSeedsOf(int compactId) {
+        return selfAmpSeedsByRecipe.getOrDefault(compactId, Map.of());
     }
 
     IndexedRecipeGraph withUpdatedStats(GraphCompilationStats updatedStats) {

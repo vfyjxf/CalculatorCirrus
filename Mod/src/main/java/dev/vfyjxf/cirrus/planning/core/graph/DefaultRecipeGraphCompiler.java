@@ -657,6 +657,7 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
             exactConsumerCount
         );
 
+        graph.attachSelfAmplifyingSeeds(selfAmpSeedsByRecipe);
         List<CompiledCycleMacro> macros = CycleMacroMiner.mine(graph, selfAmpSeedsByRecipe);
         graph.attachMacros(macros);
         if (!macros.isEmpty()) {

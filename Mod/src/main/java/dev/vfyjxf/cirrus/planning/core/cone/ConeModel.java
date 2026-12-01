@@ -58,6 +58,7 @@ public final class ConeModel {
     public final List<MachineEntry>[] recCompatMachines;
     public final byte[] recActive;
     public final int[] recPsi;
+    public final boolean[] lpRecActive;
 
     public final int[] inStart;
     public final int[] inSlotIndex;
@@ -69,6 +70,10 @@ public final class ConeModel {
     public final int[] classRep;
     public final int[] classMemStart;
     public final int[] classMemRes;
+    public final int[] lpInClassStart;
+    public final int[] lpClassRep;
+    public final int[] lpClassMemStart;
+    public final int[] lpClassMemRes;
 
     public final int[] catStart;
     public final int[] catSlotIndex;
@@ -76,6 +81,8 @@ public final class ConeModel {
     public final int[] catMaxDur;
     public final int[] catCandStart;
     public final int[] catCandRes;
+    public final int[] lpCatCandStart;
+    public final int[] lpCatCandRes;
 
     public final int[] outStart;
     public final int[] outRes;
@@ -118,6 +125,7 @@ public final class ConeModel {
         List<MachineEntry>[] recCompatMachines,
         byte[] recActive,
         int[] recPsi,
+        boolean[] lpRecActive,
         int[] inStart,
         int[] inSlotIndex,
         long[] inAmount,
@@ -128,12 +136,18 @@ public final class ConeModel {
         int[] classRep,
         int[] classMemStart,
         int[] classMemRes,
+        int[] lpInClassStart,
+        int[] lpClassRep,
+        int[] lpClassMemStart,
+        int[] lpClassMemRes,
         int[] catStart,
         int[] catSlotIndex,
         int[] catDurCost,
         int[] catMaxDur,
         int[] catCandStart,
         int[] catCandRes,
+        int[] lpCatCandStart,
+        int[] lpCatCandRes,
         int[] outStart,
         int[] outRes,
         long[] outAmount,
@@ -173,6 +187,7 @@ public final class ConeModel {
         this.recCompatMachines = recCompatMachines.clone();
         this.recActive = recActive.clone();
         this.recPsi = recPsi.clone();
+        this.lpRecActive = lpRecActive.clone();
         this.inStart = inStart.clone();
         this.inSlotIndex = inSlotIndex.clone();
         this.inAmount = inAmount.clone();
@@ -183,12 +198,18 @@ public final class ConeModel {
         this.classRep = classRep.clone();
         this.classMemStart = classMemStart.clone();
         this.classMemRes = classMemRes.clone();
+        this.lpInClassStart = lpInClassStart.clone();
+        this.lpClassRep = lpClassRep.clone();
+        this.lpClassMemStart = lpClassMemStart.clone();
+        this.lpClassMemRes = lpClassMemRes.clone();
         this.catStart = catStart.clone();
         this.catSlotIndex = catSlotIndex.clone();
         this.catDurCost = catDurCost.clone();
         this.catMaxDur = catMaxDur.clone();
         this.catCandStart = catCandStart.clone();
         this.catCandRes = catCandRes.clone();
+        this.lpCatCandStart = lpCatCandStart.clone();
+        this.lpCatCandRes = lpCatCandRes.clone();
         this.outStart = outStart.clone();
         this.outRes = outRes.clone();
         this.outAmount = outAmount.clone();

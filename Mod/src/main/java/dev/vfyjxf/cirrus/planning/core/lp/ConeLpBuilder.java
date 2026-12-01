@@ -1,0 +1,1170 @@
+package dev.vfyjxf.cirrus.planning.core.lp;
+
+import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.planning.context.AcquisitionOption;
+import dev.vfyjxf.cirrus.api.planning.context.AutomatedLine;
+import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
+import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
+import dev.vfyjxf.cirrus.api.planning.context.OwnedMachineGroup;
+import dev.vfyjxf.cirrus.api.planning.cost.CostMetadataProvider;
+import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
+import dev.vfyjxf.cirrus.api.planning.cost.CostWeights;
+import dev.vfyjxf.cirrus.api.planning.cost.PreferenceModifiers;
+import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
+import dev.vfyjxf.cirrus.api.planning.graph.RecipeAdvisory;
+import dev.vfyjxf.cirrus.api.planning.human.HumanGuidanceView;
+import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
+import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
+import dev.vfyjxf.cirrus.api.planning.service.PlanningRequest;
+import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.api.recipe.machine.WorldInteractionMachineEntry;
+import dev.vfyjxf.cirrus.planning.core.cone.ConeModel;
+import dev.vfyjxf.cirrus.planning.core.cost.PassBInventoryModel;
+import dev.vfyjxf.cirrus.planning.core.cost.StepCosts;
+import dev.vfyjxf.cirrus.planning.core.lang.SafeMath;
+import net.minecraft.tags.TagKey;
+import org.jspecify.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Translates a {@link ConeModel}, {@link PlanningRequest}, {@link HumanGuidanceView}, and IRLS
+ * amortization state into a sparse upper-bounded linear program for {@link RevisedSimplexSolver}.
+ *
+ * <p>Key structural properties:
+ * <ul>
+ *   <li>Single-candidate input slots fold directly into the recipe stoichiometry column.</li>
+ *   <li>Multi-candidate Tag/OR slots sharing an identical candidate set share one virtual Tag-pool
+ *       row, compressing row count by 5x-10x while keeping Tag routing exact.</li>
+ *   <li>All {@code freeBase} resources stay as explicit stoichiometry rows so perpetual-motion
+ *       checks never misclassify legal {@code freeBase} production lines.</li>
+ *   <li>Upper bounds encode {@code usableStock}, {@code AcquisitionOption.guaranteedQuantity}, and
+ *       {@code AutomatedLine.bufferedStock} with zero extra constraint rows.</li>
+ *   <li>Degrading tool catalysts contribute linear durability wear ({@code durCost / maxDur}) into
+ *       the tool resource balance; unstocked non-degrading catalysts and unowned machines amortize
+ *       their fixed setup costs via IRLS.</li>
+ *   <li>Matrix {@code A}, RHS {@code b}, and bounds {@code u} stay invariant across IRLS rounds and
+ *       Pareto weight sweeps so {@link #recomputeCosts} enables zero-Phase-I warm starts.</li>
+ * </ul>
+ */
+public final class ConeLpBuilder {
+
+    public static final double defaultIrlsDelta = 0.15;
+    private static final double minRecipeCostFloor = 1e-4;
+    private static final double surplusPenaltyBase = 1e-5;
+    private static final double tagRouteBaseCost = 1e-6;
+    private static final double discouragedPenalty = 5_000.0;
+    private static final double lastResortPenalty = 500_000.0;
+    private static final double nonPinnedCompetitorPenalty = 2_500.0;
+    private static final int maxMachinesPerRecipeCols = 4;
+
+    private ConeLpBuilder() {}
+
+    public enum ColumnKind {
+        recipe,
+        stock,
+        acquire,
+        lineBuffered,
+        lineStream,
+        tagRoute,
+        surplus
+    }
+
+    public record ColumnMeta(
+        ColumnKind kind,
+        int primaryId,
+        int secondaryId,
+        @Nullable MachineEntry chosenMachine,
+        boolean machineOwned,
+        int unstockedCatRes,
+        @Nullable TagKey<?> routeTag
+    ) {}
+
+    public record TagPoolMeta(
+        int poolIndex,
+        int rowIndex,
+        @Nullable TagKey<?> tag,
+        int[] candidateReps
+    ) {}
+
+    public record BuildOptions(
+        Set<Integer> maskedLocalRecipes,
+        boolean allowLastResort,
+        boolean enforcePinnedPreference,
+        @Nullable Map<Integer, Long> overrideDemands,
+        @Nullable Map<Integer, Long> overrideUsableStock,
+        double irlsDelta
+    ) {
+        public static final BuildOptions defaults = new BuildOptions(Set.of(), false, true, null, null, defaultIrlsDelta);
+
+        public BuildOptions {
+            maskedLocalRecipes = maskedLocalRecipes == null ? Set.of() : Set.copyOf(maskedLocalRecipes);
+            if (!Double.isFinite(irlsDelta) || irlsDelta <= 0.0) {
+                throw new IllegalArgumentException("irlsDelta must be > 0, got " + irlsDelta);
+            }
+        }
+
+        public BuildOptions withMaskedRecipes(Set<Integer> masked) {
+            return new BuildOptions(masked, allowLastResort, enforcePinnedPreference, overrideDemands, overrideUsableStock, irlsDelta);
+        }
+
+        public BuildOptions withAllowLastResort(boolean allow) {
+            return new BuildOptions(maskedLocalRecipes, allow, enforcePinnedPreference, overrideDemands, overrideUsableStock, irlsDelta);
+        }
+    }
+
+    public record IrlsState(
+        Map<MachineEntry, Double> machineFlow,
+        Map<Integer, Double> catalystFlow,
+        Map<String, Double> tripEpisodeFlow,
+        Map<Integer, Double> lineFlow,
+        Map<Integer, Double> recipeColFlow,
+        double @Nullable [] prevResourceDuals
+    ) {
+        public static final IrlsState initial = new IrlsState(Map.of(), Map.of(), Map.of(), Map.of(), Map.of(), null);
+    }
+
+    public record BuiltConeLp(
+        ConeModel cone,
+        PlanningRequest request,
+        CostMetadataProvider meta,
+        BuildOptions options,
+        RevisedSimplexSolver.SparseLpProblem problem,
+        ColumnMeta[] columns,
+        TagPoolMeta[] tagPools,
+        int[] slotToTagPool,
+        int[] catSlotToTagPool,
+        boolean[] resourceHasPinnedProducer,
+        Map<MachineEntry, Integer> machineConeCoverage,
+        Map<Integer, Integer> unstockedCatConeCoverage,
+        long demandScale
+    ) {
+        public BuiltConeLp withCosts(double[] newCosts) {
+            RevisedSimplexSolver.SparseLpProblem p = problem;
+            RevisedSimplexSolver.SparseLpProblem updated = new RevisedSimplexSolver.SparseLpProblem(
+                p.numRows(),
+                p.numCols(),
+                p.colStart(),
+                p.rowIdx(),
+                p.values(),
+                p.rhs(),
+                newCosts,
+                p.upperBound()
+            );
+            return new BuiltConeLp(
+                cone,
+                request,
+                meta,
+                options,
+                updated,
+                columns,
+                tagPools,
+                slotToTagPool,
+                catSlotToTagPool,
+                resourceHasPinnedProducer,
+                machineConeCoverage,
+                unstockedCatConeCoverage,
+                demandScale
+            );
+        }
+
+        /**
+         * Aggregates primal solution flows into an {@link IrlsState} for the next IRLS iteration.
+         */
+        public IrlsState extractIrlsState(double[] primal, double[] dual) {
+            Map<MachineEntry, Double> machFlow = new HashMap<>();
+            Map<Integer, Double> catFlow = new HashMap<>();
+            Map<String, Double> tripFlow = new HashMap<>();
+            Map<Integer, Double> lineFlow = new HashMap<>();
+            Map<Integer, Double> recFlow = new HashMap<>();
+
+            for (int j = 0; j < columns.length; j++) {
+                double x = primal[j];
+                if (x <= 1e-9) continue;
+                ColumnMeta cm = columns[j];
+                switch (cm.kind()) {
+                    case recipe -> {
+                        recFlow.put(j, x);
+                        if (!cm.machineOwned() && cm.chosenMachine() != null) {
+                            machFlow.merge(cm.chosenMachine(), x, Double::sum);
+                        }
+                        if (cm.unstockedCatRes() >= 0) {
+                            catFlow.merge(cm.unstockedCatRes(), x, Double::sum);
+                        }
+                    }
+                    case acquire -> {
+                        int u = cm.primaryId();
+                        AcquisitionOption opt = cone.acquireOption[u];
+                        if (opt != null && !cone.freeBase[u] && opt.fixedTripHumanSeconds() > 0.0) {
+                            String ep = opt.tripEpisodeId().isEmpty()
+                                    ? ("res:" + cone.resKeys[u].canonicalKey())
+                                    : opt.tripEpisodeId();
+                            tripFlow.merge(ep, x / StepCosts.unitScale(cone.resKeys[u]), Double::sum);
+                        }
+                    }
+                    case lineBuffered, lineStream -> lineFlow.merge(cm.primaryId(), x, Double::sum);
+                    default -> {}
+                }
+            }
+            double[] resDuals = Arrays.copyOf(dual, cone.nodeCount);
+            return new IrlsState(machFlow, catFlow, tripFlow, lineFlow, recFlow, resDuals);
+        }
+    }
+
+    /**
+     * Builds the full sparse LP structure and initial objective costs.
+     */
+    public static BuiltConeLp build(
+        ConeModel cone,
+        PlanningRequest request,
+        CostWeights effectiveWeights,
+        CostMetadataProvider meta,
+        BuildOptions options,
+        IrlsState irls
+    ) {
+        Objects.requireNonNull(cone, "cone");
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(effectiveWeights, "effectiveWeights");
+        Objects.requireNonNull(meta, "meta");
+        BuildOptions opts = options == null ? BuildOptions.defaults : options;
+        IrlsState irlsState = irls == null ? IrlsState.initial : irls;
+
+        FacilitySnapshot fac = request.context().facilities();
+        HumanGuidanceView guidance = request.context().guidance();
+        InventorySnapshot inv = request.context().inventory();
+        PreferenceModifiers modifiers = request.profile().modifiers();
+        PreferenceModifiers.StockReferenceMode stockMode = modifiers.stockMode();
+        boolean ignoreStock = stockMode == PreferenceModifiers.StockReferenceMode.ignore;
+        boolean forbidTrips = modifiers.forbidFieldTrips();
+
+        // 1. Pre-index owned machines and capabilities.
+        Set<MachineEntry> ownedMachines = new HashSet<>();
+        Set<MachineCapabilityId> ownedCaps = new HashSet<>();
+        for (OwnedMachineGroup g : fac.ownedMachines()) {
+            if (g.count() > 0) {
+                ownedMachines.add(g.machine());
+                ownedCaps.add(g.capability());
+            }
+        }
+
+        // 2. Build demand RHS for resources and compute demand scale.
+        int nodeCount = cone.nodeCount;
+        double[] baseRhs = new double[nodeCount];
+        long demandScale = 1L;
+        if (opts.overrideDemands() != null) {
+            long sum = 0L;
+            for (var e : opts.overrideDemands().entrySet()) {
+                int u = e.getKey();
+                long amt = e.getValue();
+                if (u >= 0 && u < nodeCount && amt > 0L) {
+                    baseRhs[u] += (double) amt;
+                    sum = SafeMath.addSaturating(sum, amt);
+                }
+            }
+            demandScale = Math.max(1L, sum);
+        } else {
+            long sum = 0L;
+            for (TargetDemand td : request.targets()) {
+                int u = cone.localRes(td.resource());
+                if (u >= 0 && td.amount() > 0L) {
+                    baseRhs[u] += (double) td.amount();
+                    sum = SafeMath.addSaturating(sum, td.amount());
+                }
+            }
+            demandScale = Math.max(1L, sum);
+        }
+
+        // Single-target CycleBreakRule check (prevents transitive banned recipes from entering the LP).
+        @Nullable
+        ComponentStackKey soleTarget = (opts.overrideDemands() == null && request.targets().size() == 1)
+                ? request.targets().get(0).resource()
+                : null;
+
+        long[] effectiveStock = new long[nodeCount];
+        if (!ignoreStock) {
+            if (opts.overrideUsableStock() != null) {
+                for (int u = 0; u < nodeCount; u++) {
+                    effectiveStock[u] = Math.max(0L, opts.overrideUsableStock().getOrDefault(u, 0L));
+                }
+            } else {
+                System.arraycopy(cone.usableStock, 0, effectiveStock, 0, nodeCount);
+            }
+        }
+
+        // 3. Identify eligible recipes, shared Tag pools, and pinned-output markers.
+        int recipeCount = cone.recipeCount;
+        boolean[] recEligible = new boolean[recipeCount];
+        boolean[] resHasPinned = new boolean[nodeCount];
+        int totalInSlots = cone.inStart[recipeCount];
+        int totalCatSlots = cone.catStart[recipeCount];
+        int[] slotToTagPool = new int[totalInSlots];
+        int[] catSlotToTagPool = new int[totalCatSlots];
+        Arrays.fill(slotToTagPool, -1);
+        Arrays.fill(catSlotToTagPool, -1);
+
+        Map<TagPoolKey, Integer> poolByKey = new LinkedHashMap<>();
+        List<TagPoolMeta> tagPoolsList = new ArrayList<>();
+
+        for (int r = 0; r < recipeCount; r++) {
+            if (!cone.lpRecActive[r] || opts.maskedLocalRecipes().contains(r)) {
+                continue;
+            }
+            CompiledRecipe rec = cone.recObjects[r];
+            if (!opts.allowLastResort()
+                    && cone.recAdvisory[r] == RecipeAdvisory.lastResort
+                    && !cone.recPinned[r]) {
+                continue;
+            }
+            if (soleTarget != null && guidance.isRecipeBannedForTarget(soleTarget, rec.key())) {
+                continue;
+            }
+            // Verify machine willingness for non-handcraftable recipes.
+            if (!cone.recHandCraftable[r]
+                    && !cone.recCompatMachines[r].isEmpty()
+                    && !isOwnedOrFreeMachine(cone, r, fac, ownedMachines, ownedCaps)) {
+                boolean anyWilling = false;
+                for (MachineEntry m : cone.recCompatMachines[r]) {
+                    if (guidance.isWillingToBuild(m)) {
+                        anyWilling = true;
+                        break;
+                    }
+                }
+                if (!anyWilling) {
+                    continue;
+                }
+            }
+
+            // Register multi-candidate slots into shared Tag pools.
+            boolean slotsOk = true;
+            for (int pos = cone.inStart[r]; pos < cone.inStart[r + 1]; pos++) {
+                int cs = cone.lpInClassStart[pos];
+                int ce = cone.lpInClassStart[pos + 1];
+                if (ce <= cs) {
+                    slotsOk = false;
+                    break;
+                }
+                if (ce - cs > 1) {
+                    int[] reps = filterSlotRepsForPool(cone, pos, cs, ce, effectiveStock, inv, stockMode);
+                    if (reps.length == 0) {
+                        slotsOk = false;
+                        break;
+                    }
+                    if (reps.length > 1) {
+                        int poolIdx = registerTagPool(
+                            cone.inTag[pos],
+                            reps,
+                            nodeCount,
+                            poolByKey,
+                            tagPoolsList
+                        );
+                        slotToTagPool[pos] = poolIdx;
+                    }
+                }
+            }
+            if (!slotsOk) continue;
+
+            for (int cpos = cone.catStart[r]; cpos < cone.catStart[r + 1]; cpos++) {
+                int cs = cone.lpCatCandStart[cpos];
+                int ce = cone.lpCatCandStart[cpos + 1];
+                if (ce <= cs) {
+                    slotsOk = false;
+                    break;
+                }
+                if (cone.catDurCost[cpos] > 0 && cone.catMaxDur[cpos] > 0 && ce - cs > 1) {
+                    int[] cands = Arrays.copyOfRange(cone.lpCatCandRes, cs, ce);
+                    Arrays.sort(cands);
+                    int poolIdx = registerTagPool(null, cands, nodeCount, poolByKey, tagPoolsList);
+                    catSlotToTagPool[cpos] = poolIdx;
+                }
+            }
+            if (!slotsOk) continue;
+
+            recEligible[r] = true;
+            if (cone.recPinned[r]) {
+                for (int oi = cone.outStart[r]; oi < cone.outStart[r + 1]; oi++) {
+                    resHasPinned[cone.outRes[oi]] = true;
+                }
+            }
+        }
+
+        int numPools = tagPoolsList.size();
+        int numRows = nodeCount + numPools;
+        double[] rhs = new double[numRows];
+        System.arraycopy(baseRhs, 0, rhs, 0, nodeCount);
+
+        // 4. Assemble sparse CSC columns.
+        List<ColumnMeta> colMetas = new ArrayList<>(recipeCount + nodeCount * 3);
+        IntBuf colStartBuf = new IntBuf(recipeCount + nodeCount * 3 + 16);
+        IntBuf rowIdxBuf = new IntBuf((recipeCount + nodeCount) * 6);
+        DoubleBuf valBuf = new DoubleBuf((recipeCount + nodeCount) * 6);
+        DoubleBuf ubBuf = new DoubleBuf(recipeCount + nodeCount * 3);
+
+        Map<MachineEntry, Integer> machineCoverage = new HashMap<>();
+        Map<Integer, Integer> unstockedCatCoverage = new HashMap<>();
+
+        // 4a. Recipe columns.
+        Map<Integer, Double> colEntries = new LinkedHashMap<>();
+        for (int r = 0; r < recipeCount; r++) {
+            if (!recEligible[r]) continue;
+            colEntries.clear();
+
+            // Outputs (+)
+            for (int oi = cone.outStart[r]; oi < cone.outStart[r + 1]; oi++) {
+                int outU = cone.outRes[oi];
+                colEntries.merge(outU, (double) cone.outAmount[oi], Double::sum);
+            }
+
+            // Inputs (-)
+            for (int pos = cone.inStart[r]; pos < cone.inStart[r + 1]; pos++) {
+                int poolIdx = slotToTagPool[pos];
+                if (poolIdx >= 0) {
+                    int poolRow = nodeCount + poolIdx;
+                    colEntries.merge(poolRow, -(double) cone.inAmount[pos], Double::sum);
+                } else {
+                    int cs = cone.lpInClassStart[pos];
+                    int ce = cone.lpInClassStart[pos + 1];
+                    int singleRep;
+                    if (ce - cs == 1) {
+                        singleRep = cone.lpClassRep[cs];
+                    } else {
+                        int[] reps = filterSlotRepsForPool(cone, pos, cs, ce, effectiveStock, inv, stockMode);
+                        singleRep = reps[0];
+                    }
+                    colEntries.merge(singleRep, -(double) cone.inAmount[pos], Double::sum);
+                }
+            }
+
+            // Catalysts: degrading tool wear (-) & non-degrading unstocked catalyst tracking.
+            int primaryUnstockedCat = -1;
+            for (int cpos = cone.catStart[r]; cpos < cone.catStart[r + 1]; cpos++) {
+                int dur = cone.catDurCost[cpos];
+                int maxDur = cone.catMaxDur[cpos];
+                int cs = cone.lpCatCandStart[cpos];
+                int ce = cone.lpCatCandStart[cpos + 1];
+                if (dur > 0 && maxDur > 0) {
+                    double wear = (double) dur / (double) maxDur;
+                    int poolIdx = catSlotToTagPool[cpos];
+                    if (poolIdx >= 0) {
+                        colEntries.merge(nodeCount + poolIdx, -wear, Double::sum);
+                    } else {
+                        colEntries.merge(cone.lpCatCandRes[cs], -wear, Double::sum);
+                    }
+                } else {
+                    boolean anyStocked = false;
+                    int bestCand = cone.lpCatCandRes[cs];
+                    for (int i = cs; i < ce; i++) {
+                        int cu = cone.lpCatCandRes[i];
+                        if (effectiveStock[cu] > 0L) {
+                            anyStocked = true;
+                            break;
+                        }
+                        if (cone.tier[cu] < cone.tier[bestCand]) {
+                            bestCand = cu;
+                        }
+                    }
+                    if (!anyStocked && primaryUnstockedCat < 0) {
+                        primaryUnstockedCat = bestCand;
+                    }
+                }
+            }
+
+            // Remove exact zeros (e.g., if a multi-slot recipe cancels itself on one resource).
+            int[] rowsArr = new int[colEntries.size()];
+            double[] valsArr = new double[colEntries.size()];
+            int entryCount = 0;
+            for (var e : colEntries.entrySet()) {
+                double v = e.getValue();
+                if (Math.abs(v) > 1e-12) {
+                    rowsArr[entryCount] = e.getKey();
+                    valsArr[entryCount] = v;
+                    entryCount++;
+                }
+            }
+            if (entryCount == 0) continue;
+
+            // Machine variants: 1 column if owned/handcraftable/machine-less; up to maxMachinesPerRecipeCols for unowned.
+            if (cone.recHandCraftable[r]
+                    || cone.recCompatMachines[r].isEmpty()
+                    || isOwnedOrFreeMachine(cone, r, fac, ownedMachines, ownedCaps)) {
+                MachineEntry ownedM = pickOwnedMachine(cone, r, fac, ownedMachines, ownedCaps);
+                appendColumn(
+                    colStartBuf,
+                    rowIdxBuf,
+                    valBuf,
+                    ubBuf,
+                    rowsArr,
+                    valsArr,
+                    entryCount,
+                    Double.POSITIVE_INFINITY
+                );
+                colMetas.add(new ColumnMeta(ColumnKind.recipe, r, -1, ownedM, true, primaryUnstockedCat, null));
+                if (primaryUnstockedCat >= 0) {
+                    unstockedCatCoverage.merge(primaryUnstockedCat, 1, Integer::sum);
+                }
+            } else {
+                int added = 0;
+                for (MachineEntry m : cone.recCompatMachines[r]) {
+                    if (added >= maxMachinesPerRecipeCols) break;
+                    if (!guidance.isWillingToBuild(m)) continue;
+                    appendColumn(
+                        colStartBuf,
+                        rowIdxBuf,
+                        valBuf,
+                        ubBuf,
+                        rowsArr,
+                        valsArr,
+                        entryCount,
+                        Double.POSITIVE_INFINITY
+                    );
+                    colMetas.add(new ColumnMeta(ColumnKind.recipe, r, added, m, false, primaryUnstockedCat, null));
+                    machineCoverage.merge(m, 1, Integer::sum);
+                    if (primaryUnstockedCat >= 0) {
+                        unstockedCatCoverage.merge(primaryUnstockedCat, 1, Integer::sum);
+                    }
+                    added++;
+                }
+            }
+        }
+
+        // 4b. Stock columns (0 <= u_i <= usableStock[i]).
+        if (!ignoreStock) {
+            for (int u = 0; u < nodeCount; u++) {
+                if (cone.bannedRes[u] || effectiveStock[u] <= 0L) continue;
+                appendSingleton(colStartBuf, rowIdxBuf, valBuf, ubBuf, u, 1.0, (double) effectiveStock[u]);
+                colMetas.add(new ColumnMeta(ColumnKind.stock, u, -1, null, true, -1, null));
+            }
+        }
+
+        // 4c. Acquire columns (0 <= a_i <= guaranteedQuantity).
+        for (int u = 0; u < nodeCount; u++) {
+            if (cone.bannedRes[u]) continue;
+            AcquisitionOption opt = cone.acquireOption[u];
+            boolean freeOrOverride = cone.freeBase[u] || guidance.overriddenUnitCost(cone.resKeys[u]).isPresent();
+            if (!freeOrOverride && opt == null) continue;
+            if (!freeOrOverride && forbidTrips && opt != null && opt.requiresFieldTrip()) continue;
+            double ub = Double.POSITIVE_INFINITY;
+            if (!freeOrOverride && opt != null && opt.guaranteedQuantity() < Long.MAX_VALUE) {
+                if (opt.guaranteedQuantity() <= 0L) continue;
+                ub = (double) opt.guaranteedQuantity();
+            }
+            appendSingleton(colStartBuf, rowIdxBuf, valBuf, ubBuf, u, 1.0, ub);
+            colMetas.add(new ColumnMeta(ColumnKind.acquire, u, -1, null, true, -1, null));
+        }
+
+        // 4d. AutomatedLine columns (buffered + continuous stream).
+        for (int u = 0; u < nodeCount; u++) {
+            if (cone.bannedRes[u]) continue;
+            AutomatedLine line = cone.bestLine[u];
+            if (line == null) continue;
+            if (line.bufferedStock() > 0L) {
+                appendSingleton(colStartBuf, rowIdxBuf, valBuf, ubBuf, u, 1.0, (double) line.bufferedStock());
+                colMetas.add(new ColumnMeta(ColumnKind.lineBuffered, u, 0, null, true, -1, null));
+            }
+            if (line.throughputPerMinute() > 0.0) {
+                appendSingleton(colStartBuf, rowIdxBuf, valBuf, ubBuf, u, 1.0, Double.POSITIVE_INFINITY);
+                colMetas.add(new ColumnMeta(ColumnKind.lineStream, u, 0, null, true, -1, null));
+            }
+        }
+
+        // 4e. Shared Tag-pool routing columns (z_{p,c}: -1 in resource c, +1 in tag pool row).
+        for (TagPoolMeta pool : tagPoolsList) {
+            int poolRow = pool.rowIndex();
+            for (int candU : pool.candidateReps()) {
+                colStartBuf.add(rowIdxBuf.size);
+                rowIdxBuf.add(candU);
+                valBuf.add(-1.0);
+                rowIdxBuf.add(poolRow);
+                valBuf.add(1.0);
+                ubBuf.add(Double.POSITIVE_INFINITY);
+                colMetas.add(new ColumnMeta(ColumnKind.tagRoute, pool.poolIndex(), candU, null, true, -1, pool.tag()));
+            }
+        }
+
+        // 4f. Surplus columns (-1 on every resource row and Tag-pool row).
+        for (int row = 0; row < numRows; row++) {
+            appendSingleton(colStartBuf, rowIdxBuf, valBuf, ubBuf, row, -1.0, Double.POSITIVE_INFINITY);
+            colMetas.add(new ColumnMeta(ColumnKind.surplus, row, -1, null, true, -1, null));
+        }
+
+        colStartBuf.add(rowIdxBuf.size);
+        int numCols = colMetas.size();
+        ColumnMeta[] colArray = colMetas.toArray(new ColumnMeta[0]);
+        TagPoolMeta[] poolArray = tagPoolsList.toArray(new TagPoolMeta[0]);
+
+        RevisedSimplexSolver.SparseLpProblem skeleton = new RevisedSimplexSolver.SparseLpProblem(
+            numRows,
+            numCols,
+            colStartBuf.toArray(),
+            rowIdxBuf.toArray(),
+            valBuf.toArray(),
+            rhs,
+            new double[numCols],
+            ubBuf.toArray()
+        );
+        BuiltConeLp built = new BuiltConeLp(
+            cone,
+            request,
+            meta,
+            opts,
+            skeleton,
+            colArray,
+            poolArray,
+            slotToTagPool,
+            catSlotToTagPool,
+            resHasPinned,
+            machineCoverage,
+            unstockedCatCoverage,
+            demandScale
+        );
+        double[] costs = computeCostVector(built, effectiveWeights, irlsState);
+        return built.withCosts(costs);
+    }
+
+    /**
+     * Recomputes only the objective vector {@code c} for an existing {@link BuiltConeLp}, preserving
+     * matrix {@code A}, RHS {@code b}, and bounds {@code u} for zero-Phase-I warm starts.
+     */
+    public static BuiltConeLp recomputeCosts(
+        BuiltConeLp built,
+        CostWeights effectiveWeights,
+        IrlsState irlsState
+    ) {
+        double[] newCosts = computeCostVector(built, effectiveWeights, irlsState == null ? IrlsState.initial : irlsState);
+        return built.withCosts(newCosts);
+    }
+
+    private static double[] computeCostVector(
+        BuiltConeLp built,
+        CostWeights weights,
+        IrlsState irls
+    ) {
+        ConeModel cone = built.cone();
+        PlanningRequest request = built.request();
+        CostMetadataProvider meta = built.meta();
+        FacilitySnapshot fac = request.context().facilities();
+        HumanGuidanceView guidance = request.context().guidance();
+        InventorySnapshot inv = request.context().inventory();
+        PreferenceModifiers.StockReferenceMode stockMode = request.profile().modifiers().stockMode();
+        double delta = built.options().irlsDelta();
+        long demandScale = built.demandScale();
+        boolean isWarmRound = irls.prevResourceDuals() != null;
+
+        ColumnMeta[] cols = built.columns();
+        double[] costs = new double[cols.length];
+
+        for (int j = 0; j < cols.length; j++) {
+            ColumnMeta cm = cols[j];
+            costs[j] = switch (cm.kind()) {
+                case recipe -> computeRecipeCost(
+                    j,
+                    cm,
+                    cone,
+                    fac,
+                    guidance,
+                    weights,
+                    meta,
+                    irls,
+                    built,
+                    delta,
+                    demandScale,
+                    isWarmRound
+                );
+                case stock -> computeStockCost(cm.primaryId(), cone, inv, guidance, weights, stockMode, irls, demandScale);
+                case acquire -> computeAcquireCost(cm.primaryId(), cone, guidance, weights, irls, delta, demandScale, isWarmRound);
+                case lineBuffered -> computeLineCost(cm.primaryId(), true, cone, weights, irls, delta, demandScale, isWarmRound);
+                case lineStream -> computeLineCost(cm.primaryId(), false, cone, weights, irls, delta, demandScale, isWarmRound);
+                case tagRoute -> computeTagRouteCost(cm, cone, guidance);
+                case surplus -> computeSurplusCost(cm.primaryId(), cone);
+            };
+        }
+        return costs;
+    }
+
+    private static double computeRecipeCost(
+        int colIdx,
+        ColumnMeta cm,
+        ConeModel cone,
+        FacilitySnapshot fac,
+        HumanGuidanceView guidance,
+        CostWeights weights,
+        CostMetadataProvider meta,
+        IrlsState irls,
+        BuiltConeLp built,
+        double delta,
+        long demandScale,
+        boolean isWarmRound
+    ) {
+        int r = cm.primaryId();
+        CompiledRecipe rec = cone.recObjects[r];
+        Optional<MachineEntry> machOpt = Optional.ofNullable(cm.chosenMachine());
+        boolean autoAvail = fac.automatedRecipe(rec.key()).isPresent();
+
+        // Marginal variable crafting cost per batch (using sub-unit fluid normalization where applicable).
+        long refBatches = referenceBatchScale(cone, r);
+        CostVector refVec = StepCosts.craftCost(rec, refBatches, machOpt, autoAvail, fac, meta);
+        double varScalar = (weights.humanActiveWeight() * refVec.humanActiveSeconds()
+                + weights.passiveWaitWeight() * refVec.passiveWaitSeconds()) / (double) refBatches;
+
+        // Fixed cognitive friction per step, amortized via IRLS.
+        double stepFriction = weights.cognitiveFrictionWeight() * refVec.cognitiveFriction() * weights.stepToSeconds();
+        double prevRecFlow = isWarmRound
+                ? irls.recipeColFlow().getOrDefault(colIdx, 0.0)
+                : Math.max(1.0, (double) demandScale / Math.max(1L, primaryOutAmount(cone, r)));
+        double amortizedStep = stepFriction / Math.max(delta, prevRecFlow);
+
+        // Fixed machine setup + estimated machine item cost for unowned machines, amortized via IRLS.
+        double amortizedMach = 0.0;
+        if (!cm.machineOwned() && cm.chosenMachine() != null) {
+            MachineEntry m = cm.chosenMachine();
+            double setupCost = weights.scalarize(
+                StepCosts.provisionMachineCost(m, rec.key().systemId(), rec.systemTags(), 1, meta)
+            );
+            double machItemEst = estimateResourceCost(
+                m.contentKey().map(cone::localRes).orElse(-1),
+                cone,
+                weights,
+                irls,
+                setupCost * 1.5 + 30.0
+            );
+            double totalMachBuild = setupCost + machItemEst;
+            double machDenom;
+            if (isWarmRound) {
+                machDenom = Math.max(delta, irls.machineFlow().getOrDefault(m, 0.0));
+            } else {
+                // Round 0 coverage boost breaks ties cleanly toward shared multi-recipe machines (e.g. tc09).
+                int cov = Math.max(1, built.machineConeCoverage().getOrDefault(m, 1));
+                machDenom = Math.max(1.0, (double) cov * Math.min(8.0, (double) demandScale));
+            }
+            amortizedMach = totalMachBuild / machDenom;
+        }
+
+        // Fixed one-time unstocked non-degrading catalyst cost, amortized via IRLS.
+        double amortizedCat = 0.0;
+        int catU = cm.unstockedCatRes();
+        if (catU >= 0) {
+            double catEst = estimateResourceCost(catU, cone, weights, irls, 25.0);
+            double catDenom = isWarmRound
+                    ? Math.max(delta, irls.catalystFlow().getOrDefault(catU, 0.0))
+                    : Math.max(1.0, built.unstockedCatConeCoverage().getOrDefault(catU, 1));
+            amortizedCat = catEst / catDenom;
+        }
+
+        double softMult = guidance.softCostMultiplier(rec.key(), machOpt);
+        double total = (varScalar + amortizedStep + amortizedMach + amortizedCat) * softMult;
+
+        // Hard-pin preference: penalize competing non-pinned producers of pinned outputs (keeps all costs > 0).
+        if (built.options().enforcePinnedPreference()) {
+            if (cone.recPinned[r]) {
+                total *= 0.02;
+            } else {
+                for (int oi = cone.outStart[r]; oi < cone.outStart[r + 1]; oi++) {
+                    if (built.resourceHasPinnedProducer()[cone.outRes[oi]]) {
+                        total += nonPinnedCompetitorPenalty;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // Advisory penalties (non-pinned).
+        if (!cone.recPinned[r]) {
+            if (cone.recAdvisory[r] == RecipeAdvisory.discouraged) {
+                total += discouragedPenalty;
+            } else if (cone.recAdvisory[r] == RecipeAdvisory.lastResort) {
+                total += lastResortPenalty;
+            }
+        }
+
+        return Math.max(minRecipeCostFloor, total);
+    }
+
+    private static double computeStockCost(
+        int u,
+        ConeModel cone,
+        InventorySnapshot inv,
+        HumanGuidanceView guidance,
+        CostWeights weights,
+        PreferenceModifiers.StockReferenceMode stockMode,
+        IrlsState irls,
+        long demandScale
+    ) {
+        ComponentStackKey rk = cone.resKeys[u];
+        boolean isProtected = inv.isProtectedFromGenericTag(rk);
+        double alphaOpp = stockMode.defaultAlphaOpp();
+        if (isProtected) {
+            alphaOpp = Math.max(alphaOpp, 0.85);
+        }
+
+        double refUnit = 0.0;
+        AcquisitionOption opt = cone.acquireOption[u];
+        if (opt != null && !cone.freeBase[u]) {
+            CostVector acqEst = StepCosts.acquireUnitEstimate(rk, opt, demandScale, false);
+            refUnit = weights.scalarize(acqEst) * guidance.resourceSoftMultiplier(rk);
+        } else if (irls.prevResourceDuals() != null && u < irls.prevResourceDuals().length) {
+            double dual = irls.prevResourceDuals()[u];
+            if (Double.isFinite(dual) && dual > 0.0) {
+                refUnit = dual;
+            }
+        }
+
+        if (refUnit <= 0.0) {
+            refUnit = isProtected ? 80.0 : (0.15 / StepCosts.unitScale(rk));
+        }
+
+        // Keep stock cost strictly below full replacement so existing stock is utilized when worthwhile,
+        // while still protecting rare items against cheap alternatives in Tag slots.
+        double capFactor = isProtected ? 0.92 : Math.min(0.65, alphaOpp);
+        double cost = refUnit * capFactor;
+        return Math.max(5e-5 / StepCosts.unitScale(rk), cost);
+    }
+
+    private static double computeAcquireCost(
+        int u,
+        ConeModel cone,
+        HumanGuidanceView guidance,
+        CostWeights weights,
+        IrlsState irls,
+        double delta,
+        long demandScale,
+        boolean isWarmRound
+    ) {
+        ComponentStackKey rk = cone.resKeys[u];
+        double invScale = 1.0 / StepCosts.unitScale(rk);
+        if (cone.freeBase[u]) {
+            return Math.max(2e-5, weights.scalarize(StepCosts.freeBaseCost) * invScale);
+        }
+        AcquisitionOption opt = cone.acquireOption[u];
+        if (opt == null) {
+            return Math.max(2e-5, weights.scalarize(StepCosts.freeBaseCost) * invScale);
+        }
+        // Separate marginal per-unit cost from fixed per-trip episode cost (amortized via IRLS).
+        double activeVar = opt.humanSecondsPerUnit() * invScale;
+        double passiveVar = opt.passiveSecondsPerUnit() * invScale;
+        double scarcityVar = opt.scarcityPerUnit() * invScale;
+        double fixedTrip = opt.fixedTripHumanSeconds();
+        double varScalar;
+        double fixedTripScalar;
+        if (opt.requiresFieldTrip()) {
+            varScalar = weights.tripActiveWeight() * activeVar
+                    + weights.passiveWaitWeight() * passiveVar
+                    + weights.materialScarcityWeight() * (scarcityVar * weights.scarcityToSeconds());
+            fixedTripScalar = weights.tripActiveWeight() * fixedTrip
+                    + weights.cognitiveFrictionWeight() * (1.5 * weights.stepToSeconds());
+        } else {
+            varScalar = weights.humanActiveWeight() * activeVar
+                    + weights.passiveWaitWeight() * passiveVar
+                    + weights.materialScarcityWeight() * (scarcityVar * weights.scarcityToSeconds());
+            fixedTripScalar = weights.humanActiveWeight() * fixedTrip
+                    + weights.cognitiveFrictionWeight() * (0.5 * weights.stepToSeconds());
+        }
+        String ep = opt.tripEpisodeId().isEmpty() ? ("res:" + rk.canonicalKey()) : opt.tripEpisodeId();
+        double tripDenom = isWarmRound
+                ? Math.max(delta, irls.tripEpisodeFlow().getOrDefault(ep, 0.0))
+                : Math.max(1.0, (double) demandScale * invScale);
+        double amortizedTrip = (fixedTripScalar / tripDenom) * invScale;
+        double total = (varScalar + amortizedTrip) * guidance.resourceSoftMultiplier(rk);
+        return Math.max(5e-5 * invScale, total);
+    }
+
+    private static double computeLineCost(
+        int u,
+        boolean buffered,
+        ConeModel cone,
+        CostWeights weights,
+        IrlsState irls,
+        double delta,
+        long demandScale,
+        boolean isWarmRound
+    ) {
+        AutomatedLine line = cone.bestLine[u];
+        if (line == null) {
+            return 1.0;
+        }
+        double passivePerUnit = 0.0;
+        if (!buffered && line.throughputPerMinute() > 0.0) {
+            passivePerUnit = weights.passiveWaitWeight() * (60.0 / line.throughputPerMinute());
+        }
+        double fixedPull = weights.humanActiveWeight() * line.humanAttentionSecondsPerPull()
+                + weights.cognitiveFrictionWeight() * (0.2 * weights.stepToSeconds());
+        double lineDenom = isWarmRound
+                ? Math.max(delta, irls.lineFlow().getOrDefault(u, 0.0))
+                : Math.max(1.0, (double) demandScale);
+        double amortizedPull = fixedPull / lineDenom;
+        return Math.max(2e-5, passivePerUnit + amortizedPull);
+    }
+
+    private static double computeTagRouteCost(ColumnMeta cm, ConeModel cone, HumanGuidanceView guidance) {
+        TagKey<?> tag = cm.routeTag();
+        if (tag != null) {
+            Optional<ComponentStackKey> pref = guidance.preferredTagMember(tag);
+            if (pref.isPresent()) {
+                ComponentStackKey candKey = cone.resKeys[cm.secondaryId()];
+                if (pref.get().equals(candKey)) {
+                    return tagRouteBaseCost * 0.1;
+                }
+                double tagMult = guidance.tagSoftMultiplier(tag);
+                if (tagMult < 1.0) {
+                    // Add a modest preference margin to steer Tag selection toward soft-preferred member.
+                    return tagRouteBaseCost + (1.0 - tagMult) * 1.5;
+                }
+            }
+        }
+        return tagRouteBaseCost;
+    }
+
+    private static double computeSurplusCost(int row, ConeModel cone) {
+        if (row < cone.nodeCount) {
+            return surplusPenaltyBase / StepCosts.unitScale(cone.resKeys[row]);
+        }
+        return surplusPenaltyBase;
+    }
+
+    private static double estimateResourceCost(
+        int u,
+        ConeModel cone,
+        CostWeights weights,
+        IrlsState irls,
+        double fallback
+    ) {
+        if (u < 0 || u >= cone.nodeCount) {
+            return fallback;
+        }
+        if (irls.prevResourceDuals() != null && u < irls.prevResourceDuals().length) {
+            double d = irls.prevResourceDuals()[u];
+            if (Double.isFinite(d) && d > 0.0) {
+                return d;
+            }
+        }
+        if (cone.usableStock[u] > 0L) {
+            return 0.5;
+        }
+        AcquisitionOption opt = cone.acquireOption[u];
+        if (opt != null) {
+            return weights.scalarize(StepCosts.acquireUnitEstimate(cone.resKeys[u], opt, 1L, cone.freeBase[u]));
+        }
+        return fallback;
+    }
+
+    private static long referenceBatchScale(ConeModel cone, int r) {
+        int os = cone.outStart[r];
+        int oe = cone.outStart[r + 1];
+        if (oe <= os) return 1L;
+        long maxDiv = 1L;
+        for (int oi = os; oi < oe; oi++) {
+            long stdUnit = cone.resKeys[cone.outRes[oi]].stackType().quantity();
+            if (stdUnit <= 1L) return 1L;
+            long perBatch = Math.max(1L, cone.outAmount[oi]);
+            if (perBatch < stdUnit) {
+                maxDiv = Math.max(maxDiv, stdUnit / perBatch);
+            }
+        }
+        return maxDiv;
+    }
+
+    private static long primaryOutAmount(ConeModel cone, int r) {
+        int os = cone.outStart[r];
+        return os < cone.outStart[r + 1] ? Math.max(1L, cone.outAmount[os]) : 1L;
+    }
+
+    private static int[] filterSlotRepsForPool(
+        ConeModel cone,
+        int pos,
+        int cs,
+        int ce,
+        long[] effectiveStock,
+        InventorySnapshot inv,
+        PreferenceModifiers.StockReferenceMode stockMode
+    ) {
+        int len = ce - cs;
+        TagKey<?> tag = cone.inTag[pos];
+        boolean checkProtected = tag != null && stockMode.blockProtectedGenericTag();
+        int[] raw = new int[len];
+        int[] nonProtected = checkProtected ? new int[len] : null;
+        int npLen = 0;
+        for (int i = 0; i < len; i++) {
+            int rep = cone.lpClassRep[cs + i];
+            raw[i] = rep;
+            if (nonProtected != null) {
+                boolean blocked = effectiveStock[rep] > 0L
+                        && PassBInventoryModel.isForbiddenForGenericTag(cone.resKeys[rep], inv, stockMode);
+                if (!blocked) {
+                    nonProtected[npLen++] = rep;
+                }
+            }
+        }
+        int[] chosen = (nonProtected != null && npLen > 0) ? Arrays.copyOf(nonProtected, npLen) : raw;
+        Arrays.sort(chosen);
+        return chosen;
+    }
+
+    private static int registerTagPool(
+        @Nullable TagKey<?> tag,
+        int[] sortedReps,
+        int nodeCount,
+        Map<TagPoolKey, Integer> poolByKey,
+        List<TagPoolMeta> tagPoolsList
+    ) {
+        TagPoolKey key = new TagPoolKey(tag, sortedReps);
+        Integer existing = poolByKey.get(key);
+        if (existing != null) {
+            return existing;
+        }
+        int idx = tagPoolsList.size();
+        poolByKey.put(key, idx);
+        tagPoolsList.add(new TagPoolMeta(idx, nodeCount + idx, tag, sortedReps));
+        return idx;
+    }
+
+    private static boolean isOwnedOrFreeMachine(
+        ConeModel cone,
+        int r,
+        FacilitySnapshot fac,
+        Set<MachineEntry> ownedMachines,
+        Set<MachineCapabilityId> ownedCaps
+    ) {
+        MachineCapabilityId cap = cone.recCapability[r];
+        if (cap != null && ownedCaps.contains(cap)) {
+            return true;
+        }
+        for (MachineEntry m : cone.recCompatMachines[r]) {
+            if ((m instanceof WorldInteractionMachineEntry special && !special.requiresProvisioning())
+                    || ownedMachines.contains(m)
+                    || fac.ownsMachineFor(m)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static @Nullable MachineEntry pickOwnedMachine(
+        ConeModel cone,
+        int r,
+        FacilitySnapshot fac,
+        Set<MachineEntry> ownedMachines,
+        Set<MachineCapabilityId> ownedCaps
+    ) {
+        for (MachineEntry m : cone.recCompatMachines[r]) {
+            if ((m instanceof WorldInteractionMachineEntry special && !special.requiresProvisioning())
+                    || ownedMachines.contains(m)
+                    || fac.ownsMachineFor(m)) {
+                return m;
+            }
+        }
+        MachineCapabilityId cap = cone.recCapability[r];
+        if (cap != null && ownedCaps.contains(cap)) {
+            for (OwnedMachineGroup g : fac.ownedMachines()) {
+                if (g.count() > 0 && g.capability().equals(cap)) {
+                    return g.machine();
+                }
+            }
+            return cone.recCompatMachines[r].isEmpty() ? null : cone.recCompatMachines[r].get(0);
+        }
+        return null;
+    }
+
+    private static void appendSingleton(
+        IntBuf colStart,
+        IntBuf rowIdx,
+        DoubleBuf vals,
+        DoubleBuf ubs,
+        int row,
+        double val,
+        double ub
+    ) {
+        colStart.add(rowIdx.size);
+        rowIdx.add(row);
+        vals.add(val);
+        ubs.add(ub);
+    }
+
+    private static void appendColumn(
+        IntBuf colStart,
+        IntBuf rowIdx,
+        DoubleBuf vals,
+        DoubleBuf ubs,
+        int[] rows,
+        double[] values,
+        int count,
+        double ub
+    ) {
+        colStart.add(rowIdx.size);
+        for (int i = 0; i < count; i++) {
+            rowIdx.add(rows[i]);
+            vals.add(values[i]);
+        }
+        ubs.add(ub);
+    }
+
+    private static final class TagPoolKey {
+        private final @Nullable TagKey<?> tag;
+        private final int[] reps;
+        private final int hash;
+
+        TagPoolKey(@Nullable TagKey<?> tag, int[] reps) {
+            this.tag = tag;
+            this.reps = reps.clone();
+            this.hash = 31 * Objects.hashCode(tag) + Arrays.hashCode(this.reps);
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (this == o) return true;
+            if (!(o instanceof TagPoolKey other)) return false;
+            return Objects.equals(tag, other.tag) && Arrays.equals(reps, other.reps);
+        }
+    }
+
+    private static final class IntBuf {
+        private int[] data;
+        int size;
+
+        IntBuf(int initialCap) {
+            this.data = new int[Math.max(16, initialCap)];
+        }
+
+        void add(int v) {
+            if (size == data.length) {
+                data = Arrays.copyOf(data, data.length * 2);
+            }
+            data[size++] = v;
+        }
+
+        int[] toArray() {
+            return Arrays.copyOf(data, size);
+        }
+    }
+
+    private static final class DoubleBuf {
+        private double[] data;
+        int size;
+
+        DoubleBuf(int initialCap) {
+            this.data = new double[Math.max(16, initialCap)];
+        }
+
+        void add(double v) {
+            if (size == data.length) {
+                data = Arrays.copyOf(data, data.length * 2);
+            }
+            data[size++] = v;
+        }
+
+        double[] toArray() {
+            return Arrays.copyOf(data, size);
+        }
+    }
+}

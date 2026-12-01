@@ -257,11 +257,14 @@ public final class ConeExtractor {
                     continue;
                 }
                 int vDepth = nodeDepth.getOrDefault(v, 2);
+                boolean inScc = graph.sccTopology() != null && graph.sccTopology().isInNonTrivialScc(v);
                 int depthCap = vDepth == 0
                         ? maxProdPerRes
                         : (vDepth == 1
                                 ? Math.min(maxProdPerRes, 8)
-                                : (vDepth == 2 ? Math.min(maxProdPerRes, 4) : Math.min(maxProdPerRes, 3)));
+                                : (vDepth == 2
+                                        ? Math.min(maxProdPerRes, 4)
+                                        : (inScc ? Math.min(maxProdPerRes, 6) : Math.min(maxProdPerRes, 3))));
                 if (wave >= depthCap && !hasAnyPinRule) {
                     continue;
                 }
@@ -946,18 +949,43 @@ public final class ConeExtractor {
             }
         }
 
+        // 5b. Non-monotone LP-eligible recipe flags (retains SCC closing edges and sourceless cycles).
+        boolean[] lpRecActive = new boolean[recipeCount];
+        boolean[] hasLpProducer = new boolean[nodeCount];
+        for (int r = 0; r < recipeCount; r++) {
+            if (outStart[r + 1] <= outStart[r]) {
+                continue;
+            }
+            boolean allSlotsHaveCand = true;
+            for (int ss = stratSlotStart[r]; ss < stratSlotStart[r + 1]; ss++) {
+                if (stratSlotCands[ss].length == 0) {
+                    allSlotsHaveCand = false;
+                    break;
+                }
+            }
+            if (!allSlotsHaveCand) {
+                continue;
+            }
+            lpRecActive[r] = true;
+            for (int oi = outStart[r]; oi < outStart[r + 1]; oi++) {
+                hasLpProducer[outRes[oi]] = true;
+            }
+        }
+
         // 6. Memoized OR-slot quotient (A3) + binding-level monotone filtering.
         String[] leafSigMemo = new String[nodeCount];
         boolean[] isSingletonRes = new boolean[nodeCount];
+        boolean[] isLpSingletonRes = new boolean[nodeCount];
         for (int u = 0; u < nodeCount; u++) {
-            if (usableStock[u] > 0L
+            boolean baseSingle = usableStock[u] > 0L
                     || bestLines[u] != null
                     || hasActiveProducer[u]
                     || isCoproduced[u]
                     || guidanceTouchedRes.contains(resKeys[u])
-                    || acqOpts[u] == null) {
-                isSingletonRes[u] = true;
-            } else {
+                    || acqOpts[u] == null;
+            isSingletonRes[u] = baseSingle;
+            isLpSingletonRes[u] = baseSingle || hasLpProducer[u];
+            if (!baseSingle) {
                 CostVector unitCost = StepCosts.acquireCost(resKeys[u], acqOpts[u], 1L, freeBase[u]);
                 leafSigMemo[u] = unitCost.quantizedSignature();
             }
@@ -971,10 +999,14 @@ public final class ConeExtractor {
         SlotMatchMode[] inMatchMode = new SlotMatchMode[totalInSlots];
         int[] inOrigCandCount = new int[totalInSlots];
         int[] inClassStart = new int[totalInSlots + 1];
+        int[] lpInClassStart = new int[totalInSlots + 1];
 
         IntList classRepList = new IntList(totalInSlots * 2);
         IntList classMemStartList = new IntList(totalInSlots * 2);
         IntList classMemResList = new IntList(totalInSlots * 4);
+        IntList lpClassRepList = new IntList(totalInSlots * 2);
+        IntList lpClassMemStartList = new IntList(totalInSlots * 2);
+        IntList lpClassMemResList = new IntList(totalInSlots * 4);
         int collapsedOr = 0;
 
         int inCur = 0;
@@ -993,8 +1025,11 @@ public final class ConeExtractor {
                 inMatchMode[inCur] = slot.matchMode();
                 inOrigCandCount[inCur] = slot.candidates().size();
                 inClassStart[inCur] = classRepList.size();
+                lpInClassStart[inCur] = lpClassRepList.size();
 
                 int[] rawLocal = stratSlotCands[baseSS + i];
+                TagKey<?> tag = inTag[inCur];
+                ComponentStackKey prefTag = tag != null ? guidance.preferredTagMember(tag).orElse(null) : null;
                 if (recActive[r] != ConeModel.activeNone && rawLocal.length > 0) {
                     // Filter to reachable & (when in SCC and not convert-only) monotone candidates.
                     boolean requireMono = enforceMonotone && recActive[r] == ConeModel.activeStandard;
@@ -1005,8 +1040,6 @@ public final class ConeExtractor {
                     if (filtered.length == 0 && recActive[r] != ConeModel.activeNone) {
                         filtered = filterReachable(rawLocal, tier, ConeModel.infTier);
                     }
-                    TagKey<?> tag = inTag[inCur];
-                    ComponentStackKey prefTag = tag != null ? guidance.preferredTagMember(tag).orElse(null) : null;
                     collapsedOr += buildQuotientClasses(
                         filtered,
                         prefTag,
@@ -1019,12 +1052,27 @@ public final class ConeExtractor {
                         classMemResList
                     );
                 }
+                if (lpRecActive[r] && rawLocal.length > 0) {
+                    buildQuotientClasses(
+                        rawLocal,
+                        prefTag,
+                        isLpSingletonRes,
+                        leafSigMemo,
+                        ig,
+                        resGlobalId,
+                        lpClassRepList,
+                        lpClassMemStartList,
+                        lpClassMemResList
+                    );
+                }
                 inCur++;
             }
         }
         inStart[recipeCount] = inCur;
         inClassStart[inCur] = classRepList.size();
         classMemStartList.add(classMemResList.size());
+        lpInClassStart[inCur] = lpClassRepList.size();
+        lpClassMemStartList.add(lpClassMemResList.size());
 
         // Pack catalysts CSR.
         int[] catStart = new int[recipeCount + 1];
@@ -1032,7 +1080,9 @@ public final class ConeExtractor {
         int[] catDurCost = new int[totalCatSlots];
         int[] catMaxDur = new int[totalCatSlots];
         int[] catCandStart = new int[totalCatSlots + 1];
+        int[] lpCatCandStart = new int[totalCatSlots + 1];
         IntList catCandResList = new IntList(totalCatSlots * 2);
+        IntList lpCatCandResList = new IntList(totalCatSlots * 2);
         int catCur = 0;
         for (int r = 0; r < recipeCount; r++) {
             CompiledRecipe rec = recObjects[r];
@@ -1044,16 +1094,19 @@ public final class ConeExtractor {
                 catDurCost[catCur] = cat.durabilityCostPerBatch();
                 catMaxDur[catCur] = cat.maxDurability();
                 catCandStart[catCur] = catCandResList.size();
+                lpCatCandStart[catCur] = lpCatCandResList.size();
                 for (int u : stratSlotCands[baseCatSS + i]) {
                     if (tier[u] < ConeModel.infTier) {
                         catCandResList.add(u);
                     }
+                    lpCatCandResList.add(u);
                 }
                 catCur++;
             }
         }
         catStart[recipeCount] = catCur;
         catCandStart[catCur] = catCandResList.size();
+        lpCatCandStart[catCur] = lpCatCandResList.size();
 
         // 7. Build local Producer CSR (ordered by rank per output resource).
         List<List<Integer>> localProds = new ArrayList<>(nodeCount);
@@ -1174,6 +1227,7 @@ public final class ConeExtractor {
             recCompatMachines,
             recActive,
             recPsi,
+            lpRecActive,
             inStart,
             inSlotIndex,
             inAmount,
@@ -1184,12 +1238,18 @@ public final class ConeExtractor {
             classRepList.toArray(),
             classMemStartList.toArray(),
             classMemResList.toArray(),
+            lpInClassStart,
+            lpClassRepList.toArray(),
+            lpClassMemStartList.toArray(),
+            lpClassMemResList.toArray(),
             catStart,
             catSlotIndex,
             catDurCost,
             catMaxDur,
             catCandStart,
             catCandResList.toArray(),
+            lpCatCandStart,
+            lpCatCandResList.toArray(),
             outStart,
             outRes,
             outAmount,
