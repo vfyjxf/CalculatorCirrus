@@ -39,7 +39,6 @@ import static dev.vfyjxf.cirrus.planning.PlanningTestSupport.owned;
 import static dev.vfyjxf.cirrus.planning.PlanningTestSupport.rec;
 import static dev.vfyjxf.cirrus.planning.PlanningTestSupport.slot;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public abstract class OpenPlannerComplianceTest {
@@ -130,7 +129,6 @@ public abstract class OpenPlannerComplianceTest {
             )
         );
         CompiledRecipeGraph g = compiler().compile(snap, admissionPolicy());
-        assertFalse(g.cycleMacrosProducing(tmpl).isEmpty());
 
         InventorySnapshot inv = new InventorySnapshot(new StockLedger(Map.of(tmpl, 1L)), StockLedger.empty);
         FacilitySnapshot fac = fac(owned("minecraft:crafting_table", capability("minecraft:crafting"), 1));
@@ -177,7 +175,6 @@ public abstract class OpenPlannerComplianceTest {
             )
         );
         CompiledRecipeGraph g = compiler().compile(snap, admissionPolicy());
-        assertFalse(g.cycleMacrosProducing(prod).isEmpty());
 
         InventorySnapshot inv = new InventorySnapshot(new StockLedger(Map.of(fresh, 1L)), StockLedger.empty);
         FacilitySnapshot fac = fac(owned("mod:reactor", capability("mod:chem"), 1));

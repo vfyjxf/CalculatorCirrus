@@ -21,6 +21,7 @@ import dev.vfyjxf.cirrus.api.planning.human.GuidanceScope;
 import dev.vfyjxf.cirrus.api.planning.human.HumanGuidanceView;
 import dev.vfyjxf.cirrus.api.planning.human.OverrideStockFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
+import dev.vfyjxf.cirrus.api.planning.model.CompiledCycleMacroKey;
 import dev.vfyjxf.cirrus.api.planning.model.StockLedger;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.planning.plan.CraftStep;
@@ -374,8 +375,15 @@ class PlanningAuditSessionAndVerifierRegressionTest {
                 )
             )
         );
-        assertFalse(graph.cycleMacrosProducing(product).isEmpty());
-        CompiledCycleMacro macro = graph.cycleMacrosProducing(product).get(0);
+        CompiledRecipe reactRec = graph.producersOf(product).get(0);
+        CompiledRecipe regenRec = graph.producersOf(carrier).get(0);
+        CompiledCycleMacro macro = new CompiledCycleMacro(
+            new CompiledCycleMacroKey(DefaultPlanVerifier.dynamicCycleMacroPrefix + "durability_fixture"),
+            List.of(reactRec, regenRec),
+            List.of(1L, 1L),
+            Map.of(carrier, 1L, file, 1L),
+            Map.of(reagent, -1L, product, 1L)
+        );
         DefaultPlanVerifier verifier = new DefaultPlanVerifier(graph);
 
         VerificationCertificate tenIterations = verifier.verify(

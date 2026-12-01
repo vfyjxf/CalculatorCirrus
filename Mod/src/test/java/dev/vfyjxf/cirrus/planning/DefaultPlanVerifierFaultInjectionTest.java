@@ -148,7 +148,15 @@ class DefaultPlanVerifierFaultInjectionTest {
         CompiledRecipe plateRec = g.producersOf(plate).get(0);
         CompiledRecipe packRec = g.producersOf(block).get(0);
         CompiledRecipe unpackRec = g.producersOf(ingot).get(0);
-        CompiledCycleMacro macro = g.cycleMacrosProducing(loopOut).get(0);
+        CompiledRecipe loopARec = g.producersOf(loopOut).get(0);
+        CompiledRecipe loopBRec = g.producersOf(fresh).get(0);
+        CompiledCycleMacro macro = new CompiledCycleMacro(
+            new CompiledCycleMacroKey(DefaultPlanVerifier.dynamicCycleMacroPrefix + "fault_fixture"),
+            List.of(loopARec, loopBRec),
+            List.of(1L, 1L),
+            Map.of(fresh, 1L),
+            Map.of(reagent, -1L, loopOut, 1L)
+        );
 
         FacilitySnapshot fullFac = fac(
             ownedCraftingTable(),

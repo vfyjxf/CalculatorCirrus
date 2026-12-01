@@ -97,9 +97,7 @@ class UnifiedLpKernelParityAndBenchTest {
             frugal,
             generousBudget()
         );
-        PlanningResult legMix = new DefaultPlanningService(gMix).withUnifiedLpKernel(false).planOnce(mixReq);
-        PlanningResult lpMix = new DefaultPlanningService(gMix).withUnifiedLpKernel(true).planOnce(mixReq);
-        assertEquals(PlanningStatus.feasible, legMix.status());
+        PlanningResult lpMix = new DefaultPlanningService(gMix).planOnce(mixReq);
         assertEquals(PlanningStatus.feasible, lpMix.status());
         assertEquals(5L, lpMix.paretoPlans().get(0).preparation().toAcquireFromWorld().amountOf(stone));
         assertTrue(lpMix.paretoPlans().get(0).certificate().valid());
@@ -124,7 +122,7 @@ class UnifiedLpKernelParityAndBenchTest {
             PlanningProfile.defaultBalanced(),
             generousBudget()
         );
-        PlanningResult lpCov = new DefaultPlanningService(gCov).withUnifiedLpKernel(true).planOnce(covReq);
+        PlanningResult lpCov = new DefaultPlanningService(gCov).planOnce(covReq);
         assertEquals(PlanningStatus.feasible, lpCov.status());
         assertEquals(Set.of(machine("mod:m3")), lpCov.paretoPlans().get(0).preparation().machinesToProvision().keySet());
 
@@ -142,7 +140,7 @@ class UnifiedLpKernelParityAndBenchTest {
             PlanningProfile.defaultBalanced(),
             generousBudget()
         );
-        PlanningResult lpConflict = new DefaultPlanningService(gMix).withUnifiedLpKernel(true).planOnce(conflictReq);
+        PlanningResult lpConflict = new DefaultPlanningService(gMix).planOnce(conflictReq);
         assertEquals(PlanningStatus.infeasibleByHumanRules, lpConflict.status());
         assertTrue(lpConflict.diagnostics().conflictDiagnosis().isPresent());
         assertEquals(List.of("ban_stone"), lpConflict.diagnostics().conflictDiagnosis().get().minimalConflictRuleIds());
@@ -174,7 +172,7 @@ class UnifiedLpKernelParityAndBenchTest {
             PlanningProfile.defaultBalanced(),
             generousBudget()
         );
-        PlanningResult lpBy = new DefaultPlanningService(gByprod).withUnifiedLpKernel(true).planOnce(byReq);
+        PlanningResult lpBy = new DefaultPlanningService(gByprod).planOnce(byReq);
         assertEquals(PlanningStatus.feasible, lpBy.status());
         ProductionPlan byPlan = lpBy.paretoPlans().get(0);
         assertTrue(byPlan.certificate().valid());
@@ -216,7 +214,7 @@ class UnifiedLpKernelParityAndBenchTest {
             PlanningProfile.defaultBalanced(),
             generousBudget()
         );
-        PlanningResult lpCyc = new DefaultPlanningService(gCyc).withUnifiedLpKernel(true).planOnce(cycReq);
+        PlanningResult lpCyc = new DefaultPlanningService(gCyc).planOnce(cycReq);
         assertEquals(PlanningStatus.feasible, lpCyc.status());
         ProductionPlan cycPlan = lpCyc.paretoPlans().get(0);
         assertTrue(cycPlan.certificate().valid());
@@ -255,7 +253,7 @@ class UnifiedLpKernelParityAndBenchTest {
             PlanningProfile.defaultBalanced(),
             generousBudget()
         );
-        PlanningResult lpCut = new DefaultPlanningService(gCut).withUnifiedLpKernel(true).planOnce(cutReq);
+        PlanningResult lpCut = new DefaultPlanningService(gCut).planOnce(cutReq);
         assertEquals(PlanningStatus.feasible, lpCut.status());
         ProductionPlan cutPlan = lpCut.paretoPlans().get(0);
         assertTrue(cutPlan.certificate().valid());
@@ -287,7 +285,7 @@ class UnifiedLpKernelParityAndBenchTest {
             factoryProfile,
             generousBudget()
         );
-        PlanningResult res = new DefaultPlanningService(g).withUnifiedLpKernel(true).planOnce(req);
+        PlanningResult res = new DefaultPlanningService(g).planOnce(req);
         assertEquals(PlanningStatus.feasible, res.status());
         boolean hasValidSetupLine = res.paretoPlans().stream()
                 .anyMatch(

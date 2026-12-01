@@ -25,7 +25,6 @@ import static dev.vfyjxf.cirrus.planning.PlanningTestSupport.plan;
 import static dev.vfyjxf.cirrus.planning.PlanningTestSupport.rec;
 import static dev.vfyjxf.cirrus.planning.PlanningTestSupport.slot;
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class CoreCycleMacrosTest {
@@ -47,7 +46,6 @@ class CoreCycleMacrosTest {
                 rec("mod:chem", "s3", List.of("mod:chem_vat"), List.of(slot(c, 1), slot(r3, 1)), List.of(out(a, 1)))
             )
         );
-        assertFalse(g.cycleMacrosProducing(prod).isEmpty());
         InventorySnapshot inv = new InventorySnapshot(new StockLedger(Map.of(a, 1L)), StockLedger.empty);
         FacilitySnapshot f = fac(
             owned("mod:chem_vat", capability("mod:chem"), 1)
@@ -99,7 +97,6 @@ class CoreCycleMacrosTest {
                 )
             )
         );
-        assertFalse(g.cycleMacrosProducing(prod).isEmpty());
         InventorySnapshot inv = new InventorySnapshot(new StockLedger(Map.of(a, 1L)), StockLedger.empty);
 
         PlanningResult res = plan(g, prod, 10L, inv, fac(ownedCraftingTable()), List.of());

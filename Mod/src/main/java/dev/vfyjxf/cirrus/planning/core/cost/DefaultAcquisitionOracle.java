@@ -601,36 +601,39 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
                         hubGlobals.add(gIdx);
                     }
                 }
-                // Do not admit a symmetric regenerative CycleMacro catalyst ring (all members tied
-                // with no strict hub) whose net positive output is still unreachable; those loops
-                // require an explicit inventory working seed (e.g. CoreCycleMacrosTest).
-                if (hubGlobals.size() == comp.size() && !graph.allCycleMacros().isEmpty()) {
-                    boolean isSymmetricMacroSeedRing = false;
-                    for (var macro : graph.allCycleMacros()) {
-                        boolean producesUnreachable = false;
-                        for (var e : macro.netDeltaPerIter().entrySet()) {
-                            if (e.getValue() > 0L) {
-                                Integer outGid = resToId.get(e.getKey());
-                                if (outGid == null || !reachable[outGid]) {
-                                    producesUnreachable = true;
-                                    break;
+                // Do not admit a symmetric regenerative catalytic ring (all members tied with no strict hub)
+                // when a non-reversible intra-SCC reaction produces an external unreachable product; those
+                // catalytic loops require an explicit inventory/external working seed rather than free leaf gather.
+                if (hubGlobals.size() == comp.size()) {
+                    boolean isSymmetricCatalyticRing = false;
+                    for (int u : comp) {
+                        ComponentStackKey uk = idToRes.get(residToGlobal.get(u));
+                        for (CompiledRecipe cons : graph.consumersOf(uk)) {
+                            if (cons.isReversibleConversion()
+                                    || graph.admissionOf(cons.key().systemId()) == SystemAdmission.optInOnly) {
+                                continue;
+                            }
+                            boolean staysInComp = false;
+                            boolean emitsUnreachableExternal = false;
+                            for (var out : cons.outputs()) {
+                                Integer outGid = resToId.get(out.resource());
+                                int outRu = outGid != null ? globalToResid[outGid] : -1;
+                                if (outRu >= 0 && residScc[outRu] == cid) {
+                                    staysInComp = true;
+                                } else if (outGid == null || !reachable[outGid]) {
+                                    emitsUnreachableExternal = true;
                                 }
                             }
-                        }
-                        if (!producesUnreachable) {
-                            continue;
-                        }
-                        for (int u : comp) {
-                            if (macro.workingSeeds().containsKey(idToRes.get(residToGlobal.get(u)))) {
-                                isSymmetricMacroSeedRing = true;
+                            if (staysInComp && emitsUnreachableExternal) {
+                                isSymmetricCatalyticRing = true;
                                 break;
                             }
                         }
-                        if (isSymmetricMacroSeedRing) {
+                        if (isSymmetricCatalyticRing) {
                             break;
                         }
                     }
-                    if (isSymmetricMacroSeedRing) {
+                    if (isSymmetricCatalyticRing) {
                         continue;
                     }
                 }

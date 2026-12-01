@@ -58,12 +58,6 @@ import dev.vfyjxf.cirrus.planning.core.lp.UnifiedConePlanner;
 import dev.vfyjxf.cirrus.planning.core.select.ConditionedFrontierSelector;
 import dev.vfyjxf.cirrus.planning.core.select.DiverseParetoSelector;
 import dev.vfyjxf.cirrus.planning.core.select.TechBranchClusterer;
-import dev.vfyjxf.cirrus.planning.core.solve.ChoiceTable;
-import dev.vfyjxf.cirrus.planning.core.solve.ImprovementLoop;
-import dev.vfyjxf.cirrus.planning.core.solve.Netting;
-import dev.vfyjxf.cirrus.planning.core.solve.Potentials;
-import dev.vfyjxf.cirrus.planning.core.solve.ProductionVector;
-import dev.vfyjxf.cirrus.planning.core.solve.SchedulerAndFinalizer;
 import dev.vfyjxf.cirrus.planning.core.verify.DefaultPlanVerifier;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -107,13 +101,11 @@ public final class DefaultPlanningService implements PlanningService {
     private final List<ScoringContributor> scoringContributors;
     private final List<DecisionDetectorExtension> decisionDetectors;
     private final ConeExtractor coneExtractor;
-    private final ImprovementLoop improvementLoop;
     private final DefaultPlanVerifier verifier;
     private final DiverseParetoSelector paretoSelector;
     private final DecisionPointDetector promptDetector;
     private final ConflictMinimalCutDiagnoser conflictDiagnoser;
     private final TechBranchClusterer.ClusterAssignment techClusters;
-    private final boolean useUnifiedLpKernel;
     private final PromptSuppressionLedger suppressionLedger = new PromptSuppressionLedger();
     private final AtomicLong queryCounter = new AtomicLong(0L);
 
@@ -153,59 +145,18 @@ public final class DefaultPlanningService implements PlanningService {
         List<ScoringContributor> scoringContributors,
         List<DecisionDetectorExtension> decisionDetectors
     ) {
-        this(
-            graph,
-            costMetadata,
-            guidanceStore,
-            machinePersistenceListener,
-            scoringContributors,
-            decisionDetectors,
-            Boolean.getBoolean("cirrus.planning.unifiedLp")
-        );
-    }
-
-    public DefaultPlanningService(
-        CompiledRecipeGraph graph,
-        CostMetadataProvider costMetadata,
-        HumanGuidanceStore guidanceStore,
-        @Nullable Consumer<DeclareOwnedMachineFeedback> machinePersistenceListener,
-        List<ScoringContributor> scoringContributors,
-        List<DecisionDetectorExtension> decisionDetectors,
-        boolean useUnifiedLpKernel
-    ) {
         this.graph = Objects.requireNonNull(graph, "graph");
         this.costMetadata = Objects.requireNonNull(costMetadata, "costMetadata");
         this.guidanceStore = guidanceStore == null ? new LayeredHumanGuidanceStore() : guidanceStore;
         this.machinePersistenceListener = machinePersistenceListener;
         this.scoringContributors = scoringContributors == null ? List.of() : List.copyOf(scoringContributors);
         this.decisionDetectors = decisionDetectors == null ? List.of() : List.copyOf(decisionDetectors);
-        this.useUnifiedLpKernel = useUnifiedLpKernel;
         this.coneExtractor = new ConeExtractor(graph);
-        this.improvementLoop = new ImprovementLoop();
         this.verifier = new DefaultPlanVerifier(graph, costMetadata);
         this.paretoSelector = new DiverseParetoSelector(verifier, graph);
         this.promptDetector = new DecisionPointDetector(costMetadata);
-        this.conflictDiagnoser = new ConflictMinimalCutDiagnoser(graph, coneExtractor, costMetadata, useUnifiedLpKernel);
+        this.conflictDiagnoser = new ConflictMinimalCutDiagnoser(graph, coneExtractor, costMetadata);
         this.techClusters = TechBranchClusterer.cluster(graph);
-    }
-
-    public DefaultPlanningService withUnifiedLpKernel(boolean enabled) {
-        if (this.useUnifiedLpKernel == enabled) {
-            return this;
-        }
-        return new DefaultPlanningService(
-            graph,
-            costMetadata,
-            guidanceStore,
-            machinePersistenceListener,
-            scoringContributors,
-            decisionDetectors,
-            enabled
-        );
-    }
-
-    public boolean usesUnifiedLpKernel() {
-        return useUnifiedLpKernel;
     }
 
     public CompiledRecipeGraph graph() {
@@ -277,135 +228,27 @@ public final class DefaultPlanningService implements PlanningService {
         List<ProductionPlan> rawCandidates = new ArrayList<>();
         int coupledEvaluated = 0;
         Map<ComponentStackKey, String> unmetReasons = new TreeMap<>();
-        boolean primarySeedFound = false;
         boolean refinedFully = true;
-        @Nullable
-        Potentials primaryPot = null;
         ConeLpBuilder.@Nullable BuiltConeLp primaryLpBuilt = null;
         RevisedSimplexSolver.@Nullable SolveResult primaryLpResult = null;
 
         boolean targetsReachable = areAllTargetsReachable(cone, request);
         if (targetsReachable) {
-            if (useUnifiedLpKernel) {
-                UnifiedConePlanner.PortfolioOutcome lpOut = UnifiedConePlanner.solvePortfolio(
-                    cone,
-                    request,
-                    portfolioPresets,
-                    stage,
-                    primaryEffectiveWeights,
-                    costMetadata,
-                    workBudget
-                );
-                rawCandidates.addAll(lpOut.candidates());
-                primaryLpBuilt = lpOut.primaryBuilt();
-                primaryLpResult = lpOut.primaryLpResult();
-                unmetReasons.putAll(lpOut.unmetReasons());
-                coupledEvaluated += lpOut.irlsRoundsTotal();
-                refinedFully = lpOut.refinedFully();
-            } else {
-                ObjectivePreset primaryPreset = request.profile().preset();
-                String primaryLabel = labelForPreset(primaryPreset);
-
-                primaryPot = Potentials.solve(cone, request, primaryEffectiveWeights, costMetadata, Set.of(), Set.of());
-                ChoiceTable primaryChoices = new ChoiceTable(primaryPot);
-                ProductionPlan primarySeed = SchedulerAndFinalizer
-                        .assembleWithRepair(cone, request, primaryPot, primaryChoices, costMetadata, primaryLabel);
-
-                if (primarySeed != null) {
-                    primarySeedFound = true;
-                    rawCandidates.add(primarySeed);
-                    long primaryWorkShare = Math.max(1L, pBudget.searchWorkBudget() * 2L / 5L);
-                    if (!workBudget.isSoftTimeExceeded() && pBudget.searchWorkBudget() > 0L) {
-                        ImprovementLoop.SearchOutcome out = improvementLoop.refine(
-                            cone,
-                            request,
-                            primaryPreset,
-                            primaryEffectiveWeights,
-                            costMetadata,
-                            primaryPot,
-                            primaryChoices,
-                            primarySeed,
-                            primaryLabel,
-                            workBudget,
-                            primaryWorkShare
-                        );
-                        rawCandidates.addAll(out.discoveredPlans());
-                        coupledEvaluated += out.coupledEvaluated();
-                    } else {
-                        refinedFully = false;
-                    }
-                } else {
-                    ProductionVector diagVec = Netting.settle(cone, request, primaryPot, primaryChoices, Map.of());
-                    for (var e : diagVec.unmetReasons.entrySet()) {
-                        String detail = diagVec.rejectDetails.get(e.getKey());
-                        unmetReasons.put(e.getKey(), detail != null ? e.getValue() + ":" + detail : e.getValue());
-                    }
-                    if (diagVec.isFeasible() && !request.targets().isEmpty()) {
-                        String schedDiag = SchedulerAndFinalizer.diagnoseAssemblyFailure(
-                            cone,
-                            request,
-                            diagVec,
-                            costMetadata,
-                            primaryLabel
-                        );
-                        unmetReasons.putIfAbsent(request.targets().get(0).resource(), "SCHEDULER:" + schedDiag);
-                    }
-                }
-
-                // Multi-regime portfolio channels (including stayAtBase, quickHandcraft, factoryScale, etc.).
-                long perPerspectiveWork = Math.max(1L, pBudget.searchWorkBudget() / 6L);
-                for (ObjectivePreset preset : portfolioPresets) {
-                    if (preset == primaryPreset) continue;
-                    if (primarySeedFound && (workBudget.isSoftTimeExceeded() || workBudget.workCapHit())) {
-                        refinedFully = false;
-                        break;
-                    }
-                    if (workBudget.isHardTimeExceeded()) {
-                        refinedFully = false;
-                        break;
-                    }
-                    CostWeights w = CostWeights.forPreset(preset)
-                            .withEffectiveModifiers(preset, stage, request.profile().modifiers());
-                    String label = labelForPreset(preset);
-                    Potentials pot = Potentials.solve(cone, request, w, costMetadata, Set.of(), Set.of());
-                    ChoiceTable choices = new ChoiceTable(pot);
-                    ProductionPlan seed = SchedulerAndFinalizer
-                            .assembleWithRepair(cone, request, pot, choices, costMetadata, label);
-                    if (seed != null) {
-                        primarySeedFound = true;
-                        rawCandidates.add(seed);
-                        if (!workBudget.isSoftTimeExceeded()
-                                && !workBudget.workCapHit()
-                                && pBudget.searchWorkBudget() > 0L) {
-                            ImprovementLoop.SearchOutcome out = improvementLoop.refine(
-                                cone,
-                                request,
-                                preset,
-                                w,
-                                costMetadata,
-                                pot,
-                                choices,
-                                seed,
-                                label,
-                                workBudget,
-                                perPerspectiveWork
-                            );
-                            rawCandidates.addAll(out.discoveredPlans());
-                            coupledEvaluated += out.coupledEvaluated();
-                        } else {
-                            refinedFully = false;
-                        }
-                    }
-                }
-
-                // Tech-branch alternative route probe (M6 Channel 1/2): mask primary plan's exclusive tech cluster.
-                if (pBudget.maxReturnedPlans() > 1
-                        && !rawCandidates.isEmpty()
-                        && !workBudget.isSoftTimeExceeded()
-                        && !workBudget.workCapHit()) {
-                    probeAlternativeRoute(cone, request, primaryEffectiveWeights, rawCandidates, workBudget);
-                }
-            }
+            UnifiedConePlanner.PortfolioOutcome lpOut = UnifiedConePlanner.solvePortfolio(
+                cone,
+                request,
+                portfolioPresets,
+                stage,
+                primaryEffectiveWeights,
+                costMetadata,
+                workBudget
+            );
+            rawCandidates.addAll(lpOut.candidates());
+            primaryLpBuilt = lpOut.primaryBuilt();
+            primaryLpResult = lpOut.primaryLpResult();
+            unmetReasons.putAll(lpOut.unmetReasons());
+            coupledEvaluated += lpOut.irlsRoundsTotal();
+            refinedFully = lpOut.refinedFully();
         } else {
             collectUnreachableReasons(cone, request, unmetReasons);
         }
@@ -423,15 +266,13 @@ public final class DefaultPlanningService implements PlanningService {
                 }
             }
         }
-        Map<ComponentStackKey, Double> baselineUnitPrices = useUnifiedLpKernel
-                ? UnifiedConePlanner.extractBaselineUnitPrices(
-                    cone,
-                    primaryLpBuilt,
-                    primaryLpResult,
-                    primaryEffectiveWeights,
-                    costMetadata
-                )
-                : extractBaselineUnitPrices(cone, primaryPot);
+        Map<ComponentStackKey, Double> baselineUnitPrices = UnifiedConePlanner.extractBaselineUnitPrices(
+            cone,
+            primaryLpBuilt,
+            primaryLpResult,
+            primaryEffectiveWeights,
+            costMetadata
+        );
         Map<MachineEntry, Set<MachineCapabilityId>> capabilitiesByMachine = collectMachineCapabilities(cone);
         Map<MachineEntry, MachineReadiness.Classification> machineClasses = allCandidateMachines.isEmpty()
                 ? Map.of()
@@ -830,23 +671,6 @@ public final class DefaultPlanningService implements PlanningService {
         }
     }
 
-    private static Map<ComponentStackKey, Double> extractBaselineUnitPrices(
-        ConeModel cone,
-        @Nullable Potentials pot
-    ) {
-        if (pot == null || cone.nodeCount == 0) {
-            return Map.of();
-        }
-        Map<ComponentStackKey, Double> prices = new HashMap<>(cone.nodeCount * 2);
-        for (int u = 0; u < cone.nodeCount; u++) {
-            double c = pot.potInCost[u];
-            if (Double.isFinite(c) && c >= 0.0) {
-                prices.put(cone.resKeys[u], c);
-            }
-        }
-        return prices;
-    }
-
     private static Map<MachineEntry, Set<MachineCapabilityId>> collectMachineCapabilities(ConeModel cone) {
         if (cone.recipeCount == 0) {
             return Map.of();
@@ -860,49 +684,6 @@ public final class DefaultPlanningService implements PlanningService {
             }
         }
         return map;
-    }
-
-    private void probeAlternativeRoute(
-        ConeModel cone,
-        PlanningRequest request,
-        CostWeights effectiveWeights,
-        List<ProductionPlan> rawCandidates,
-        WorkBudget workBudget
-    ) {
-        ProductionPlan anchor = rawCandidates.get(0);
-        int probed = 0;
-        for (int i = anchor.steps().size() - 1; i >= 0 && probed < 2; i--) {
-            if (workBudget.isSoftTimeExceeded() || !workBudget.consumeWork()) {
-                return;
-            }
-            PlanStep step = anchor.steps().get(i);
-            if (!(step instanceof CraftStep cs)) continue;
-            Optional<CompiledRecipe> optRec = graph.recipeByKey(cs.recipeKey());
-            if (optRec.isEmpty()) continue;
-            int compactId = optRec.get().compactId();
-            int localR = cone.localRecipe(compactId);
-            if (localR < 0) continue;
-
-            boolean hasAlt = false;
-            for (int oi = cone.outStart[localR]; oi < cone.outStart[localR + 1]; oi++) {
-                int outU = cone.outRes[oi];
-                if (cone.prodStart[outU + 1] - cone.prodStart[outU] >= 2) {
-                    hasAlt = true;
-                    break;
-                }
-            }
-            if (!hasAlt) continue;
-            probed++;
-            ConeModel altCone = coneExtractor.extract(request, Set.of(compactId), workBudget);
-            if (!areAllTargetsReachable(altCone, request)) continue;
-            Potentials pot = Potentials.solve(altCone, request, effectiveWeights, costMetadata, Set.of(), Set.of());
-            ChoiceTable choices = new ChoiceTable(pot);
-            ProductionPlan altPlan = SchedulerAndFinalizer
-                    .assembleWithRepair(altCone, request, pot, choices, costMetadata, "cirrus.strategy.alternative_branch");
-            if (altPlan != null) {
-                rawCandidates.add(altPlan);
-            }
-        }
     }
 
     private ConeModel getOrExtractCone(PlanningRequest request, WorkBudget workBudget) {
@@ -1057,17 +838,6 @@ public final class DefaultPlanningService implements PlanningService {
                 foundLeaves++;
             }
         }
-    }
-
-    private static String labelForPreset(ObjectivePreset preset) {
-        return switch (preset) {
-            case autoSmart -> "cirrus.strategy.auto_smart";
-            case stayAtBase -> "cirrus.strategy.stay_at_base";
-            case quickHandcraft -> "cirrus.strategy.quick_handcraft";
-            case factoryScale -> "cirrus.strategy.factory_scale";
-            case frugalMaterials -> "cirrus.strategy.frugal_materials";
-            case lowCognitive -> "cirrus.strategy.low_cognitive";
-        };
     }
 
     private record ConeCacheKey(

@@ -1,7 +1,6 @@
 package dev.vfyjxf.cirrus.planning.core.graph;
 
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
-import dev.vfyjxf.cirrus.api.planning.graph.CompiledCycleMacro;
 import dev.vfyjxf.cirrus.api.planning.graph.GraphCompilationStats;
 import dev.vfyjxf.cirrus.api.planning.graph.RawIngredientSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawOutputSlot;
@@ -658,27 +657,6 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
         );
 
         graph.attachSelfAmplifyingSeeds(selfAmpSeedsByRecipe);
-        List<CompiledCycleMacro> macros = CycleMacroMiner.mine(graph, selfAmpSeedsByRecipe);
-        graph.attachMacros(macros);
-        if (!macros.isEmpty()) {
-            GraphCompilationStats finalStats = new GraphCompilationStats(
-                totalRaw,
-                n,
-                excludedInvalid,
-                excludedDisplay,
-                deduplicated,
-                reversibleCount,
-                macros.size(),
-                sccIndex.largestSccSize(),
-                excludedByPolicy,
-                excludedInsane,
-                excludedNoInputs,
-                normalizedIds[0],
-                discouragedCount,
-                lastResortCount
-            );
-            return graph.withUpdatedStats(finalStats);
-        }
         return graph;
     }
 
