@@ -18,7 +18,7 @@ import dev.vfyjxf.cirrus.api.planning.plan.SlotBinding;
 import dev.vfyjxf.cirrus.api.planning.plan.VerificationCertificate;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningRequest;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
-import dev.vfyjxf.cirrus.planning.core.solve.ImprovementLoop;
+import dev.vfyjxf.cirrus.planning.core.cost.PlanCosts;
 import dev.vfyjxf.cirrus.planning.core.verify.DefaultPlanVerifier;
 import org.jspecify.annotations.Nullable;
 
@@ -74,7 +74,7 @@ public final class DiverseParetoSelector {
             String structKey = structuralKey(stamped);
             int pinnedUsed = countPinnedRecipes(stamped, guidance);
             int advWeight = advisoryWeight(stamped, guidance);
-            double scalar = ImprovementLoop.guidedScalar(stamped, primaryWeights, guidance);
+            double scalar = PlanCosts.guidedScalar(stamped, primaryWeights, guidance);
             CandidateEntry entry = new CandidateEntry(
                 stamped,
                 structKey,

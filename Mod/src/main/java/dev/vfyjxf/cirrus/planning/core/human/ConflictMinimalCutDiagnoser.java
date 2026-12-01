@@ -13,6 +13,7 @@ import dev.vfyjxf.cirrus.planning.core.cone.ConeExtractor;
 import dev.vfyjxf.cirrus.planning.core.cone.ConeModel;
 import dev.vfyjxf.cirrus.planning.core.cost.DefaultAcquisitionOracle;
 import dev.vfyjxf.cirrus.planning.core.lang.WorkBudget;
+import dev.vfyjxf.cirrus.planning.core.lp.UnifiedConePlanner;
 import dev.vfyjxf.cirrus.planning.core.solve.ChoiceTable;
 import dev.vfyjxf.cirrus.planning.core.solve.Netting;
 import dev.vfyjxf.cirrus.planning.core.solve.Potentials;
@@ -38,15 +39,26 @@ public final class ConflictMinimalCutDiagnoser {
     private final CompiledRecipeGraph graph;
     private final ConeExtractor coneExtractor;
     private final CostMetadataProvider costMetadata;
+    private final boolean useUnifiedLpKernel;
 
     public ConflictMinimalCutDiagnoser(
         CompiledRecipeGraph graph,
         ConeExtractor coneExtractor,
         CostMetadataProvider costMetadata
     ) {
+        this(graph, coneExtractor, costMetadata, false);
+    }
+
+    public ConflictMinimalCutDiagnoser(
+        CompiledRecipeGraph graph,
+        ConeExtractor coneExtractor,
+        CostMetadataProvider costMetadata,
+        boolean useUnifiedLpKernel
+    ) {
         this.graph = Objects.requireNonNull(graph, "graph");
         this.coneExtractor = Objects.requireNonNull(coneExtractor, "coneExtractor");
         this.costMetadata = Objects.requireNonNull(costMetadata, "costMetadata");
+        this.useUnifiedLpKernel = useUnifiedLpKernel;
     }
 
     public Optional<ConflictDiagnosis> diagnose(
@@ -160,6 +172,9 @@ public final class ConflictMinimalCutDiagnoser {
         PlanningContext nextCtx = ctx.withOracleAndGuidance(oracle, filtered);
         PlanningRequest probe = new PlanningRequest(request.targets(), nextCtx, request.profile(), request.budget());
         ConeModel cone = coneExtractor.extract(probe, Set.of(), workBudget);
+        if (useUnifiedLpKernel) {
+            return UnifiedConePlanner.isFeasible(cone, probe, costMetadata, workBudget);
+        }
         for (TargetDemand td : probe.targets()) {
             int u = cone.localRes(td.resource());
             if (u < 0 || cone.tier[u] >= ConeModel.infTier) {

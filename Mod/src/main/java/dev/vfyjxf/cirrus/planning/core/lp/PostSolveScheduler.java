@@ -31,6 +31,7 @@ import dev.vfyjxf.cirrus.api.planning.plan.PlanStep;
 import dev.vfyjxf.cirrus.api.planning.plan.PreparationSummary;
 import dev.vfyjxf.cirrus.api.planning.plan.ProductionPlan;
 import dev.vfyjxf.cirrus.api.planning.plan.ProvisionMachineStep;
+import dev.vfyjxf.cirrus.api.planning.plan.SetupLineStep;
 import dev.vfyjxf.cirrus.api.planning.plan.SlotBinding;
 import dev.vfyjxf.cirrus.api.planning.plan.VerificationCertificate;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningRequest;
@@ -40,6 +41,7 @@ import dev.vfyjxf.cirrus.planning.core.cone.ConeModel;
 import dev.vfyjxf.cirrus.planning.core.cost.PlanCosts;
 import dev.vfyjxf.cirrus.planning.core.cost.StepCosts;
 import dev.vfyjxf.cirrus.planning.core.graph.IndexedRecipeGraph;
+import dev.vfyjxf.cirrus.planning.core.graph.MachineCapabilityGroups;
 import dev.vfyjxf.cirrus.planning.core.lang.Fnv1a64;
 import dev.vfyjxf.cirrus.planning.core.lang.SafeMath;
 import dev.vfyjxf.cirrus.planning.core.lang.WorkBudget;
@@ -97,18 +99,24 @@ public final class PostSolveScheduler {
     public record ScheduleOutcome(
         @Nullable ProductionPlan plan,
         List<Integer> dupeLocalRecipes,
+        boolean dupeIsConservedContainerLoop,
+        List<Integer> unseedableCycleRecipes,
         Map<ComponentStackKey, String> failureReasons
     ) {
         public static ScheduleOutcome ok(ProductionPlan plan) {
-            return new ScheduleOutcome(plan, List.of(), Map.of());
+            return new ScheduleOutcome(plan, List.of(), false, List.of(), Map.of());
         }
 
-        public static ScheduleOutcome dupe(List<Integer> offendingLocalRecipes) {
-            return new ScheduleOutcome(null, List.copyOf(offendingLocalRecipes), Map.of());
+        public static ScheduleOutcome dupe(List<Integer> offendingLocalRecipes, boolean conservedContainerLoop) {
+            return new ScheduleOutcome(null, List.copyOf(offendingLocalRecipes), conservedContainerLoop, List.of(), Map.of());
+        }
+
+        public static ScheduleOutcome unseedable(Map<ComponentStackKey, String> reasons, List<Integer> cycleRecipes) {
+            return new ScheduleOutcome(null, List.of(), false, List.copyOf(cycleRecipes), Map.copyOf(reasons));
         }
 
         public static ScheduleOutcome failed(Map<ComponentStackKey, String> reasons) {
-            return new ScheduleOutcome(null, List.of(), Map.copyOf(reasons));
+            return new ScheduleOutcome(null, List.of(), false, List.of(), Map.copyOf(reasons));
         }
     }
 
@@ -121,6 +129,37 @@ public final class PostSolveScheduler {
         CostWeights effectiveWeights,
         String strategyLabel,
         @Nullable WorkBudget budget
+    ) {
+        return schedule(built, lpResult, effectiveWeights, strategyLabel, budget, Set.of(), false);
+    }
+
+    /**
+     * Schedules and finalizes a {@link ProductionPlan} with optional recipe automation line overrides
+     * (emitting {@link SetupLineStep} for requested heavy recipes when buildable).
+     */
+    public static ScheduleOutcome schedule(
+        ConeLpBuilder.BuiltConeLp built,
+        RevisedSimplexSolver.SolveResult lpResult,
+        CostWeights effectiveWeights,
+        String strategyLabel,
+        @Nullable WorkBudget budget,
+        Set<Integer> automatedLocalRecipes
+    ) {
+        return schedule(built, lpResult, effectiveWeights, strategyLabel, budget, automatedLocalRecipes, false);
+    }
+
+    /**
+     * Full scheduling entry point with optional automation overrides and conserved container-return
+     * fallback (only enabled when strict zero-consumption cutting left no alternative route).
+     */
+    public static ScheduleOutcome schedule(
+        ConeLpBuilder.BuiltConeLp built,
+        RevisedSimplexSolver.SolveResult lpResult,
+        CostWeights effectiveWeights,
+        String strategyLabel,
+        @Nullable WorkBudget budget,
+        Set<Integer> automatedLocalRecipes,
+        boolean allowConservedContainerLoops
     ) {
         if (lpResult.status() != RevisedSimplexSolver.Status.optimal) {
             return ScheduleOutcome.failed(Map.of());
@@ -136,21 +175,32 @@ public final class PostSolveScheduler {
         for (TargetDemand td : request.targets()) {
             int u = cone.localRes(td.resource());
             if (u < 0) {
-                return ScheduleOutcome.failed(Map.of(td.resource(), "NO_SOURCE"));
+                return ScheduleOutcome.failed(Map.of(td.resource(), PlanningFailureReasons.reasonNoSource));
             }
             rootDemands.merge(u, td.amount(), SafeMath::addSaturating);
         }
 
-        AssemblyWorkspace ws = new AssemblyWorkspace(cone, request, effectiveWeights, built.meta(), initStock);
+        AssemblyWorkspace ws = new AssemblyWorkspace(
+            cone,
+            request,
+            effectiveWeights,
+            built.meta(),
+            initStock,
+            automatedLocalRecipes == null ? Set.of() : automatedLocalRecipes,
+            allowConservedContainerLoops
+        );
         SubSolveOutcome sub = assembleSubproblem(built, lpResult, rootDemands, ws, budget, 0, true);
         if (!sub.dupeRecipes.isEmpty()) {
-            return ScheduleOutcome.dupe(sub.dupeRecipes);
+            return ScheduleOutcome.dupe(sub.dupeRecipes, sub.dupeConservedContainer);
         }
         if (!sub.ok) {
+            if (!sub.unseedableRecipes.isEmpty()) {
+                return ScheduleOutcome.unseedable(sub.failureReasons, sub.unseedableRecipes);
+            }
             return ScheduleOutcome.failed(sub.failureReasons);
         }
 
-        // Provision unowned machines (Set Cover + recursive machine crafting / cyclic detach).
+        // Provision unowned machines (Set Cover + optional SetupLineStep + recursive machine crafting).
         if (!provisionAllMachines(ws, built.options(), budget)) {
             return ScheduleOutcome.failed(ws.failureReasons);
         }
@@ -167,18 +217,24 @@ public final class PostSolveScheduler {
     private record SubSolveOutcome(
         boolean ok,
         List<Integer> dupeRecipes,
+        boolean dupeConservedContainer,
+        List<Integer> unseedableRecipes,
         Map<ComponentStackKey, String> failureReasons
     ) {
         static SubSolveOutcome success() {
-            return new SubSolveOutcome(true, List.of(), Map.of());
+            return new SubSolveOutcome(true, List.of(), false, List.of(), Map.of());
         }
 
-        static SubSolveOutcome dupe(List<Integer> recipes) {
-            return new SubSolveOutcome(false, List.copyOf(recipes), Map.of());
+        static SubSolveOutcome dupe(List<Integer> recipes, boolean conservedContainer) {
+            return new SubSolveOutcome(false, List.copyOf(recipes), conservedContainer, List.of(), Map.of());
+        }
+
+        static SubSolveOutcome unseedable(Map<ComponentStackKey, String> reasons, List<Integer> recipes) {
+            return new SubSolveOutcome(false, List.of(), false, List.copyOf(recipes), reasons);
         }
 
         static SubSolveOutcome fail(Map<ComponentStackKey, String> reasons) {
-            return new SubSolveOutcome(false, List.of(), reasons);
+            return new SubSolveOutcome(false, List.of(), false, List.of(), reasons);
         }
     }
 
@@ -235,16 +291,27 @@ public final class PostSolveScheduler {
         // 2. Extract bound active recipe uses (splitting a recipe only if LP split its Tag slot).
         List<ActiveUse> activeUses = extractActiveUses(built, primal, activeTol, poolRoutes, ws.availStock);
 
-        // 3. Tarjan SCC decomposition over active recipe uses (including catalyst edges!).
-        List<List<Integer>> sccsTopo = computeActiveSccsTopological(cone, activeUses);
+        // 3. Tarjan SCC decomposition over active recipe uses (including catalyst edges,
+        //    excluding weak raw-material byproduct refunds that are predominantly externally supplied).
+        List<List<Integer>> sccsTopo = computeActiveSccsTopological(
+            cone,
+            activeUses,
+            lpStockFlow,
+            lpAcqFlow,
+            lpLineFlow,
+            ws
+        );
 
         // 4. Exact zero-consumption perpetual-motion check on every cyclic SCC.
         for (List<Integer> scc : sccsTopo) {
             boolean isCyclic = scc.size() > 1 || hasSelfDependency(cone, activeUses.get(scc.get(0)));
             if (!isCyclic) continue;
-            List<Integer> dupeCols = detectDupeInScc(cone, activeUses, scc, budget);
-            if (!dupeCols.isEmpty()) {
-                return SubSolveOutcome.dupe(dupeCols);
+            DupeCheckResult dupe = detectDupeInScc(cone, activeUses, scc, budget);
+            if (!dupe.offendingLocalRecipes.isEmpty()) {
+                if (dupe.conservedContainerOnly && ws.allowConservedContainerLoops) {
+                    continue;
+                }
+                return SubSolveOutcome.dupe(dupe.offendingLocalRecipes, dupe.conservedContainerOnly);
             }
         }
 
@@ -325,6 +392,8 @@ public final class PostSolveScheduler {
                     au,
                     allocated,
                     remDemand,
+                    dual,
+                    built.options().maskedLocalRecipes(),
                     ws,
                     allowRemainders && scc.size() == 1
                 );
@@ -349,7 +418,9 @@ public final class PostSolveScheduler {
             }
         }
 
-        // 6. Satisfy remaining leaf/external demands via stock, automated lines, and acquisition.
+        // 6. Satisfy remaining leaf/external demands via stock, automated lines, acquisition,
+        //    and a recursive sub-LP if discrete integer batch rounding exceeded partial stock / caps.
+        Map<Integer, Long> residualDeficits = new TreeMap<>();
         for (int u = 0; u < cone.nodeCount; u++) {
             long need = remDemand[u];
             if (need <= 0L) continue;
@@ -386,11 +457,43 @@ public final class PostSolveScheduler {
                 need -= use;
             }
             if (need > 0L) {
-                Map<ComponentStackKey, String> reasons = new TreeMap<>();
-                reasons.put(cone.resKeys[u], cone.bannedRes[u] ? "RESOURCE_BANNED" : "NO_SOURCE");
-                return SubSolveOutcome.fail(reasons);
+                if (cone.bannedRes[u]) {
+                    return SubSolveOutcome.fail(Map.of(cone.resKeys[u], PlanningFailureReasons.reasonResourceBanned));
+                }
+                residualDeficits.put(u, need);
             }
             remDemand[u] = 0L;
+        }
+
+        if (!residualDeficits.isEmpty()) {
+            if (depth >= maxBootstrapDepth || residualDeficits.equals(targetDemands)) {
+                Map<ComponentStackKey, String> reasons = new TreeMap<>();
+                for (int u : residualDeficits.keySet()) {
+                    reasons.put(cone.resKeys[u], PlanningFailureReasons.reasonNoSource);
+                }
+                return SubSolveOutcome.fail(reasons);
+            }
+            SubSolveOutcome residualOut = bootstrapExternally(
+                built,
+                Set.of(),
+                residualDeficits,
+                ws,
+                budget,
+                depth + 1
+            );
+            if (!residualOut.ok) {
+                if (!residualOut.dupeRecipes.isEmpty() || !residualOut.unseedableRecipes.isEmpty()) {
+                    return residualOut;
+                }
+                if (!residualOut.failureReasons.isEmpty()) {
+                    return residualOut;
+                }
+                Map<ComponentStackKey, String> reasons = new TreeMap<>();
+                for (int u : residualDeficits.keySet()) {
+                    reasons.put(cone.resKeys[u], PlanningFailureReasons.reasonNoSource);
+                }
+                return SubSolveOutcome.fail(reasons);
+            }
         }
 
         return SubSolveOutcome.success();
@@ -401,6 +504,8 @@ public final class PostSolveScheduler {
         ActiveUse au,
         Map<Integer, Long> allocated,
         long[] remDemand,
+        double[] dual,
+        Set<Integer> maskedLocalRecipes,
         AssemblyWorkspace ws,
         boolean allowBatchMixRemainder
     ) {
@@ -428,7 +533,7 @@ public final class PostSolveScheduler {
             long outPer = au.outputsPerBatch.getOrDefault(primaryOut, 1L);
             long rem = outPer > 1L ? (primaryNeed % outPer) : 0L;
             if (rem > 0L) {
-                ActiveUse alt = findCheaperRemainderRecipe(cone, au, primaryOut, rem, ws);
+                ActiveUse alt = findCheaperRemainderRecipe(cone, au, primaryOut, rem, dual, maskedLocalRecipes, ws);
                 if (alt != null) {
                     long floorB = primaryNeed / outPer;
                     long altOutPer = alt.outputsPerBatch.getOrDefault(primaryOut, 1L);
@@ -450,18 +555,23 @@ public final class PostSolveScheduler {
         ActiveUse mainUse,
         int outU,
         long remUnits,
+        double[] dual,
+        Set<Integer> maskedLocalRecipes,
         AssemblyWorkspace ws
     ) {
         long mainOutPer = mainUse.outputsPerBatch.getOrDefault(outU, 1L);
         if (mainOutPer <= 1L || remUnits <= 0L || remUnits >= mainOutPer) {
             return null;
         }
-        double mainExtraCost = estimateOneBatchFullCost(cone, mainUse, ws);
+        double mainExtraCost = estimateOneBatchFullCost(cone, mainUse, dual, ws);
+        if (!Double.isFinite(mainExtraCost)) {
+            return null;
+        }
         ActiveUse bestAlt = null;
         double bestAltCost = mainExtraCost - 1e-6;
 
         for (int r = 0; r < cone.recipeCount; r++) {
-            if (r == mainUse.localRecipe || !cone.lpRecActive[r]) continue;
+            if (r == mainUse.localRecipe || !cone.lpRecActive[r] || maskedLocalRecipes.contains(r)) continue;
             if (cone.recAdvisory[r] != RecipeAdvisory.none && !cone.recPinned[r]) {
                 continue;
             }
@@ -475,10 +585,30 @@ public final class PostSolveScheduler {
                     && !ws.isOwnedMachine(r)) {
                 continue;
             }
-            ActiveUse cand = buildSimpleUse(cone, r, ws);
+            ActiveUse cand = buildSimpleUse(cone, r, mainUse.inputsPerBatch.keySet(), ws);
             if (cand == null) continue;
+            // Require every candidate input to be reachable and either shared with mainUse or directly available.
+            boolean inputsValid = true;
+            for (int iu : cand.inputsPerBatch.keySet()) {
+                if (cone.bannedRes[iu] || cone.tier[iu] >= ConeModel.infTier) {
+                    inputsValid = false;
+                    break;
+                }
+                boolean sharedWithMain = mainUse.inputsPerBatch.containsKey(iu);
+                boolean directLeaf = cone.freeBase[iu]
+                        || cone.bestLine[iu] != null
+                        || remainingAcquireCap(cone, ws, iu) > 0L
+                        || ws.freeConsumableStock(iu) > 0L;
+                if (!sharedWithMain && !directLeaf) {
+                    inputsValid = false;
+                    break;
+                }
+            }
+            if (!inputsValid) continue;
+            double unitBatchCost = estimateOneBatchFullCost(cone, cand, dual, ws);
+            if (!Double.isFinite(unitBatchCost)) continue;
             long altBatches = SafeMath.ceilDiv(remUnits, altOut);
-            double altCost = altBatches * estimateOneBatchFullCost(cone, cand, ws);
+            double altCost = altBatches * unitBatchCost;
             if (altCost < bestAltCost) {
                 bestAltCost = altCost;
                 bestAlt = cand;
@@ -487,7 +617,12 @@ public final class PostSolveScheduler {
         return bestAlt;
     }
 
-    private static double estimateOneBatchFullCost(ConeModel cone, ActiveUse au, AssemblyWorkspace ws) {
+    private static double estimateOneBatchFullCost(
+        ConeModel cone,
+        ActiveUse au,
+        double[] dual,
+        AssemblyWorkspace ws
+    ) {
         CompiledRecipe rec = cone.recObjects[au.localRecipe];
         Optional<MachineEntry> mach = Optional.ofNullable(au.chosenMachine);
         boolean auto = ws.facilities.automatedRecipe(rec.key()).isPresent();
@@ -495,16 +630,27 @@ public final class PostSolveScheduler {
         for (var e : au.inputsPerBatch.entrySet()) {
             int iu = e.getKey();
             long amt = e.getValue();
-            AcquisitionOption opt = cone.acquireOption[iu];
-            double unit = opt != null
-                    ? ws.weights.scalarize(StepCosts.acquireUnitEstimate(cone.resKeys[iu], opt, amt, cone.freeBase[iu]))
-                    : 1.0;
+            double unit;
+            if (iu < dual.length && Double.isFinite(dual[iu]) && dual[iu] > 1e-6) {
+                unit = dual[iu];
+            } else if (cone.freeBase[iu]) {
+                unit = 0.0;
+            } else if (cone.acquireOption[iu] != null) {
+                unit = ws.weights.scalarize(StepCosts.acquireUnitEstimate(cone.resKeys[iu], cone.acquireOption[iu], amt, false));
+            } else {
+                return Double.POSITIVE_INFINITY;
+            }
             cost += unit * amt;
         }
         return cost;
     }
 
-    private static @Nullable ActiveUse buildSimpleUse(ConeModel cone, int r, AssemblyWorkspace ws) {
+    private static @Nullable ActiveUse buildSimpleUse(
+        ConeModel cone,
+        int r,
+        Set<Integer> preferredInputs,
+        AssemblyWorkspace ws
+    ) {
         int inS = cone.inStart[r], inE = cone.inStart[r + 1];
         int[] slotBinds = new int[inE - inS];
         Map<Integer, Long> ins = new TreeMap<>();
@@ -512,7 +658,20 @@ public final class PostSolveScheduler {
             int cs = cone.lpInClassStart[pos];
             int ce = cone.lpInClassStart[pos + 1];
             if (ce <= cs) return null;
-            int pick = cone.lpClassRep[cs];
+            int pick = -1;
+            for (int c = cs; c < ce; c++) {
+                int rep = cone.lpClassRep[c];
+                if (!cone.bannedRes[rep] && cone.tier[rep] < ConeModel.infTier) {
+                    if (preferredInputs.contains(rep)) {
+                        pick = rep;
+                        break;
+                    }
+                    if (pick < 0 || cone.tier[rep] < cone.tier[pick]) {
+                        pick = rep;
+                    }
+                }
+            }
+            if (pick < 0) return null;
             slotBinds[pos - inS] = pick;
             ins.merge(pick, cone.inAmount[pos], SafeMath::addSaturating);
         }
@@ -522,7 +681,16 @@ public final class PostSolveScheduler {
             int cs = cone.lpCatCandStart[cpos];
             int ce = cone.lpCatCandStart[cpos + 1];
             if (ce <= cs) return null;
-            catBinds[cpos - catS] = cone.lpCatCandRes[cs];
+            int pick = -1;
+            for (int c = cs; c < ce; c++) {
+                int cu = cone.lpCatCandRes[c];
+                if (!cone.bannedRes[cu] && cone.tier[cu] < ConeModel.infTier) {
+                    pick = cu;
+                    break;
+                }
+            }
+            if (pick < 0) return null;
+            catBinds[cpos - catS] = pick;
         }
         Map<Integer, Long> outs = new TreeMap<>();
         for (int oi = cone.outStart[r]; oi < cone.outStart[r + 1]; oi++) {
@@ -691,19 +859,19 @@ public final class PostSolveScheduler {
         }
 
         // If a cycle export had part of its demand left to stock in LP, but that stock is now reserved
-        // as a working seed under retainWorkingSeed = true, expand this SCC's allocation to cover it.
+        // as a working seed (under EITHER retainWorkingSeed = true or false, since computeIterations
+        // accounts for workingSeed delivery itself!), expand this SCC's allocation so the seed is not
+        // double-subtracted.
         Map<Integer, Long> effectiveExports = new TreeMap<>(allocatedExports);
-        if (retainSeed) {
-            for (var e : effectiveExports.entrySet()) {
-                int u = e.getKey();
-                long alloc = e.getValue();
-                long totalNeed = remDemand[u];
-                if (totalNeed > alloc) {
-                    long leftover = totalNeed - alloc;
-                    long freeStock = ws.freeConsumableStock(u);
-                    if (leftover > freeStock && cone.bestLine[u] == null && remainingAcquireCap(cone, ws, u) == 0L) {
-                        e.setValue(alloc + (leftover - freeStock));
-                    }
+        for (var e : effectiveExports.entrySet()) {
+            int u = e.getKey();
+            long alloc = e.getValue();
+            long totalNeed = remDemand[u];
+            if (totalNeed > alloc) {
+                long leftover = totalNeed - alloc;
+                long freeStock = ws.freeConsumableStock(u);
+                if (leftover > freeStock && cone.bestLine[u] == null && remainingAcquireCap(cone, ws, u) == 0L) {
+                    e.setValue(alloc + (leftover - freeStock));
                 }
             }
         }
@@ -718,11 +886,14 @@ public final class PostSolveScheduler {
         // Edge case: delivery-includes-seed mode where demand <= workingSeed => no CycleLoopStep needed!
         if (iters <= 0L) {
             if (depth >= maxBootstrapDepth) {
-                return missingSeedFailure(cone, analysis.workingSeeds(), effectiveExports);
+                return missingSeedFailure(cone, analysis.workingSeeds(), effectiveExports, sccRecipes);
             }
             SubSolveOutcome directOut = bootstrapExternally(built, sccRecipes, effectiveExports, ws, budget, depth + 1);
             if (!directOut.ok) {
-                return directOut;
+                if (!directOut.dupeRecipes.isEmpty()) {
+                    return directOut;
+                }
+                return missingSeedFailure(cone, analysis.workingSeeds(), effectiveExports, sccRecipes);
             }
             for (var e : effectiveExports.entrySet()) {
                 remDemand[e.getKey()] = Math.max(0L, remDemand[e.getKey()] - e.getValue());
@@ -730,26 +901,26 @@ public final class PostSolveScheduler {
             return SubSolveOutcome.success();
         }
 
-        // 3. Bootstrap working seeds outside this SCC (using available stock first, then masked sub-LP).
+        // 3. Bootstrap working seeds outside this SCC (using unconsumed stock/production first, then masked sub-LP).
         Map<Integer, Long> missingSeeds = new TreeMap<>();
         for (var se : analysis.workingSeeds().entrySet()) {
             int su = se.getKey();
             long needSeed = se.getValue();
-            long covered = ws.totalAvailableBeforeLoops(su);
+            long covered = ws.netAvailableBeforeLoops(su);
             if (covered < needSeed) {
                 missingSeeds.put(su, needSeed - covered);
             }
         }
         if (!missingSeeds.isEmpty()) {
             if (depth >= maxBootstrapDepth) {
-                return missingSeedFailure(cone, missingSeeds, effectiveExports);
+                return missingSeedFailure(cone, missingSeeds, effectiveExports, sccRecipes);
             }
             SubSolveOutcome boot = bootstrapExternally(built, sccRecipes, missingSeeds, ws, budget, depth + 1);
             if (!boot.ok) {
                 if (!boot.dupeRecipes.isEmpty()) {
                     return boot;
                 }
-                return missingSeedFailure(cone, missingSeeds, effectiveExports);
+                return missingSeedFailure(cone, missingSeeds, effectiveExports, sccRecipes);
             }
         }
 
@@ -779,16 +950,8 @@ public final class PostSolveScheduler {
                 remDemand[u] = SafeMath.addSaturating(remDemand[u], SafeMath.addSaturating(totalCons, extraPeak));
             }
         }
-        // Account for seed usage from initial stock if a self-amplifying seed gets delivered to target.
-        if (!retainSeed) {
-            for (var se : analysis.workingSeeds().entrySet()) {
-                int su = se.getKey();
-                if (allocatedExports.containsKey(su) && ws.availStock[su] > 0L) {
-                    long seedDeliver = Math.min(se.getValue(), ws.availStock[su]);
-                    ws.availStock[su] -= seedDeliver;
-                }
-            }
-        }
+        // Note: ws.reservePresence(su, workingSeed) already excludes the working seed from
+        // ws.freeConsumableStock(su), so availStock[su] stays intact for presence checks before the loop.
         return SubSolveOutcome.success();
     }
 
@@ -805,8 +968,9 @@ public final class PostSolveScheduler {
 
         Map<Integer, Long> remStock = new HashMap<>();
         for (int u = 0; u < ws.availStock.length; u++) {
-            if (ws.availStock[u] > 0L) {
-                remStock.put(u, ws.availStock[u]);
+            long free = ws.freeConsumableStock(u);
+            if (free > 0L) {
+                remStock.put(u, free);
             }
         }
         ConeLpBuilder.BuildOptions subOpts = new ConeLpBuilder.BuildOptions(
@@ -829,13 +993,19 @@ public final class PostSolveScheduler {
         if (subRes.status() != RevisedSimplexSolver.Status.optimal) {
             return SubSolveOutcome.fail(Map.of());
         }
-        return assembleSubproblem(subLp, subRes, neededResources, ws, budget, nextDepth, false);
+        WorkspaceCheckpoint cp = ws.checkpoint();
+        SubSolveOutcome out = assembleSubproblem(subLp, subRes, neededResources, ws, budget, nextDepth, false);
+        if (!out.ok) {
+            ws.restore(cp);
+        }
+        return out;
     }
 
     private static SubSolveOutcome missingSeedFailure(
         ConeModel cone,
         Map<Integer, Long> missingSeeds,
-        Map<Integer, Long> fallbackRes
+        Map<Integer, Long> fallbackRes,
+        Set<Integer> sccRecipes
     ) {
         Map<ComponentStackKey, String> reasons = new TreeMap<>();
         for (int u : missingSeeds.keySet()) {
@@ -846,7 +1016,9 @@ public final class PostSolveScheduler {
                 reasons.put(cone.resKeys[u], ErrorCodes.errMissingCycleSeed);
             }
         }
-        return SubSolveOutcome.fail(reasons);
+        List<Integer> sortedCycle = new ArrayList<>(sccRecipes);
+        Collections.sort(sortedCycle);
+        return SubSolveOutcome.unseedable(reasons, sortedCycle);
     }
 
     private static boolean provisionAllMachines(
@@ -856,6 +1028,44 @@ public final class PostSolveScheduler {
     ) {
         ConeModel cone = ws.cone;
         HumanGuidanceView guidance = ws.guidance;
+
+        // First register any explicitly requested SetupLineStep automation branches.
+        if (!ws.automatedLocalRecipes.isEmpty()) {
+            List<ActiveUse> allUses = new ArrayList<>();
+            for (CommittedCraft cc : ws.committedCrafts) allUses.add(cc.use);
+            for (CommittedLoop loop : ws.committedLoops) allUses.addAll(loop.uses);
+            for (ActiveUse au : allUses) {
+                int r = au.localRecipe;
+                if (!ws.automatedLocalRecipes.contains(r)) continue;
+                CompiledRecipe rec = cone.recObjects[r];
+                if (ws.facilities.automatedRecipe(rec.key()).isPresent()) continue;
+                MachineEntry primary = au.chosenMachine;
+                if (primary == null || !guidance.isWillingToBuild(primary)) {
+                    primary = null;
+                    for (MachineEntry m : cone.recCompatMachines[r]) {
+                        if (guidance.isWillingToBuild(m)) {
+                            primary = m;
+                            break;
+                        }
+                    }
+                }
+                if (primary != null) {
+                    Namespace sysId = rec.key().systemId();
+                    MachineCapabilityId cap = cone.recCapability[r] != null
+                            ? cone.recCapability[r]
+                            : MachineCapabilityGroups.capabilityOf(sysId);
+                    ComponentStackKey primaryOut = cone.resKeys[cone.outRes[cone.outStart[r]]];
+                    ws.setupLines.putIfAbsent(
+                        sysId,
+                        new SetupLineMeta(sysId, rec.systemTags(), primary, primaryOut, cap)
+                    );
+                    ws.automatedSystems.add(sysId);
+                    ws.ownedMachines.add(primary);
+                    ws.ownedCaps.add(cap);
+                    au.chosenMachine = ws.setupLines.get(sysId).primaryMachine;
+                }
+            }
+        }
 
         // Collect all active steps needing an unowned machine.
         List<MachineConsumerRef> consumers = new ArrayList<>();
@@ -957,7 +1167,7 @@ public final class PostSolveScheduler {
                     ws.playerPreparedMachines.add(pm.machine);
                     continue;
                 }
-                if (ws.availStock[mu] > 0L) {
+                if (ws.freeConsumableStock(mu) > 0L) {
                     ws.availStock[mu] -= 1L;
                     continue;
                 }
@@ -973,7 +1183,8 @@ public final class PostSolveScheduler {
                 Map<Integer, Long> mDemand = Map.of(mu, 1L);
                 Map<Integer, Long> remStock = new HashMap<>();
                 for (int u = 0; u < ws.availStock.length; u++) {
-                    if (ws.availStock[u] > 0L) remStock.put(u, ws.availStock[u]);
+                    long free = ws.freeConsumableStock(u);
+                    if (free > 0L) remStock.put(u, free);
                 }
                 ConeLpBuilder.BuildOptions subOpts = new ConeLpBuilder.BuildOptions(
                     machMask,
@@ -993,8 +1204,10 @@ public final class PostSolveScheduler {
                 );
                 RevisedSimplexSolver.SolveResult subRes = RevisedSimplexSolver.solve(subLp.problem(), null, budget);
                 if (subRes.status() == RevisedSimplexSolver.Status.optimal) {
+                    WorkspaceCheckpoint cp = ws.checkpoint();
                     SubSolveOutcome sub = assembleSubproblem(subLp, subRes, mDemand, ws, budget, 1, false);
                     if (!sub.ok) {
+                        ws.restore(cp);
                         ws.playerPreparedMachines.add(pm.machine);
                     } else {
                         // Also register any unowned machines introduced while crafting this machine.
@@ -1064,7 +1277,7 @@ public final class PostSolveScheduler {
         for (var e : minPresence.entrySet()) {
             int cu = e.getKey();
             long req = e.getValue();
-            long have = ws.totalAvailableBeforeLoops(cu);
+            long have = ws.netAvailableBeforeLoops(cu);
             if (have >= req) continue;
             long missing = req - have;
 
@@ -1088,7 +1301,8 @@ public final class PostSolveScheduler {
             Map<Integer, Long> cDemand = Map.of(cu, missing);
             Map<Integer, Long> remStock = new HashMap<>();
             for (int u = 0; u < ws.availStock.length; u++) {
-                if (ws.availStock[u] > 0L) remStock.put(u, ws.availStock[u]);
+                long free = ws.freeConsumableStock(u);
+                if (free > 0L) remStock.put(u, free);
             }
             ConeLpBuilder.BuildOptions subOpts = new ConeLpBuilder.BuildOptions(
                 catMask,
@@ -1108,11 +1322,13 @@ public final class PostSolveScheduler {
             );
             RevisedSimplexSolver.SolveResult subRes = RevisedSimplexSolver.solve(subLp.problem(), null, budget);
             if (subRes.status() == RevisedSimplexSolver.Status.optimal) {
+                WorkspaceCheckpoint cp = ws.checkpoint();
                 SubSolveOutcome sub = assembleSubproblem(subLp, subRes, cDemand, ws, budget, 1, false);
                 if (sub.ok) {
                     registerNewUnownedMachines(ws, ws.guidance);
                     continue;
                 }
+                ws.restore(cp);
             }
             if (acqCap >= missing) {
                 ws.acquireAmounts[cu] = SafeMath.addSaturating(ws.acquireAmounts[cu], missing);
@@ -1169,17 +1385,32 @@ public final class PostSolveScheduler {
         List<FinalNode> nodes = new ArrayList<>();
         for (int u = 0; u < cone.nodeCount; u++) {
             if (ws.acquireAmounts[u] > 0L) {
-                nodes.add(new FinalNode(NodeKind.acquire, u, null, null, null, 0, "A:" + cone.resKeys[u].canonicalKey()));
+                nodes.add(new FinalNode(NodeKind.acquire, u, null, null, null, null, 0, "A:" + cone.resKeys[u].canonicalKey()));
             }
             if (ws.linePullAmounts[u] > 0L) {
-                nodes.add(new FinalNode(NodeKind.linePull, u, null, null, null, 0, "L:" + cone.resKeys[u].canonicalKey()));
+                nodes.add(new FinalNode(NodeKind.linePull, u, null, null, null, null, 0, "L:" + cone.resKeys[u].canonicalKey()));
             }
+        }
+        for (var e : ws.setupLines.entrySet()) {
+            SetupLineMeta sm = e.getValue();
+            nodes.add(
+                new FinalNode(
+                    NodeKind.setupLine,
+                    -1,
+                    sm.primaryMachine,
+                    sm.systemId,
+                    null,
+                    null,
+                    0,
+                    "S:" + sm.systemId.toString()
+                )
+            );
         }
         for (var e : ws.provisionedMachines.entrySet()) {
             MachineEntry m = e.getKey();
             int mu = m.contentKey().map(cone::localRes).orElse(-1);
             int psi = (!ws.playerPreparedMachines.contains(m) && mu >= 0) ? Math.min(1000, cone.tier[mu]) : 0;
-            nodes.add(new FinalNode(NodeKind.provision, mu, m, null, null, psi, "P:" + m.canonicalKey()));
+            nodes.add(new FinalNode(NodeKind.provision, mu, m, null, null, null, psi, "P:" + m.canonicalKey()));
         }
         for (int i = 0; i < ws.committedCrafts.size(); i++) {
             CommittedCraft cc = ws.committedCrafts.get(i);
@@ -1192,7 +1423,7 @@ public final class PostSolveScheduler {
             NodeKind kind = isConvert ? NodeKind.convert : NodeKind.craft;
             int psi = Math.max(1, cone.recPsi[r] < ConeModel.infTier ? cone.recPsi[r] : 1);
             String key = (isConvert ? "V:" : "C:") + rec.key().shortString() + "#" + i;
-            nodes.add(new FinalNode(kind, r, null, cc, null, psi, key));
+            nodes.add(new FinalNode(kind, r, null, null, cc, null, psi, key));
         }
         for (int i = 0; i < ws.committedLoops.size(); i++) {
             CommittedLoop loop = ws.committedLoops.get(i);
@@ -1202,12 +1433,13 @@ public final class PostSolveScheduler {
                     psi = Math.max(psi, cone.tier[e.getKey()]);
                 }
             }
-            nodes.add(new FinalNode(NodeKind.cycleLoop, -1, null, null, loop, psi, "Y:" + i));
+            nodes.add(new FinalNode(NodeKind.cycleLoop, -1, null, null, null, loop, psi, "Y:" + i));
         }
 
-        // 2. Build dependency DAG with cyclic-machine detachment loop if needed.
+        // 2. Build dependency DAG with cyclic-machine detachment and redundant-byproduct edge breaking if needed.
         int mCount = nodes.size();
-        for (int detachAttempt = 0; detachAttempt < 16; detachAttempt++) {
+        Set<Long> ignoredProducerEdges = new HashSet<>();
+        for (int detachAttempt = 0; detachAttempt < 32; detachAttempt++) {
             @SuppressWarnings("unchecked")
             Set<Integer>[] succ = (Set<Integer>[]) new Set<?>[mCount];
             @SuppressWarnings("unchecked")
@@ -1223,11 +1455,20 @@ public final class PostSolveScheduler {
             Map<Integer, List<Integer>> presenceNeedsOf = new HashMap<>();
             Map<MachineEntry, Integer> machineProvider = new HashMap<>();
             Map<MachineEntry, List<Integer>> machineWaiters = new HashMap<>();
+            Map<Namespace, Integer> systemLineProvider = new HashMap<>();
+            Map<Namespace, List<Integer>> systemLineWaiters = new HashMap<>();
 
             for (int i = 0; i < mCount; i++) {
                 FinalNode nd = nodes.get(i);
                 switch (nd.kind) {
                     case acquire, linePull -> producersOf.computeIfAbsent(nd.localId, ignored -> new ArrayList<>(2)).add(i);
+                    case setupLine -> {
+                        Namespace sysId = Objects.requireNonNull(nd.systemId);
+                        systemLineProvider.putIfAbsent(sysId, i);
+                        if (nd.machine != null) {
+                            machineProvider.putIfAbsent(nd.machine, i);
+                        }
+                    }
                     case provision -> {
                         MachineEntry m = Objects.requireNonNull(nd.machine);
                         machineProvider.putIfAbsent(m, i);
@@ -1247,6 +1488,10 @@ public final class PostSolveScheduler {
                             }
                             if (cc.use.chosenMachine != null) {
                                 machineWaiters.computeIfAbsent(cc.use.chosenMachine, ignored -> new ArrayList<>(2)).add(i);
+                            }
+                            Namespace sysId = cone.recObjects[cc.use.localRecipe].key().systemId();
+                            if (ws.setupLines.containsKey(sysId)) {
+                                systemLineWaiters.computeIfAbsent(sysId, ignored -> new ArrayList<>(2)).add(i);
                             }
                         }
                         for (int ou : cc.use.outputsPerBatch.keySet()) {
@@ -1274,18 +1519,25 @@ public final class PostSolveScheduler {
                             if (inner.chosenMachine != null) {
                                 machineWaiters.computeIfAbsent(inner.chosenMachine, ignored -> new ArrayList<>(2)).add(i);
                             }
+                            Namespace sysId = cone.recObjects[inner.localRecipe].key().systemId();
+                            if (ws.setupLines.containsKey(sysId)) {
+                                systemLineWaiters.computeIfAbsent(sysId, ignored -> new ArrayList<>(2)).add(i);
+                            }
                         }
                     }
                 }
             }
 
-            // Connect producers -> consumers (avoiding self-loops and cycle-loop self-amplifying seed back-edges).
+            // Connect producers -> consumers (avoiding self-loops and explicitly broken redundant byproduct edges).
             for (var e : producersOf.entrySet()) {
                 List<Integer> cons = consumersOf.get(e.getKey());
                 if (cons == null) continue;
                 for (int p : e.getValue()) {
                     for (int c : cons) {
-                        if (p != c && succ[p].add(c)) {
+                        if (p == c) continue;
+                        long edgeKey = (((long) p) << 32) | (c & 0xFFFFFFFFL);
+                        if (ignoredProducerEdges.contains(edgeKey)) continue;
+                        if (succ[p].add(c)) {
                             pred[c].add(p);
                             indeg[c]++;
                         }
@@ -1294,6 +1546,16 @@ public final class PostSolveScheduler {
             }
             for (var e : machineWaiters.entrySet()) {
                 Integer prov = machineProvider.get(e.getKey());
+                if (prov == null) continue;
+                for (int c : e.getValue()) {
+                    if (prov != c && succ[prov].add(c)) {
+                        pred[c].add(prov);
+                        indeg[c]++;
+                    }
+                }
+            }
+            for (var e : systemLineWaiters.entrySet()) {
+                Integer prov = systemLineProvider.get(e.getKey());
                 if (prov == null) continue;
                 for (int c : e.getValue()) {
                     if (prov != c && succ[prov].add(c)) {
@@ -1319,6 +1581,38 @@ public final class PostSolveScheduler {
                     }
                 }
                 if (detached) continue;
+                // Break redundant byproduct-to-upstream-consumer edge when another supply (stock/acquire/line/producer)
+                // already feeds the resource, and let replayAndMaterialize strictly verify FIFO conservation.
+                boolean brokeEdge = false;
+                for (var e : producersOf.entrySet()) {
+                    int resU = e.getKey();
+                    List<Integer> prods = e.getValue();
+                    List<Integer> cons = consumersOf.get(resU);
+                    if (cons == null) continue;
+                    boolean hasAlternativeSupply = ws.initialStock[resU] > 0L
+                            || ws.acquireAmounts[resU] > 0L
+                            || ws.linePullAmounts[resU] > 0L
+                            || prods.size() > 1;
+                    if (!hasAlternativeSupply) continue;
+                    for (int p : prods) {
+                        if (inOrder[p]) continue;
+                        FinalNode pn = nodes.get(p);
+                        if (pn.kind != NodeKind.craft && pn.kind != NodeKind.convert && pn.kind != NodeKind.cycleLoop) {
+                            continue;
+                        }
+                        for (int c : cons) {
+                            if (inOrder[c] || p == c || !succ[p].contains(c)) continue;
+                            long edgeKey = (((long) p) << 32) | (c & 0xFFFFFFFFL);
+                            if (ignoredProducerEdges.add(edgeKey)) {
+                                brokeEdge = true;
+                                break;
+                            }
+                        }
+                        if (brokeEdge) break;
+                    }
+                    if (brokeEdge) break;
+                }
+                if (brokeEdge) continue;
                 return ScheduleOutcome.failed(Map.of(request.targets().get(0).resource(), "SCHEDULER_CYCLE"));
             }
 
@@ -1446,6 +1740,12 @@ public final class PostSolveScheduler {
                     produceFifo(producedPool, rk, amt, sid);
                     linesUsed.add(line.lineId());
                 }
+                case setupLine -> {
+                    Namespace sysId = Objects.requireNonNull(nd.systemId);
+                    SetupLineMeta sm = Objects.requireNonNull(ws.setupLines.get(sysId));
+                    CostVector sc = StepCosts.setupLineCost(sm.systemId, sm.systemTags, sm.capability, meta);
+                    planSteps.add(new SetupLineStep(sid, deps, sm.systemId, sm.primaryMachine, sm.targetOutput, sc));
+                }
                 case provision -> {
                     MachineEntry m = Objects.requireNonNull(nd.machine);
                     ProvisionMeta pm = Objects.requireNonNull(ws.provisionedMachines.get(m));
@@ -1508,7 +1808,8 @@ public final class PostSolveScheduler {
                         produceFifo(producedPool, out.resource(), SafeMath.mulSaturating(cc.batches, out.amountPerBatch()), sid);
                     }
                     Optional<MachineEntry> chosenM = Optional.ofNullable(cc.use.chosenMachine);
-                    boolean auto = fac.automatedRecipe(rec.key()).isPresent();
+                    boolean auto = fac.automatedRecipe(rec.key()).isPresent()
+                            || ws.automatedSystems.contains(rec.key().systemId());
                     CostVector sc = StepCosts.craftCost(rec, cc.batches, chosenM, auto, fac, meta);
                     planSteps.add(new CraftStep(sid, deps, rec.key(), cc.batches, chosenM, auto, bindings, catBindings, sc));
                 }
@@ -1533,7 +1834,8 @@ public final class PostSolveScheduler {
                             catalystsReq.add(Objects.requireNonNull(icb.get(cat.slotIndex())));
                         }
                         Optional<MachineEntry> machOpt = Optional.ofNullable(inner.chosenMachine);
-                        boolean auto = fac.automatedRecipe(rec.key()).isPresent();
+                        boolean auto = fac.automatedRecipe(rec.key()).isPresent()
+                                || ws.automatedSystems.contains(rec.key().systemId());
                         CostVector icost = StepCosts.craftCost(rec, inv.batches(), machOpt, auto, fac, meta);
                         template.add(
                             new CraftStep(
@@ -1786,13 +2088,48 @@ public final class PostSolveScheduler {
         return out;
     }
 
-    private static List<List<Integer>> computeActiveSccsTopological(ConeModel cone, List<ActiveUse> uses) {
+    private static List<List<Integer>> computeActiveSccsTopological(
+        ConeModel cone,
+        List<ActiveUse> uses,
+        double[] lpStockFlow,
+        double[] lpAcqFlow,
+        double[] lpLineFlow,
+        AssemblyWorkspace ws
+    ) {
         int k = uses.size();
         if (k == 0) return List.of();
+        double[] prodFlow = new double[cone.nodeCount];
+        double[] consFlow = new double[cone.nodeCount];
+        for (int i = 0; i < k; i++) {
+            ActiveUse au = uses.get(i);
+            for (var e : au.outputsPerBatch.entrySet()) {
+                prodFlow[e.getKey()] += au.flow * e.getValue();
+            }
+            for (var e : au.inputsPerBatch.entrySet()) {
+                consFlow[e.getKey()] += au.flow * e.getValue();
+            }
+        }
+        // A resource predominantly supplied by an unlimited external leaf (acquire/line) with only a
+        // minor byproduct refund (< 50% of consumption) should not fold an entire DAG into one giant SCC.
+        boolean[] suppressByproductBackEdge = new boolean[cone.nodeCount];
+        for (int u = 0; u < cone.nodeCount; u++) {
+            double extIn = lpAcqFlow[u] + lpLineFlow[u] + lpStockFlow[u];
+            if (extIn > 1e-7
+                    && prodFlow[u] > 1e-7
+                    && consFlow[u] > 1e-7
+                    && prodFlow[u] < consFlow[u] * 0.5
+                    && (cone.freeBase[u]
+                            || cone.bestLine[u] != null
+                            || remainingAcquireCap(cone, ws, u) >= SafeMath.saturationLimit / 2L)) {
+                suppressByproductBackEdge[u] = true;
+            }
+        }
+
         Map<Integer, List<Integer>> consumersOfRes = new HashMap<>();
         for (int i = 0; i < k; i++) {
             ActiveUse au = uses.get(i);
             for (int iu : au.inputsPerBatch.keySet()) {
+                if (suppressByproductBackEdge[iu]) continue;
                 consumersOfRes.computeIfAbsent(iu, ignored -> new ArrayList<>(2)).add(i);
             }
             for (int cu : au.catBindings) {
@@ -1891,7 +2228,11 @@ public final class PostSolveScheduler {
         return false;
     }
 
-    private static List<Integer> detectDupeInScc(
+    private record DupeCheckResult(List<Integer> offendingLocalRecipes, boolean conservedContainerOnly) {
+        static final DupeCheckResult none = new DupeCheckResult(List.of(), false);
+    }
+
+    private static DupeCheckResult detectDupeInScc(
         ConeModel cone,
         List<ActiveUse> activeUses,
         List<Integer> scc,
@@ -1957,15 +2298,36 @@ public final class PostSolveScheduler {
             budget
         );
         if (!ray.found()) {
-            return List.of();
+            return DupeCheckResult.none;
         }
+        double[] weights = ray.recipeWeights();
+        double[] netByRow = new double[mRows];
+        boolean[] consumedInRay = new boolean[mRows];
         List<Integer> offending = new ArrayList<>();
         for (int i = 0; i < k; i++) {
-            if (ray.recipeWeights()[i] > 1e-7) {
-                offending.add(activeUses.get(scc.get(i)).localRecipe);
+            double wi = weights[i];
+            if (wi > 1e-7) {
+                ActiveUse au = activeUses.get(scc.get(i));
+                offending.add(au.localRecipe);
+                for (var e : colMaps[i].entrySet()) {
+                    netByRow[e.getKey()] += wi * e.getValue();
+                }
+                for (int iu : au.inputsPerBatch.keySet()) {
+                    Integer row = resToRow.get(iu);
+                    if (row != null) consumedInRay[row] = true;
+                }
             }
         }
-        return offending;
+        // Distinguish self-amplifying dupes (net > 0 on a resource consumed in the ray, e.g. A -> 2B -> 2A)
+        // from strictly conserved container-return loops (e.g. bottle -> water_bottle -> salt + bottle).
+        boolean amplifiesInternal = false;
+        for (int r = 0; r < mRows; r++) {
+            if (consumedInRay[r] && netByRow[r] > 1e-6) {
+                amplifiesInternal = true;
+                break;
+            }
+        }
+        return new DupeCheckResult(offending, !amplifiesInternal);
     }
 
     private static long remainingAcquireCap(ConeModel cone, AssemblyWorkspace ws, int u) {
@@ -2044,13 +2406,13 @@ public final class PostSolveScheduler {
         return switch (nd.kind) {
             case provision -> {
                 if (ws.playerPreparedMachines.contains(nd.machine) || nd.localId < 0) yield false;
-                yield starves(nd.localId, 1L, nodeIdx, simStock, presenceNeedsOf, scheduled);
+                yield starves(ws, nd.localId, 1L, nodeIdx, simStock, presenceNeedsOf, scheduled);
             }
             case convert, craft -> {
                 CommittedCraft cc = Objects.requireNonNull(nd.craft);
                 for (var e : cc.use.inputsPerBatch.entrySet()) {
                     long taken = SafeMath.mulSaturating(cc.batches, e.getValue());
-                    if (starves(e.getKey(), taken, nodeIdx, simStock, presenceNeedsOf, scheduled)) {
+                    if (starves(ws, e.getKey(), taken, nodeIdx, simStock, presenceNeedsOf, scheduled)) {
                         yield true;
                     }
                 }
@@ -2061,7 +2423,7 @@ public final class PostSolveScheduler {
                 for (var e : loop.netDelta.entrySet()) {
                     if (e.getValue() < 0L) {
                         long taken = SafeMath.mulSaturating(loop.iterations, -e.getValue());
-                        if (starves(e.getKey(), taken, nodeIdx, simStock, presenceNeedsOf, scheduled)) {
+                        if (starves(ws, e.getKey(), taken, nodeIdx, simStock, presenceNeedsOf, scheduled)) {
                             yield true;
                         }
                     }
@@ -2073,6 +2435,7 @@ public final class PostSolveScheduler {
     }
 
     private static boolean starves(
+        AssemblyWorkspace ws,
         int u,
         long taken,
         int selfIdx,
@@ -2081,7 +2444,8 @@ public final class PostSolveScheduler {
         boolean[] scheduled
     ) {
         List<Integer> waiters = presenceNeedsOf.get(u);
-        if (waiters == null || simStock[u] - taken >= 1L) return false;
+        long minKeep = Math.max(1L, ws.reservedPresence[u]);
+        if (waiters == null || simStock[u] - taken >= minKeep) return false;
         for (int w : waiters) {
             if (w != selfIdx && !scheduled[w]) {
                 return true;
@@ -2094,6 +2458,7 @@ public final class PostSolveScheduler {
         switch (nd.kind) {
             case acquire -> simStock[nd.localId] = SafeMath.addSaturating(simStock[nd.localId], ws.acquireAmounts[nd.localId]);
             case linePull -> simStock[nd.localId] = SafeMath.addSaturating(simStock[nd.localId], ws.linePullAmounts[nd.localId]);
+            case setupLine -> {}
             case provision -> {
                 if (!ws.playerPreparedMachines.contains(nd.machine) && nd.localId >= 0) {
                     simStock[nd.localId] -= 1L;
@@ -2179,6 +2544,7 @@ public final class PostSolveScheduler {
     private enum NodeKind {
         acquire(0),
         linePull(0),
+        setupLine(1),
         provision(1),
         convert(2),
         craft(2),
@@ -2195,6 +2561,7 @@ public final class PostSolveScheduler {
         NodeKind kind,
         int localId,
         @Nullable MachineEntry machine,
+        @Nullable Namespace systemId,
         @Nullable CommittedCraft craft,
         @Nullable CommittedLoop loop,
         int psi,
@@ -2284,6 +2651,42 @@ public final class PostSolveScheduler {
         }
     }
 
+    private record SetupLineMeta(
+        Namespace systemId,
+        Set<Namespace> systemTags,
+        MachineEntry primaryMachine,
+        ComponentStackKey targetOutput,
+        MachineCapabilityId capability
+    ) {}
+
+    private static final class WorkspaceCheckpoint {
+        final long[] availStock;
+        final long[] reservedPresence;
+        final long[] acquireAmounts;
+        final long[] linePullAmounts;
+        final int craftCount;
+        final long[] craftBatches;
+        final int loopCount;
+
+        WorkspaceCheckpoint(
+            long[] availStock,
+            long[] reservedPresence,
+            long[] acquireAmounts,
+            long[] linePullAmounts,
+            int craftCount,
+            long[] craftBatches,
+            int loopCount
+        ) {
+            this.availStock = availStock.clone();
+            this.reservedPresence = reservedPresence.clone();
+            this.acquireAmounts = acquireAmounts.clone();
+            this.linePullAmounts = linePullAmounts.clone();
+            this.craftCount = craftCount;
+            this.craftBatches = craftBatches.clone();
+            this.loopCount = loopCount;
+        }
+    }
+
     private static final class AssemblyWorkspace {
         final ConeModel cone;
         final PlanningRequest request;
@@ -2292,6 +2695,10 @@ public final class PostSolveScheduler {
         final FacilitySnapshot facilities;
         final HumanGuidanceView guidance;
         final boolean forbidTrips;
+        final Set<Integer> automatedLocalRecipes;
+        final boolean allowConservedContainerLoops;
+        final Set<Namespace> automatedSystems = new HashSet<>();
+        final Map<Namespace, SetupLineMeta> setupLines = new LinkedHashMap<>();
         final Set<MachineEntry> ownedMachines = new HashSet<>();
         final Set<MachineCapabilityId> ownedCaps = new HashSet<>();
 
@@ -2311,7 +2718,9 @@ public final class PostSolveScheduler {
             PlanningRequest request,
             CostWeights weights,
             CostMetadataProvider meta,
-            long[] initialStock
+            long[] initialStock,
+            Set<Integer> automatedLocalRecipes,
+            boolean allowConservedContainerLoops
         ) {
             this.cone = cone;
             this.request = request;
@@ -2320,6 +2729,8 @@ public final class PostSolveScheduler {
             this.facilities = request.context().facilities();
             this.guidance = request.context().guidance();
             this.forbidTrips = request.profile().modifiers().forbidFieldTrips();
+            this.automatedLocalRecipes = automatedLocalRecipes;
+            this.allowConservedContainerLoops = allowConservedContainerLoops;
             this.initialStock = initialStock.clone();
             this.availStock = initialStock.clone();
             this.reservedPresence = new long[cone.nodeCount];
@@ -2330,6 +2741,39 @@ public final class PostSolveScheduler {
                     ownedMachines.add(g.machine());
                     ownedCaps.add(g.capability());
                 }
+            }
+        }
+
+        WorkspaceCheckpoint checkpoint() {
+            int cc = committedCrafts.size();
+            long[] batches = new long[cc];
+            for (int i = 0; i < cc; i++) {
+                batches[i] = committedCrafts.get(i).batches;
+            }
+            return new WorkspaceCheckpoint(
+                availStock.clone(),
+                reservedPresence.clone(),
+                acquireAmounts.clone(),
+                linePullAmounts.clone(),
+                cc,
+                batches,
+                committedLoops.size()
+            );
+        }
+
+        void restore(WorkspaceCheckpoint cp) {
+            System.arraycopy(cp.availStock, 0, availStock, 0, availStock.length);
+            System.arraycopy(cp.reservedPresence, 0, reservedPresence, 0, reservedPresence.length);
+            System.arraycopy(cp.acquireAmounts, 0, acquireAmounts, 0, acquireAmounts.length);
+            System.arraycopy(cp.linePullAmounts, 0, linePullAmounts, 0, linePullAmounts.length);
+            while (committedCrafts.size() > cp.craftCount) {
+                committedCrafts.remove(committedCrafts.size() - 1);
+            }
+            for (int i = 0; i < cp.craftCount; i++) {
+                committedCrafts.get(i).batches = cp.craftBatches[i];
+            }
+            while (committedLoops.size() > cp.loopCount) {
+                committedLoops.remove(committedLoops.size() - 1);
             }
         }
 
@@ -2353,15 +2797,20 @@ public final class PostSolveScheduler {
             committedCrafts.add(new CommittedCraft(au, batches));
         }
 
-        long totalAvailableBeforeLoops(int u) {
-            long sum = SafeMath.addSaturating(availStock[u], SafeMath.addSaturating(acquireAmounts[u], linePullAmounts[u]));
+        long netAvailableBeforeLoops(int u) {
+            long prod = SafeMath.addSaturating(availStock[u], SafeMath.addSaturating(acquireAmounts[u], linePullAmounts[u]));
+            long cons = 0L;
             for (CommittedCraft cc : committedCrafts) {
                 long outPer = cc.use.outputsPerBatch.getOrDefault(u, 0L);
                 if (outPer > 0L) {
-                    sum = SafeMath.addSaturating(sum, SafeMath.mulSaturating(cc.batches, outPer));
+                    prod = SafeMath.addSaturating(prod, SafeMath.mulSaturating(cc.batches, outPer));
+                }
+                long inPer = cc.use.inputsPerBatch.getOrDefault(u, 0L);
+                if (inPer > 0L) {
+                    cons = SafeMath.addSaturating(cons, SafeMath.mulSaturating(cc.batches, inPer));
                 }
             }
-            return sum;
+            return Math.max(0L, prod - cons);
         }
 
         boolean isOwnedMachine(int r) {

@@ -819,10 +819,12 @@ public final class RevisedSimplexSolver {
                     }
                 }
 
-                // 5. Degeneracy tracking & Bland switch.
+                // 5. Degeneracy tracking & Bland switch (scale threshold with m so structural zero-RHS
+                //    basis building on large crafting cones never falsely disables Devex steepest-edge).
+                int blandTrigger = Math.max(blandTriggerDegeneratePivots, Math.min(200, m));
                 if (step <= stepDegenerateTol) {
                     degenerateRun++;
-                    if (degenerateRun >= blandTriggerDegeneratePivots) {
+                    if (degenerateRun >= blandTrigger) {
                         blandMode = true;
                     }
                 } else {
@@ -844,11 +846,26 @@ public final class RevisedSimplexSolver {
         }
 
         private int selectEnteringColumn(boolean phaseOne, int totalCols, boolean blandMode) {
+            int[] colStart = sp.colStart();
+            int[] rowIdx = sp.rowIdx();
+            double[] values = sp.values();
+            double[] costs = sp.cost();
             if (blandMode) {
                 for (int j = 0; j < totalCols; j++) {
                     byte st = status[j];
                     if (st == statusBasic) continue;
-                    double rc = reducedCost(j, phaseOne);
+                    double dot;
+                    if (j < n) {
+                        dot = 0.0;
+                        for (int k = colStart[j]; k < colStart[j + 1]; k++) {
+                            dot += values[k] * pi[rowIdx[k]];
+                        }
+                    } else {
+                        int a = j - n;
+                        dot = artSign[a] * pi[artRow[a]];
+                    }
+                    double c = phaseOne ? (j >= n ? 1.0 : 0.0) : (j < n ? costs[j] : 0.0);
+                    double rc = c - dot;
                     if (st == statusLower && rc < -dualTol) {
                         return j;
                     }
@@ -863,7 +880,18 @@ public final class RevisedSimplexSolver {
             for (int j = 0; j < totalCols; j++) {
                 byte st = status[j];
                 if (st == statusBasic) continue;
-                double rc = reducedCost(j, phaseOne);
+                double dot;
+                if (j < n) {
+                    dot = 0.0;
+                    for (int k = colStart[j]; k < colStart[j + 1]; k++) {
+                        dot += values[k] * pi[rowIdx[k]];
+                    }
+                } else {
+                    int a = j - n;
+                    dot = artSign[a] * pi[artRow[a]];
+                }
+                double c = phaseOne ? (j >= n ? 1.0 : 0.0) : (j < n ? costs[j] : 0.0);
+                double rc = c - dot;
                 double viol;
                 if (st == statusLower && rc < -dualTol) {
                     viol = -rc;
@@ -874,6 +902,10 @@ public final class RevisedSimplexSolver {
                 }
                 double w = Math.max(1e-4, devexWeight[j]);
                 double score = (viol * viol) / w;
+                if (phaseOne && j < n) {
+                    // Guide Phase-I ties strongly toward low Phase-II cost columns so Phase II starts near-optimal.
+                    score /= (1.0 + Math.sqrt(Math.max(0.0, costs[j])));
+                }
                 if (score > bestScore) {
                     bestScore = score;
                     bestCol = j;
@@ -1108,10 +1140,15 @@ public final class RevisedSimplexSolver {
         private final int[] rowCounts;
         private final int[] colCounts;
 
-        // Dynamic sparse column storage for active matrix during elimination.
+        // Dynamic sparse column and row-incidence storage for O(nnz) active elimination.
         private final int[][] dynColRows;
         private final double[][] dynColVals;
         private final int[] dynColLen;
+        private final int[][] rowCols;
+        private final int[] rowColLen;
+        private int[] colSingletonQueue;
+        private int sqHead;
+        private int sqTail;
 
         SparseBasisLu(int m, int maxEta) {
             this.m = m;
@@ -1143,6 +1180,30 @@ public final class RevisedSimplexSolver {
             this.dynColRows = new int[m][];
             this.dynColVals = new double[m][];
             this.dynColLen = new int[m];
+            this.rowCols = new int[m][];
+            this.rowColLen = new int[m];
+            this.colSingletonQueue = new int[Math.max(16, m * 2)];
+        }
+
+        private void pushRowCol(int r, int c) {
+            int[] arr = rowCols[r];
+            int len = rowColLen[r];
+            if (arr == null) {
+                arr = new int[4];
+                rowCols[r] = arr;
+            } else if (len >= arr.length) {
+                arr = Arrays.copyOf(arr, arr.length * 2);
+                rowCols[r] = arr;
+            }
+            arr[len] = c;
+            rowColLen[r] = len + 1;
+        }
+
+        private void pushSingletonCol(int c) {
+            if (sqTail >= colSingletonQueue.length) {
+                colSingletonQueue = Arrays.copyOf(colSingletonQueue, colSingletonQueue.length * 2);
+            }
+            colSingletonQueue[sqTail++] = c;
         }
 
         int etaCount() {
@@ -1155,16 +1216,19 @@ public final class RevisedSimplexSolver {
             etaStart[0] = 0;
             lSize = 0;
             uSize = 0;
+            sqHead = 0;
+            sqTail = 0;
             Arrays.fill(rowDone, false);
             Arrays.fill(colDone, false);
             Arrays.fill(rowCounts, 0);
             Arrays.fill(colCounts, 0);
+            Arrays.fill(rowColLen, 0);
 
             int[] colStart = sp.colStart();
             int[] rowIdx = sp.rowIdx();
             double[] values = sp.values();
 
-            // Load active columns of B into dynamic sparse columns.
+            // Load active columns of B into dynamic sparse columns + row-incidence lists.
             for (int c = 0; c < m; c++) {
                 int col = basis[c];
                 if (col < n) {
@@ -1187,11 +1251,15 @@ public final class RevisedSimplexSolver {
                             rArr[w] = r;
                             vArr[w] = v;
                             rowCounts[r]++;
+                            pushRowCol(r, c);
                             w++;
                         }
                     }
                     dynColLen[c] = w;
                     colCounts[c] = w;
+                    if (w == 1) {
+                        pushSingletonCol(c);
+                    }
                 } else {
                     int a = col - n;
                     int[] rArr = dynColRows[c];
@@ -1202,15 +1270,18 @@ public final class RevisedSimplexSolver {
                         dynColRows[c] = rArr;
                         dynColVals[c] = vArr;
                     }
-                    rArr[0] = artRow[a];
+                    int r = artRow[a];
+                    rArr[0] = r;
                     vArr[0] = artSign[a];
                     dynColLen[c] = 1;
                     colCounts[c] = 1;
-                    rowCounts[artRow[a]]++;
+                    rowCounts[r]++;
+                    pushRowCol(r, c);
+                    pushSingletonCol(c);
                 }
             }
 
-            // Eliminate m pivots: column singletons first, then row singletons, then Markowitz with threshold pivoting.
+            // Eliminate m pivots: O(1) column singletons first, then Markowitz with threshold pivoting.
             for (int step = 0; step < m; step++) {
                 lStart[step] = lSize;
                 uStart[step] = uSize;
@@ -1219,23 +1290,23 @@ public final class RevisedSimplexSolver {
                 int pivRow = -1;
                 double pivVal = 0.0;
 
-                // Fast path 1: column singleton (zero fill-in, dominates crafting DAGs).
-                for (int c = 0; c < m; c++) {
-                    if (!colDone[c] && colCounts[c] == 1) {
-                        int len = dynColLen[c];
-                        int[] rows = dynColRows[c];
-                        double[] vals = dynColVals[c];
-                        for (int k = 0; k < len; k++) {
-                            int r = rows[k];
-                            if (!rowDone[r] && Math.abs(vals[k]) > luZeroTol) {
-                                pivCol = c;
-                                pivRow = r;
-                                pivVal = vals[k];
-                                break;
-                            }
+                // Fast path 1: O(1) amortized column singleton queue (zero fill-in, dominates crafting DAGs).
+                while (sqHead < sqTail) {
+                    int c = colSingletonQueue[sqHead++];
+                    if (colDone[c] || colCounts[c] != 1) continue;
+                    int len = dynColLen[c];
+                    int[] rows = dynColRows[c];
+                    double[] vals = dynColVals[c];
+                    for (int k = 0; k < len; k++) {
+                        int r = rows[k];
+                        if (!rowDone[r] && Math.abs(vals[k]) > luZeroTol) {
+                            pivCol = c;
+                            pivRow = r;
+                            pivVal = vals[k];
+                            break;
                         }
-                        if (pivCol >= 0) break;
                     }
+                    if (pivCol >= 0) break;
                 }
 
                 // Fast path 2: Markowitz minimum (rowDeg - 1) * (colDeg - 1) with threshold partial pivoting.
@@ -1312,38 +1383,48 @@ public final class RevisedSimplexSolver {
                     }
                 }
 
-                // Collect U row (pivRow entries across remaining active columns) and perform Gaussian update.
+                // Collect U row (pivRow entries ONLY across sparse incident columns) and perform Gaussian update.
                 boolean hasL = lSize > lStepStart;
-                for (int c = 0; c < m; c++) {
-                    if (colDone[c]) continue;
-                    int len = dynColLen[c];
-                    int[] rows = dynColRows[c];
-                    double[] vals = dynColVals[c];
-                    double uEntry = 0.0;
-                    int foundIdx = -1;
-                    for (int k = 0; k < len; k++) {
-                        if (rows[k] == pivRow) {
-                            uEntry = vals[k];
-                            foundIdx = k;
-                            break;
+                int[] incident = rowCols[pivRow];
+                int incLen = rowColLen[pivRow];
+                if (incident != null) {
+                    for (int ii = 0; ii < incLen; ii++) {
+                        int c = incident[ii];
+                        if (colDone[c]) continue;
+                        int len = dynColLen[c];
+                        int[] rows = dynColRows[c];
+                        double[] vals = dynColVals[c];
+                        double uEntry = 0.0;
+                        int foundIdx = -1;
+                        for (int k = 0; k < len; k++) {
+                            if (rows[k] == pivRow) {
+                                uEntry = vals[k];
+                                foundIdx = k;
+                                break;
+                            }
                         }
-                    }
-                    if (foundIdx < 0) continue;
-                    // Remove pivRow from column c.
-                    rows[foundIdx] = rows[len - 1];
-                    vals[foundIdx] = vals[len - 1];
-                    dynColLen[c] = len - 1;
-                    colCounts[c]--;
-                    if (Math.abs(uEntry) <= luZeroTol) continue;
+                        if (foundIdx < 0) continue;
+                        // Remove pivRow from column c.
+                        rows[foundIdx] = rows[len - 1];
+                        vals[foundIdx] = vals[len - 1];
+                        dynColLen[c] = len - 1;
+                        colCounts[c]--;
+                        if (Math.abs(uEntry) <= luZeroTol) {
+                            if (colCounts[c] == 1) pushSingletonCol(c);
+                            continue;
+                        }
 
-                    ensureUCapacity(uSize + 1);
-                    uCol[uSize] = c;
-                    uVal[uSize] = uEntry;
-                    uSize++;
+                        ensureUCapacity(uSize + 1);
+                        uCol[uSize] = c;
+                        uVal[uSize] = uEntry;
+                        uSize++;
 
-                    if (hasL) {
-                        // Scatter column c into denseRow, subtract uEntry * L[:, step], gather back.
-                        scatterSubtractGather(c, lStepStart, lSize, uEntry);
+                        if (hasL) {
+                            // Scatter column c into denseRow, subtract uEntry * L[:, step], gather back.
+                            scatterSubtractGather(c, lStepStart, lSize, uEntry);
+                        } else if (colCounts[c] == 1) {
+                            pushSingletonCol(c);
+                        }
                     }
                 }
             }
@@ -1375,6 +1456,7 @@ public final class RevisedSimplexSolver {
                     touchedCols[activeTouched++] = r;
                     denseRow[r] = -sub;
                     rowCounts[r]++;
+                    pushRowCol(r, c);
                 } else {
                     denseRow[r] -= sub;
                 }
@@ -1402,6 +1484,9 @@ public final class RevisedSimplexSolver {
             }
             dynColLen[c] = w;
             colCounts[c] = w;
+            if (w == 1) {
+                pushSingletonCol(c);
+            }
         }
 
         boolean @Nullable [] repairSingularPositions(
