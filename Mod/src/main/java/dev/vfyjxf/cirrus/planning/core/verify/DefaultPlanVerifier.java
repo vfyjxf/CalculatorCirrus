@@ -62,6 +62,7 @@ import java.util.TreeSet;
 
 public final class DefaultPlanVerifier implements PlanVerifier {
 
+    public static final String dynamicCycleMacroPrefix = "lp:";
     private static final double costTolerance = 1e-5;
 
     private final CompiledRecipeGraph graph;
@@ -171,6 +172,8 @@ public final class DefaultPlanVerifier implements PlanVerifier {
         Map<ComponentStackKey, Set<CompiledRecipeKey>> provenance = new HashMap<>();
         // Directed single-input conversions for plan-level round-trip detection.
         Set<ConversionPair> conversions = new HashSet<>();
+        // Retained working seeds checked after target delivery when profile.retainWorkingSeed() is true.
+        Map<ComponentStackKey, Long> retainedSeeds = new TreeMap<>();
 
         // 3. Step-by-step simulation.
         for (PlanStep step : plan.steps()) {
@@ -289,6 +292,11 @@ public final class DefaultPlanVerifier implements PlanVerifier {
                     verifyConvert(conv, ledger, facilities, guidance, violations, flags, provenance, conversions);
                 }
                 case CycleLoopStep loop -> {
+                    for (var se : loop.workingSeedAmounts().entrySet()) {
+                        if (se.getValue() > 0L) {
+                            retainedSeeds.merge(se.getKey(), se.getValue(), Math::max);
+                        }
+                    }
                     verifyCycleLoop(
                         loop,
                         ledger,
@@ -341,6 +349,19 @@ public final class DefaultPlanVerifier implements PlanVerifier {
                             + " need=" + need
                 );
                 flags[1] = false;
+            }
+        }
+
+        // 5b. Retained working seed check when profile.retainWorkingSeed() is enabled.
+        if (request.profile().retainWorkingSeed() && !retainedSeeds.isEmpty()) {
+            for (var se : retainedSeeds.entrySet()) {
+                if (ledger.totalOf(se.getKey()) < se.getValue()) {
+                    violations.add(
+                        ErrorCodes.errMissingCycleSeed + ":retained:" + se.getKey().displayId()
+                                + " have=" + ledger.totalOf(se.getKey()) + " need=" + se.getValue()
+                    );
+                    flags[1] = false;
+                }
             }
         }
 
@@ -632,10 +653,11 @@ public final class DefaultPlanVerifier implements PlanVerifier {
             return;
         }
         Optional<CompiledCycleMacro> macroOpt = graph.cycleMacroByKey(loop.macroKey());
-        if (macroOpt.isEmpty()) {
+        boolean isDynamicLpLoop = loop.macroKey().macroId().startsWith(dynamicCycleMacroPrefix);
+        if (macroOpt.isEmpty() && !isDynamicLpLoop) {
             violations.add(ErrorCodes.errUnknownCycleMacro + ":" + loop.macroKey().macroId());
             flags[1] = false;
-        } else {
+        } else if (macroOpt.isPresent()) {
             CompiledCycleMacro macro = macroOpt.get();
             if (macro.innerRecipes().size() != loop.singleIterationTemplate().size()) {
                 violations.add(ErrorCodes.errUnknownCycleMacro + ":template_size:" + loop.macroKey().macroId());
@@ -700,6 +722,14 @@ public final class DefaultPlanVerifier implements PlanVerifier {
                 boolean hasC = req.capabilityId().map(ownedCaps::contains).orElse(false);
                 if (!hasM && !hasC) {
                     violations.add(ErrorCodes.errMachineNotAvailable + ":" + inner.stepId());
+                    flags[2] = false;
+                }
+            }
+            if (inner.executedByAutomation()) {
+                boolean hasAuto = facilities.automatedRecipe(inner.recipeKey()).isPresent()
+                        || automatedSystems.contains(sysId);
+                if (!hasAuto) {
+                    violations.add(ErrorCodes.errAutomationUnavailable + ":" + inner.stepId());
                     flags[2] = false;
                 }
             }

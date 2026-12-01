@@ -8,8 +8,20 @@ public record PlanningProfile(
     CostWeights weights,
     PreferenceModifiers modifiers,
     double diversityThreshold,
-    int maxMachineRecursionDepth
+    int maxMachineRecursionDepth,
+    boolean retainWorkingSeed
 ) {
+
+    public PlanningProfile(
+        String profileId,
+        ObjectivePreset preset,
+        CostWeights weights,
+        PreferenceModifiers modifiers,
+        double diversityThreshold,
+        int maxMachineRecursionDepth
+    ) {
+        this(profileId, preset, weights, modifiers, diversityThreshold, maxMachineRecursionDepth, false);
+    }
 
     public PlanningProfile(
         String profileId,
@@ -18,7 +30,15 @@ public record PlanningProfile(
         double diversityThreshold,
         int maxMachineRecursionDepth
     ) {
-        this(profileId, preset, weights, PreferenceModifiers.defaults, diversityThreshold, maxMachineRecursionDepth);
+        this(
+            profileId,
+            preset,
+            weights,
+            PreferenceModifiers.defaults,
+            diversityThreshold,
+            maxMachineRecursionDepth,
+            false
+        );
     }
 
     public PlanningProfile {
@@ -68,7 +88,20 @@ public record PlanningProfile(
             weights,
             newModifiers,
             diversityThreshold,
-            maxMachineRecursionDepth
+            maxMachineRecursionDepth,
+            retainWorkingSeed
+        );
+    }
+
+    public PlanningProfile withRetainWorkingSeed(boolean retain) {
+        return new PlanningProfile(
+            profileId,
+            preset,
+            weights,
+            modifiers,
+            diversityThreshold,
+            maxMachineRecursionDepth,
+            retain
         );
     }
 }

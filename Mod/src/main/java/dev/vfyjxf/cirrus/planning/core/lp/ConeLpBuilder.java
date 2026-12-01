@@ -19,6 +19,7 @@ import dev.vfyjxf.cirrus.api.planning.service.PlanningRequest;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.machine.WorldInteractionMachineEntry;
 import dev.vfyjxf.cirrus.planning.core.cone.ConeModel;
+import dev.vfyjxf.cirrus.planning.core.cost.DefaultAcquisitionOracle;
 import dev.vfyjxf.cirrus.planning.core.cost.PassBInventoryModel;
 import dev.vfyjxf.cirrus.planning.core.cost.StepCosts;
 import dev.vfyjxf.cirrus.planning.core.lang.SafeMath;
@@ -678,7 +679,17 @@ public final class ConeLpBuilder {
                     demandScale,
                     isWarmRound
                 );
-                case stock -> computeStockCost(cm.primaryId(), cone, inv, guidance, weights, stockMode, irls, demandScale);
+                case stock -> computeStockCost(
+                    cm.primaryId(),
+                    cone,
+                    inv,
+                    guidance,
+                    weights,
+                    stockMode,
+                    irls,
+                    demandScale,
+                    built.problem().rhs()[cm.primaryId()] > 0.0
+                );
                 case acquire -> computeAcquireCost(cm.primaryId(), cone, guidance, weights, irls, delta, demandScale, isWarmRound);
                 case lineBuffered -> computeLineCost(cm.primaryId(), true, cone, weights, irls, delta, demandScale, isWarmRound);
                 case lineStream -> computeLineCost(cm.primaryId(), false, cone, weights, irls, delta, demandScale, isWarmRound);
@@ -795,7 +806,8 @@ public final class ConeLpBuilder {
         CostWeights weights,
         PreferenceModifiers.StockReferenceMode stockMode,
         IrlsState irls,
-        long demandScale
+        long demandScale,
+        boolean isTargetResource
     ) {
         ComponentStackKey rk = cone.resKeys[u];
         boolean isProtected = inv.isProtectedFromGenericTag(rk);
@@ -806,6 +818,11 @@ public final class ConeLpBuilder {
 
         double refUnit = 0.0;
         AcquisitionOption opt = cone.acquireOption[u];
+        if (!isTargetResource && isCatalyticSccCarrier(cone, u)) {
+            // Preserve non-target catalytic loop carriers in stock so the LP closes long regeneration cycles
+            // (e.g. 5-step to 12+ step acid loops) cleanly instead of destroying the working seed.
+            return 5_000.0 / StepCosts.unitScale(rk);
+        }
         if (opt != null && !cone.freeBase[u]) {
             CostVector acqEst = StepCosts.acquireUnitEstimate(rk, opt, demandScale, false);
             refUnit = weights.scalarize(acqEst) * guidance.resourceSoftMultiplier(rk);
@@ -825,6 +842,29 @@ public final class ConeLpBuilder {
         double capFactor = isProtected ? 0.92 : Math.min(0.65, alphaOpp);
         double cost = refUnit * capFactor;
         return Math.max(5e-5 / StepCosts.unitScale(rk), cost);
+    }
+
+    private static boolean isCatalyticSccCarrier(ConeModel cone, int u) {
+        if (cone.bestLine[u] != null || cone.freeBase[u]) {
+            return false;
+        }
+        AcquisitionOption opt = cone.acquireOption[u];
+        if (opt != null && !DefaultAcquisitionOracle.keyNaturalLeaf.equals(opt.translationKey())) {
+            return false;
+        }
+        var scc = cone.graph.sccTopology();
+        if (scc == null || !scc.isInNonTrivialScc(cone.resKeys[u])) {
+            return false;
+        }
+        for (int r = 0; r < cone.recipeCount; r++) {
+            if (!cone.lpRecActive[r] || cone.recObjects[r].isReversibleConversion()) continue;
+            for (int oi = cone.outStart[r]; oi < cone.outStart[r + 1]; oi++) {
+                if (cone.outRes[oi] == u) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static double computeAcquireCost(
@@ -872,6 +912,11 @@ public final class ConeLpBuilder {
                 : Math.max(1.0, (double) demandScale * invScale);
         double amortizedTrip = (fixedTripScalar / tripDenom) * invScale;
         double total = (varScalar + amortizedTrip) * guidance.resourceSoftMultiplier(rk);
+        if (DefaultAcquisitionOracle.keyNaturalLeaf.equals(opt.translationKey()) && isCatalyticSccCarrier(cone, u)) {
+            // Topology-fallback leaf gather on a non-reversible SCC carrier should not undercut
+            // regenerating the catalytic cycle; it remains available for one-time seed bootstrap.
+            total += 500.0 * invScale;
+        }
         return Math.max(5e-5 * invScale, total);
     }
 

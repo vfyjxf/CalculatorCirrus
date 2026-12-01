@@ -345,9 +345,19 @@ final class PlanningSessionImpl implements PlanningSession {
                 }
             }
             case CycleLoopStep cl -> {
+                List<CompiledRecipeKey> innerKeys = new ArrayList<>();
                 Optional<CompiledCycleMacro> optMacro = service.graph().cycleMacroByKey(cl.macroKey());
                 if (optMacro.isPresent() && !optMacro.get().innerRecipes().isEmpty()) {
-                    CompiledRecipeKey firstKey = optMacro.get().innerRecipes().get(0).key();
+                    for (CompiledRecipe inner : optMacro.get().innerRecipes()) {
+                        innerKeys.add(inner.key());
+                    }
+                } else {
+                    for (CraftStep inner : cl.singleIterationTemplate()) {
+                        innerKeys.add(inner.recipeKey());
+                    }
+                }
+                if (!innerKeys.isEmpty()) {
+                    CompiledRecipeKey firstKey = innerKeys.get(0);
                     if (rsf.banSystemInstead()) {
                         generated.add(
                             new SystemRule(
@@ -359,13 +369,13 @@ final class PlanningSessionImpl implements PlanningSession {
                             )
                         );
                     } else {
-                        for (CompiledRecipe inner : optMacro.get().innerRecipes()) {
+                        for (CompiledRecipeKey innerKey : innerKeys) {
                             generated.add(
                                 new RecipeRule(
-                                    "session:reject:rec:" + inner.key().toString(),
+                                    "session:reject:rec:" + innerKey.toString(),
                                     scope,
                                     RuleStrength.hardBan,
-                                    inner.key()
+                                    innerKey
                                 )
                             );
                         }
