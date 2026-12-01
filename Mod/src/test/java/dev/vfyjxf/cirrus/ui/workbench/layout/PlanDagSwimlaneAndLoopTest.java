@@ -145,8 +145,8 @@ class PlanDagSwimlaneAndLoopTest {
         DagNodeBox loop = index(result.nodes()).get("s009");
         assertNotNull(loop);
         assertTrue(!loop.expandedLoop());
-        assertEquals(204.0f, loop.width(), 0.001f);
-        assertEquals(84.0f, loop.height(), 0.001f);
+        assertEquals(LayoutGeometry.cycleCollapsedWidth, loop.width(), 0.001f);
+        assertEquals(LayoutGeometry.cycleCollapsedHeight, loop.height(), 0.001f);
         assertEquals(0, loop.innerLoopNodes().size());
         for (DagEdgeRoute edge : result.edges()) {
             assertTrue(edge.kind() != DagEdgeRoute.EdgeKind.loopBack, "collapsed loop must not emit a LOOP_BACK arc");

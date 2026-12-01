@@ -1,5 +1,8 @@
 package dev.vfyjxf.cirrus.ui.workbench.layout;
 
+import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
+import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
+import dev.vfyjxf.cirrus.api.planning.graph.RecipeAdvisory;
 import dev.vfyjxf.cirrus.api.planning.plan.AcquireStep;
 import dev.vfyjxf.cirrus.api.planning.plan.ConvertStep;
 import dev.vfyjxf.cirrus.api.planning.plan.CraftStep;
@@ -22,20 +25,22 @@ final class LayoutGeometry {
     static final float rowGap = 68.0f;
     static final float colGap = 22.0f;
 
-    static final float acquireWidth = 172.0f;
-    static final float acquireHeight = 58.0f;
-    static final float craftWidth = 208.0f;
-    static final float craftHeight = 86.0f;
-    static final float convertWidth = 184.0f;
-    static final float convertHeight = 72.0f;
-    static final float cycleCollapsedWidth = 204.0f;
-    static final float cycleCollapsedHeight = 84.0f;
-    static final float provisionWidth = 188.0f;
-    static final float provisionHeight = 70.0f;
-    static final float setupWidth = 192.0f;
-    static final float setupHeight = 70.0f;
-    static final float linePullWidth = 172.0f;
-    static final float linePullHeight = 58.0f;
+    static final float acquireWidth = 148.0f;
+    static final float acquireHeight = 46.0f;
+    static final float craftMinWidth = 148.0f;
+    static final float craftMaxWidth = 256.0f;
+    static final float craftWidth = 176.0f;
+    static final float craftHeight = 62.0f;
+    static final float convertWidth = 148.0f;
+    static final float convertHeight = 46.0f;
+    static final float cycleCollapsedWidth = 184.0f;
+    static final float cycleCollapsedHeight = 66.0f;
+    static final float provisionWidth = 164.0f;
+    static final float provisionHeight = 58.0f;
+    static final float setupWidth = 174.0f;
+    static final float setupHeight = 56.0f;
+    static final float linePullWidth = 154.0f;
+    static final float linePullHeight = 48.0f;
 
     static final float innerCardWidth = 128.0f;
     static final float innerCardHeight = 40.0f;
@@ -66,17 +71,67 @@ final class LayoutGeometry {
     }
 
     static NodeSize sizeOf(PlanStep step, boolean expand) {
+        return sizeOf(step, null, expand);
+    }
+
+    static NodeSize sizeOf(PlanStep step, @Nullable CompiledRecipeGraph graph, boolean expand) {
         return switch (step) {
             case AcquireStep ignored -> new NodeSize(acquireWidth, acquireHeight, false);
             case LinePullStep ignored -> new NodeSize(linePullWidth, linePullHeight, false);
             case ProvisionMachineStep ignored -> new NodeSize(provisionWidth, provisionHeight, false);
             case SetupLineStep ignored -> new NodeSize(setupWidth, setupHeight, false);
-            case CraftStep ignored -> new NodeSize(craftWidth, craftHeight, false);
+            case CraftStep craft -> adaptiveCraftSize(craft, graph);
             case ConvertStep ignored -> new NodeSize(convertWidth, convertHeight, false);
             case CycleLoopStep loop -> expand && !loop.singleIterationTemplate().isEmpty()
                     ? expandedLoopSize(loop)
                     : new NodeSize(cycleCollapsedWidth, cycleCollapsedHeight, false);
         };
+    }
+
+    private static NodeSize adaptiveCraftSize(CraftStep craft, @Nullable CompiledRecipeGraph graph) {
+        CompiledRecipe recipe = graph == null ? null : graph.recipeByKey(craft.recipeKey()).orElse(null);
+        int inCount = recipe != null ? Math.max(1, recipe.inputs().size()) : Math.max(1, craft.slotBindings().size());
+        int outCount = recipe != null ? Math.max(1, recipe.outputs().size()) : 1;
+        double sec = craft.stepCost().humanActiveSeconds() + craft.stepCost().passiveWaitSeconds();
+        boolean hasDuration = sec > 0.05;
+        boolean hasValues = (recipe != null && !recipe.recipeValues().isEmpty()) || hasDuration;
+        boolean hasProjectionContext = recipe != null && hasProjectionContext(recipe);
+
+        // Adaptive width based on actual input & output columns (compact 1->1, expands up to 4x3 + scroll for ATM Star!)
+        int inCols = inCount <= 1 ? 1 : (inCount <= 2 ? 2 : (inCount <= 6 ? 3 : 4));
+        int outCols = outCount <= 1 ? 1 : 2;
+        int inRows = inCount <= inCols ? 1 : (inCount <= inCols * 2 ? 2 : 3);
+        int outRows = outCount <= outCols ? 1 : 2;
+        float slotPitch = 20.0f;
+        float inScrollExtra = inCount > inCols * inRows ? 6.0f : 0.0f;
+        float outScrollExtra = outCount > outCols * outRows ? 6.0f : 0.0f;
+        float centerBridge = 34.0f;
+        float horizontalPad = 24.0f;
+        float framePad = 6.0f + (outCount > 1 ? 6.0f : 0.0f);
+        float computedWidth = horizontalPad
+                + framePad
+                + inCols * slotPitch
+                + inScrollExtra
+                + centerBridge
+                + outCols * slotPitch
+                + outScrollExtra;
+        if (hasValues) {
+            computedWidth = Math.max(computedWidth, 164.0f);
+        }
+        float width = Math.max(craftMinWidth, Math.min(craftMaxWidth, computedWidth));
+
+        // Adaptive height: each of the 3 layers only takes height when it actually has content!
+        int contentRows = Math.max(inRows, outRows);
+        float headerH = 15.0f;
+        float layer1H = contentRows == 1 ? 28.0f : (contentRows == 2 ? 48.0f : 68.0f);
+        float layer2H = hasValues ? 19.0f : 0.0f;
+        float layer3H = hasProjectionContext ? 16.0f : 0.0f;
+        float height = headerH + layer1H + layer2H + layer3H + 5.0f;
+        return new NodeSize(width, height, false);
+    }
+
+    private static boolean hasProjectionContext(CompiledRecipe recipe) {
+        return recipe.advisory() != RecipeAdvisory.none;
     }
 
     private static NodeSize expandedLoopSize(CycleLoopStep loop) {

@@ -227,7 +227,7 @@ public final class RecipeDisplayResolver {
                     inputs.add(RecipeContentDisplay.slotOf(idx++, -1, -1, RecipeDisplaySlot.SlotRole.input, content));
                 }
             }
-            cols = inputs.isEmpty() ? 0 : Math.min(3, inputs.size());
+            cols = dynamicLooseColumns(inputs.size());
             rows = cols == 0 ? 0 : (inputs.size() + cols - 1) / cols;
         }
 
@@ -286,7 +286,7 @@ public final class RecipeDisplayResolver {
             inputs.add(RecipeContentDisplay.slotOf(i, -1, -1, RecipeDisplaySlot.SlotRole.input, fallbackInputs.get(i)));
         }
         List<RecipeDisplaySlot> outputs = buildOutputSlots(fallbackOutputs, null);
-        int cols = inputs.isEmpty() ? 0 : Math.min(3, inputs.size());
+        int cols = dynamicLooseColumns(inputs.size());
         int rows = cols == 0 ? 0 : (inputs.size() + cols - 1) / cols;
         return new RecipeDisplayLayout(
             RecipeDisplayLayout.DisplaySource.fallback,
@@ -298,6 +298,19 @@ public final class RecipeDisplayResolver {
             List.of(),
             null
         );
+    }
+
+    private static int dynamicLooseColumns(int count) {
+        if (count <= 0) {
+            return 0;
+        }
+        if (count <= 3) {
+            return count;
+        }
+        if (count <= 9) {
+            return 3;
+        }
+        return Math.min(9, (int) Math.ceil(Math.sqrt(count)));
     }
 
     private static List<RecipeDisplaySlot> buildOutputSlots(

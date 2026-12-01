@@ -173,33 +173,25 @@ public final class ValueTypeGaugeRenderer {
         int accent = visual.accentColor(palette);
         boolean dark = OreUiPaint.isDark(palette);
 
-        int bg = OreUiPaint.withAlpha(mix(palette.recessedSurface(), accent, dark ? 0.12f : 0.08f), fade);
-        int border = OreUiPaint.withAlpha(mix(palette.hairlineBorder(), accent, 0.45f), fade);
+        int bg = OreUiPaint.withAlpha(mix(palette.recessedSurface(), accent, dark ? 0.10f : 0.06f), fade);
+        int border = OreUiPaint.withAlpha(mix(palette.hairlineBorder(), accent, 0.42f), fade);
         canvas.fill(x, y, width, height, bg);
         canvas.strokeRect(x, y, width, height, border, 1);
-        canvas.fill(x, y + 1, 2, Math.max(1, height - 2), OreUiPaint.withAlpha(accent, fade));
 
-        int iconY = y + Math.max(1, (height - 2 - 9) / 2);
-        drawIcon(canvas, visual, x + 4, iconY, 9, accent, theme, fade);
+        int iconY = y + Math.max(1, (height - 9) / 2);
+        drawIcon(canvas, visual, x + 3, iconY, 9, accent, theme, fade);
 
-        int textX = x + 15;
+        int textX = x + 14;
         int textMaxW = Math.max(6, x + width - 3 - textX);
         String text = visual.formatCompact(entry.amount());
-        int ink = dark ? OreUiPaint.lighten(accent, 0.25f) : darken(accent, 0.18f);
+        int ink = dark ? OreUiPaint.lighten(accent, 0.28f) : darken(accent, 0.18f);
         ChromeText.draw(
             canvas,
             ChromeText.fit(canvas, Component.literal(text), textMaxW),
             textX,
-            y + Math.max(1, (height - 2 - 8) / 2),
+            ChromeText.centeredY(y, height, canvas),
             OreUiPaint.withAlpha(ink, fade)
         );
-
-        int barX = x + 2;
-        int barW = Math.max(2, width - 3);
-        int barY = y + height - 2;
-        canvas.fill(barX, barY, barW, 2, OreUiPaint.withAlpha(OreUiPaint.meterTrack(palette), fade));
-        int fillW = Math.max(2, Math.round(barW * visual.gaugeFraction(entry.amount())));
-        canvas.fill(barX, barY, Math.min(barW, fillW), 2, OreUiPaint.withAlpha(accent, fade));
     }
 
     /**

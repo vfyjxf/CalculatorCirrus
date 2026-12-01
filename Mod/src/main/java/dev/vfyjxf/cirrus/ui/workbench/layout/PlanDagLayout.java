@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -195,7 +196,7 @@ public final class PlanDagLayout {
         Map<String, List<String>> preds = predecessorIndex(byId);
         Map<String, List<String>> succs = successorIndex(byId, preds);
         Map<String, Integer> layers = computeLayers(byId, preds, succs);
-        Map<String, LayoutGeometry.NodeSize> sizes = sizesOf(byId, expanded);
+        Map<String, LayoutGeometry.NodeSize> sizes = sizesOf(byId, graph, expanded);
         List<Lane> lanes = lanePlan(byId, layers);
         Map<String, Integer> laneOf = new HashMap<>();
         Map<String, String> laneIdOf = new HashMap<>();
@@ -344,10 +345,14 @@ public final class PlanDagLayout {
         return layers;
     }
 
-    private static Map<String, LayoutGeometry.NodeSize> sizesOf(Map<String, PlanStep> byId, Set<String> expanded) {
+    private static Map<String, LayoutGeometry.NodeSize> sizesOf(
+        Map<String, PlanStep> byId,
+        CompiledRecipeGraph graph,
+        Set<String> expanded
+    ) {
         Map<String, LayoutGeometry.NodeSize> sizes = new TreeMap<>();
         for (PlanStep step : byId.values()) {
-            sizes.put(step.stepId(), LayoutGeometry.sizeOf(step, expanded.contains(step.stepId())));
+            sizes.put(step.stepId(), LayoutGeometry.sizeOf(step, graph, expanded.contains(step.stepId())));
         }
         return sizes;
     }
@@ -981,14 +986,15 @@ public final class PlanDagLayout {
             list.sort(bySourcePos);
         }
 
+        Map<String, OutgoingPortAllocation> outPorts = allocateOutgoingPorts(outgoing, boxes, mode);
         List<DagEdgeRoute> edges = new ArrayList<>(pending.size());
         for (PendingEdge item : pending) {
             DagNodeBox source = Objects.requireNonNull(boxes.get(item.from()));
             DagNodeBox target = Objects.requireNonNull(boxes.get(item.to()));
-            List<PendingEdge> outList = outgoing.getOrDefault(item.from(), List.of());
+            OutgoingPortAllocation outAlloc = outPorts.get(item.from());
             List<PendingEdge> inList = incoming.getOrDefault(item.to(), List.of());
-            int outIndex = Math.max(0, outList.indexOf(item));
-            int outCount = Math.max(1, outList.size());
+            int outIndex = outAlloc == null ? 0 : outAlloc.indexOf(item);
+            int outCount = outAlloc == null ? 1 : outAlloc.portCount();
             int inIndex = Math.max(0, inList.indexOf(item));
             int inCount = Math.max(1, inList.size());
             float[] geometry = edgeGeometry(
@@ -1023,6 +1029,102 @@ public final class PlanDagLayout {
             );
         }
         return edges;
+    }
+
+    private record OutgoingPortAllocation(Map<PendingEdge, Integer> indices, int portCount) {
+
+        int indexOf(PendingEdge edge) {
+            return indices.getOrDefault(edge, 0);
+        }
+    }
+
+    /**
+     * Reduces source-side port clutter for reusable {@code machine} and {@code catalyst} edges by
+     * sharing a single trunk exit per flow direction (still allowing a clean 2-way split when
+     * targets straddle far above and far below the source so wires never detour awkwardly).
+     */
+    private static Map<String, OutgoingPortAllocation> allocateOutgoingPorts(
+        Map<String, List<PendingEdge>> outgoing,
+        Map<String, DagNodeBox> boxes,
+        DagLayoutMode mode
+    ) {
+        boolean vertical = mode.isVertical();
+        Map<String, OutgoingPortAllocation> result = new HashMap<>(outgoing.size());
+        for (Map.Entry<String, List<PendingEdge>> entry : outgoing.entrySet()) {
+            String sourceId = entry.getKey();
+            List<PendingEdge> list = entry.getValue();
+            DagNodeBox source = boxes.get(sourceId);
+            if (source == null || list.isEmpty()) {
+                result.put(sourceId, new OutgoingPortAllocation(Map.of(), 1));
+                continue;
+            }
+            // Detect whether any reusable (kind, resource, forwardDir) group straddles far on both sides
+            Map<String, float[]> perpBounds = new HashMap<>();
+            for (PendingEdge edge : list) {
+                DagEdgeRoute.EdgeKind kind = edge.spec().kind();
+                if (kind != DagEdgeRoute.EdgeKind.machine && kind != DagEdgeRoute.EdgeKind.catalyst) {
+                    continue;
+                }
+                DagNodeBox target = boxes.get(edge.to());
+                if (target == null) {
+                    continue;
+                }
+                String baseKey = reusableBaseKey(edge, source, target, mode);
+                float perp = vertical ? target.centerX() : target.centerY();
+                float[] mm = perpBounds.computeIfAbsent(baseKey, k -> new float[]{perp, perp});
+                mm[0] = Math.min(mm[0], perp);
+                mm[1] = Math.max(mm[1], perp);
+            }
+            float srcMinPerp = vertical ? source.x() : source.y();
+            float srcMaxPerp = vertical ? source.maxX() : source.maxY();
+            float srcCenterPerp = vertical ? source.centerX() : source.centerY();
+            float splitMargin = 85.0f;
+
+            Map<String, Integer> groupSlot = new LinkedHashMap<>();
+            Map<PendingEdge, Integer> edgeSlot = new IdentityHashMap<>(list.size());
+            int nextSlot = 0;
+            for (PendingEdge edge : list) {
+                DagEdgeRoute.EdgeKind kind = edge.spec().kind();
+                if (kind == DagEdgeRoute.EdgeKind.machine || kind == DagEdgeRoute.EdgeKind.catalyst) {
+                    DagNodeBox target = boxes.get(edge.to());
+                    if (target != null) {
+                        String baseKey = reusableBaseKey(edge, source, target, mode);
+                        float[] mm = perpBounds.get(baseKey);
+                        String fullKey = baseKey;
+                        if (mm != null && mm[0] < srcMinPerp - splitMargin && mm[1] > srcMaxPerp + splitMargin) {
+                            float perp = vertical ? target.centerX() : target.centerY();
+                            fullKey = baseKey + (perp < srcCenterPerp ? "|neg" : "|pos");
+                        }
+                        Integer existing = groupSlot.get(fullKey);
+                        if (existing == null) {
+                            existing = nextSlot++;
+                            groupSlot.put(fullKey, existing);
+                        }
+                        edgeSlot.put(edge, existing);
+                        continue;
+                    }
+                }
+                edgeSlot.put(edge, nextSlot++);
+            }
+            result.put(sourceId, new OutgoingPortAllocation(edgeSlot, Math.max(1, nextSlot)));
+        }
+        return result;
+    }
+
+    private static String reusableBaseKey(
+        PendingEdge edge,
+        DagNodeBox source,
+        DagNodeBox target,
+        DagLayoutMode mode
+    ) {
+        boolean forward = switch (mode) {
+            case horizontalLr, systemSwimlane -> target.centerX() >= source.centerX();
+            case horizontalRl -> target.centerX() <= source.centerX();
+            case verticalTb -> target.centerY() >= source.centerY();
+            case verticalBt -> target.centerY() <= source.centerY();
+        };
+        String resKey = edge.spec().resource() == null ? "" : edge.spec().resource().canonicalKey();
+        return edge.spec().kind().name() + "|" + resKey + "|" + (forward ? "fwd" : "rev");
     }
 
     private static float distributedPort(

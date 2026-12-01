@@ -56,7 +56,6 @@ import dev.vfyjxf.cirrus.ui.workbench.state.WorkbenchPhase;
 import dev.vfyjxf.cirrus.ui.workbench.state.WorkbenchUiSnapshot;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiTooltipProvider;
-import dev.vfyjxf.cirrus.ui.workbench.value.ValueTypeGaugeRenderer;
 import dev.vfyjxf.cloudlib.api.event.EventDispatch;
 import dev.vfyjxf.cloudlib.api.event.context.BubbleContext;
 import dev.vfyjxf.cloudlib.api.event.context.InterruptibleContext;
@@ -144,9 +143,8 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
     private boolean layoutDirty = true;
     private String layoutSignature = "";
     private Map<String, StepNodeCardRenderer.StepVisuals> visuals = Map.of();
+    private final Map<String, SmoothScrollAxis> cardScrollAxes = new HashMap<>();
     private Map<DagEdgeRoute, Float> cachedChannelRatios = Map.of();
-    private DagMainBusRouter.RoutePlan cachedRoutePlan = DagMainBusRouter.RoutePlan.empty;
-    private final Map<String, StepNodeCardRenderer.CardScrollOffset> cardScrollOffsets = new HashMap<>();
     private Map<String, FloatPos> previewOffsets = Map.of();
     private List<DagSelectionMath.GuideLine> guides = List.of();
     private Set<String> selectedStepIds = Set.of();
@@ -773,8 +771,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         );
         layout = nextLayout;
         visuals = nextVisuals;
-        cachedRoutePlan = DagMainBusRouter.compute(nextLayout.edges(), layoutMode);
-        cachedChannelRatios = cachedRoutePlan.channelRatios();
+        cachedChannelRatios = DagHitTester.orthogonalChannelRatios(nextLayout.edges(), layoutMode);
         lastAppliedOffsets = snapshot.manualNodeOffsets();
         layoutSignature = signatureOf(snapshot);
         layoutDirty = false;
@@ -784,7 +781,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         return layout;
     }
 
-    private record DeferredEdge(DagEdgeRoute route, DagEdgeRenderer.EdgeState state, float ratio, DagMainBusRouter.@Nullable EdgeRoutingInfo info) {}
+    private record DeferredEdge(DagEdgeRoute route, DagEdgeRenderer.EdgeState state, float ratio) {}
 
     private record AnchorSnapshot(String stepId, @Nullable ComponentStackKey resource, float worldX, float worldY) {}
 
@@ -1482,6 +1479,88 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         return EventDispatch.consumed;
     }
 
+    private static final class SmoothScrollAxis {
+        private float current;
+        private float target;
+        private float max;
+
+        void scrollBy(float delta, float maxScroll) {
+            this.max = Math.max(0.0f, maxScroll);
+            this.target = Math.max(0.0f, Math.min(this.max, this.target + delta));
+        }
+
+        float stepAndRead() {
+            this.target = Math.max(0.0f, Math.min(this.max, this.target));
+            if (Math.abs(this.target - this.current) < 0.4f) {
+                this.current = this.target;
+            } else {
+                this.current += (this.target - this.current) * 0.32f;
+            }
+            return this.current;
+        }
+    }
+
+    private StepNodeCardRenderer.CardScrollOffsets resolveCardScrollOffsets(String stepId) {
+        SmoothScrollAxis inAxis = cardScrollAxes.get(stepId + ":in");
+        SmoothScrollAxis outAxis = cardScrollAxes.get(stepId + ":out");
+        SmoothScrollAxis valAxis = cardScrollAxes.get(stepId + ":val");
+        if (inAxis == null && outAxis == null && valAxis == null) {
+            return StepNodeCardRenderer.CardScrollOffsets.zero;
+        }
+        return new StepNodeCardRenderer.CardScrollOffsets(
+            inAxis == null ? 0.0f : inAxis.stepAndRead(),
+            outAxis == null ? 0.0f : outAxis.stepAndRead(),
+            valAxis == null ? 0.0f : valAxis.stepAndRead()
+        );
+    }
+
+    private boolean handleCardScrollWheel(double localX, double localY, double scrollX, double scrollY) {
+        PlanDagLayoutResult current = layout;
+        if (current == null || current.isEmpty() || DagLodLevel.forZoom(viewport.zoom()) == DagLodLevel.macro) {
+            return false;
+        }
+        var mc = Minecraft.getInstance();
+        if (mc == null || mc.font == null) {
+            return false;
+        }
+        float wx = (float) viewport.screenToWorldX(localX);
+        float wy = (float) viewport.screenToWorldY(localY);
+        for (int i = current.nodes().size() - 1; i >= 0; i--) {
+            DagNodeBox node = current.nodes().get(i);
+            if (!(node.step() instanceof CraftStep)) {
+                continue;
+            }
+            FloatPos delta = visualDragDelta(node.stepId());
+            DagNodeBox box = delta == null ? node : shifted(node, delta);
+            if (wx < box.x() || wx > box.maxX() || wy < box.y() || wy > box.maxY()) {
+                continue;
+            }
+            StepNodeCardRenderer.StepVisuals data = visuals.get(node.stepId());
+            if (data == null) {
+                return false;
+            }
+            StepNodeCardRenderer.CardScrollRegions regions = StepNodeCardRenderer.scrollRegions(box, data, mc.font);
+            if (regions.inputMaxScroll() > 0.5f && regions.inputBox().contains(wx, wy)) {
+                cardScrollAxes.computeIfAbsent(node.stepId() + ":in", k -> new SmoothScrollAxis())
+                        .scrollBy((float) (-scrollY * 18.0), regions.inputMaxScroll());
+                return true;
+            }
+            if (regions.outputMaxScroll() > 0.5f && regions.outputBox().contains(wx, wy)) {
+                cardScrollAxes.computeIfAbsent(node.stepId() + ":out", k -> new SmoothScrollAxis())
+                        .scrollBy((float) (-scrollY * 18.0), regions.outputMaxScroll());
+                return true;
+            }
+            if (regions.valueMaxScroll() > 0.5f && regions.valueBox().contains(wx, wy)) {
+                double primary = Math.abs(scrollX) > 1e-4 ? -scrollX : -scrollY;
+                cardScrollAxes.computeIfAbsent(node.stepId() + ":val", k -> new SmoothScrollAxis())
+                        .scrollBy((float) (primary * 24.0), regions.valueMaxScroll());
+                return true;
+            }
+            return false;
+        }
+        return false;
+    }
+
     private EventDispatch handleMouseScrolled(
         double mouseX,
         double mouseY,
@@ -1507,6 +1586,9 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
     ) {
         if (Math.abs(scrollX) < 1e-6 && Math.abs(scrollY) < 1e-6) {
             return false;
+        }
+        if (!zoomModifierDown && handleCardScrollWheel(localX, localY, scrollX, scrollY)) {
+            return true;
         }
         boolean mac = isMacOs();
         boolean panMode = switch (scrollNavMode) {
@@ -2213,10 +2295,8 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         Map<DagEdgeRoute, Float> channelRatios = edgeStyle == DagEdgeStyle.orthogonal ? cachedChannelRatios : Map.of();
         boolean curved = edgeStyle == DagEdgeStyle.curved;
         float cullMargin = 32.0f;
-        if (edgeStyle == DagEdgeStyle.orthogonal) {
-            DagEdgeRenderer.drawMainBusBackdrop(canvas, cachedRoutePlan, palette, tracingActive ? 0.35f : 1.0f);
-        }
         List<DeferredEdge> deferred = null;
+        List<DagEdgeRenderer.TrunkBranchEntry> reusableBranches = null;
         for (DagEdgeRoute edge : result.edges()) {
             DagEdgeRoute route = edge;
             if (!moved.isEmpty()) {
@@ -2244,14 +2324,18 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                     || (criticalStepIds.contains(edge.fromStepId()) && criticalStepIds.contains(edge.toStepId()));
             DagEdgeRenderer.EdgeState state = new DagEdgeRenderer.EdgeState(hovered, upstream, downstream, critical, dimmed);
             float ratio = channelRatios.getOrDefault(edge, 0.5f);
-            DagMainBusRouter.EdgeRoutingInfo routeInfo = edgeStyle == DagEdgeStyle.orthogonal && moved.isEmpty()
-                    ? cachedRoutePlan.infoOf(edge)
-                    : null;
+            if (edgeStyle == DagEdgeStyle.orthogonal
+                    && (route.kind() == DagEdgeRoute.EdgeKind.machine || route.kind() == DagEdgeRoute.EdgeKind.catalyst)) {
+                if (reusableBranches == null) {
+                    reusableBranches = new ArrayList<>();
+                }
+                reusableBranches.add(new DagEdgeRenderer.TrunkBranchEntry(route, state, ratio));
+            }
             if (highlighted) {
                 if (deferred == null) {
                     deferred = new ArrayList<>();
                 }
-                deferred.add(new DeferredEdge(route, state, ratio, routeInfo));
+                deferred.add(new DeferredEdge(route, state, ratio));
                 continue;
             }
             DagEdgeRenderer.drawEdge(
@@ -2266,8 +2350,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                 0.0f,
                 edgeStyle,
                 layoutMode,
-                ratio,
-                routeInfo
+                ratio
             );
         }
         if (deferred != null) {
@@ -2284,10 +2367,12 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                     0.0f,
                     edgeStyle,
                     layoutMode,
-                    item.ratio(),
-                    item.info()
+                    item.ratio()
                 );
             }
+        }
+        if (reusableBranches != null && reusableBranches.size() >= 2) {
+            DagEdgeRenderer.drawReusableTrunkJunctions(canvas, reusableBranches, palette, lod, edgeStyle, layoutMode);
         }
     }
 
@@ -2368,9 +2453,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         DagSelectionMath.TraceSets trace = traceSets(result);
         WorkbenchThemeMode activeTheme = resolvedThemeMode();
         float margin = 6.0f;
-        float bottomExtra = lod == DagLodLevel.microRecipe
-                ? (DagHitTester.panelGap + DagHitTester.panelHeight + ValueTypeGaugeRenderer.dagInlineStripHeight + 6.0f)
-                : 6.0f;
+        float bottomExtra = 6.0f;
         for (DagNodeBox node : result.nodes()) {
             FloatPos delta = visualDragDelta(node.stepId());
             DagNodeBox box = delta == null ? node : shifted(node, delta);
@@ -2396,22 +2479,8 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                     tracingActive && trace.upstream().contains(node.stepId()),
                     tracingActive && trace.downstream().contains(node.stepId())
                 );
-                StepNodeCardRenderer.CardScrollOffset scrollOffset = cardScrollOffsets
-                        .getOrDefault(node.stepId(), StepNodeCardRenderer.CardScrollOffset.zero);
-                boolean elevateOverlay = lod == DagLodLevel.microRecipe && (selected || hovered);
-                StepNodeCardRenderer.draw(
-                    canvas,
-                    box,
-                    lod,
-                    state,
-                    data,
-                    resolver,
-                    palette,
-                    activeTheme,
-                    1.0f,
-                    scrollOffset,
-                    !elevateOverlay
-                );
+                StepNodeCardRenderer.CardScrollOffsets scrollOffsets = resolveCardScrollOffsets(node.stepId());
+                StepNodeCardRenderer.draw(canvas, box, lod, state, data, resolver, palette, activeTheme, 1.0f, scrollOffsets);
                 if (searchMatched) {
                     canvas.strokeRect(
                         Math.round(box.x()) - 2,
@@ -2460,33 +2529,6 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                         0.9f
                     );
                 }
-            }
-        }
-        if (lod == DagLodLevel.microRecipe) {
-            for (DagNodeBox node : result.nodes()) {
-                boolean selected = selectedStepIds.contains(node.stepId());
-                boolean hovered = Objects.equals(hoveredStepId, node.stepId());
-                if (!selected && !hovered) {
-                    continue;
-                }
-                FloatPos delta = visualDragDelta(node.stepId());
-                DagNodeBox box = delta == null ? node : shifted(node, delta);
-                if (!nodeIntersectsViewport(box, visX0, visY0, visX1, visY1, margin, bottomExtra)) {
-                    continue;
-                }
-                StepNodeCardRenderer.StepVisuals data = visuals
-                        .getOrDefault(node.stepId(), StepNodeCardRenderer.StepVisuals.empty());
-                StepNodeCardRenderer.drawInspectOverlay(
-                    canvas,
-                    box,
-                    data,
-                    resolver,
-                    palette,
-                    palette.stepTint(node.step()),
-                    activeTheme,
-                    1.0f,
-                    cardScrollOffsets.getOrDefault(node.stepId(), StepNodeCardRenderer.CardScrollOffset.zero)
-                );
             }
         }
     }

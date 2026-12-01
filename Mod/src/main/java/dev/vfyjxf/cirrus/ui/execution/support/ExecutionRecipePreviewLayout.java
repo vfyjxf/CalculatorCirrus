@@ -2,6 +2,7 @@ package dev.vfyjxf.cirrus.ui.execution.support;
 
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.ValueContent;
+import dev.vfyjxf.cirrus.api.recipe.projection.GridSpec;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.process.MaterialCategories;
 import dev.vfyjxf.cirrus.ui.process.MaterialCategory;
@@ -19,7 +20,6 @@ public final class ExecutionRecipePreviewLayout {
     public static final int slotSize = 18;
     public static final int slotInnerSize = 16;
     public static final int slotStep = 18;
-    private static final int craftGridSpan = 54;
     private static final int sectionGap = 4;
     private static final int valueSectionGap = 6;
     private static final int arrowGapLeft = 7;
@@ -28,6 +28,15 @@ public final class ExecutionRecipePreviewLayout {
     private ExecutionRecipePreviewLayout() {}
 
     public static Layout build(List<@Nullable MaterialSlot> inputs, List<MaterialSlot> outputs) {
+        return build(inputs, outputs, null, null);
+    }
+
+    public static Layout build(
+        List<@Nullable MaterialSlot> inputs,
+        List<MaterialSlot> outputs,
+        @Nullable GridSpec inputGridSpec,
+        @Nullable GridSpec outputGridSpec
+    ) {
         List<@Nullable MaterialSlot> rawInputs = inputs == null ? List.of() : inputs;
         List<MaterialSlot> rawOutputs = outputs == null ? List.of() : outputs;
 
@@ -59,8 +68,8 @@ public final class ExecutionRecipePreviewLayout {
             }
         }
 
-        SideLayout inputLayout = sideLayout(inputSections(slotInputs));
-        SideLayout outputLayout = sideLayout(outputSections(slotOutputs));
+        SideLayout inputLayout = sideLayout(inputSections(slotInputs, inputGridSpec));
+        SideLayout outputLayout = sideLayout(outputSections(slotOutputs, outputGridSpec));
         boolean hasSlots = inputLayout.hasSlots() || outputLayout.hasSlots();
         boolean showArrow = inputLayout.hasSlots() && outputLayout.hasSlots();
         int arrowWidth = showArrow ? CirrusTextures.Icon.Middle.arrowRight.width() : 0;
@@ -134,37 +143,52 @@ public final class ExecutionRecipePreviewLayout {
         return RecipeContent.empty();
     }
 
-    private static List<Section> inputSections(List<@Nullable MaterialSlot> slots) {
+    private static List<Section> inputSections(List<@Nullable MaterialSlot> slots, @Nullable GridSpec gridSpec) {
         if (slots.isEmpty()) {
             return List.of();
         }
+        if (gridSpec != null && gridSpec.width() > 0 && gridSpec.height() > 0) {
+            return List.of(fixedGridSection(Side.input, slots, gridSpec.width(), gridSpec.height()));
+        }
         if (slots.size() == 9) {
-            return List.of(fixedCraftGridSection(slots));
+            return List.of(fixedGridSection(Side.input, slots, 3, 3));
         }
         return groupedSections(Side.input, slots);
     }
 
-    private static List<Section> outputSections(List<MaterialSlot> slots) {
+    private static List<Section> outputSections(List<MaterialSlot> slots, @Nullable GridSpec gridSpec) {
         if (slots.isEmpty()) {
             return List.of();
+        }
+        if (gridSpec != null && gridSpec.width() > 0 && gridSpec.height() > 0) {
+            return List.of(fixedGridSection(Side.output, slots, gridSpec.width(), gridSpec.height()));
         }
         return groupedSections(Side.output, slots);
     }
 
-    private static Section fixedCraftGridSection(List<@Nullable MaterialSlot> slots) {
+    private static Section fixedGridSection(
+        Side side,
+        List<? extends @Nullable MaterialSlot> slots,
+        int gridCols,
+        int gridRows
+    ) {
+        int cols = Math.max(1, gridCols);
+        int rows = Math.max(1, gridRows);
+        int capacity = Math.max(cols * rows, slots.size());
+        int actualRows = Math.max(rows, (capacity + cols - 1) / cols);
         ArrayList<SlotEntry> entries = new ArrayList<>(slots.size());
         for (int index = 0; index < slots.size(); index++) {
-            entries.add(new SlotEntry(slots.get(index), (index % 3) * slotStep, (index / 3) * slotStep));
+            entries.add(new SlotEntry(slots.get(index), (index % cols) * slotStep, (index / cols) * slotStep));
         }
         return new Section(
-            Side.input,
+            side,
             MaterialCategories.item,
             false,
             0,
             0,
-            craftGridSpan,
-            craftGridSpan,
-            CirrusSlotGroupRenderer.rectCells(3, 3),
+            cols * slotStep,
+            actualRows * slotStep,
+            CirrusSlotGroupRenderer.rectCells(cols, actualRows),
             List.copyOf(entries)
         );
     }
@@ -195,14 +219,21 @@ public final class ExecutionRecipePreviewLayout {
         return List.copyOf(sections);
     }
 
+    public static int dynamicColumnsFor(int count) {
+        if (count <= 0) return 0;
+        if (count <= 2) return count;
+        if (count <= 9) return 3;
+        return Math.min(9, (int) Math.ceil(Math.sqrt(count)));
+    }
+
     private static int columnsFor(Side side, int count) {
         if (side == Side.output) {
             if (count <= 2) return count;
             if (count <= 6) return 3;
-            return 4;
+            if (count <= 16) return 4;
+            return Math.min(9, (int) Math.ceil(Math.sqrt(count)));
         }
-        if (count <= 2) return count;
-        return 3;
+        return dynamicColumnsFor(count);
     }
 
     private static Section gridSection(

@@ -14,7 +14,6 @@ import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionResult;
 import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.SlotDiff;
 import dev.vfyjxf.cirrus.api.recipe.render.RecipeContentDisplay;
 import dev.vfyjxf.cirrus.api.recipe.render.RecipeDisplayLayout;
-import dev.vfyjxf.cirrus.api.recipe.render.RecipeDisplayResolver;
 import dev.vfyjxf.cirrus.api.recipe.render.RecipeDisplaySlot;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
@@ -61,7 +60,7 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
     private static final int slotInnerSize = 16;
     private static final int sectionGap = 5;
     private static final int valueSectionGap = 6;
-    private static final int maxLooseColumns = 6;
+    private static final int maxLooseColumns = 9;
     private static final int arrowGapLeft = 6;
     private static final int arrowGapRight = 8;
     private static final int arrowRenderWidth = 18;
@@ -730,7 +729,7 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
 
         private static Side buildInputSide(@Nullable RecipeEntry<?> recipe, ProjectionDisplayModel model) {
             ProjectionDisplayModel.SideView sideView = model.inputSide();
-            if (sideView.grid() == null && recipe != null && RecipeDisplayResolver.isVanillaCraftingRecipe(recipe)) {
+            if (sideView.grid() == null && recipe != null) {
                 RecipeDisplayLayout display = RecipeContentDisplay.resolve(recipe, model.displayed());
                 if (display.hasSpatialGrid() && display.gridCols() > 0 && display.gridRows() > 0) {
                     int cols = display.gridCols();

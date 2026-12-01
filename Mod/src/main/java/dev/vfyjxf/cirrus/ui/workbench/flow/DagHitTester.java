@@ -8,8 +8,13 @@ import dev.vfyjxf.cirrus.ui.workbench.state.DagLayoutMode;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Pure hit testing for canvas nodes, inline recipe slots and bezier edges.
@@ -326,8 +331,144 @@ public final class DagHitTester {
         return bestDistance <= tolerance ? best : null;
     }
 
+    private static final float pcbIdealPitch = 5.5f;
+    private static final float pcbCorridorInset = 12.0f;
+    private static final float pcbHorizontalCorridorSpan = 62.0f;
+    private static final float pcbVerticalCorridorSpan = 46.0f;
+    private static final float pcbMinRatio = 0.04f;
+    private static final float pcbMaxRatio = 0.96f;
+
+    /**
+     * Assigns compact PCB-style parallel tracks per target corridor using interval-graph coloring.
+     * Edges from any upstream layer (adjacent or multi-layer skip, regardless of adaptive card
+     * width) whose perpendicular segments overlap in the same corridor receive distinct tightly
+     * spaced parallel tracks (~5.5px pitch), while non-overlapping edges reuse tracks cleanly.
+     */
     public static Map<DagEdgeRoute, Float> orthogonalChannelRatios(List<DagEdgeRoute> edges, DagLayoutMode layoutMode) {
-        return DagMainBusRouter.compute(edges, layoutMode).channelRatios();
+        if (edges == null || edges.isEmpty()) {
+            return Map.of();
+        }
+        boolean vertical = layoutMode != null && layoutMode.isVertical();
+        float maxCorridorSpan = vertical ? pcbVerticalCorridorSpan : pcbHorizontalCorridorSpan;
+        float longSpanThreshold = vertical ? 160.0f : 240.0f;
+
+        Map<DagEdgeRoute, Float> ratios = new IdentityHashMap<>(edges.size());
+        Map<String, List<DagEdgeRoute>> corridors = new HashMap<>();
+        for (DagEdgeRoute edge : edges) {
+            if (edge == null) {
+                continue;
+            }
+            if (edge.kind() == DagEdgeRoute.EdgeKind.loopBack) {
+                ratios.put(edge, 0.5f);
+                continue;
+            }
+            float a0 = vertical ? edge.y0() : edge.x0();
+            float a1 = vertical ? edge.y1() : edge.x1();
+            int dir = a1 >= a0 ? 1 : -1;
+            // Group by target corridor column/row + travel direction so skip-layer and adjacent-layer
+            // edges entering the same corridor coordinate their PCB parallel tracks together.
+            String key = Math.round(a1 / 32.0f) + ":" + dir;
+            corridors.computeIfAbsent(key, ignored -> new ArrayList<>()).add(edge);
+        }
+
+        Comparator<DagEdgeRoute> order = Comparator.comparingInt((DagEdgeRoute e) -> {
+            float p0 = vertical ? e.x0() : e.y0();
+            float p1 = vertical ? e.x1() : e.y1();
+            return p1 >= p0 ? 0 : 1;
+        }).thenComparingDouble((DagEdgeRoute e) -> {
+            float p0 = vertical ? e.x0() : e.y0();
+            float p1 = vertical ? e.x1() : e.y1();
+            return p1 >= p0 ? p1 : -p1;
+        }).thenComparingDouble((DagEdgeRoute e) -> {
+            float p0 = vertical ? e.x0() : e.y0();
+            float p1 = vertical ? e.x1() : e.y1();
+            return Math.min(p0, p1);
+        }).thenComparing(DagEdgeRoute::fromStepId).thenComparing(DagEdgeRoute::toStepId);
+
+        for (List<DagEdgeRoute> corridor : corridors.values()) {
+            if (corridor.size() <= 1) {
+                ratios.put(corridor.get(0), 0.5f);
+                continue;
+            }
+            corridor.sort(order);
+
+            // Greedy interval-graph coloring on perpendicular intervals [min(p0, p1), max(p0, p1)].
+            // Edges targeting the exact same step card also take distinct parallel lanes so fan-in
+            // ribbons peel into the card cleanly without colliding.
+            List<List<float[]>> trackIntervals = new ArrayList<>();
+            List<Set<String>> trackTargets = new ArrayList<>();
+            int[] assignedTrack = new int[corridor.size()];
+            float intervalPad = 3.0f;
+            for (int i = 0; i < corridor.size(); i++) {
+                DagEdgeRoute edge = corridor.get(i);
+                float p0 = vertical ? edge.x0() : edge.y0();
+                float p1 = vertical ? edge.x1() : edge.y1();
+                float lo = Math.min(p0, p1) - intervalPad;
+                float hi = Math.max(p0, p1) + intervalPad;
+                int chosen = -1;
+                for (int t = 0; t < trackIntervals.size(); t++) {
+                    boolean conflict = trackTargets.get(t).contains(edge.toStepId());
+                    if (!conflict) {
+                        for (float[] seg : trackIntervals.get(t)) {
+                            if (lo < seg[1] && hi > seg[0]) {
+                                conflict = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!conflict) {
+                        chosen = t;
+                        break;
+                    }
+                }
+                if (chosen < 0) {
+                    chosen = trackIntervals.size();
+                    trackIntervals.add(new ArrayList<>());
+                    trackTargets.add(new HashSet<>());
+                }
+                trackIntervals.get(chosen).add(new float[]{lo, hi});
+                trackTargets.get(chosen).add(edge.toStepId());
+                assignedTrack[i] = chosen;
+            }
+
+            int trackCount = trackIntervals.size();
+            float minAvailSpan = maxCorridorSpan;
+            for (DagEdgeRoute edge : corridor) {
+                float span = Math.abs(vertical ? edge.y1() - edge.y0() : edge.x1() - edge.x0());
+                if (span > 24.0f) {
+                    minAvailSpan = Math.min(minAvailSpan, Math.max(16.0f, span - pcbCorridorInset * 2.0f));
+                }
+            }
+            float pitch = trackCount <= 1 ? 0.0f : Math.min(pcbIdealPitch, minAvailSpan / (float) (trackCount - 1));
+            float totalBundleW = (trackCount - 1) * pitch;
+            // Shared corridor anchor so adjacent-layer and skip-layer edges align on one unified PCB grid
+            float bundleCenterDist = pcbCorridorInset + Math.max(totalBundleW * 0.5f, minAvailSpan * 0.5f);
+
+            for (int i = 0; i < corridor.size(); i++) {
+                DagEdgeRoute edge = corridor.get(i);
+                float a0 = vertical ? edge.y0() : edge.x0();
+                float a1 = vertical ? edge.y1() : edge.x1();
+                float span = a1 - a0;
+                float absSpan = Math.abs(span);
+                if (absSpan < 2.0f) {
+                    ratios.put(edge, 0.5f);
+                    continue;
+                }
+                float sign = Math.signum(span);
+                float distFromTarget = bundleCenterDist - totalBundleW * 0.5f + assignedTrack[i] * pitch;
+                distFromTarget = Math.max(pcbCorridorInset, Math.min(absSpan - pcbCorridorInset, distFromTarget));
+                float desiredMid = a1 - sign * distFromTarget;
+
+                float ratio;
+                if (absSpan > longSpanThreshold) {
+                    ratio = 1.0f - (distFromTarget - pcbCorridorInset) / maxCorridorSpan;
+                } else {
+                    ratio = (desiredMid - a0) / span;
+                }
+                ratios.put(edge, Math.max(pcbMinRatio, Math.min(pcbMaxRatio, ratio)));
+            }
+        }
+        return ratios;
     }
 
     public static float[] orthogonalPoints(DagEdgeRoute edge, DagLayoutMode layoutMode, float offsetX, float offsetY) {
@@ -349,15 +490,14 @@ public final class DagHitTester {
             float dropY = Math.max(y0, y1) + 22.0f;
             return chamferPolyline(new float[]{x0, y0, x0, dropY, x1, dropY, x1, y1}, 7.0f);
         }
-        float ratio = Math.max(0.12f, Math.min(0.88f, Float.isFinite(channelRatio) ? channelRatio : 0.5f));
+        float ratio = Math.max(pcbMinRatio, Math.min(pcbMaxRatio, Float.isFinite(channelRatio) ? channelRatio : 0.5f));
         if (layoutMode != null && layoutMode.isVertical()) {
             if (Math.abs(x1 - x0) < 1.5f) {
                 return new float[]{x0, y0, x1, y1};
             }
             float spanY = y1 - y0;
-            // Multi-layer skip edges route cleanly in the clear corridor just before the target card.
             float midY = Math.abs(spanY) > 160.0f
-                    ? y1 - Math.signum(spanY) * (14.0f + (1.0f - ratio) * 34.0f)
+                    ? y1 - Math.signum(spanY) * (pcbCorridorInset + (1.0f - ratio) * pcbVerticalCorridorSpan)
                     : y0 + spanY * ratio;
             return chamferPolyline(new float[]{x0, y0, x0, midY, x1, midY, x1, y1}, 7.5f);
         }
@@ -366,7 +506,7 @@ public final class DagHitTester {
         }
         float spanX = x1 - x0;
         float midX = Math.abs(spanX) > 240.0f
-                ? x1 - Math.signum(spanX) * (14.0f + (1.0f - ratio) * 44.0f)
+                ? x1 - Math.signum(spanX) * (pcbCorridorInset + (1.0f - ratio) * pcbHorizontalCorridorSpan)
                 : x0 + spanX * ratio;
         return chamferPolyline(new float[]{x0, y0, midX, y0, midX, y1, x1, y1}, 7.5f);
     }

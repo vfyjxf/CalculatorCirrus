@@ -1666,9 +1666,14 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
                     && mouseY <= clipY + clipH;
             OreUiPaint.raisedCard(canvas, rx, ry, rw, rh, palette, rowHover, false);
             renderSlot(canvas, palette, row.machine().contentKey().orElse(null), rx + 4, ry + Math.max(1, (rh - 18) / 2), 18);
+            String ownLabel = CirrusLangs.Workbench.Action.declareOwned.get().getString();
+            String rejectLabel = CirrusLangs.Planning.Prompt.MachineFork.optionRejectBuild.get().getString();
+            int maxBtnW = Math.max(microButtonWidth, Math.min(108, rw / 3));
+            int ownW = font == null ? microButtonWidth : Math.min(maxBtnW, Math.max(microButtonWidth, font.width(ownLabel) + 10));
+            int rejectW = font == null ? microButtonWidth : Math.min(maxBtnW, Math.max(microButtonWidth, font.width(rejectLabel) + 10));
             int rowRight = rx + rw - 4;
-            int ownX = rowRight - microButtonWidth;
-            int rejectX = ownX - microButtonWidth - 3;
+            int ownX = rowRight - ownW;
+            int rejectX = ownX - rejectW - 3;
             int buttonY = ry + Math.max(2, (rh - microButtonHeight) / 2);
             renderMicroButton(
                 canvas,
@@ -1676,7 +1681,8 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
                 font,
                 ownX,
                 buttonY,
-                CirrusLangs.Workbench.Action.declareOwned.get().getString(),
+                ownW,
+                ownLabel,
                 mouseX,
                 mouseY,
                 true,
@@ -1688,7 +1694,8 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
                 font,
                 rejectX,
                 buttonY,
-                CirrusLangs.Planning.Prompt.MachineFork.optionRejectBuild.get().getString(),
+                rejectW,
+                rejectLabel,
                 mouseX,
                 mouseY,
                 false,
@@ -1719,26 +1726,40 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
             );
             baseY += 12;
         }
-        int iconX = card.x() + 6;
+        int startX = card.x() + 6;
+        int maxRight = card.x() + card.width() - barReserve - 6;
+        int iconX = startX;
         int catColor = palette.edgeCatalyst();
+        int rowBottom = clipY + clipH;
         for (ComponentStackKey catalyst : model.catalystsRequired()) {
-            if (iconX + 54 > card.x() + card.width()) {
+            String label = CoPilotPaint.resourceName(catalyst).getString();
+            int naturalTextW = font == null ? 44 : font.width(label);
+            int maxLineTextW = Math.max(24, maxRight - startX - 10);
+            int entryW = 8 + Math.min(naturalTextW, maxLineTextW);
+            if (iconX > startX && iconX + entryW > maxRight) {
+                iconX = startX;
+                baseY += 14;
+            }
+            if (baseY + 10 > rowBottom) {
                 break;
             }
+            int availTextW = Math.max(16, maxRight - (iconX + 8));
             float cx = iconX + 3f;
             float cy = baseY + 6f;
             canvas.coloredQuad(cx, cy - 2.6f, cx + 2.6f, cy, cx, cy + 2.6f, cx - 2.6f, cy, catColor, catColor, catColor, catColor);
-            String label = CoPilotPaint.resourceName(catalyst).getString();
+            int drawnTextW = naturalTextW;
             if (font != null) {
+                String fitted = ChromeText.fitText(label, availTextW, font::width, "...");
+                drawnTextW = font.width(fitted);
                 canvas.text(
-                    ChromeText.fitText(label, 44, font::width, "..."),
+                    fitted,
                     iconX + 8,
                     baseY + 1,
                     palette.textSecondary(),
                     false
                 );
             }
-            iconX += 56;
+            iconX += 8 + drawnTextW + 12;
         }
     }
 
@@ -1850,12 +1871,29 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
         boolean primary,
         Runnable action
     ) {
-        boolean hovered = ChromeText.hit(mouseX, mouseY, x, y, microButtonWidth, microButtonHeight);
+        renderMicroButton(canvas, palette, font, x, y, microButtonWidth, label, mouseX, mouseY, primary, action);
+    }
+
+    private void renderMicroButton(
+        SceneCanvas canvas,
+        CirrusPalette palette,
+        @Nullable Font font,
+        int x,
+        int y,
+        int width,
+        String label,
+        int mouseX,
+        int mouseY,
+        boolean primary,
+        Runnable action
+    ) {
+        int btnW = Math.max(microButtonWidth, width);
+        boolean hovered = ChromeText.hit(mouseX, mouseY, x, y, btnW, microButtonHeight);
         OreUiPaint.raisedButton(
             canvas,
             x,
             y,
-            microButtonWidth,
+            btnW,
             microButtonHeight,
             palette,
             false,
@@ -1864,17 +1902,17 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
             false
         );
         if (font != null) {
-            String fitted = ChromeText.fitText(label, microButtonWidth - 6, font::width, "");
+            String fitted = ChromeText.fitText(label, btnW - 6, font::width, "");
             int textW = font.width(fitted);
             canvas.text(
                 fitted,
-                x + Math.max(2, (microButtonWidth - textW) / 2),
+                x + Math.max(2, (btnW - textW) / 2),
                 ChromeText.centeredY(y, microButtonHeight - 1, canvas),
                 primary ? palette.textOnAccent() : palette.textPrimary(),
                 false
             );
         }
-        hotspots.add(new Hotspot(x, y, microButtonWidth, microButtonHeight, action));
+        hotspots.add(new Hotspot(x, y, btnW, microButtonHeight, action));
     }
 
     private String amountText(long amount) {

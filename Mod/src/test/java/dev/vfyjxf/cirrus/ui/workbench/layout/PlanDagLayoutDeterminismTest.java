@@ -153,17 +153,19 @@ class PlanDagLayoutDeterminismTest {
     void nodeSizesMatchBlueprintSpec() {
         PlanDagLayoutResult result = layout(DagLayoutMode.horizontalLr, Set.of(), Map.of(), Set.of());
         Map<String, DagNodeBox> nodes = index(result.nodes());
-        assertSize(nodes, "s001", 172.0f, 58.0f);
-        assertSize(nodes, "s002", 172.0f, 58.0f);
-        assertSize(nodes, "s003", 188.0f, 70.0f);
-        assertSize(nodes, "s004", 208.0f, 86.0f);
-        assertSize(nodes, "s005", 208.0f, 86.0f);
-        assertSize(nodes, "s006", 184.0f, 72.0f);
-        assertSize(nodes, "s007", 192.0f, 70.0f);
-        assertSize(nodes, "s008", 172.0f, 58.0f);
-        assertSize(nodes, "s009", 204.0f, 84.0f);
-        assertSize(nodes, "s010", 208.0f, 86.0f);
-        assertSize(nodes, "s011", 172.0f, 58.0f);
+        assertSize(nodes, "s001", LayoutGeometry.acquireWidth, LayoutGeometry.acquireHeight);
+        assertSize(nodes, "s002", LayoutGeometry.acquireWidth, LayoutGeometry.acquireHeight);
+        assertSize(nodes, "s003", LayoutGeometry.provisionWidth, LayoutGeometry.provisionHeight);
+        for (String craftId : List.of("s004", "s005", "s010")) {
+            DagNodeBox craftNode = Objects.requireNonNull(nodes.get(craftId));
+            LayoutGeometry.NodeSize expected = LayoutGeometry.sizeOf(craftNode.step(), graph, false);
+            assertSize(nodes, craftId, expected.width(), expected.height());
+        }
+        assertSize(nodes, "s006", LayoutGeometry.convertWidth, LayoutGeometry.convertHeight);
+        assertSize(nodes, "s007", LayoutGeometry.setupWidth, LayoutGeometry.setupHeight);
+        assertSize(nodes, "s008", LayoutGeometry.linePullWidth, LayoutGeometry.linePullHeight);
+        assertSize(nodes, "s009", LayoutGeometry.cycleCollapsedWidth, LayoutGeometry.cycleCollapsedHeight);
+        assertSize(nodes, "s011", LayoutGeometry.acquireWidth, LayoutGeometry.acquireHeight);
         assertEquals(7, stepTypes(nodes).size(), "fixture must cover all seven PlanStep kinds");
     }
 

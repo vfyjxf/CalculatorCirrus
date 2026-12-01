@@ -77,6 +77,14 @@ final class WorkbenchLayoutFixtures {
         return new CostVector(human, passive, 0.0, 0.0, 0.0);
     }
 
+    static CompiledRecipeGraph graphWith(CompiledRecipe... recipes) {
+        FakeRecipeGraph graph = new FakeRecipeGraph();
+        for (CompiledRecipe recipe : recipes) {
+            graph.put(recipe);
+        }
+        return graph;
+    }
+
     static CompiledRecipeGraph graph() {
         FakeRecipeGraph graph = new FakeRecipeGraph();
         graph.put(

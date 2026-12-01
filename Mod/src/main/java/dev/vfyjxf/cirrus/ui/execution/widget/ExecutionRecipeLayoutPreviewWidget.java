@@ -4,8 +4,11 @@ import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.api.recipe.content.BatchableRecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
+import dev.vfyjxf.cirrus.api.recipe.projection.GridSpec;
 import dev.vfyjxf.cirrus.api.recipe.projection.ProjectedRecipe;
 import dev.vfyjxf.cirrus.api.recipe.projection.RecipeProjection;
+import dev.vfyjxf.cirrus.api.recipe.render.RecipeContentDisplay;
+import dev.vfyjxf.cirrus.api.recipe.render.RecipeDisplayLayout;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
@@ -47,9 +50,19 @@ public final class ExecutionRecipeLayoutPreviewWidget extends Widget implements 
         @Nullable RecipeProjection projection,
         @Nullable ProjectedRecipe projected
     ) {
+        GridSpec inputGrid = projection == null ? null : projection.inputGrid();
+        GridSpec outputGrid = projection == null ? null : projection.outputGrid();
+        if (inputGrid == null && recipe != null) {
+            RecipeDisplayLayout display = RecipeContentDisplay.resolve(recipe, projection);
+            if (display.hasSpatialGrid() && display.gridCols() > 0 && display.gridRows() > 0) {
+                inputGrid = new GridSpec(display.gridCols(), display.gridRows());
+            }
+        }
         return create(
             ExecutionRecipeTooltipPreview.previewInputSlots(recipe, projection, projected),
-            ExecutionRecipeTooltipPreview.previewOutputSlots(projection, projected)
+            ExecutionRecipeTooltipPreview.previewOutputSlots(projection, projected),
+            inputGrid,
+            outputGrid
         );
     }
 
@@ -57,7 +70,17 @@ public final class ExecutionRecipeLayoutPreviewWidget extends Widget implements 
         List<@Nullable MaterialSlot> inputs,
         List<MaterialSlot> outputs
     ) {
-        ExecutionRecipePreviewLayout.Layout layout = ExecutionRecipePreviewLayout.build(inputs, outputs);
+        return create(inputs, outputs, null, null);
+    }
+
+    public static @Nullable ExecutionRecipeLayoutPreviewWidget create(
+        List<@Nullable MaterialSlot> inputs,
+        List<MaterialSlot> outputs,
+        @Nullable GridSpec inputGridSpec,
+        @Nullable GridSpec outputGridSpec
+    ) {
+        ExecutionRecipePreviewLayout.Layout layout = ExecutionRecipePreviewLayout
+                .build(inputs, outputs, inputGridSpec, outputGridSpec);
         return layout.hasSlots() ? new ExecutionRecipeLayoutPreviewWidget(layout) : null;
     }
 

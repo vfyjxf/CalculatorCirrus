@@ -121,6 +121,14 @@ final class SpatialDagFixtures {
         );
     }
 
+    static CompiledRecipeGraph graphOf(CompiledRecipe... recipes) {
+        FakeGraph graph = new FakeGraph();
+        for (CompiledRecipe recipe : recipes) {
+            graph.put(recipe);
+        }
+        return graph;
+    }
+
     static CompiledRecipeGraph graph() {
         FakeGraph graph = new FakeGraph();
         graph.put(recipe(0, r1, List.of(ore), List.of(ingot)));

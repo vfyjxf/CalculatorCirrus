@@ -18,7 +18,11 @@ import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -157,10 +161,12 @@ public final class DagEdgeRenderer {
                 + ((visual.tracedUpstream() || visual.tracedDownstream()) ? 0.55f : 0.0f);
         int faded = StepNodeCardRenderer.withAlpha(color, dim);
         boolean dark = OreUiPaint.isDark(palette);
-        int casing = StepNodeCardRenderer
-                .withAlpha(dark ? OreUiPaint.outerInk(palette) : palette.cardSurface(), dim * (dark ? 0.92f : 0.94f));
+        int sleeveBase = dark ? OreUiPaint.outerInk(palette) : palette.cardSurface();
+        int casing = StepNodeCardRenderer.withAlpha(sleeveBase, dim * (dark ? 0.90f : 0.92f));
+        int groove = StepNodeCardRenderer.withAlpha(sleeveBase, dim * 0.94f);
+        int bevelRim = StepNodeCardRenderer.withAlpha(color, dim * (dark ? 0.22f : 0.16f));
         int coreHighlight = StepNodeCardRenderer
-                .withAlpha(OreUiPaint.lighten(color, dark ? 0.42f : 0.30f), dim * (visual.hovered() ? 0.95f : 0.58f));
+                .withAlpha(OreUiPaint.lighten(color, dark ? 0.48f : 0.30f), dim * (visual.hovered() ? 0.78f : 0.48f));
 
         float[] pts = pathPoints(edge, routing, layout, channelRatio, offsetX, offsetY);
         if (pts.length < 4) {
@@ -172,82 +178,109 @@ public final class DagEdgeRenderer {
         float y1 = pts[pts.length - 1];
 
         float trim = switch (edge.kind()) {
-            case machine -> 4.6f;
-            case catalyst -> 4.2f;
-            case autoLine, material, loopBack -> visual.hovered() ? 9.8f : 8.4f;
+            case machine -> 4.2f;
+            case catalyst -> 4.0f;
+            case autoLine, material, loopBack -> visual.hovered() ? 8.2f : 7.0f;
         };
         float[] bodyPts = trimEnd(pts, trim);
 
         boolean traced = visual.tracedUpstream() || visual.tracedDownstream();
-        if (visual.criticalPath() || visual.hovered() || traced) {
+        boolean showCriticalGlow = visual.criticalPath() && edge.kind() != DagEdgeRoute.EdgeKind.machine;
+        if (showCriticalGlow || visual.hovered() || traced) {
             int glowBase = visual.hovered() ? palette.focusRing() : traced ? color : palette.edgeCriticalPath();
-            float pulse = 0.85f + 0.15f * OreUiMotion.pulse01(timeMs, 1800L, reducedMotion);
-            float glowAlpha = visual.hovered() ? 0.36f : traced ? 0.26f : 0.28f;
+            float pulse = 0.88f + 0.12f * OreUiMotion.pulse01(timeMs, 1800L, reducedMotion);
+            float glowAlpha = visual.hovered() ? 0.32f : traced ? 0.24f : 0.24f;
             int glow = StepNodeCardRenderer.withAlpha(glowBase, dim * glowAlpha * pulse);
-            drawRibbon(canvas, bodyPts, thickness + 4.2f, glow);
+            drawRibbon(canvas, bodyPts, thickness + (visual.hovered() ? 4.2f : 3.4f), glow);
         }
 
-        boolean activeFlow = visual.hovered()
-                || visual.criticalPath()
-                || visual.tracedUpstream()
-                || visual.tracedDownstream();
-        double dashPhase = (activeFlow && !reducedMotion) ? (Math.floorMod(timeMs, 1100L) / 1100.0) * 11.5 : 0.0;
+        boolean activeFlow = visual.hovered() || showCriticalGlow || traced;
 
         switch (edge.kind()) {
-            case machine -> {
-                drawDashedRibbon(canvas, bodyPts, thickness + 2.0f, casing, 7.0f, 4.5f, dashPhase);
-                drawDashedRibbon(canvas, bodyPts, thickness, faded, 6.2f, 5.3f, dashPhase);
-            }
-            case catalyst -> {
-                drawRibbon(canvas, bodyPts, thickness + 1.4f, StepNodeCardRenderer.withAlpha(casing, 0.72f));
-                drawRibbon(
-                    canvas,
-                    bodyPts,
-                    Math.max(1.0f, thickness * 0.55f),
-                    StepNodeCardRenderer.withAlpha(faded, 0.75f)
-                );
-                drawBeadMarkers(canvas, bodyPts, palette, faded, dim);
+            case material -> {
+                // S01 Solid Cased Tube: dark outer sleeve + 22% bevel rim + saturated core + offset top sheen
+                drawRibbon(canvas, bodyPts, thickness + 2.4f, casing);
+                drawRibbon(canvas, bodyPts, thickness + 1.1f, bevelRim);
+                drawRibbon(canvas, bodyPts, thickness, faded);
+                if (level != DagLodLevel.macro && thickness >= 2.0f) {
+                    float[] glintLine = offsetPolyline(bodyPts, -0.65f);
+                    drawRibbon(canvas, glintLine, 0.85f, coreHighlight);
+                }
             }
             case autoLine -> {
-                float[] railA = offsetPolyline(bodyPts, -1.6f);
-                float[] railB = offsetPolyline(bodyPts, 1.6f);
-                drawRibbon(canvas, bodyPts, thickness + 3.4f, casing);
-                drawRibbon(canvas, railA, 1.25f, faded);
-                drawRibbon(canvas, railB, 1.25f, coreHighlight);
+                // S02 Twin-Rail Dual Core: single dark sheath enclosing two sharp parallel rails
+                drawRibbon(canvas, bodyPts, thickness + 3.0f, casing);
+                drawRibbon(canvas, bodyPts, thickness + 1.4f, faded);
+                drawRibbon(canvas, bodyPts, 1.45f, groove);
             }
-            case loopBack, material -> {
-                drawRibbon(canvas, bodyPts, thickness + 2.2f, casing);
-                drawRibbon(canvas, bodyPts, thickness, faded);
-                if (level != DagLodLevel.macro && thickness >= 1.8f) {
-                    drawRibbon(canvas, bodyPts, Math.max(0.75f, thickness * 0.34f), coreHighlight);
+            case catalyst -> {
+                // Animated cased dash-dot conduit (non-consumed catalyst, distinct rhythm from machine dashes)
+                double catalystPeriod = 5.5 + 4.5 + 2.4 + 4.5;
+                long catalystCycleMs = activeFlow ? 1200L : 2100L;
+                double catalystPhase = (!reducedMotion && !visual.dimmed())
+                        ? (Math.floorMod(timeMs, catalystCycleMs) / (double) catalystCycleMs) * catalystPeriod
+                        : 0.0;
+                int catColor = StepNodeCardRenderer.withAlpha(color, dim * (activeFlow ? 0.96f : 0.86f));
+                int catDotColor = StepNodeCardRenderer
+                        .withAlpha(OreUiPaint.lighten(color, dark ? 0.36f : 0.18f), dim * 0.95f);
+                drawRibbon(canvas, bodyPts, thickness + 1.8f, StepNodeCardRenderer.withAlpha(sleeveBase, dim * 0.66f));
+                drawDashDotRibbon(
+                    canvas,
+                    bodyPts,
+                    Math.max(1.5f, thickness * 0.92f),
+                    catColor,
+                    catDotColor,
+                    5.5f,
+                    4.5f,
+                    2.4f,
+                    catalystPhase
+                );
+            }
+            case machine -> {
+                // Classic animated cased marching dash conduit (non-consumed machine dependency)
+                double machinePeriod = 7.4 + 5.0;
+                long machineCycleMs = activeFlow ? 1050L : 1850L;
+                double machinePhase = (!reducedMotion && !visual.dimmed())
+                        ? (Math.floorMod(timeMs, machineCycleMs) / (double) machineCycleMs) * machinePeriod
+                        : 0.0;
+                int machColor = StepNodeCardRenderer.withAlpha(color, dim * (activeFlow ? 0.95f : 0.80f));
+                drawDashedRibbon(canvas, bodyPts, thickness + 2.0f, casing, 7.8f, 4.6f, machinePhase);
+                drawDashedRibbon(canvas, bodyPts, Math.max(1.5f, thickness * 0.95f), machColor, 7.0f, 5.4f, machinePhase);
+            }
+            case loopBack -> {
+                // S05 Cased Capsule Conduit: continuous dark sheath + recessed trough + glowing capsule segments
+                int trough = StepNodeCardRenderer.withAlpha(
+                    palette.recessedSurface(),
+                    dim * 0.88f
+                );
+                drawRibbon(canvas, bodyPts, thickness + 2.6f, casing);
+                drawRibbon(canvas, bodyPts, thickness + 1.0f, trough);
+                drawDashedRibbon(canvas, bodyPts, Math.max(1.8f, thickness * 0.92f), faded, 10.0f, 7.0f, 0.0);
+            }
+        }
+
+        // Motion A (Luminous Glint / optical light shuttle) along the polyline
+        if (!reducedMotion && !visual.dimmed() && (activeFlow || level != DagLodLevel.macro)) {
+            int seed = (edge.fromStepId().hashCode() * 31) ^ edge.toStepId().hashCode();
+            boolean showGlint = (edge.kind() != DagEdgeRoute.EdgeKind.machine && edge.kind() != DagEdgeRoute.EdgeKind.catalyst) || visual.hovered();
+            if (showGlint) {
+                drawLuminousGlint(
+                    canvas,
+                    bodyPts,
+                    color,
+                    thickness,
+                    dim,
+                    timeMs,
+                    seed,
+                    activeFlow,
+                    edge.kind(),
+                    dark
+                );
+                if (edge.kind() == DagEdgeRoute.EdgeKind.autoLine) {
+                    drawRibbon(canvas, bodyPts, 1.35f, groove);
                 }
             }
         }
-
-        if (activeFlow) {
-            drawFlowChevrons(
-                canvas,
-                bodyPts,
-                visual.hovered() ? palette.textPrimary() : coreHighlight,
-                dim,
-                timeMs,
-                reducedMotion
-            );
-        } else
-            if (!reducedMotion
-                    && !visual.dimmed()
-                    && level != DagLodLevel.macro
-                    && (edge.kind() == DagEdgeRoute.EdgeKind.autoLine
-                            || edge.kind() == DagEdgeRoute.EdgeKind.material)) {
-                                drawAmbientPulse(
-                                    canvas,
-                                    bodyPts,
-                                    coreHighlight,
-                                    dim,
-                                    timeMs,
-                                    edge.fromStepId().hashCode()
-                                );
-                            }
 
         drawSourceJack(canvas, x0, y0, edge.kind(), palette, faded, dim);
         drawTargetTerminal(canvas, pts, edge.kind(), palette, casing, faded, visual.hovered());
@@ -385,12 +418,118 @@ public final class DagEdgeRenderer {
         }
         boolean emphasise = state != null && (state.hovered() || state.criticalPath());
         return switch (edge.kind()) {
-            case material -> emphasise ? 2.8f : 2.1f;
-            case catalyst -> emphasise ? 2.2f : 1.7f;
-            case machine -> emphasise ? 2.3f : 1.8f;
-            case autoLine -> emphasise ? 2.6f : 2.1f;
-            case loopBack -> emphasise ? 2.5f : 2.0f;
+            case material -> emphasise ? 3.1f : 2.5f;
+            case catalyst -> emphasise ? 2.3f : 1.9f;
+            case machine -> emphasise ? 1.9f : 1.5f;
+            case autoLine -> emphasise ? 3.1f : 2.5f;
+            case loopBack -> emphasise ? 2.6f : 2.2f;
         };
+    }
+
+    public record TrunkBranchEntry(DagEdgeRoute route, EdgeState state, float channelRatio) {}
+
+    /**
+     * Draws solder-pad junction dots at the exact 45-degree chamfer branch origins where reusable
+     * {@code machine} or {@code catalyst} edges tap off a shared source trunk midway.
+     */
+    public static void drawReusableTrunkJunctions(
+        SceneCanvas canvas,
+        List<TrunkBranchEntry> entries,
+        CirrusPalette palette,
+        DagLodLevel lod,
+        DagEdgeStyle style,
+        DagLayoutMode layoutMode
+    ) {
+        if (canvas == null
+                || palette == null
+                || entries == null
+                || entries.size() < 2
+                || style != DagEdgeStyle.orthogonal
+                || lod == DagLodLevel.macro) {
+            return;
+        }
+        DagLayoutMode layout = layoutMode == null ? DagLayoutMode.horizontalLr : layoutMode;
+        boolean vertical = layout.isVertical();
+        boolean dark = OreUiPaint.isDark(palette);
+        int sleeveBase = dark ? OreUiPaint.outerInk(palette) : palette.cardSurface();
+
+        Map<String, List<TrunkBranchEntry>> groups = new LinkedHashMap<>();
+        for (TrunkBranchEntry entry : entries) {
+            DagEdgeRoute r = entry.route();
+            if (r.kind() != DagEdgeRoute.EdgeKind.machine && r.kind() != DagEdgeRoute.EdgeKind.catalyst) {
+                continue;
+            }
+            String key = r.fromStepId() + "|" + r.kind().name() + "|" + Math.round(r.x0() * 2.0f) + "|" + Math.round(r.y0() * 2.0f);
+            groups.computeIfAbsent(key, k -> new ArrayList<>()).add(entry);
+        }
+
+        for (List<TrunkBranchEntry> group : groups.values()) {
+            if (group.size() < 2) {
+                continue;
+            }
+            float maxForwardDist = 0.0f;
+            float maxBackwardDist = 0.0f;
+            List<float[]> branchCoords = new ArrayList<>(group.size());
+            List<Float> signedDists = new ArrayList<>(group.size());
+            for (TrunkBranchEntry entry : group) {
+                float[] pts = pathPoints(entry.route(), style, layout, entry.channelRatio(), 0.0f, 0.0f);
+                if (pts.length < 4) {
+                    branchCoords.add(null);
+                    signedDists.add(0.0f);
+                    continue;
+                }
+                float bx = pts[2];
+                float by = pts[3];
+                float signed = vertical ? (by - pts[1]) : (bx - pts[0]);
+                if (signed > maxForwardDist) {
+                    maxForwardDist = signed;
+                }
+                if (signed < maxBackwardDist) {
+                    maxBackwardDist = signed;
+                }
+                branchCoords.add(new float[]{bx, by, pts.length > 4 ? 1.0f : 0.0f});
+                signedDists.add(signed);
+            }
+
+            for (int i = 0; i < group.size(); i++) {
+                float[] bc = branchCoords.get(i);
+                if (bc == null || bc[2] < 0.5f) {
+                    continue;
+                }
+                float signed = signedDists.get(i);
+                boolean isMidwayTap = (signed > 2.0f && signed < maxForwardDist - 2.0f)
+                        || (signed < -2.0f && signed > maxBackwardDist + 2.0f);
+                if (!isMidwayTap) {
+                    // Also draw a junction pad if 2+ branches split at the exact same chamfer origin
+                    int sameOrigin = 0;
+                    for (int j = 0; j < group.size(); j++) {
+                        float[] other = branchCoords.get(j);
+                        if (other != null && Math.hypot(other[0] - bc[0], other[1] - bc[1]) < 2.0) {
+                            sameOrigin++;
+                        }
+                    }
+                    if (sameOrigin < 2) {
+                        continue;
+                    }
+                }
+                TrunkBranchEntry entry = group.get(i);
+                EdgeState visual = entry.state() == null ? EdgeState.idle : entry.state();
+                float dim = visual.dimmed() ? 0.14f : 1.0f;
+                int color = colorOf(entry.route(), palette, visual);
+                int padRing = StepNodeCardRenderer.withAlpha(sleeveBase, dim * 0.94f);
+                int padFill = StepNodeCardRenderer.withAlpha(color, dim);
+                int padCore = StepNodeCardRenderer.withAlpha(OreUiPaint.lighten(color, dark ? 0.55f : 0.35f), dim * 0.92f);
+                drawOctagonPad(canvas, bc[0], bc[1], 3.2f, padRing);
+                drawOctagonPad(canvas, bc[0], bc[1], 2.1f, padFill);
+                drawOctagonPad(canvas, bc[0], bc[1], 0.95f, padCore);
+            }
+        }
+    }
+
+    private static void drawOctagonPad(SceneCanvas canvas, float cx, float cy, float r, int color) {
+        float k = r * 0.7071f;
+        canvas.coloredQuad(cx - k, cy - k, cx + k, cy - k, cx + k, cy + k, cx - k, cy + k, color, color, color, color);
+        canvas.coloredQuad(cx, cy - r, cx + r, cy, cx, cy + r, cx - r, cy, color, color, color, color);
     }
 
     private static float[] pathPoints(
@@ -566,6 +705,112 @@ public final class DagEdgeRenderer {
             endIndex--;
         }
         return pts;
+    }
+
+    private static void drawDashDotRibbon(
+        SceneCanvas canvas,
+        float[] pts,
+        float thickness,
+        int dashColor,
+        int dotColor,
+        float dash,
+        float gap,
+        float dot,
+        double phaseOffset
+    ) {
+        double total = polylineLength(pts);
+        if (total <= 1e-3) {
+            return;
+        }
+        double period = Math.max(4.0, dash + gap + dot + gap);
+        double offset = phaseOffset % period;
+        if (offset < 0.0) {
+            offset += period;
+        }
+        for (double d = offset - period; d < total; d += period) {
+            double dashStart = Math.max(0.0, d);
+            double dashEnd = Math.min(total, d + dash);
+            if (dashEnd - dashStart > 0.5) {
+                drawSubPolyline(canvas, pts, dashStart / total, dashEnd / total, thickness, dashColor, 3);
+            }
+            double dotStart = Math.max(0.0, d + dash + gap);
+            double dotEnd = Math.min(total, d + dash + gap + dot);
+            if (dotEnd - dotStart > 0.3) {
+                drawSubPolyline(canvas, pts, dotStart / total, dotEnd / total, thickness + 0.7f, dotColor, 2);
+            }
+        }
+    }
+
+    private static void drawSubPolyline(
+        SceneCanvas canvas,
+        float[] pts,
+        double t0,
+        double t1,
+        float thickness,
+        int color,
+        int steps
+    ) {
+        int n = Math.max(1, steps);
+        float[] sub = new float[(n + 1) * 2];
+        for (int i = 0; i <= n; i++) {
+            double t = t0 + (t1 - t0) * (i / (double) n);
+            float[] p = samplePolyline(pts, t);
+            sub[i * 2] = p[0];
+            sub[i * 2 + 1] = p[1];
+        }
+        drawRibbon(canvas, sub, thickness, color);
+    }
+
+    private static void drawLuminousGlint(
+        SceneCanvas canvas,
+        float[] pts,
+        int baseColor,
+        float coreThickness,
+        float dim,
+        long timeMs,
+        int seed,
+        boolean activeFlow,
+        DagEdgeRoute.EdgeKind kind,
+        boolean dark
+    ) {
+        float length = polylineLength(pts);
+        if (length < 28.0f) {
+            return;
+        }
+        long periodMs = switch (kind) {
+            case autoLine -> activeFlow ? 1350L : 1850L;
+            case catalyst -> activeFlow ? 2000L : 3100L;
+            default -> activeFlow ? 1600L : 2400L;
+        };
+        int shuttles = activeFlow && length > 160.0f ? 2 : 1;
+        float shuttleLenPx = activeFlow ? 28.0f : 22.0f;
+        float fracLen = Math.min(0.24f, shuttleLenPx / length);
+        int glintBody = OreUiPaint.lighten(baseColor, dark ? 0.62f : 0.42f);
+        int glintHead = dark ? 0xFFFFFFFF : OreUiPaint.lighten(baseColor, 0.78f);
+        float basePhase = (Math.abs(seed) % 23) / 23.0f;
+        float bodyWidth = Math.max(1.3f, coreThickness * 0.82f);
+
+        for (int s = 0; s < shuttles; s++) {
+            float phase = (basePhase + (s / (float) shuttles)) % 1.0f;
+            float tHead = OreUiMotion.cycle01(timeMs, periodMs, phase, false);
+            float tTail = Math.max(0.0f, tHead - fracLen);
+            if (tHead - tTail < 0.008f) {
+                continue;
+            }
+            float edgeFade = Math.min(1.0f, Math.min(tHead * 7.0f, (1.0f - tHead) * 7.0f));
+            float strength = dim * edgeFade * (activeFlow ? 0.88f : 0.66f);
+            int segments = 5;
+            for (int step = 0; step < segments; step++) {
+                double segStart = tTail + (tHead - tTail) * (step / (double) segments);
+                double segEnd = tTail + (tHead - tTail) * ((step + 1) / (double) segments);
+                float ramp = (step + 1) / (float) segments;
+                float segWidth = bodyWidth * (0.55f + 0.45f * ramp);
+                int segColor = step == segments - 1
+                        ? StepNodeCardRenderer.withAlpha(glintHead, strength * 0.92f)
+                        : StepNodeCardRenderer.withAlpha(glintBody, strength * (0.18f + 0.62f * ramp * ramp));
+                drawSubPolyline(canvas, pts, segStart, segEnd, segWidth, segColor, 2);
+            }
+        }
     }
 
     private static void drawDashedRibbon(

@@ -84,8 +84,8 @@ class SpatialDagLodTest {
         DagNodeBox node = nodeOf(layout, "c1");
         assertNotNull(node);
         assertTrue(node.step() instanceof CraftStep);
-        assertEquals(208.0f, node.width(), 0.001f);
-        assertEquals(86.0f, node.height(), 0.001f);
+        assertTrue(node.width() >= 148.0f && node.width() <= 216.0f, "adaptive craft width within bounds");
+        assertTrue(node.height() >= 48.0f && node.height() <= 116.0f, "adaptive craft height within bounds");
         assertFalse(node.expandedLoop());
         assertTrue(node.innerLoopNodes().isEmpty());
     }
