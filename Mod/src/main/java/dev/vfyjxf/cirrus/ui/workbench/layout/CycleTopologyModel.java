@@ -40,6 +40,7 @@ public final class CycleTopologyModel {
     public enum PortRole {
         seed,
         feed,
+        catalyst,
         primaryOutput,
         byproduct
     }

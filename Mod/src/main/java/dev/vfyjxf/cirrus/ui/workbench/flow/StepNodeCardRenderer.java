@@ -1881,7 +1881,13 @@ public final class StepNodeCardRenderer {
         for (int i = 0; i < chamber.leftAnchors().size(); i++) {
             CycleChamberGeometry.PortAnchor a = chamber.leftAnchors().get(i);
             if (worldX >= a.itemX() && worldX <= a.itemX() + dim && worldY >= a.itemY() && worldY <= a.itemY() + dim) {
-                SlotRole role = a.port().role() == CycleTopologyModel.PortRole.seed ? SlotRole.seed : SlotRole.feed;
+                return new CardSubRegion.ResourceSlot(a.port().resource(), a.port().perIterAmount(), SlotRole.feed, i);
+            }
+        }
+        for (int i = 0; i < chamber.catalystAnchors().size(); i++) {
+            CycleChamberGeometry.PortAnchor a = chamber.catalystAnchors().get(i);
+            if (worldX >= a.itemX() && worldX <= a.itemX() + dim && worldY >= a.itemY() && worldY <= a.itemY() + dim) {
+                SlotRole role = a.port().role() == CycleTopologyModel.PortRole.seed ? SlotRole.seed : SlotRole.catalyst;
                 return new CardSubRegion.ResourceSlot(a.port().resource(), a.port().perIterAmount(), role, i);
             }
         }
@@ -3534,15 +3540,26 @@ public final class StepNodeCardRenderer {
             }
         }
 
-        // 4. Dedicated Left (external feed) and Right (net output) Terminal Bays — ALWAYS visible across ALL LODs!
-        //    Clean neutral frame + graphical directional port icon; no colored edge bars or per-cell boxes.
+        // 4. Dedicated Left (external feed), Catalyst (non-consumed/reusable), and Right (net output) Bays — ALWAYS visible across ALL LODs!
+        //    Clean neutral frames + graphical icons; no colored edge bars or per-cell boxes.
         //    All internal/boundary conduits are real routed DagEdgeRoutes rendered by DagEdgeRenderer.
         if (chamber.leftBay() != null && !chamber.leftAnchors().isEmpty()) {
             drawExpandedTerminalBay(
                 canvas,
                 chamber.leftBay(),
                 chamber.leftAnchors(),
-                true,
+                TerminalBayKind.feedImport,
+                resolver,
+                palette,
+                fade
+            );
+        }
+        if (chamber.catalystBay() != null && !chamber.catalystAnchors().isEmpty()) {
+            drawExpandedTerminalBay(
+                canvas,
+                chamber.catalystBay(),
+                chamber.catalystAnchors(),
+                TerminalBayKind.catalystReusable,
                 resolver,
                 palette,
                 fade
@@ -3553,7 +3570,7 @@ public final class StepNodeCardRenderer {
                 canvas,
                 chamber.rightBay(),
                 chamber.rightAnchors(),
-                false,
+                TerminalBayKind.outputExport,
                 resolver,
                 palette,
                 fade
@@ -3561,11 +3578,17 @@ public final class StepNodeCardRenderer {
         }
     }
 
+    private enum TerminalBayKind {
+        feedImport,
+        catalystReusable,
+        outputExport
+    }
+
     private static void drawExpandedTerminalBay(
         SceneCanvas canvas,
         CycleChamberGeometry.BayRect bay,
         List<CycleChamberGeometry.PortAnchor> anchors,
-        boolean leftSide,
+        TerminalBayKind kind,
         @Nullable PlanVisualResolver resolver,
         CirrusPalette palette,
         float fade
@@ -3583,17 +3606,17 @@ public final class StepNodeCardRenderer {
         canvas.fill(bx + 1, by + hdrH, Math.max(0, bw - 2), 1, withAlpha(OreUiPaint.cardDivider(palette), fade * 0.85f));
         canvas.strokeRect(bx, by, bw, bh, withAlpha(OreUiPaint.cardDivider(palette), fade * 0.92f), 1);
 
-        // Graphical directional port icon centered in the bay header (always visible across all LODs)
+        // Graphical directional/reusable icon centered in the bay header (always visible across all LODs)
         int iconX = bx + Math.max(2, (bw - 9) / 2);
-        int iconY = by + 1 + Math.max(1, (hdrH - 7) / 2);
         int iconColor = withAlpha(palette.textSecondary(), fade * 0.92f);
-        if (leftSide) {
-            ChromeButtons.portImport(canvas, iconX, iconY, iconColor);
-        } else {
-            ChromeButtons.portExport(canvas, iconX, iconY, iconColor);
+        switch (kind) {
+            case feedImport -> ChromeButtons.portImport(canvas, iconX, by + 1 + Math.max(1, (hdrH - 7) / 2), iconColor);
+            case catalystReusable -> ChromeButtons.catalystInfinity(canvas, iconX, by + 1 + Math.max(1, (hdrH - 5) / 2), iconColor);
+            case outputExport -> ChromeButtons.portExport(canvas, iconX, by + 1 + Math.max(1, (hdrH - 7) / 2), iconColor);
         }
 
         int slotDim = CycleChamberGeometry.terminalSlotSize;
+        boolean drawJacks = kind != TerminalBayKind.catalystReusable;
         int jackRim = withAlpha(OreUiPaint.outerInk(palette), fade * 0.88f);
         int jackCore = withAlpha(palette.textSecondary(), fade * 0.90f);
         for (int i = 0; i < anchors.size(); i++) {
@@ -3606,14 +3629,16 @@ public final class StepNodeCardRenderer {
 
             // Clean borderless resource icon + amount inside the recessed bay
             drawResource(canvas, port.resource(), resolver, palette, a.itemX() + 1, a.itemY() + 1, slotDim - 2);
-            long qty = leftSide ? port.perIterAmount() : port.totalAmount();
+            long qty = kind == TerminalBayKind.outputExport ? port.totalAmount() : port.perIterAmount();
             emitSlotAmount(canvas, a.itemX(), a.itemY(), slotDim, port.resource(), qty, palette);
 
-            // Crisp neutral port jack socket on the bay's inner conduit wall aligned 1:1 with the real DagEdgeRoute
-            int jx = Math.round(a.jackX());
-            int jy = Math.round(a.jackY());
-            canvas.fill(jx - 2, jy - 2, 4, 4, jackRim);
-            canvas.fill(jx - 1, jy - 1, 2, 2, jackCore);
+            if (drawJacks) {
+                // Crisp neutral port jack socket on the bay's inner conduit wall aligned 1:1 with the real DagEdgeRoute
+                int jx = Math.round(a.jackX());
+                int jy = Math.round(a.jackY());
+                canvas.fill(jx - 2, jy - 2, 4, 4, jackRim);
+                canvas.fill(jx - 1, jy - 1, 2, 2, jackCore);
+            }
         }
     }
 

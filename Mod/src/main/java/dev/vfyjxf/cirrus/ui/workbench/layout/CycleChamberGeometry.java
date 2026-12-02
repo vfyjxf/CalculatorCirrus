@@ -1,9 +1,12 @@
 package dev.vfyjxf.cirrus.ui.workbench.layout;
 
+import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Shared single-source-of-truth geometry for expanded {@code CycleLoopStep} compound chambers:
@@ -21,7 +24,8 @@ public final class CycleChamberGeometry {
     public static final int topBarHeight = 2 + cycleHeaderHeight;
     public static final int sidePadding = 14;
     public static final int terminalBayWidth = 44;
-    public static final int terminalCorridorGap = 42;
+    public static final int terminalCorridorGap = 56;
+    public static final int terminalBayStackGap = 10;
     public static final int terminalHeaderHeight = 14;
     public static final int terminalSlotSize = 18;
     public static final int terminalSlotGap = 4;
@@ -59,8 +63,10 @@ public final class CycleChamberGeometry {
         int busTop,
         int busHeight,
         @Nullable BayRect leftBay,
+        @Nullable BayRect catalystBay,
         @Nullable BayRect rightBay,
         List<PortAnchor> leftAnchors,
+        List<PortAnchor> catalystAnchors,
         List<PortAnchor> rightAnchors
     ) {}
 
@@ -78,8 +84,7 @@ public final class CycleChamberGeometry {
     }
 
     /**
-     * Returns only external feed ports for the expanded Left Terminal Bay (circulating seeds are
-     * already depicted on the bottom return-carrier arcs and omitted from the bay).
+     * Returns only external consumed feed ports for the expanded Left Feed Bay.
      */
     public static List<CycleTopologyModel.BoundaryPort> feedPortsOf(CycleTopologyModel.Analysis analysis) {
         if (analysis == null || analysis.leftPorts().isEmpty()) {
@@ -92,6 +97,40 @@ public final class CycleChamberGeometry {
             }
         }
         return List.copyOf(feeds);
+    }
+
+    /**
+     * Returns non-consumed catalysts (explicit recipe catalysts + circulating working carriers)
+     * displayed in a dedicated Catalyst Bay beside the Input Bay without cluttering feed wires.
+     */
+    public static List<CycleTopologyModel.BoundaryPort> catalystPortsOf(CycleTopologyModel.Analysis analysis) {
+        if (analysis == null) {
+            return List.of();
+        }
+        List<CycleTopologyModel.BoundaryPort> result = new ArrayList<>();
+        Set<ComponentStackKey> seen = new LinkedHashSet<>();
+        for (CycleTopologyModel.StepFlowSummary step : analysis.steps()) {
+            for (ComponentStackKey cat : step.catalysts()) {
+                if (cat != null && seen.add(cat)) {
+                    result.add(new CycleTopologyModel.BoundaryPort(CycleTopologyModel.PortRole.catalyst, cat, 1L, 1L, step.index()));
+                }
+            }
+        }
+        for (CycleTopologyModel.BoundaryPort port : analysis.leftPorts()) {
+            if (port.role() == CycleTopologyModel.PortRole.seed && seen.add(port.resource())) {
+                result.add(port);
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    public static float leftRailRequiredHeight(CycleTopologyModel.Analysis analysis) {
+        float feedH = bayRequiredHeight(feedPortsOf(analysis));
+        float catH = bayRequiredHeight(catalystPortsOf(analysis));
+        if (feedH > 0.0f && catH > 0.0f) {
+            return feedH + terminalBayStackGap + catH;
+        }
+        return feedH + catH;
     }
 
     public static ChamberLayout compute(DagNodeBox loopBox, CycleTopologyModel.Analysis analysis) {
@@ -107,7 +146,10 @@ public final class CycleChamberGeometry {
             innerBottom = Math.max(innerBottom, child.maxY());
         }
         List<CycleTopologyModel.BoundaryPort> leftFeedPorts = feedPortsOf(analysis);
-        float leftNeed = bayRequiredHeight(leftFeedPorts);
+        List<CycleTopologyModel.BoundaryPort> catalystPorts = catalystPortsOf(analysis);
+        float feedNeed = bayRequiredHeight(leftFeedPorts);
+        float catNeed = bayRequiredHeight(catalystPorts);
+        float leftNeed = leftRailRequiredHeight(analysis);
         float rightNeed = bayRequiredHeight(analysis.rightPorts());
         int bayMinBottom = bodyTop + 10 + Math.round(Math.max(leftNeed, rightNeed));
         int desiredBusTop = Math.max(Math.round(innerBottom) + bottomCardMargin, bayMinBottom + 8);
@@ -121,11 +163,34 @@ public final class CycleChamberGeometry {
 
         BayRect leftBay = null;
         List<PortAnchor> leftAnchors = List.of();
-        if (!leftFeedPorts.isEmpty()) {
-            int bayH = Math.min(bayAreaH, Math.max(Math.round(leftNeed), Math.min(bayAreaH, 92)));
-            int bayY = bayAreaTop + Math.max(0, (bayAreaH - bayH) / 2);
-            leftBay = new BayRect(x + sidePadding, bayY, terminalBayWidth, bayH);
+        BayRect catalystBay = null;
+        List<PortAnchor> catalystAnchors = List.of();
+        int bayX = x + sidePadding;
+        if (!leftFeedPorts.isEmpty() && !catalystPorts.isEmpty()) {
+            int feedH = Math.max(terminalHeaderHeight + terminalSlotSize + 8, Math.round(feedNeed));
+            int catH = Math.max(terminalHeaderHeight + terminalSlotSize + 8, Math.round(catNeed));
+            int totalH = feedH + terminalBayStackGap + catH;
+            if (totalH > bayAreaH) {
+                int avail = Math.max(24, bayAreaH - terminalBayStackGap);
+                feedH = Math.max(24, Math.round(avail * (feedNeed / Math.max(1.0f, feedNeed + catNeed))));
+                catH = Math.max(24, avail - feedH);
+                totalH = feedH + terminalBayStackGap + catH;
+            }
+            int startY = bayAreaTop + Math.max(0, (bayAreaH - totalH) / 2);
+            leftBay = new BayRect(bayX, startY, terminalBayWidth, feedH);
             leftAnchors = buildAnchors(leftFeedPorts, leftBay, true);
+            catalystBay = new BayRect(bayX, startY + feedH + terminalBayStackGap, terminalBayWidth, catH);
+            catalystAnchors = buildAnchors(catalystPorts, catalystBay, true);
+        } else if (!leftFeedPorts.isEmpty()) {
+            int bayH = Math.min(bayAreaH, Math.max(Math.round(feedNeed), Math.min(bayAreaH, 92)));
+            int bayY = bayAreaTop + Math.max(0, (bayAreaH - bayH) / 2);
+            leftBay = new BayRect(bayX, bayY, terminalBayWidth, bayH);
+            leftAnchors = buildAnchors(leftFeedPorts, leftBay, true);
+        } else if (!catalystPorts.isEmpty()) {
+            int bayH = Math.min(bayAreaH, Math.max(Math.round(catNeed), Math.min(bayAreaH, 68)));
+            int bayY = bayAreaTop + Math.max(0, (bayAreaH - bayH) / 2);
+            catalystBay = new BayRect(bayX, bayY, terminalBayWidth, bayH);
+            catalystAnchors = buildAnchors(catalystPorts, catalystBay, true);
         }
 
         BayRect rightBay = null;
@@ -137,7 +202,17 @@ public final class CycleChamberGeometry {
             rightAnchors = buildAnchors(analysis.rightPorts(), rightBay, false);
         }
 
-        return new ChamberLayout(bodyTop, busTop, busHeight, leftBay, rightBay, leftAnchors, rightAnchors);
+        return new ChamberLayout(
+            bodyTop,
+            busTop,
+            busHeight,
+            leftBay,
+            catalystBay,
+            rightBay,
+            leftAnchors,
+            catalystAnchors,
+            rightAnchors
+        );
     }
 
     private static boolean hasSectionSplit(List<CycleTopologyModel.BoundaryPort> ports) {

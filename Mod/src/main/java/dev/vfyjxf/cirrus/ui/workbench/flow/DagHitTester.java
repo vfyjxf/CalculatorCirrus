@@ -1379,14 +1379,15 @@ public final class DagHitTester {
             }
 
             // Build vertical corridors: [0] = left bay gutter, [1..colCount-1] = inter-col, [colCount] = right bay gutter
+            // Reserve >= 16px before every card's left wall so vertical-to-horizontal entry stubs always clear chamfer + arrowhead cleanly.
             float[][] vCorridors = new float[colCount + 1][2];
             float leftBayMaxX = loopBox.x() + CycleChamberGeometry.sidePadding + CycleChamberGeometry.terminalBayWidth;
             float rightBayMinX = loopBox.maxX() - CycleChamberGeometry.sidePadding - CycleChamberGeometry.terminalBayWidth;
-            vCorridors[0] = safeCorridor(leftBayMaxX + 7.0f, colBands[0][0] - 7.0f);
+            vCorridors[0] = safeCorridor(leftBayMaxX + 10.0f, colBands[0][0] - 16.0f);
             for (int c = 1; c < colCount; c++) {
-                vCorridors[c] = safeCorridor(colBands[c - 1][1] + 8.0f, colBands[c][0] - 8.0f);
+                vCorridors[c] = safeCorridor(colBands[c - 1][1] + 10.0f, colBands[c][0] - 16.0f);
             }
-            vCorridors[colCount] = safeCorridor(colBands[colCount - 1][1] + 7.0f, rightBayMinX - 7.0f);
+            vCorridors[colCount] = safeCorridor(colBands[colCount - 1][1] + 10.0f, rightBayMinX - 14.0f);
 
             // Build horizontal corridors: [0] = top gutter, [1..rowCount-1] = inter-row, [rowCount] = bottom gutter
             // Reserve 16px above every row so routed wires stay cleanly above #1..#N step badges perched over cards.
@@ -1476,7 +1477,7 @@ public final class DagHitTester {
                         out.put(edge, new float[]{x0, y0, x1, y1});
                     } else {
                         float midX = allocateCorridorTrack(vCorridors[cp.exitCorr()], vUsed[cp.exitCorr()]++, vTotals[cp.exitCorr()]);
-                        out.put(edge, chamferPolyline(new float[]{x0, y0, midX, y0, midX, y1, x1, y1}, 6.5f));
+                        out.put(edge, chamferPolyline(new float[]{x0, y0, midX, y0, midX, y1, x1, y1}, 5.0f));
                     }
                     continue;
                 }
@@ -1492,7 +1493,7 @@ public final class DagHitTester {
                 } else {
                     raw = new float[]{x0, y0, exitX, y0, exitX, busY, entryX, busY, entryX, y1, x1, y1};
                 }
-                out.put(edge, chamferPolyline(raw, 6.5f));
+                out.put(edge, chamferPolyline(raw, 5.0f));
             }
         }
     }

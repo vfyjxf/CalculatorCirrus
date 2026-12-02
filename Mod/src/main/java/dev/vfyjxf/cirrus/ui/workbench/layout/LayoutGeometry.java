@@ -45,7 +45,7 @@ final class LayoutGeometry {
 
     static final float innerCardWidth = 168.0f;
     static final float innerCardHeight = 64.0f;
-    static final float innerCardGap = 68.0f;
+    static final float innerCardGap = 74.0f;
     static final float innerRowGap = 60.0f;
     static final float innerPadding = CycleChamberGeometry.sidePadding;
     static final float innerTopBar = CycleChamberGeometry.topBarHeight;
@@ -150,7 +150,7 @@ final class LayoutGeometry {
         float gridW = cols * innerCardWidth + Math.max(0, cols - 1) * innerCardGap;
         float gridH = rows * innerCardHeight + Math.max(0, rows - 1) * innerRowGap;
         float bayNeed = Math.max(
-            CycleChamberGeometry.bayRequiredHeight(CycleChamberGeometry.feedPortsOf(analysis)),
+            CycleChamberGeometry.leftRailRequiredHeight(analysis),
             CycleChamberGeometry.bayRequiredHeight(analysis.rightPorts())
         );
         float bodyH = Math.max(
@@ -167,7 +167,9 @@ final class LayoutGeometry {
     }
 
     static float expandedLeftRail(CycleTopologyModel.Analysis analysis) {
-        return CycleChamberGeometry.feedPortsOf(analysis).isEmpty() ? innerPadding : (innerPadding + innerBoundaryRail);
+        boolean hasLeft = !CycleChamberGeometry.feedPortsOf(analysis).isEmpty()
+                || !CycleChamberGeometry.catalystPortsOf(analysis).isEmpty();
+        return hasLeft ? (innerPadding + innerBoundaryRail) : innerPadding;
     }
 
     static float expandedRightRail(CycleTopologyModel.Analysis analysis) {

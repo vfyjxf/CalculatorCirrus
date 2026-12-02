@@ -2669,6 +2669,8 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         DagSpatialIndex index = activeSpatialIndex(result);
         boolean searchActive = !searchHighlightStepIds.isEmpty();
         String focusId = activeTraceFocusId();
+        String focusLoopParent = cycleParentOf(focusId);
+        boolean hoverInternalEdge = hoveredEdge != null && hoveredEdge.kind().isCycleInternal();
         boolean tracingActive = !searchActive && (focusId != null || hoveredEdge != null);
         DagSelectionMath.TraceSets trace = traceSets(result);
         Map<DagEdgeRoute, Float> channelRatios = edgeStyle == DagEdgeStyle.orthogonal ? cachedChannelRatios : Map.of();
@@ -2760,18 +2762,36 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                 activePoly = null;
             }
             boolean hovered = hoveredEdge != null && sameEdge(hoveredEdge, edge);
-            boolean upstream = tracingActive
-                    && trace.upstream().contains(edge.fromStepId())
-                    && trace.upstream().contains(edge.toStepId());
-            boolean downstream = tracingActive
-                    && trace.downstream().contains(edge.fromStepId())
-                    && trace.downstream().contains(edge.toStepId());
-            boolean insideFocusedLoop = edge.kind().isCycleInternal()
-                    && focusId != null
-                    && (edge.fromStepId().startsWith(focusId + "/")
-                            || edge.toStepId().startsWith(focusId + "/")
-                            || edge.fromStepId().equals(focusId)
-                            || edge.toStepId().equals(focusId));
+            boolean upstream;
+            boolean downstream;
+            boolean insideFocusedLoop = false;
+            if (edge.kind().isCycleInternal()) {
+                if (focusLoopParent != null && focusId != null) {
+                    // Focusing an inner step inside a strongly connected cycle: highlight ONLY its direct
+                    // incoming/outgoing wires and dim all other internal wires so connections are readable!
+                    upstream = tracingActive && edge.toStepId().equals(focusId);
+                    downstream = tracingActive && edge.fromStepId().equals(focusId);
+                } else if (hoverInternalEdge) {
+                    // Hovering an internal cycle wire: highlight ONLY that wire and dim all other internal wires.
+                    upstream = false;
+                    downstream = false;
+                } else {
+                    String edgeLoopParent = cycleParentOf(edge.fromStepId());
+                    if (edgeLoopParent == null) {
+                        edgeLoopParent = cycleParentOf(edge.toStepId());
+                    }
+                    upstream = tracingActive && edgeLoopParent != null && trace.upstream().contains(edgeLoopParent);
+                    downstream = tracingActive && edgeLoopParent != null && trace.downstream().contains(edgeLoopParent);
+                    insideFocusedLoop = focusId != null && focusId.equals(edgeLoopParent);
+                }
+            } else {
+                upstream = tracingActive
+                        && trace.upstream().contains(edge.fromStepId())
+                        && trace.upstream().contains(edge.toStepId());
+                downstream = tracingActive
+                        && trace.downstream().contains(edge.fromStepId())
+                        && trace.downstream().contains(edge.toStepId());
+            }
             boolean highlighted = hovered || upstream || downstream || insideFocusedLoop;
             boolean dimmed = (tracingActive && !highlighted) || (searchActive && !hovered);
             boolean critical = edge.criticalPath()
@@ -3010,7 +3030,11 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                 }
                 StepNodeCardRenderer.StepVisuals data = visuals
                         .getOrDefault(node.stepId(), StepNodeCardRenderer.StepVisuals.empty());
-                boolean innerFocused = focusId != null && focusId.startsWith(node.stepId() + "/");
+                boolean innerFocused = (focusId != null && focusId.startsWith(node.stepId() + "/"))
+                        || (hoveredEdge != null
+                                && hoveredEdge.kind().isCycleInternal()
+                                && (node.stepId().equals(cycleParentOf(hoveredEdge.fromStepId()))
+                                        || node.stepId().equals(cycleParentOf(hoveredEdge.toStepId()))));
                 boolean hovered = Objects.equals(hoveredStepId, node.stepId()) || innerFocused;
                 boolean selected = selectedStepIds.contains(node.stepId());
                 boolean searchMatched = searchActive && searchHighlightStepIds.contains(node.stepId());
@@ -3152,12 +3176,19 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                     cardRenderBatch.flush(canvas);
                 }
                 if (box.expandedLoop()) {
+                    String focusLoopParent = cycleParentOf(focusId);
+                    boolean focusingInnerOfThisLoop = focusId != null && box.stepId().equals(focusLoopParent);
+                    boolean hoveringInternalEdgeOfThisLoop = hoveredEdge != null
+                            && hoveredEdge.kind().isCycleInternal()
+                            && (box.stepId().equals(cycleParentOf(hoveredEdge.fromStepId()))
+                                    || box.stepId().equals(cycleParentOf(hoveredEdge.toStepId())));
                     boolean outerDimmed = tracingActive
                             && !Objects.equals(hoveredStepId, box.stepId())
                             && !selectedStepIds.contains(box.stepId())
                             && !trace.upstream().contains(box.stepId())
                             && !trace.downstream().contains(box.stepId())
-                            && (focusId == null || !focusId.startsWith(box.stepId() + "/"));
+                            && !focusingInnerOfThisLoop
+                            && !hoveringInternalEdgeOfThisLoop;
                     List<DagNodeBox> innerNodes = box.innerLoopNodes();
                     for (int innerIdx = 0; innerIdx < innerNodes.size(); innerIdx++) {
                         DagNodeBox innerBox = innerNodes.get(innerIdx);
@@ -3166,13 +3197,26 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                         }
                         boolean innerHovered = Objects.equals(hoveredStepId, innerBox.stepId());
                         boolean innerSelected = selectedStepIds.contains(innerBox.stepId());
-                        boolean innerDimmed = outerDimmed && !innerHovered && !innerSelected;
+                        boolean innerUpstream = false;
+                        boolean innerDownstream = false;
+                        boolean innerDimmed;
+                        if (focusingInnerOfThisLoop) {
+                            innerUpstream = trace.upstream().contains(innerBox.stepId());
+                            innerDownstream = trace.downstream().contains(innerBox.stepId());
+                            innerDimmed = !innerHovered && !innerSelected && !innerUpstream && !innerDownstream;
+                        } else if (hoveringInternalEdgeOfThisLoop && hoveredEdge != null) {
+                            innerUpstream = hoveredEdge.fromStepId().equals(innerBox.stepId());
+                            innerDownstream = hoveredEdge.toStepId().equals(innerBox.stepId());
+                            innerDimmed = !innerHovered && !innerSelected && !innerUpstream && !innerDownstream;
+                        } else {
+                            innerDimmed = outerDimmed && !innerHovered && !innerSelected;
+                        }
                         StepNodeCardRenderer.CardState innerState = new StepNodeCardRenderer.CardState(
                             innerHovered,
                             innerSelected,
                             innerDimmed,
-                            false,
-                            false
+                            innerUpstream,
+                            innerDownstream
                         );
                         StepNodeCardRenderer.CardScrollOffsets innerScroll = resolveCardScrollOffsets(innerBox.stepId());
                         StepNodeCardRenderer.drawWithoutHotspots(
@@ -4908,7 +4952,22 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         return dagHost == null ? CirrusPalette.obsidianBlueprint : dagHost.palette();
     }
 
+    private static @Nullable String cycleParentOf(@Nullable String stepId) {
+        if (stepId == null) {
+            return null;
+        }
+        int slash = stepId.indexOf('/');
+        return slash > 0 ? stepId.substring(0, slash) : null;
+    }
+
     private @Nullable String activeTraceFocusId() {
+        // When hovering an internal cycle edge inside an expanded loop, the enclosing loop box also
+        // contains the pointer; let the specific internal edge own the trace focus instead of the whole loop.
+        if (hoveredEdge != null
+                && hoveredEdge.kind().isCycleInternal()
+                && cycleParentOf(hoveredStepId) == null) {
+            return null;
+        }
         if (hoveredStepId != null) {
             return hoveredStepId;
         }
@@ -4921,32 +4980,100 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         return null;
     }
 
+    static DagSelectionMath.TraceSets computeCycleAwareTraceSets(
+        @Nullable String focusId,
+        @Nullable DagEdgeRoute hoveredEdge,
+        List<DagEdgeRoute> edges,
+        Set<String> allIds
+    ) {
+        if (focusId != null) {
+            String parentLoop = cycleParentOf(focusId);
+            if (parentLoop != null) {
+                List<DagEdgeRoute> outerEdges = new ArrayList<>(edges.size());
+                Set<String> directUp = new TreeSet<>();
+                Set<String> directDown = new TreeSet<>();
+                for (DagEdgeRoute e : edges) {
+                    if (e.kind().isCycleInternal()) {
+                        if (e.toStepId().equals(focusId)) {
+                            directUp.add(e.fromStepId());
+                        }
+                        if (e.fromStepId().equals(focusId)) {
+                            directDown.add(e.toStepId());
+                        }
+                    } else {
+                        outerEdges.add(e);
+                    }
+                }
+                DagSelectionMath.TraceSets outer = DagSelectionMath.traceSets(parentLoop, outerEdges, allIds);
+                Set<String> up = new TreeSet<>(outer.upstream());
+                up.addAll(directUp);
+                Set<String> down = new TreeSet<>(outer.downstream());
+                down.addAll(directDown);
+                Set<String> unrelated = new TreeSet<>(allIds);
+                unrelated.remove(focusId);
+                unrelated.removeAll(up);
+                unrelated.removeAll(down);
+                return new DagSelectionMath.TraceSets(up, down, unrelated);
+            }
+            return DagSelectionMath.traceSets(focusId, edges, allIds);
+        }
+        if (hoveredEdge != null) {
+            if (hoveredEdge.kind().isCycleInternal()) {
+                String parentLoop = cycleParentOf(hoveredEdge.fromStepId());
+                if (parentLoop == null) {
+                    parentLoop = cycleParentOf(hoveredEdge.toStepId());
+                }
+                Set<String> up = new TreeSet<>();
+                Set<String> down = new TreeSet<>();
+                if (parentLoop != null) {
+                    List<DagEdgeRoute> outerEdges = new ArrayList<>(edges.size());
+                    for (DagEdgeRoute e : edges) {
+                        if (!e.kind().isCycleInternal()) {
+                            outerEdges.add(e);
+                        }
+                    }
+                    DagSelectionMath.TraceSets outer = DagSelectionMath.traceSets(parentLoop, outerEdges, allIds);
+                    up.addAll(outer.upstream());
+                    down.addAll(outer.downstream());
+                }
+                up.add(hoveredEdge.fromStepId());
+                down.add(hoveredEdge.toStepId());
+                Set<String> unrelated = new TreeSet<>(allIds);
+                unrelated.removeAll(up);
+                unrelated.removeAll(down);
+                return new DagSelectionMath.TraceSets(up, down, unrelated);
+            }
+            DagSelectionMath.TraceSets fromTrace = DagSelectionMath
+                    .traceSets(hoveredEdge.fromStepId(), edges, allIds);
+            DagSelectionMath.TraceSets toTrace = DagSelectionMath
+                    .traceSets(hoveredEdge.toStepId(), edges, allIds);
+            Set<String> up = new TreeSet<>(fromTrace.upstream());
+            up.add(hoveredEdge.fromStepId());
+            Set<String> down = new TreeSet<>(toTrace.downstream());
+            down.add(hoveredEdge.toStepId());
+            Set<String> unrelated = new TreeSet<>(allIds);
+            unrelated.removeAll(up);
+            unrelated.removeAll(down);
+            return new DagSelectionMath.TraceSets(up, down, unrelated);
+        }
+        return new DagSelectionMath.TraceSets(Set.of(), Set.of(), Set.of());
+    }
+
     private DagSelectionMath.TraceSets traceSets(PlanDagLayoutResult result) {
         String focus = activeTraceFocusId();
         if (focus != null) {
             String key = "step|" + focus + "|" + layoutSignature;
             if (!key.equals(traceFocus)) {
-                traceSets = DagSelectionMath.traceSets(focus, result.edges(), stepIdsOf(result));
+                traceSets = computeCycleAwareTraceSets(focus, null, result.edges(), stepIdsOf(result));
                 traceFocus = key;
             }
             return traceSets;
         }
         if (hoveredEdge != null) {
-            String key = "edge|" + hoveredEdge.fromStepId() + "->" + hoveredEdge.toStepId() + "|" + layoutSignature;
+            String key = "edge|" + hoveredEdge.fromStepId() + "->" + hoveredEdge.toStepId() + "|" + hoveredEdge.kind()
+                    + "|" + layoutSignature;
             if (!key.equals(traceFocus)) {
-                Set<String> allIds = stepIdsOf(result);
-                DagSelectionMath.TraceSets fromTrace = DagSelectionMath
-                        .traceSets(hoveredEdge.fromStepId(), result.edges(), allIds);
-                DagSelectionMath.TraceSets toTrace = DagSelectionMath
-                        .traceSets(hoveredEdge.toStepId(), result.edges(), allIds);
-                Set<String> up = new TreeSet<>(fromTrace.upstream());
-                up.add(hoveredEdge.fromStepId());
-                Set<String> down = new TreeSet<>(toTrace.downstream());
-                down.add(hoveredEdge.toStepId());
-                Set<String> unrelated = new TreeSet<>(allIds);
-                unrelated.removeAll(up);
-                unrelated.removeAll(down);
-                traceSets = new DagSelectionMath.TraceSets(up, down, unrelated);
+                traceSets = computeCycleAwareTraceSets(null, hoveredEdge, result.edges(), stepIdsOf(result));
                 traceFocus = key;
             }
             return traceSets;
@@ -4958,6 +5085,9 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         Set<String> ids = new TreeSet<>();
         for (DagNodeBox node : result.nodes()) {
             ids.add(node.stepId());
+            for (DagNodeBox inner : node.innerLoopNodes()) {
+                ids.add(inner.stepId());
+            }
         }
         return ids;
     }

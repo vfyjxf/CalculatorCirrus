@@ -266,6 +266,26 @@ public final class ChromeButtons {
     }
 
     /**
+     * Crisp 9x5 infinity glyph ({@code ∞}) representing non-consumed catalysts and reusable carriers.
+     */
+    public static void catalystInfinity(SceneCanvas canvas, int x, int y, int color) {
+        // Left loop
+        canvas.fill(x + 1, y, 2, 1, color);
+        canvas.fill(x, y + 1, 1, 3, color);
+        canvas.fill(x + 1, y + 4, 2, 1, color);
+        canvas.fill(x + 3, y + 1, 1, 1, color);
+        canvas.fill(x + 3, y + 3, 1, 1, color);
+        // Center crossover
+        canvas.fill(x + 4, y + 2, 1, 1, color);
+        // Right loop
+        canvas.fill(x + 5, y + 1, 1, 1, color);
+        canvas.fill(x + 5, y + 3, 1, 1, color);
+        canvas.fill(x + 6, y, 2, 1, color);
+        canvas.fill(x + 8, y + 1, 1, 3, color);
+        canvas.fill(x + 6, y + 4, 2, 1, color);
+    }
+
+    /**
      * Crisp 7x7 target reticle glyph for OreUI focus/center buttons.
      */
     public static void focusReticle(SceneCanvas canvas, int x, int y, int color) {

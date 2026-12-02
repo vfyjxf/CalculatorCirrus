@@ -739,6 +739,15 @@ final class CycleSubgraphPresentationTest {
             float[] pts = routed.get(edge);
             assertNotNull(pts, "cycle edge must have a routed polyline: " + edge);
             assertTrue(pts.length >= 4);
+            // Final approach segment entering arrowhead must be strictly horizontal and longer than hovered arrowhead trim (8.2px)
+            int last = pts.length;
+            float lastDx = pts[last - 2] - pts[last - 4];
+            float lastDy = pts[last - 1] - pts[last - 3];
+            assertTrue(
+                Math.abs(lastDy) < 0.1f && lastDx >= 8.5f,
+                "final entry segment of " + edge.kind() + " (" + edge.fromStepId() + " -> " + edge.toStepId()
+                        + ") must be a horizontal lead-in >= 8.5px for clean arrowhead join, got dx=" + lastDx + " dy=" + lastDy
+            );
             for (int seg = 0; seg + 3 < pts.length; seg += 2) {
                 float ax = pts[seg];
                 float ay = pts[seg + 1];
@@ -769,17 +778,23 @@ final class CycleSubgraphPresentationTest {
             }
         }
 
-        // 4. Dedicated Left (external feeds only, no seeds) & Right Terminal Bays sit inside chamber and hit-test as ResourceSlots
+        // 4. Dedicated Left (external feeds only), Catalyst (non-consumed/reusable), & Right Terminal Bays sit cleanly inside chamber
         StepNodeCardRenderer.StepVisuals visuals = StepNodeCardRenderer.resolve(loop, graph, null, false);
         CycleTopologyModel.Analysis analysis = visuals.cycleAnalysis();
         assertNotNull(analysis);
         CycleChamberGeometry.ChamberLayout chamber = CycleChamberGeometry.compute(loopBox, analysis);
         assertNotNull(chamber.leftBay());
+        assertNotNull(chamber.catalystBay(), "non-consumed circulating carriers/catalysts must have a dedicated bay beside inputs");
         assertNotNull(chamber.rightBay());
+        assertTrue(
+            chamber.catalystBay().y() - chamber.leftBay().maxY() >= 8,
+            "catalyst bay must sit cleanly separated below the feed input bay"
+        );
         assertEquals(CycleChamberGeometry.feedPortsOf(analysis).size(), chamber.leftAnchors().size());
+        assertEquals(CycleChamberGeometry.catalystPortsOf(analysis).size(), chamber.catalystAnchors().size());
         assertTrue(
             chamber.leftAnchors().stream().noneMatch(a -> a.port().role() == CycleTopologyModel.PortRole.seed),
-            "left terminal bay must omit redundant circulating seed ports"
+            "left feed bay must omit redundant circulating seed ports"
         );
         assertEquals(analysis.rightPorts().size(), chamber.rightAnchors().size());
         CycleChamberGeometry.PortAnchor firstLeft = chamber.leftAnchors().get(0);
@@ -792,5 +807,55 @@ final class CycleSubgraphPresentationTest {
             firstLeft.itemY() + 9.0f
         );
         assertTrue(bayHit instanceof StepNodeCardRenderer.CardSubRegion.ResourceSlot, "terminal bay item must hit-test as ResourceSlot");
+        CycleChamberGeometry.PortAnchor firstCat = chamber.catalystAnchors().get(0);
+        StepNodeCardRenderer.CardSubRegion catHit = StepNodeCardRenderer.hitTestSubRegion(
+            loopBox,
+            visuals,
+            StepNodeCardRenderer.CardScrollOffsets.zero,
+            null,
+            firstCat.itemX() + 9.0f,
+            firstCat.itemY() + 9.0f
+        );
+        assertTrue(catHit instanceof StepNodeCardRenderer.CardSubRegion.ResourceSlot, "catalyst bay item must hit-test as ResourceSlot");
+
+        // 5. Focusing an inner step or internal edge in a strongly connected cycle dims unrelated inner cards instead of lighting up 100%
+        Set<String> allIds = new HashSet<>();
+        allIds.add(loopBox.stepId());
+        for (DagNodeBox inner : loopBox.innerLoopNodes()) {
+            allIds.add(inner.stepId());
+        }
+        String step5Id = loopBox.innerLoopNodes().get(4).stepId();
+        DagSelectionMath.TraceSets step5Trace = SpatialDagCanvasWidget.computeCycleAwareTraceSets(
+            step5Id,
+            null,
+            expanded.edges(),
+            allIds
+        );
+        assertFalse(
+            step5Trace.unrelated().isEmpty(),
+            "focusing an inner step in a cycle must dim unrelated sibling inner cards instead of lighting up the whole loop"
+        );
+        String step1Id = loopBox.innerLoopNodes().get(0).stepId();
+        String step2Id = loopBox.innerLoopNodes().get(1).stepId();
+        String step3Id = loopBox.innerLoopNodes().get(2).stepId();
+        String step4Id = loopBox.innerLoopNodes().get(3).stepId();
+        assertTrue(step5Trace.upstream().contains(step3Id), "direct upstream #3 must be highlighted when focusing #5");
+        assertTrue(step5Trace.downstream().contains(step2Id), "direct downstream #2 must be highlighted when focusing #5");
+        assertTrue(step5Trace.unrelated().contains(step1Id), "unrelated inner step #1 must be dimmed when focusing #5");
+        assertTrue(step5Trace.unrelated().contains(step4Id), "unrelated inner step #4 must be dimmed when focusing #5");
+
+        DagEdgeRoute transferEdge = expanded.edges().stream()
+                .filter(e -> e.kind() == DagEdgeRoute.EdgeKind.cycleTransfer)
+                .findFirst()
+                .orElseThrow();
+        DagSelectionMath.TraceSets edgeTrace = SpatialDagCanvasWidget.computeCycleAwareTraceSets(
+            null,
+            transferEdge,
+            expanded.edges(),
+            allIds
+        );
+        assertTrue(edgeTrace.upstream().contains(transferEdge.fromStepId()));
+        assertTrue(edgeTrace.downstream().contains(transferEdge.toStepId()));
+        assertTrue(edgeTrace.unrelated().size() >= 3, "hovering a single internal wire must dim non-endpoint inner cards");
     }
 }
