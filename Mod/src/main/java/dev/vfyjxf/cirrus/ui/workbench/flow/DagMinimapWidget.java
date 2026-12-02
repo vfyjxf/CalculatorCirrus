@@ -16,6 +16,8 @@ import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import org.jspecify.annotations.Nullable;
 
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Supplier;
 
@@ -50,6 +52,11 @@ public class DagMinimapWidget extends Widget implements OreUiTooltipProvider {
     private boolean compactMode;
     private int appliedWidth = wideWidth;
     private int appliedHeight = wideHeight;
+    private @Nullable PlanDagLayoutResult cachedNodesLayout;
+    private @Nullable CirrusPalette cachedNodesPalette;
+    private int cachedNodesWidth = -1;
+    private int cachedNodesHeight = -1;
+    private int[] cachedNodeRects = new int[0];
 
     private DagMinimapWidget(DagViewport viewport) {
         this.viewport = Objects.requireNonNull(viewport, "viewport");
@@ -249,13 +256,10 @@ public class DagMinimapWidget extends Widget implements OreUiTooltipProvider {
             layout.contentMaxY(),
             padding
         );
+        int[] rects = resolveCachedNodeRects(width, height, scale, themePalette);
         canvas.withClip(1, 1, Math.max(0, width - 2), Math.max(0, height - 2), () -> {
-            for (DagNodeBox node : layout.nodes()) {
-                int x = (int) Math.round((node.x() - layout.contentMinX()) * scale) + padding;
-                int y = (int) Math.round((node.y() - layout.contentMinY()) * scale) + padding;
-                int w = Math.max(1, (int) Math.round(node.width() * scale));
-                int h = Math.max(1, (int) Math.round(node.height() * scale));
-                canvas.fill(x, y, w, h, themePalette.stepTint(node.step()).accent());
+            for (int i = 0; i < rects.length; i += 5) {
+                canvas.fill(rects[i], rects[i + 1], rects[i + 2], rects[i + 3], rects[i + 4]);
             }
             float minX = viewport.visibleWorldX0();
             float minY = viewport.visibleWorldY0();
@@ -272,6 +276,55 @@ public class DagMinimapWidget extends Widget implements OreUiTooltipProvider {
             canvas.strokeRect(x0, y0, x1 - x0, y1 - y0, themePalette.textPrimary(), 1);
         });
         renderCloseButton(canvas, width, themePalette, mouseX, mouseY);
+    }
+
+    /**
+     * Caches quantized minimap node rectangles and deduplicates identical (x, y, w, h) overwrites
+     * (keeping last-writer painter order so visual output is 100% identical while cutting quad count
+     * on 1,500+ node plans dramatically).
+     */
+    private int[] resolveCachedNodeRects(int width, int height, double scale, CirrusPalette themePalette) {
+        if (cachedNodesLayout == layout
+                && cachedNodesPalette == themePalette
+                && cachedNodesWidth == width
+                && cachedNodesHeight == height) {
+            return cachedNodeRects;
+        }
+        var nodes = layout.nodes();
+        Map<Long, Integer> dedup = new LinkedHashMap<>(Math.min(512, nodes.size()));
+        float minX = layout.contentMinX();
+        float minY = layout.contentMinY();
+        for (int i = 0; i < nodes.size(); i++) {
+            DagNodeBox node = nodes.get(i);
+            int x = (int) Math.round((node.x() - minX) * scale) + padding;
+            int y = (int) Math.round((node.y() - minY) * scale) + padding;
+            int w = Math.max(1, (int) Math.round(node.width() * scale));
+            int h = Math.max(1, (int) Math.round(node.height() * scale));
+            int color = themePalette.stepTint(node.step()).accent();
+            long key = (((long) (x & 0xFFFF)) << 48)
+                    | (((long) (y & 0xFFFF)) << 32)
+                    | (((long) (w & 0xFFFF)) << 16)
+                    | (h & 0xFFFFL);
+            // Re-insert so last-writer stays in exact painter order
+            dedup.remove(key);
+            dedup.put(key, color);
+        }
+        int[] packed = new int[dedup.size() * 5];
+        int p = 0;
+        for (var entry : dedup.entrySet()) {
+            long key = entry.getKey();
+            packed[p++] = (short) (key >>> 48);
+            packed[p++] = (short) ((key >>> 32) & 0xFFFF);
+            packed[p++] = (int) ((key >>> 16) & 0xFFFF);
+            packed[p++] = (int) (key & 0xFFFF);
+            packed[p++] = entry.getValue();
+        }
+        cachedNodesLayout = layout;
+        cachedNodesPalette = themePalette;
+        cachedNodesWidth = width;
+        cachedNodesHeight = height;
+        cachedNodeRects = packed;
+        return packed;
     }
 
     private void renderCloseButton(SceneCanvas canvas, int width, CirrusPalette p, int mouseX, int mouseY) {

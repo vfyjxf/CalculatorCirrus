@@ -1,9 +1,14 @@
 package dev.vfyjxf.cirrus.ui.workbench;
 
+import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
+import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiSlotAmount;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WorkbenchFormattersContractTest {
 
@@ -16,9 +21,48 @@ class WorkbenchFormattersContractTest {
         assertEquals("2.5k", WorkbenchFormatters.formatAmount(2500L));
         assertEquals("1M", WorkbenchFormatters.formatAmount(999_999L));
         assertEquals("1.2M", WorkbenchFormatters.formatAmount(1_234_567L));
-        assertEquals("1B", WorkbenchFormatters.formatAmount(1_000_000_000L));
+        assertEquals("1G", WorkbenchFormatters.formatAmount(1_000_000_000L));
         assertEquals("-1.2k", WorkbenchFormatters.formatAmount(-1234L));
         assertEquals("-999", WorkbenchFormatters.formatAmount(-999L));
+    }
+
+    @Test
+    void fluidFormattingDistinguishesMillibucketsBucketsAndScaledBucketsFromItemCounts() {
+        ComponentStackKey water = OfflineContentTypes.fluid("minecraft:water");
+        ComponentStackKey iron = OfflineContentTypes.item("minecraft:iron_ingot");
+        assertTrue(WorkbenchFormatters.isFluid(water));
+        assertFalse(WorkbenchFormatters.isFluid(iron));
+
+        assertEquals("0mB", WorkbenchFormatters.formatFluidAmount(0L));
+        assertEquals("500mB", WorkbenchFormatters.formatFluidAmount(500L));
+        assertEquals("1B", WorkbenchFormatters.formatFluidAmount(1_000L));
+        assertEquals("1.5B", WorkbenchFormatters.formatFluidAmount(1_500L));
+        assertEquals("250B", WorkbenchFormatters.formatFluidAmount(250_000L));
+        assertEquals("1kB", WorkbenchFormatters.formatFluidAmount(1_000_000L));
+        assertEquals("1.2MB", WorkbenchFormatters.formatFluidAmount(1_200_000_000L));
+        assertEquals("1GB", WorkbenchFormatters.formatFluidAmount(1_000_000_000_000L));
+
+        assertEquals("500 mB", WorkbenchFormatters.formatFluidDetailed(500L));
+        assertEquals("1.5 B (1,500 mB)", WorkbenchFormatters.formatFluidDetailed(1_500L));
+        assertEquals("1k B (1,000,000 mB)", WorkbenchFormatters.formatFluidDetailed(1_000_000L));
+
+        assertEquals("1.5B", WorkbenchFormatters.formatResourceFlow(water, 1_500L));
+        assertEquals("500mB", WorkbenchFormatters.formatResourceFlow(water, 500L));
+        assertEquals("\u00d71.5k", WorkbenchFormatters.formatResourceFlow(iron, 1_500L));
+        assertEquals("\u00d71G", WorkbenchFormatters.formatResourceFlow(iron, 1_000_000_000L));
+
+        assertEquals("500mB", OreUiSlotAmount.format(water, 500L));
+        assertEquals("1B", OreUiSlotAmount.format(water, 1_000L));
+        assertEquals("1kB", OreUiSlotAmount.format(water, 1_000_000L));
+        assertEquals("", OreUiSlotAmount.format(iron, 1L));
+        assertEquals("1G", OreUiSlotAmount.format(iron, 1_000_000_000L));
+
+        assertEquals(500L, OreUiSlotAmount.parseCount("500mB"));
+        assertEquals(1_000L, OreUiSlotAmount.parseCount("1B"));
+        assertEquals(1_500L, OreUiSlotAmount.parseCount("1.5B"));
+        assertEquals(1_000_000L, OreUiSlotAmount.parseCount("1kB"));
+        assertEquals(1_000_000_000L, OreUiSlotAmount.parseCount("1MB"));
+        assertEquals(1_000_000_000L, OreUiSlotAmount.parseCount("1G"));
     }
 
     @Test

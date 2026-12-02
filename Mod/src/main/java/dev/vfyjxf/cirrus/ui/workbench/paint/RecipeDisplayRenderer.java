@@ -1,12 +1,13 @@
 package dev.vfyjxf.cirrus.ui.workbench.paint;
 
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
+import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentKind;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.ContentVariant;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
-import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.content.StackContent;
 import dev.vfyjxf.cirrus.api.recipe.content.StackListContent;
 import dev.vfyjxf.cirrus.api.recipe.content.TypedStackListContent;
@@ -16,6 +17,7 @@ import dev.vfyjxf.cirrus.internal.integration.jei.JeiPlanBookmarkBridge;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
 import dev.vfyjxf.cirrus.ui.widget.calculator.calc.RecipeContentSlotWidget;
+import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import net.minecraft.network.chat.Component;
@@ -79,8 +81,10 @@ public final class RecipeDisplayRenderer {
         renderBaseContentAt(canvas, content, visualIndex, x + pad, y + pad, iconSize, iconSize, partialTicks);
 
         // Single unified Scheme 6 count badge (never double-drawn!)
-        if (slot.amount() > 1L) {
-            OreUiSlotAmount.drawInSlot(canvas, x, y, slotSize, slot.amount(), palette);
+        ContentStack<?, ?> activeForAmount = RecipeContentSlotWidget.previewStack(content, visualIndex);
+        boolean isFluidSlot = WorkbenchFormatters.isFluid(activeForAmount);
+        if (slot.amount() > 1L || (isFluidSlot && slot.amount() > 0L)) {
+            OreUiSlotAmount.drawInSlot(canvas, activeForAmount, x, y, slotSize, slot.amount(), palette);
         }
 
         if (overlayDecorator != null) {
@@ -92,7 +96,6 @@ public final class RecipeDisplayRenderer {
      * Renders ONLY the base item/fluid visual at the exact synchronized {@code visualIndex}
      * without drawing vanilla item count decorations.
      */
-    @SuppressWarnings("unchecked")
     public static void renderBaseContentAt(
         SceneCanvas canvas,
         RecipeContent content,
@@ -106,14 +109,11 @@ public final class RecipeDisplayRenderer {
         if (!ExecutionOverlayContentHelper.hasRenderableVisual(content)) {
             return;
         }
-        RecipeContentRenderer<RecipeContent> renderer = (RecipeContentRenderer<RecipeContent>) RecipeContentRenderer
-                .getRenderer(content.recipeType());
-        int count = renderer.visualCount(content);
-        if (count <= 0) {
-            return;
-        }
-        int safeIdx = Math.floorMod(visualIndex, count);
-        renderer.renderAt(canvas.layeredGraphics(), content, safeIdx, x, y, width, height, partialTicks);
+        ContentRenderBatch.render(
+            canvas,
+            partialTicks,
+            batch -> batch.submitRecipeContent(content, visualIndex, x, y, width, height, RenderOptions.baseOnly)
+        );
     }
 
     /**
@@ -269,10 +269,11 @@ public final class RecipeDisplayRenderer {
             );
         }
 
-        if (amount > 1L) {
+        boolean fluid = WorkbenchFormatters.isFluid(activeStack);
+        if (amount > 1L || (fluid && amount > 0L)) {
             builder.keyValue(
-                Component.literal("\u00d7"),
-                Component.literal(OreUiSlotAmount.format(amount)),
+                fluid ? Component.translatable("cirrus.ui.workbench.flow.sub.amount") : Component.literal("\u00d7"),
+                Component.literal(fluid ? WorkbenchFormatters.formatFluidDetailed(amount) : OreUiSlotAmount.format(amount)),
                 OreUiRichTooltip.Tone.primary
             );
         }

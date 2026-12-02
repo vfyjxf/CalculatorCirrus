@@ -1,5 +1,6 @@
 package dev.vfyjxf.cirrus.ui.widget.content;
 
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
 import dev.vfyjxf.cirrus.api.content.render.ContentRenderer;
 import dev.vfyjxf.cirrus.api.content.value.ContentKind;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
@@ -26,6 +27,6 @@ public class ContentWidget<T> extends Widget {
     @Override
     protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
         super.renderInternal(canvas, mouseX, mouseY, partialTicks);
-        renderer.render(canvas.layeredGraphics(), content, width(), height(), partialTicks);
+        ContentRenderBatch.render(canvas, partialTicks, batch -> renderer.submit(batch, content, 0, 0, width(), height()));
     }
 }

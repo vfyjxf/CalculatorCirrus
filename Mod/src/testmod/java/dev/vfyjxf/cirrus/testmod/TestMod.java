@@ -156,12 +156,13 @@ public final class TestMod {
 
     public TestMod(ModContainer container, IEventBus modBus) {
         MegaDagShowcase.registerItems();
+        LpKernelShowcase.registerItems();
         items.register(modBus);
         fluidTypes.register(modBus);
         fluids.register(modBus);
         tabs.register(modBus);
         if (!testEnabled()) {
-            log.info("cirrus_test mimic replay disabled (clean client); MegaDagShowcase items & recipes active");
+            log.info("cirrus_test mimic replay disabled (clean client); MegaDagShowcase & LpKernelShowcase items & recipes active");
             return;
         }
         NeoForge.EVENT_BUS.addListener((ServerStartedEvent event) -> diagnoseCatalog());

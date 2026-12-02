@@ -32,7 +32,9 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -66,13 +68,33 @@ public final class UnifiedConePlanner {
 
     private UnifiedConePlanner() {}
 
+    public record LpAttemptDiagnostic(
+        String preset,
+        boolean allowLastResort,
+        boolean allowConservedContainerLoops,
+        int cutRound,
+        int maskedRecipeCount,
+        int lpRows,
+        int lpCols,
+        int lpNnz,
+        String lpStatus,
+        int lpPivots,
+        double phaseOneObjective,
+        double maxAbsBasic,
+        List<String> topFarkasRows,
+        String schedOutcome,
+        Map<String, String> schedFailureReasons,
+        @Nullable String cutVictimRecipe
+    ) {}
+
     public record PortfolioOutcome(
         List<ProductionPlan> candidates,
         ConeLpBuilder.@Nullable BuiltConeLp primaryBuilt,
         RevisedSimplexSolver.@Nullable SolveResult primaryLpResult,
         Map<ComponentStackKey, String> unmetReasons,
         int irlsRoundsTotal,
-        boolean refinedFully
+        boolean refinedFully,
+        List<LpAttemptDiagnostic> attemptDiagnostics
     ) {}
 
     public record PresetOutcome(
@@ -83,11 +105,13 @@ public final class UnifiedConePlanner {
         Map<ComponentStackKey, String> failureReasons,
         int irlsRounds,
         boolean refinedFully,
-        boolean sawConservedContainerCut
+        boolean sawConservedContainerCut,
+        List<LpAttemptDiagnostic> attemptDiagnostics
     ) {}
 
     private static final class SharedWarmState {
         final Set<Integer> blockedRecipes = new HashSet<>();
+        final PostSolveScheduler.SubLpCache subLpCache = new PostSolveScheduler.SubLpCache();
         ConeLpBuilder.@Nullable BuiltConeLp baseBuilt;
         RevisedSimplexSolver.@Nullable WarmStartBasis warmBasis;
         boolean baseAllowLastResort;
@@ -117,6 +141,7 @@ public final class UnifiedConePlanner {
 
         List<ProductionPlan> rawCandidates = new ArrayList<>();
         Map<ComponentStackKey, String> unmetReasons = new TreeMap<>();
+        List<LpAttemptDiagnostic> attemptDiagnostics = new ArrayList<>();
         SharedWarmState warmState = new SharedWarmState();
         int totalIrlsRounds = 0;
         boolean refinedFully = true;
@@ -140,6 +165,7 @@ public final class UnifiedConePlanner {
             workBudget
         );
         totalIrlsRounds += primaryOut.irlsRounds();
+        appendDiagnosticsCapped(attemptDiagnostics, primaryOut.attemptDiagnostics(), 32);
         if (!primaryOut.refinedFully() || !allowRefinement) {
             refinedFully = false;
         }
@@ -195,6 +221,9 @@ public final class UnifiedConePlanner {
                 workBudget
             );
             totalIrlsRounds += subOut.irlsRounds();
+            if (!anyPlanFound) {
+                appendDiagnosticsCapped(attemptDiagnostics, subOut.attemptDiagnostics(), 32);
+            }
             if (!subOut.refinedFully()) {
                 refinedFully = false;
             }
@@ -224,7 +253,7 @@ public final class UnifiedConePlanner {
                 primaryEffectiveWeights,
                 meta,
                 rawCandidates,
-                warmState.blockedRecipes,
+                warmState,
                 workBudget
             );
         }
@@ -235,7 +264,8 @@ public final class UnifiedConePlanner {
             primaryOut.lpResult(),
             unmetReasons,
             totalIrlsRounds,
-            refinedFully
+            refinedFully,
+            List.copyOf(attemptDiagnostics)
         );
     }
 
@@ -274,6 +304,7 @@ public final class UnifiedConePlanner {
         if (standard.bestPlan() != null || workBudget.isHardTimeExceeded()) {
             return standard;
         }
+        List<LpAttemptDiagnostic> mergedDiags = new ArrayList<>(standard.attemptDiagnostics());
         // If strict cutting blocked a conserved container-return world-fill loop and left no alternative,
         // retry allowing strictly conserved container loops (internal-amplifying dupes remain blocked).
         if (standard.sawConservedContainerCut()) {
@@ -295,10 +326,21 @@ public final class UnifiedConePlanner {
             if (containerFallback.bestPlan() != null) {
                 return containerFallback;
             }
+            appendDiagnosticsCapped(mergedDiags, containerFallback.attemptDiagnostics(), 16);
         }
         // Only fall back to lastResort tier if the cone actually contains eligible lastResort recipes.
         if (!hasUnmaskedLastResort(cone, externalMaskedRecipes)) {
-            return standard;
+            return new PresetOutcome(
+                standard.bestPlan(),
+                standard.discoveredPlans(),
+                standard.built(),
+                standard.lpResult(),
+                standard.failureReasons(),
+                standard.irlsRounds(),
+                standard.refinedFully(),
+                standard.sawConservedContainerCut(),
+                List.copyOf(mergedDiags)
+            );
         }
         PresetOutcome fallback = solveTier(
             cone,
@@ -318,10 +360,10 @@ public final class UnifiedConePlanner {
         if (fallback.bestPlan() != null) {
             return fallback;
         }
-        Map<ComponentStackKey, String> mergedReasons = new TreeMap<>(standard.failureReasons());
-        if (mergedReasons.isEmpty()) {
-            mergedReasons.putAll(fallback.failureReasons());
-        }
+        appendDiagnosticsCapped(mergedDiags, fallback.attemptDiagnostics(), 16);
+        Map<ComponentStackKey, String> mergedReasons = new TreeMap<>(
+            !fallback.failureReasons().isEmpty() ? fallback.failureReasons() : standard.failureReasons()
+        );
         return new PresetOutcome(
             null,
             List.of(),
@@ -330,7 +372,8 @@ public final class UnifiedConePlanner {
             mergedReasons,
             standard.irlsRounds() + fallback.irlsRounds(),
             standard.refinedFully() && fallback.refinedFully(),
-            standard.sawConservedContainerCut() || fallback.sawConservedContainerCut()
+            standard.sawConservedContainerCut() || fallback.sawConservedContainerCut(),
+            List.copyOf(mergedDiags)
         );
     }
 
@@ -511,7 +554,10 @@ public final class UnifiedConePlanner {
         double bestScalar = Double.POSITIVE_INFINITY;
         ConeLpBuilder.BuiltConeLp bestBuilt = null;
         RevisedSimplexSolver.SolveResult bestLpResult = null;
+        ConeLpBuilder.BuiltConeLp lastBuilt = null;
+        RevisedSimplexSolver.SolveResult lastLpResult = null;
         Map<ComponentStackKey, String> lastFailures = new TreeMap<>();
+        List<LpAttemptDiagnostic> attemptDiagnostics = new ArrayList<>();
         int irlsRoundsUsed = 0;
         boolean refinedFully = true;
 
@@ -552,9 +598,24 @@ public final class UnifiedConePlanner {
                         .withAllowLastResort(allowLastResort);
                 built = ConeLpBuilder.build(cone, request, weights, meta, opts, ConeLpBuilder.IrlsState.initial);
             }
+            lastBuilt = built;
 
             if (built.problem().numCols() == 0) {
                 collectConeFallbackReasons(cone, request, lastFailures);
+                recordAttemptDiag(
+                    attemptDiagnostics,
+                    preset,
+                    allowLastResort,
+                    allowConservedContainerLoops,
+                    cutRound,
+                    masked.size(),
+                    built,
+                    null,
+                    cone,
+                    "empty_lp",
+                    lastFailures,
+                    -1
+                );
                 break;
             }
 
@@ -573,6 +634,7 @@ public final class UnifiedConePlanner {
                 }
 
                 RevisedSimplexSolver.SolveResult lpRes = RevisedSimplexSolver.solve(built.problem(), basis, workBudget);
+                lastLpResult = lpRes;
                 irlsRoundsUsed++;
 
                 if (lpRes.status() != RevisedSimplexSolver.Status.optimal) {
@@ -584,9 +646,31 @@ public final class UnifiedConePlanner {
                                 PlanningFailureReasons.reasonBudgetTruncated
                             );
                         }
+                    } else if (lpRes.status() == RevisedSimplexSolver.Status.numericalError) {
+                        if (!request.targets().isEmpty()) {
+                            lastFailures.putIfAbsent(request.targets().get(0).resource(), "LP_NUMERICAL_ERROR");
+                        }
+                    } else if (lpRes.status() == RevisedSimplexSolver.Status.unbounded) {
+                        if (!request.targets().isEmpty()) {
+                            lastFailures.putIfAbsent(request.targets().get(0).resource(), "LP_UNBOUNDED");
+                        }
                     } else {
                         collectInfeasibleReasons(cone, request, lpRes, lastFailures);
                     }
+                    recordAttemptDiag(
+                        attemptDiagnostics,
+                        preset,
+                        allowLastResort,
+                        allowConservedContainerLoops,
+                        cutRound,
+                        masked.size(),
+                        built,
+                        lpRes,
+                        cone,
+                        "lp_" + lpRes.status().name(),
+                        lastFailures,
+                        -1
+                    );
                     break;
                 }
 
@@ -607,7 +691,8 @@ public final class UnifiedConePlanner {
                     strategyLabel,
                     workBudget,
                     Set.of(),
-                    allowConservedContainerLoops
+                    allowConservedContainerLoops,
+                    warmState != null ? warmState.subLpCache : null
                 );
 
                 if (!sched.dupeLocalRecipes().isEmpty()) {
@@ -616,6 +701,20 @@ public final class UnifiedConePlanner {
                         sawConservedContainerCut = true;
                     }
                     int victim = pickCutVictim(cone, sched.dupeLocalRecipes(), masked);
+                    recordAttemptDiag(
+                        attemptDiagnostics,
+                        preset,
+                        allowLastResort,
+                        allowConservedContainerLoops,
+                        cutRound,
+                        masked.size(),
+                        built,
+                        lpRes,
+                        cone,
+                        sched.dupeIsConservedContainerLoop() ? "cut_conserved_container" : "cut_dupe",
+                        Map.of(),
+                        victim
+                    );
                     if (victim >= 0) {
                         masked.add(victim);
                         if (warmState != null && externalMaskedRecipes.isEmpty() && !sched.dupeIsConservedContainerLoop()) {
@@ -637,6 +736,20 @@ public final class UnifiedConePlanner {
                     sawUnseedableBlock = true;
                     savedUnseedableReasons.putAll(sched.failureReasons());
                     int victim = pickCutVictim(cone, sched.unseedableCycleRecipes(), masked);
+                    recordAttemptDiag(
+                        attemptDiagnostics,
+                        preset,
+                        allowLastResort,
+                        allowConservedContainerLoops,
+                        cutRound,
+                        masked.size(),
+                        built,
+                        lpRes,
+                        cone,
+                        "cut_unseedable_cycle",
+                        sched.failureReasons(),
+                        victim
+                    );
                     if (victim >= 0) {
                         masked.add(victim);
                         if (warmState != null && externalMaskedRecipes.isEmpty()) {
@@ -680,6 +793,20 @@ public final class UnifiedConePlanner {
                     }
                 } else {
                     lastFailures.putAll(sched.failureReasons());
+                    recordAttemptDiag(
+                        attemptDiagnostics,
+                        preset,
+                        allowLastResort,
+                        allowConservedContainerLoops,
+                        cutRound,
+                        masked.size(),
+                        built,
+                        lpRes,
+                        cone,
+                        "sched_failed",
+                        sched.failureReasons(),
+                        -1
+                    );
                     break;
                 }
             }
@@ -704,6 +831,7 @@ public final class UnifiedConePlanner {
                 bestLpResult,
                 weights,
                 meta,
+                warmState != null ? warmState.subLpCache : null,
                 workBudget
             );
             for (ProductionPlan ap : autoBranches) {
@@ -732,13 +860,156 @@ public final class UnifiedConePlanner {
         return new PresetOutcome(
             bestPlan,
             discovered,
-            bestBuilt,
-            bestLpResult,
+            bestBuilt != null ? bestBuilt : lastBuilt,
+            bestLpResult != null ? bestLpResult : lastLpResult,
             lastFailures,
             irlsRoundsUsed,
             refinedFully,
-            sawConservedContainerCut
+            sawConservedContainerCut,
+            List.copyOf(attemptDiagnostics)
         );
+    }
+
+    private static void appendDiagnosticsCapped(
+        List<LpAttemptDiagnostic> dst,
+        List<LpAttemptDiagnostic> src,
+        int cap
+    ) {
+        for (LpAttemptDiagnostic d : src) {
+            if (dst.size() >= cap) {
+                break;
+            }
+            dst.add(d);
+        }
+    }
+
+    private static void recordAttemptDiag(
+        List<LpAttemptDiagnostic> out,
+        ObjectivePreset preset,
+        boolean allowLastResort,
+        boolean allowConservedContainerLoops,
+        int cutRound,
+        int maskedCount,
+        ConeLpBuilder.BuiltConeLp built,
+        RevisedSimplexSolver.@Nullable SolveResult lpRes,
+        ConeModel cone,
+        String schedOutcome,
+        Map<ComponentStackKey, String> failureReasons,
+        int cutVictimLocalRecipe
+    ) {
+        if (out.size() >= 16) {
+            return;
+        }
+        var prob = built.problem();
+        String lpStatus = lpRes == null
+                ? "none"
+                : (lpRes.failureDetail().isEmpty()
+                        ? lpRes.status().name()
+                        : lpRes.status().name() + ":" + lpRes.failureDetail());
+        int pivots = lpRes == null ? 0 : lpRes.pivots();
+        double p1Obj = lpRes == null ? 0.0 : lpRes.phaseOneObjective();
+        double maxBasic = lpRes == null ? 0.0 : lpRes.maxAbsBasic();
+        List<String> topFarkas = (lpRes != null && lpRes.status() == RevisedSimplexSolver.Status.infeasible)
+                ? summarizeTopFarkasRows(cone, built, lpRes)
+                : List.of();
+        Map<String, String> failMap = new LinkedHashMap<>();
+        int fc = 0;
+        for (var e : failureReasons.entrySet()) {
+            if (fc++ >= 8) break;
+            failMap.put(e.getKey().toString(), e.getValue());
+        }
+        String victimDesc = null;
+        if (cutVictimLocalRecipe >= 0 && cutVictimLocalRecipe < cone.recipeCount) {
+            CompiledRecipe rec = cone.recObjects[cutVictimLocalRecipe];
+            victimDesc = rec.key().shortString() + " [role=" + rec.role().name()
+                    + ", adv=" + rec.advisory().name()
+                    + ", in=" + rec.inputs().size()
+                    + ", out=" + rec.outputs().size() + "]";
+        }
+        out.add(
+            new LpAttemptDiagnostic(
+                preset.name(),
+                allowLastResort,
+                allowConservedContainerLoops,
+                cutRound,
+                maskedCount,
+                prob.numRows(),
+                prob.numCols(),
+                prob.values().length,
+                lpStatus,
+                pivots,
+                p1Obj,
+                maxBasic,
+                topFarkas,
+                schedOutcome,
+                failMap,
+                victimDesc
+            )
+        );
+    }
+
+    private static List<String> summarizeTopFarkasRows(
+        ConeModel cone,
+        ConeLpBuilder.BuiltConeLp built,
+        RevisedSimplexSolver.SolveResult lpRes
+    ) {
+        double[] farkas = lpRes.dual();
+        if (farkas == null || farkas.length == 0) {
+            return List.of();
+        }
+        // Count active LP columns that positively supply each row.
+        int m = built.problem().numRows();
+        int[] posColCount = new int[m];
+        int[] colStart = built.problem().colStart();
+        int[] rowIdx = built.problem().rowIdx();
+        double[] vals = built.problem().values();
+        for (int j = 0; j < built.problem().numCols(); j++) {
+            for (int k = colStart[j]; k < colStart[j + 1]; k++) {
+                if (vals[k] > 1e-12) {
+                    posColCount[rowIdx[k]]++;
+                }
+            }
+        }
+        List<Integer> nonzeroRows = new ArrayList<>();
+        for (int i = 0; i < Math.min(m, farkas.length); i++) {
+            if (Double.isFinite(farkas[i]) && Math.abs(farkas[i]) > 1e-15) {
+                nonzeroRows.add(i);
+            }
+        }
+        nonzeroRows.sort((a, b) -> Double.compare(Math.abs(farkas[b]), Math.abs(farkas[a])));
+        int lim = Math.min(12, nonzeroRows.size());
+        List<String> out = new ArrayList<>(lim);
+        for (int i = 0; i < lim; i++) {
+            int row = nonzeroRows.get(i);
+            String fStr = String.format(Locale.ROOT, "%.4e", farkas[row]);
+            if (row < cone.nodeCount) {
+                String tierStr = cone.tier[row] >= ConeModel.infTier ? "INF" : Integer.toString(cone.tier[row]);
+                AcquisitionOption opt = cone.acquireOption[row];
+                String acqStr = opt == null
+                        ? "none"
+                        : (opt.kind().name() + "(ub=" + (opt.guaranteedQuantity() == Long.MAX_VALUE ? "INF" : opt.guaranteedQuantity()) + ")");
+                out.add(
+                    cone.resKeys[row]
+                            + " (farkas=" + fStr
+                            + ", tier=" + tierStr
+                            + ", lpPosCols=" + posColCount[row]
+                            + ", acq=" + acqStr
+                            + ", free=" + cone.freeBase[row]
+                            + ", banned=" + cone.bannedRes[row]
+                            + ")"
+                );
+            } else {
+                int pIdx = row - cone.nodeCount;
+                ConeLpBuilder.TagPoolMeta pool = pIdx >= 0 && pIdx < built.tagPools().length ? built.tagPools()[pIdx] : null;
+                String tagDesc = pool != null && pool.tag() != null ? pool.tag().location().toString() : "anon";
+                int repCnt = pool != null ? pool.candidateReps().length : 0;
+                out.add(
+                    "tagPool[" + pIdx + ",tag=" + tagDesc + ",reps=" + repCnt + "] (farkas=" + fStr
+                            + ", lpPosCols=" + posColCount[row] + ")"
+                );
+            }
+        }
+        return List.copyOf(out);
     }
 
     private static int probeAlternativeRoutes(
@@ -747,7 +1018,7 @@ public final class UnifiedConePlanner {
         CostWeights effectiveWeights,
         CostMetadataProvider meta,
         List<ProductionPlan> rawCandidates,
-        Set<Integer> baseBlockedRecipes,
+        SharedWarmState warmState,
         WorkBudget workBudget
     ) {
         ProductionPlan anchor = rawCandidates.get(0);
@@ -767,7 +1038,7 @@ public final class UnifiedConePlanner {
             triedLocalRecipes.add(candidateLocalR);
             probed++;
 
-            Set<Integer> altMask = new HashSet<>(baseBlockedRecipes);
+            Set<Integer> altMask = new HashSet<>(warmState.blockedRecipes);
             altMask.add(candidateLocalR);
             PresetOutcome altOut = solvePreset(
                 cone,
@@ -777,7 +1048,7 @@ public final class UnifiedConePlanner {
                 meta,
                 "cirrus.strategy.alternative_branch",
                 altMask,
-                null,
+                warmState,
                 2,
                 false,
                 workBudget
@@ -840,6 +1111,7 @@ public final class UnifiedConePlanner {
         RevisedSimplexSolver.SolveResult lpRes,
         CostWeights weights,
         CostMetadataProvider meta,
+        PostSolveScheduler.@Nullable SubLpCache subLpCache,
         WorkBudget budget
     ) {
         List<CraftStep> heavyCrafts = new ArrayList<>();
@@ -883,7 +1155,9 @@ public final class UnifiedConePlanner {
                 weights,
                 "invest_automation_line",
                 budget,
-                Set.of(lr)
+                Set.of(lr),
+                false,
+                subLpCache
             );
             if (out.plan() != null) {
                 plans.add(out.plan());

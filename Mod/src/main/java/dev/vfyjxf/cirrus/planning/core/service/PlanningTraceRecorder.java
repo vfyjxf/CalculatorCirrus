@@ -25,6 +25,7 @@ import dev.vfyjxf.cirrus.api.planning.service.PlanningResult;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningStatus;
 import dev.vfyjxf.cirrus.planning.core.cone.ConeModel;
 import dev.vfyjxf.cirrus.planning.core.cost.DefaultAcquisitionOracle;
+import dev.vfyjxf.cirrus.planning.core.lp.UnifiedConePlanner;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -125,6 +126,30 @@ public final class PlanningTraceRecorder {
         PlanningResult result,
         boolean forceWriteFile
     ) {
+        return record(
+            graph,
+            request,
+            cone,
+            targetsReachable,
+            rawCandidatesCount,
+            verifierRejections,
+            result,
+            forceWriteFile,
+            List.of()
+        );
+    }
+
+    public static @Nullable TraceSnapshot record(
+        CompiledRecipeGraph graph,
+        PlanningRequest request,
+        ConeModel cone,
+        boolean targetsReachable,
+        int rawCandidatesCount,
+        List<String> verifierRejections,
+        PlanningResult result,
+        boolean forceWriteFile,
+        List<UnifiedConePlanner.LpAttemptDiagnostic> lpDiagnostics
+    ) {
         if (!forceWriteFile && !shouldRecord(result.status())) {
             return null;
         }
@@ -138,7 +163,8 @@ public final class PlanningTraceRecorder {
             targetsReachable,
             rawCandidatesCount,
             verifierRejections,
-            result
+            result,
+            lpDiagnostics == null ? List.of() : lpDiagnostics
         );
         String json = toPrettyJson(root);
         Path written = null;
@@ -176,7 +202,8 @@ public final class PlanningTraceRecorder {
         boolean targetsReachable,
         int rawCandidatesCount,
         List<String> verifierRejections,
-        PlanningResult result
+        PlanningResult result,
+        List<UnifiedConePlanner.LpAttemptDiagnostic> lpDiagnostics
     ) {
         Map<String, Object> root = new LinkedHashMap<>();
         root.put("timestamp", timestamp);
@@ -242,6 +269,37 @@ public final class PlanningTraceRecorder {
 
         if (!verifierRejections.isEmpty()) {
             root.put("verifierRejections", List.copyOf(verifierRejections));
+        }
+
+        if (!lpDiagnostics.isEmpty()) {
+            List<Map<String, Object>> lpArr = new ArrayList<>(lpDiagnostics.size());
+            for (UnifiedConePlanner.LpAttemptDiagnostic d : lpDiagnostics) {
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("preset", d.preset());
+                item.put("allowLastResort", d.allowLastResort());
+                item.put("allowConservedContainerLoops", d.allowConservedContainerLoops());
+                item.put("cutRound", d.cutRound());
+                item.put("maskedRecipeCount", d.maskedRecipeCount());
+                item.put("lpRows", d.lpRows());
+                item.put("lpCols", d.lpCols());
+                item.put("lpNnz", d.lpNnz());
+                item.put("lpStatus", d.lpStatus());
+                item.put("lpPivots", d.lpPivots());
+                item.put("phaseOneObjective", Double.isFinite(d.phaseOneObjective()) ? d.phaseOneObjective() : String.valueOf(d.phaseOneObjective()));
+                item.put("maxAbsBasic", Double.isFinite(d.maxAbsBasic()) ? d.maxAbsBasic() : String.valueOf(d.maxAbsBasic()));
+                item.put("schedOutcome", d.schedOutcome());
+                if (d.cutVictimRecipe() != null) {
+                    item.put("cutVictimRecipe", d.cutVictimRecipe());
+                }
+                if (!d.schedFailureReasons().isEmpty()) {
+                    item.put("schedFailureReasons", d.schedFailureReasons());
+                }
+                if (!d.topFarkasRows().isEmpty()) {
+                    item.put("topFarkasRows", d.topFarkasRows());
+                }
+                lpArr.add(item);
+            }
+            root.put("lpDiagnostics", lpArr);
         }
 
         // 5. Detailed Unreachable / Failed Node Diagnosis Chain

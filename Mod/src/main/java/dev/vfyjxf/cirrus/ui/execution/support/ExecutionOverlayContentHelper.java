@@ -1,6 +1,8 @@
 package dev.vfyjxf.cirrus.ui.execution.support;
 
 import dev.vfyjxf.cirrus.api.CirrusTypes;
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
+import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
 import dev.vfyjxf.cirrus.api.content.render.StackRenderer;
 import dev.vfyjxf.cirrus.api.content.value.ContentKind;
 import dev.vfyjxf.cirrus.api.content.value.ContentResource;
@@ -72,7 +74,11 @@ public final class ExecutionOverlayContentHelper {
             return;
         }
         int visualIndex = currentVisualIndex(content);
-        renderer(content).renderAt(canvas.layeredGraphics(), content, visualIndex, x, y, width, height, partialTicks);
+        ContentRenderBatch.render(
+            canvas,
+            partialTicks,
+            batch -> batch.submitRecipeContent(content, visualIndex, x, y, width, height, RenderOptions.baseOnly)
+        );
     }
 
     public static @Nullable Tooltip tooltip(@Nullable RecipeContent content) {

@@ -73,21 +73,21 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
     public static final RecipeType<PlanFlowRecipe> recipeType = RecipeType
             .create(CirrusConstants.modId, "plan_flow", PlanFlowRecipe.class);
 
-    public static final int width = 276;
-    public static final int height = 212;
+    public static final int width = 282;
+    public static final int height = 222;
 
-    // JEI draws recipeBackground / recipePreviewBackground at getRectWithBorder() = area.expandBy(4).
-    private static final int jeiBorderCover = 4;
     private static final int frameInset = 2;
 
-    private static final int padX = 2;
-    private static final int headerH = 22;
-    private static final int targetSlotX = 3;
-    private static final int targetSlotY = 0;
+    private static final int padX = 5;
+    private static final int headerTop = frameInset;
+    private static final int headerBandH = 24;
+    private static final int headerH = headerTop + headerBandH;
+    private static final int targetSlotX = padX;
+    private static final int targetSlotY = headerTop + 3;
     private static final int targetSlotSize = 18;
-    private static final int hdrBtnY = 0;
+    private static final int hdrBtnY = headerTop + 3;
     private static final int hdrBtnSize = 18;
-    private static final int execBtnX = width - 4 - hdrBtnSize;
+    private static final int execBtnX = width - padX - hdrBtnSize;
     private static final int calcBtnX = execBtnX - 3 - hdrBtnSize;
     private static final int multPlusW = 12;
     private static final int multReadoutW = 20;
@@ -95,13 +95,13 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
     private static final int multTotalW = multMinusW + multReadoutW + multPlusW;
     private static final int multX = calcBtnX - 4 - multTotalW;
 
-    private static final int tabY = 23;
+    private static final int tabY = headerH + 3;
     private static final int tabH = 16;
     private static final int tabGap = 4;
     private static final int tabW = (width - padX * 2 - tabGap) / 2;
 
     private static final int bodyX = padX;
-    private static final int bodyY = 41;
+    private static final int bodyY = tabY + tabH + 2;
     private static final int bodyW = width - padX * 2;
     private static final int bodyH = 98;
     private static final int dagAreaX = bodyX + 1;
@@ -112,7 +112,7 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
     private static final int dagSelectedBarH = 19;
 
     private static final int dockX = padX;
-    private static final int dockY = 142;
+    private static final int dockY = bodyY + bodyH + 3;
     private static final int dockW = width - padX * 2;
     private static final int dockH = 68;
     private static final int dockHeaderH = 18;
@@ -157,10 +157,7 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
         boolean containsScreen(double sx, double sy) {
             double lx = toLocalX(sx);
             double ly = toLocalY(sy);
-            return lx >= -jeiBorderCover
-                    && lx < width + jeiBorderCover
-                    && ly >= -jeiBorderCover
-                    && ly < height + jeiBorderCover;
+            return lx >= 0 && lx < width && ly >= 0 && ly < height;
         }
 
         double toLocalX(double sx) {
@@ -315,6 +312,11 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
     }
 
     @Override
+    public boolean needsRecipeBorder() {
+        return false;
+    }
+
+    @Override
     public void setRecipe(IRecipeLayoutBuilder builder, PlanFlowRecipe recipe, IFocusGroup focuses) {
         CirrusPlanBookmarkStore.PlanBookmarkEntry entry = recipe.latestEntry();
         ItemStack outStack = JeiPlanBookmarkBridge.resolveDisplayStack(entry.primaryResource());
@@ -407,27 +409,18 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
         float catScale = resolvedCategoryScale();
         WorkbenchThemeMode theme = PlanFlowRenderHelper.activeThemeMode();
         CirrusPalette p = PlanFlowRenderHelper.activePalette(theme);
-        // JEI draws recipePreviewBackground at area.expandBy(4) in unscaled vanilla pixels,
-        // so divide the cover margin by catScale to fully hide JEI's grey frame at every scale.
-        int cover = (int) Math.ceil((jeiBorderCover + 1.5f) / Math.max(0.25f, catScale));
-        int bgX = -cover;
-        int bgY = -cover;
-        int bgW = width + cover * 2;
-        int bgH = height + cover * 2;
         g.pose().pushPose();
         if (catScale < 0.999f) {
             g.pose().scale(catScale, catScale, 1.0f);
         }
         try {
-            CirrusTextures.Workbench.dockIsland(theme).render(g, bgX, bgY, bgW, bgH);
-            int headerTop = bgY + frameInset;
-            int headerBottom = headerH - 2;
+            CirrusTextures.Workbench.dockIsland(theme).render(g, 0, 0, width, height);
             PlanFlowRenderHelper.drawHeaderBand(
                 g,
-                bgX + frameInset,
+                frameInset,
                 headerTop,
-                bgW - frameInset * 2,
-                Math.max(1, headerBottom - headerTop),
+                width - frameInset * 2,
+                headerBandH,
                 p
             );
             PlanFlowRenderHelper.drawOreSlot(g, targetSlotX, targetSlotY, targetSlotSize, false, theme, p);
@@ -690,7 +683,7 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
             int textX = targetSlotX + targetSlotSize + 5;
             int textMaxW = Math.max(40, multX - 4 - textX);
             String title = PlanFlowRenderHelper.fit(font, entry.title(), textMaxW);
-            g.drawString(font, title, textX, 5, p.textPrimary(), false);
+            g.drawString(font, title, textX, hdrBtnY + 5, p.textPrimary(), false);
 
             boolean minusHov = hit(mouseX, mouseY, multX, hdrBtnY, multMinusW, hdrBtnSize);
             PlanFlowRenderHelper.drawIconButton(

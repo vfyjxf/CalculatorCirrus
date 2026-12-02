@@ -94,8 +94,8 @@ class PlanDagSwimlaneAndLoopTest {
             assertTrue(card.y() >= loop.y(), "inner card escapes the top edge");
             assertTrue(card.maxX() <= loop.maxX(), "inner card escapes the right edge");
             assertTrue(card.maxY() <= loop.maxY(), "inner card escapes the bottom edge");
-            assertEquals(128.0f, card.width(), 0.001f);
-            assertEquals(40.0f, card.height(), 0.001f);
+            assertEquals(LayoutGeometry.innerCardWidth, card.width(), 0.001f);
+            assertEquals(LayoutGeometry.innerCardHeight, card.height(), 0.001f);
         }
         double innerArea = overlapArea(inner.get(0), inner.get(1));
         assertEquals(0.0, innerArea, 1e-9, "inner cards must not overlap");

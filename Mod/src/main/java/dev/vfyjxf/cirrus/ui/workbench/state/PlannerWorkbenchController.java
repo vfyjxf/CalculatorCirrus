@@ -5,6 +5,8 @@ import dev.vfyjxf.cirrus.api.planning.context.PlanningBudget;
 import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.api.planning.human.AnswerPromptFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.ApplyRulesFeedback;
+import dev.vfyjxf.cirrus.api.planning.human.DecisionOption;
+import dev.vfyjxf.cirrus.api.planning.human.DecisionPrompt;
 import dev.vfyjxf.cirrus.api.planning.human.DeclareOwnedMachineFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceRule;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceScope;
@@ -364,12 +366,13 @@ public final class PlannerWorkbenchController implements AutoCloseable {
 
     public void refine(HumanFeedback feedback, @Nullable HistoryEntry entry) {
         Objects.requireNonNull(feedback, "feedback");
-        HistoryEntry effective = entry != null ? entry : synthesizeHistory(feedback);
+        HistoryEntry effective;
         long gen;
         synchronized (lock) {
             if (closed.get() || activeHandle == null || state.targets().isEmpty()) {
                 return;
             }
+            effective = entry != null ? entry : synthesizeHistoryLocked(feedback);
             gen = generation.incrementAndGet();
             planningInFlight = true;
             redoHistory.clear();
@@ -687,13 +690,16 @@ public final class PlannerWorkbenchController implements AutoCloseable {
         boolean applied = false;
         synchronized (lock) {
             if (isCurrentLocked(gen)) {
+                DeclareOwnedMachineFeedback followDeclare = (feedback instanceof AnswerPromptFeedback apf && apf.persistToWorld())
+                        ? findPromptMachineFollowUpLocked(apf)
+                        : null;
                 applyResultLocked(res);
                 appendSessionRulesLocked(entry);
                 undoHistory.add(entry);
                 redoHistory.clear();
                 planningInFlight = false;
                 lastErrorMessage = null;
-                persistWorldSideEffectsLocked(feedback, entry);
+                persistWorldSideEffectsLocked(feedback, entry, followDeclare);
                 applied = true;
             }
         }
@@ -820,7 +826,11 @@ public final class PlannerWorkbenchController implements AutoCloseable {
         state.setSessionRules(new ArrayList<>(merged.values()));
     }
 
-    private void persistWorldSideEffectsLocked(HumanFeedback feedback, HistoryEntry entry) {
+    private void persistWorldSideEffectsLocked(
+        HumanFeedback feedback,
+        HistoryEntry entry,
+        @Nullable DeclareOwnedMachineFeedback followDeclare
+    ) {
         Map<String, GuidanceRule> worldRules = new LinkedHashMap<>();
         if (entry.persistedToWorld()) {
             for (GuidanceRule rule : entry.rules()) {
@@ -848,9 +858,38 @@ public final class PlannerWorkbenchController implements AutoCloseable {
                 worldRuleGate.declareOwnedMachine(declare);
             }
         }
+        if (followDeclare != null) {
+            if (worldRuleGate == null || !worldRuleGate.available()) {
+                lastErrorMessage = errorWorldPersistUnavailable;
+            } else {
+                worldRuleGate.declareOwnedMachine(
+                    new DeclareOwnedMachineFeedback(followDeclare.machine(), followDeclare.ownedCount(), true)
+                );
+            }
+        }
     }
 
-    private HistoryEntry synthesizeHistory(HumanFeedback feedback) {
+    private @Nullable DeclareOwnedMachineFeedback findPromptMachineFollowUpLocked(AnswerPromptFeedback apf) {
+        PlanningResult currentResult = result;
+        if (currentResult == null) {
+            return null;
+        }
+        for (DecisionPrompt p : currentResult.decisionPrompts()) {
+            if (!p.promptId().equals(apf.promptId())) {
+                continue;
+            }
+            for (DecisionOption o : p.options()) {
+                if (o.optionId().equals(apf.chosenOptionId())
+                        && o.followUp().isPresent()
+                        && o.followUp().get() instanceof DeclareOwnedMachineFeedback dmf) {
+                    return dmf;
+                }
+            }
+        }
+        return null;
+    }
+
+    private HistoryEntry synthesizeHistoryLocked(HumanFeedback feedback) {
         String label = "";
         List<GuidanceRule> rules = List.of();
         boolean persisted = false;
@@ -859,6 +898,7 @@ public final class PlannerWorkbenchController implements AutoCloseable {
             kind = HistoryEntry.HistoryKind.answerPrompt;
             label = labelPrompt;
             persisted = prompt.persistToWorld();
+            rules = resolvePromptRulesLocked(prompt);
         } else if (feedback instanceof ApplyRulesFeedback apply) {
             kind = HistoryEntry.HistoryKind.applyRules;
             rules = apply.rules();
@@ -883,6 +923,32 @@ public final class PlannerWorkbenchController implements AutoCloseable {
             kind = HistoryEntry.HistoryKind.initial;
         }
         return newHistory(label, rules, persisted, kind);
+    }
+
+    private List<GuidanceRule> resolvePromptRulesLocked(AnswerPromptFeedback feedback) {
+        PlanningResult currentResult = result;
+        if (currentResult == null) {
+            return List.of();
+        }
+        GuidanceScope targetScope = feedback.persistToWorld() ? GuidanceScope.worldSave : GuidanceScope.session;
+        for (DecisionPrompt prompt : currentResult.decisionPrompts()) {
+            if (!prompt.promptId().equals(feedback.promptId())) {
+                continue;
+            }
+            for (DecisionOption opt : prompt.options()) {
+                if (opt.optionId().equals(feedback.chosenOptionId())) {
+                    if (opt.compiledRules().isEmpty()) {
+                        return List.of();
+                    }
+                    List<GuidanceRule> scoped = new ArrayList<>(opt.compiledRules().size());
+                    for (GuidanceRule raw : opt.compiledRules()) {
+                        scoped.add(GuidanceRuleScopes.withScope(raw, targetScope));
+                    }
+                    return List.copyOf(scoped);
+                }
+            }
+        }
+        return List.of();
     }
 
     private HistoryEntry newHistory(

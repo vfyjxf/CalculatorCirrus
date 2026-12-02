@@ -58,12 +58,41 @@ public final class PromptSubjectResolver {
         Objects.requireNonNull(prompts, "prompts");
         Objects.requireNonNull(graph, "graph");
         List<ResolvedPrompt> resolved = new ArrayList<>(prompts.size());
+        Set<String> seenSubjects = new LinkedHashSet<>();
         for (DecisionPrompt prompt : prompts) {
-            if (prompt != null) {
-                resolved.add(resolve(prompt, plan, graph));
+            if (prompt == null) {
+                continue;
             }
+            ResolvedPrompt item = resolve(prompt, plan, graph);
+            String subjectKey = canonicalDisplaySubjectKey(item, graph);
+            if (!subjectKey.isEmpty() && !seenSubjects.add(subjectKey)) {
+                continue;
+            }
+            resolved.add(item);
         }
         return List.copyOf(resolved);
+    }
+
+    private static String canonicalDisplaySubjectKey(ResolvedPrompt item, CompiledRecipeGraph graph) {
+        if (item.primaryResource() != null) {
+            return "res:" + item.primaryResource().withoutComponents().canonicalKey();
+        }
+        if (item.primaryMachine() != null) {
+            return "res:" + item.primaryMachine().contentKey()
+                    .map(k -> k.withoutComponents().canonicalKey())
+                    .orElseGet(item.primaryMachine()::canonicalKey);
+        }
+        if (item.tag() != null) {
+            return "tag:" + PlanningTagKeys.canonicalString(item.tag());
+        }
+        if (item.recipeKey() != null) {
+            Optional<CompiledRecipe> rec = graph.recipeByKey(item.recipeKey());
+            if (rec.isPresent() && !rec.get().outputs().isEmpty()) {
+                return "res:" + rec.get().outputs().get(0).resource().withoutComponents().canonicalKey();
+            }
+            return "rec:" + item.recipeKey().shortString();
+        }
+        return item.raw().promptId();
     }
 
     private static ResolvedPrompt resolve(

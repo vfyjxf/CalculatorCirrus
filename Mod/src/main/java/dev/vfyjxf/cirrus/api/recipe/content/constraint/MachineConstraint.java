@@ -14,6 +14,10 @@ public interface MachineConstraint {
 
     MachineConstraint empty = (recipe, machine, expect, actual) -> true;
 
+    default boolean isEmpty() {
+        return this == empty;
+    }
+
     boolean satisfy(RecipeEntry<?> recipe, MachineEntry machine, InputContent expect, ContentVariant actual);
 
 }

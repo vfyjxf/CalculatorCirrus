@@ -106,7 +106,7 @@ class PlanDagLayoutStressTest {
             byId.put(node.stepId(), node);
         }
         for (DagEdgeRoute edge : result.edges()) {
-            if (edge.kind() == DagEdgeRoute.EdgeKind.catalyst || edge.kind() == DagEdgeRoute.EdgeKind.loopBack) {
+            if (edge.kind() == DagEdgeRoute.EdgeKind.catalyst || edge.kind().isCycleInternal()) {
                 continue;
             }
             DagNodeBox from = byId.get(edge.fromStepId());

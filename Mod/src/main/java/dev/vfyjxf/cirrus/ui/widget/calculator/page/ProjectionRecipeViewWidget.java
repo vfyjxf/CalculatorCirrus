@@ -1,7 +1,8 @@
 package dev.vfyjxf.cirrus.ui.widget.calculator.page;
 
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
+import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
-import dev.vfyjxf.cirrus.api.recipe.content.BatchableRecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.content.ValueContent;
@@ -235,22 +236,23 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
         CirrusPalette palette
     ) {
         long nowMs = System.currentTimeMillis();
-        BatchableRecipeContentRenderer.Batch batch = BatchableRecipeContentRenderer.Batch
-                .create(canvas.layeredGraphics(), partialTicks);
-        for (Slot slot : layout.slots()) {
-            RecipeContent content = slot.displayContent();
-            if (ExecutionOverlayContentHelper.hasRenderableVisual(content)) {
-                batch.add(
-                    content,
-                    RecipeContentDisplay.synchronizedVisualIndex(RecipeContentDisplay.candidateCount(content), nowMs),
-                    baseX + slot.x() + 1,
-                    baseY + slot.y() + 1,
-                    slotInnerSize,
-                    slotInnerSize
-                );
+        ContentRenderBatch.render(canvas, partialTicks, batch -> {
+            batch.withClock(nowMs);
+            for (Slot slot : layout.slots()) {
+                RecipeContent content = slot.displayContent();
+                if (ExecutionOverlayContentHelper.hasRenderableVisual(content)) {
+                    batch.submitRecipeContent(
+                        content,
+                        RecipeContentDisplay.synchronizedVisualIndex(RecipeContentDisplay.candidateCount(content), nowMs),
+                        baseX + slot.x() + 1,
+                        baseY + slot.y() + 1,
+                        slotInnerSize,
+                        slotInnerSize,
+                        RenderOptions.baseOnly
+                    );
+                }
             }
-        }
-        batch.flush();
+        });
 
         Font font = context().font();
         GuiGraphics graphics = canvas.layeredGraphics();

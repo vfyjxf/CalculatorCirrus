@@ -20,6 +20,7 @@ import dev.vfyjxf.cloudlib.util.Checks;
 import mezz.jei.api.recipe.RecipeType;
 import net.minecraft.world.item.crafting.Recipe;
 import org.eclipse.collections.api.RichIterable;
+import org.eclipse.collections.api.factory.Lists;
 import org.eclipse.collections.api.factory.Maps;
 import org.eclipse.collections.api.factory.Sets;
 import org.eclipse.collections.api.map.ImmutableMap;
@@ -35,6 +36,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.PriorityQueue;
@@ -535,7 +537,7 @@ public class RecipeApiImpl implements RecipeApi {
     public RichIterable<MachineEntry> getMachines(Namespace systemId, boolean withJeiFallback) {
         Checks.checkNotNull(systemId, "systemId");
         ImmutableSet<MachineEntry> entries = handlerEntries.get(systemId);
-        MutableSet<MachineEntry> machinesFromJei = Sets.mutable.empty();
+        LinkedHashSet<MachineEntry> machinesFromJei = new LinkedHashSet<>();
         if (withJeiFallback) {
             var jeiRecipeTypes = getJeiRecipeTypeForSystem(systemId);
             for (RecipeType<?> recipeType : jeiRecipeTypes) {
@@ -550,10 +552,10 @@ public class RecipeApiImpl implements RecipeApi {
             }
         }
         if (entries == null && machinesFromJei.isEmpty()) return Sets.immutable.empty();
-        MutableSet<MachineEntry> ret = Sets.mutable.empty();
+        LinkedHashSet<MachineEntry> ret = new LinkedHashSet<>();
         if (entries != null) entries.forEach(ret::add);
         if (withJeiFallback) ret.addAll(machinesFromJei);
-        return ret;
+        return Lists.immutable.ofAll(ret);
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})

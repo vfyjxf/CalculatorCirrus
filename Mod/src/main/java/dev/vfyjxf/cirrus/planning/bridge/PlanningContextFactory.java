@@ -26,7 +26,9 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -36,8 +38,20 @@ import java.util.Set;
  */
 public final class PlanningContextFactory {
 
+    private static final int boundaryOracleCacheCapacity = 8;
+
     private final CompiledRecipeGraph graph;
     private final DefaultAcquisitionOracle baseOracle;
+    private final Map<BaseBoundarySnapshot, DefaultAcquisitionOracle> boundaryOracleCache = new LinkedHashMap<>(
+        boundaryOracleCacheCapacity + 2,
+        0.75f,
+        true
+    ) {
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<BaseBoundarySnapshot, DefaultAcquisitionOracle> eldest) {
+            return size() > boundaryOracleCacheCapacity;
+        }
+    };
 
     public PlanningContextFactory(CompiledRecipeGraph graph) {
         this.graph = Objects.requireNonNull(graph, "graph");
@@ -128,22 +142,37 @@ public final class PlanningContextFactory {
         }
         ContextAttributeView attrs = attrBuilder.build();
 
-        boolean boundaryChanged = boundary != DefaultDomainProfileProvider.defaultSnapshot();
+        DefaultAcquisitionOracle boundaryBase = oracleForBoundary(boundary);
         var estimators = ext.acquisitionEstimators();
-        AcquisitionOracle oracle = estimators.isEmpty()
-                ? (boundaryChanged
-                        ? new DefaultAcquisitionOracle(graph, boundary, guidance, true)
-                        : (guidance.allRules().isEmpty() ? baseOracle : baseOracle.withGuidance(guidance)))
-                : new DefaultAcquisitionOracle(
-                    graph,
-                    boundary,
-                    guidance,
-                    estimators,
-                    prelim.withBaseBoundary(boundary).withAttributes(attrs),
-                    true
-                );
+        AcquisitionOracle oracle;
+        if (estimators.isEmpty()) {
+            oracle = guidance.allRules().isEmpty() ? boundaryBase : boundaryBase.withGuidance(guidance);
+        } else {
+            oracle = boundaryBase.withQueryContext(
+                guidance,
+                estimators,
+                prelim.withBaseBoundary(boundary).withAttributes(attrs)
+            );
+        }
 
         return new PlanningContext(inventory, facilities, boundary, oracle, guidance, progression, attrs);
+    }
+
+    private DefaultAcquisitionOracle oracleForBoundary(BaseBoundarySnapshot boundary) {
+        if (boundary.equals(baseOracle.baseBoundary())) {
+            return baseOracle;
+        }
+        synchronized (boundaryOracleCache) {
+            DefaultAcquisitionOracle cached = boundaryOracleCache.get(boundary);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        DefaultAcquisitionOracle built = new DefaultAcquisitionOracle(graph, boundary, null, true);
+        synchronized (boundaryOracleCache) {
+            boundaryOracleCache.put(boundary, built);
+        }
+        return built;
     }
 
     public PlanningRequest createRequest(

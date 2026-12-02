@@ -39,5 +39,7 @@ public interface SpatialDagHost {
 
     void onSetLayoutMode(DagLayoutMode mode);
 
+    default void onToggleLoopExpanded(String stepId) {}
+
     boolean isReducedMotion();
 }

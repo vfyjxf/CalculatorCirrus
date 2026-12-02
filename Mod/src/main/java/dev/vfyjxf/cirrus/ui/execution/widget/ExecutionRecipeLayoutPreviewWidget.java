@@ -1,7 +1,8 @@
 package dev.vfyjxf.cirrus.ui.execution.widget;
 
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
+import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
-import dev.vfyjxf.cirrus.api.recipe.content.BatchableRecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.projection.GridSpec;
@@ -194,15 +195,14 @@ public final class ExecutionRecipeLayoutPreviewWidget extends Widget implements 
     }
 
     private void renderSlotContents(SceneCanvas canvas, int baseX, int baseY, float partialTicks) {
-        BatchableRecipeContentRenderer.Batch batch = BatchableRecipeContentRenderer.Batch
-                .create(canvas.layeredGraphics(), partialTicks);
-        for (ExecutionRecipePreviewLayout.SlotEntry entry : layout.inputs()) {
-            submitSlot(batch, entry, baseX, baseY);
-        }
-        for (ExecutionRecipePreviewLayout.SlotEntry entry : layout.outputs()) {
-            submitSlot(batch, entry, baseX, baseY);
-        }
-        batch.flush();
+        ContentRenderBatch.render(canvas, partialTicks, batch -> {
+            for (ExecutionRecipePreviewLayout.SlotEntry entry : layout.inputs()) {
+                submitSlot(batch, entry, baseX, baseY);
+            }
+            for (ExecutionRecipePreviewLayout.SlotEntry entry : layout.outputs()) {
+                submitSlot(batch, entry, baseX, baseY);
+            }
+        });
 
         for (ExecutionRecipePreviewLayout.SlotEntry entry : layout.inputs()) {
             renderFallbackMarker(context().font(), canvas.layeredGraphics(), entry, baseX, baseY);
@@ -215,7 +215,7 @@ public final class ExecutionRecipeLayoutPreviewWidget extends Widget implements 
     }
 
     private void submitSlot(
-        BatchableRecipeContentRenderer.Batch batch,
+        ContentRenderBatch batch,
         ExecutionRecipePreviewLayout.SlotEntry entry,
         int baseX,
         int baseY
@@ -224,13 +224,14 @@ public final class ExecutionRecipeLayoutPreviewWidget extends Widget implements 
         if (!ExecutionOverlayContentHelper.hasRenderableVisual(content)) {
             return;
         }
-        batch.add(
+        batch.submitRecipeContent(
             content,
             ExecutionOverlayContentHelper.currentVisualIndex(content),
             baseX + entry.x() + 1,
             baseY + entry.y() + 1,
             ExecutionRecipePreviewLayout.slotInnerSize,
-            ExecutionRecipePreviewLayout.slotInnerSize
+            ExecutionRecipePreviewLayout.slotInnerSize,
+            RenderOptions.baseOnly
         );
     }
 

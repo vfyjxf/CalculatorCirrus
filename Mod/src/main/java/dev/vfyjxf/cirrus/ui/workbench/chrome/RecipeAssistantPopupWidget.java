@@ -7,7 +7,6 @@ import dev.vfyjxf.cirrus.api.planning.graph.InputSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.OutputSlot;
 import dev.vfyjxf.cirrus.api.planning.human.AnswerPromptFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.ApplyRulesFeedback;
-import dev.vfyjxf.cirrus.api.planning.human.DeclareOwnedMachineFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceRule;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceScope;
 import dev.vfyjxf.cirrus.api.planning.human.HumanFeedback;
@@ -57,10 +56,10 @@ import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.positionAbsolute;
@@ -145,6 +144,8 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
     private long pickerAmount = 1L;
     private int guidedPromptIndex;
     private int lastHoveredGuidedOption = -1;
+    private @Nullable Object lastGuidedResultRef;
+    private final Set<String> pendingDismissedGuidedIds = new HashSet<>();
     private long openedAtMillis;
     private PromptCardWidget.@Nullable PreviewListener previewListener;
     private final List<Rect> filterRects = new ArrayList<>();
@@ -360,6 +361,8 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         this.mode = Mode.guidedDecisions;
         this.guidedPromptIndex = 0;
         this.lastHoveredGuidedOption = -1;
+        this.pendingDismissedGuidedIds.clear();
+        this.lastGuidedResultRef = shellContext.activeSnapshot().result();
         this.open = true;
         this.openedAtMillis = System.currentTimeMillis();
         setVisible(true);
@@ -417,10 +420,17 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         if (snapshot == null || snapshot.result() == null || graph == null) {
             return List.of();
         }
+        if (snapshot.result() != lastGuidedResultRef) {
+            lastGuidedResultRef = snapshot.result();
+            pendingDismissedGuidedIds.clear();
+        }
         ProductionPlan plan = snapshot.selectedPlan().orElse(null);
-        List<ResolvedPrompt> prompts = new ArrayList<>(
-            PromptSubjectResolver.resolveAll(snapshot.result().decisionPrompts(), plan, graph)
-        );
+        List<ResolvedPrompt> prompts = new ArrayList<>();
+        for (ResolvedPrompt p : PromptSubjectResolver.resolveAll(snapshot.result().decisionPrompts(), plan, graph)) {
+            if (!pendingDismissedGuidedIds.contains(p.raw().promptId())) {
+                prompts.add(p);
+            }
+        }
         prompts.sort(Comparator.comparingDouble((ResolvedPrompt p) -> p.raw().leverageScore()).reversed());
         return List.copyOf(prompts);
     }
@@ -481,16 +491,12 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
             return false;
         }
         ResolvedPromptOption option = prompt.options().get(optionIndex);
-        Optional<HumanFeedback> followUp = option.raw().followUp();
-        HumanFeedback feedback;
-        if (followUp.isPresent()) {
-            HumanFeedback rawFb = followUp.get();
-            feedback = rawFb instanceof DeclareOwnedMachineFeedback owned
-                    ? new DeclareOwnedMachineFeedback(owned.machine(), owned.ownedCount(), persistToWorld)
-                    : rawFb;
-        } else {
-            feedback = new AnswerPromptFeedback(prompt.raw().promptId(), option.raw().optionId(), persistToWorld);
-        }
+        HumanFeedback feedback = new AnswerPromptFeedback(
+            prompt.raw().promptId(),
+            option.raw().optionId(),
+            persistToWorld
+        );
+        pendingDismissedGuidedIds.add(prompt.raw().promptId());
         controller.refine(feedback, null);
         if (previewListener != null) {
             previewListener.onPreview(null);
@@ -1280,12 +1286,15 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
             OreUiPaint.raisedCard(canvas, card.x(), card.y(), card.width(), card.height(), p, hover, false);
             Rect applyBtn = new Rect(card.right() - 88, card.y() + 6, 80, 18);
             guidedOptionHits.add(new GuidedOptionHit(card, applyBtn, i));
+            String btnLabel = Component.translatable(
+                prompts.size() > 1 ? "cirrus.ui.workbench.assistant.apply_next" : "cirrus.ui.workbench.assistant.apply"
+            ).getString();
             drawSmallActionBtn(
                 canvas,
                 p,
                 applyBtn,
-                prompts.size() > 1 ? "Apply & Next" : "Apply",
-                true,
+                btnLabel,
+                i == 0,
                 mouseX,
                 mouseY
             );
@@ -1337,10 +1346,32 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         OreUiPaint.footerBand(canvas, 0, fy, w, footerHeight - 2, p, false);
         Rect sRect = sessionScopeRect();
         Rect wRect = worldScopeRect();
-        drawScopeButton(canvas, p, sRect, "Session", !persistToWorld, sRect.contains(mouseX, mouseY));
-        drawScopeButton(canvas, p, wRect, "World Save", persistToWorld, wRect.contains(mouseX, mouseY));
+        drawScopeButton(
+            canvas,
+            p,
+            sRect,
+            Component.translatable("cirrus.ui.workbench.assistant.scope_plan").getString(),
+            !persistToWorld,
+            sRect.contains(mouseX, mouseY)
+        );
+        drawScopeButton(
+            canvas,
+            p,
+            wRect,
+            Component.translatable("cirrus.ui.workbench.assistant.scope_world").getString(),
+            persistToWorld,
+            wRect.contains(mouseX, mouseY)
+        );
         guidedSkipRect = new Rect(w - pad - 122, fy + 5, 122, 16);
-        drawSmallActionBtn(canvas, p, guidedSkipRect, "Skip & Continue", false, mouseX, mouseY);
+        drawSmallActionBtn(
+            canvas,
+            p,
+            guidedSkipRect,
+            Component.translatable("cirrus.ui.workbench.assistant.skip_continue").getString(),
+            false,
+            mouseX,
+            mouseY
+        );
     }
 
     private static PromptCardWidget.@Nullable PreviewSubject buildGuidedPreview(

@@ -1,8 +1,13 @@
 package dev.vfyjxf.cirrus.content.renderer;
 
-import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.systems.RenderSystem;
-import dev.vfyjxf.cirrus.api.content.render.BatchableStackRenderer;
+import com.mojang.blaze3d.vertex.PoseStack;
+import dev.vfyjxf.cirrus.api.content.render.BatchPassKey;
+import dev.vfyjxf.cirrus.api.content.render.BatchRenderContext;
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
+import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
+import dev.vfyjxf.cirrus.api.content.render.RenderPass;
+import dev.vfyjxf.cirrus.api.content.render.StackRenderer;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.mixin.ItemDecoratorHandlerAccessor;
 import dev.vfyjxf.cirrus.util.NumberUtils;
@@ -14,34 +19,101 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.client.renderer.LightTexture;
+import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.block.model.BakedQuad;
 import net.minecraft.client.renderer.block.model.ItemOverrides;
+import net.minecraft.client.renderer.block.model.ItemTransform;
 import net.minecraft.client.renderer.block.model.ItemTransforms;
+import net.minecraft.client.renderer.entity.ItemRenderer;
+import net.minecraft.client.renderer.texture.OverlayTexture;
+import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.BakedModel;
+import net.minecraft.client.resources.model.SimpleBakedModel;
 import net.minecraft.core.Direction;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.Mth;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemDisplayContext;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
+import net.neoforged.neoforge.client.ChunkRenderTypeSet;
 import net.neoforged.neoforge.client.ItemDecoratorHandler;
 import net.neoforged.neoforge.client.extensions.common.IClientItemExtensions;
+import net.neoforged.neoforge.client.model.data.ModelData;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 
-public class ItemStackRenderer implements BatchableStackRenderer<Item, ItemStack> {
+public class ItemStackRenderer implements StackRenderer<Item, ItemStack> {
 
     public static final ItemStackRenderer instance = new ItemStackRenderer();
-    private static final Map<BakedModel, SouthFaceOnlyModel> southFaceModelCache = new IdentityHashMap<>();
+    private static final float edgeTolerance = 1e-4f;
+    private static final int blockVertexStrideInts = 8;
+    private static final RandomSource modelInspectRandom = RandomSource.create(42L);
+    private static @Nullable TextureAtlas cachedBlockAtlas;
+    private static final Map<BakedModel, BakedModel> flatGuiModelCache = new IdentityHashMap<>();
+    private static final Map<Item, DecoratorState> decoratorStateCache = new IdentityHashMap<>();
+
+    private static final BatchPassKey<List<ResolvedModelEntry>> flatModelPass = new ModelPassKey(RenderPass.flatModel);
+    private static final BatchPassKey<List<ResolvedModelEntry>> litModelPass = new ModelPassKey(RenderPass.litModel);
+    private static final BatchPassKey<List<CustomModelEntry>> customModelPass = new BatchPassKey<>() {
+        @Override
+        public RenderPass pass() {
+            return RenderPass.customModel;
+        }
+
+        @Override
+        public List<CustomModelEntry> createState() {
+            return new ArrayList<>(8);
+        }
+
+        @Override
+        public void flush(BatchRenderContext context, List<CustomModelEntry> entries) {
+            if (entries.isEmpty()) {
+                return;
+            }
+            renderCustomModelPass(context.graphics(), entries);
+        }
+
+        @Override
+        public void reset(List<CustomModelEntry> entries) {
+            entries.clear();
+        }
+    };
+    private static final BatchPassKey<List<PostDecoratorEntry>> postDecoratorPass = new BatchPassKey<>() {
+        @Override
+        public RenderPass pass() {
+            return RenderPass.postDecorator;
+        }
+
+        @Override
+        public List<PostDecoratorEntry> createState() {
+            return new ArrayList<>(8);
+        }
+
+        @Override
+        public void flush(BatchRenderContext context, List<PostDecoratorEntry> entries) {
+            if (entries.isEmpty()) {
+                return;
+            }
+            renderPostDecorators(context.graphics(), entries);
+        }
+
+        @Override
+        public void reset(List<PostDecoratorEntry> entries) {
+            entries.clear();
+        }
+    };
 
     private ItemStackRenderer() {}
 
@@ -50,221 +122,558 @@ public class ItemStackRenderer implements BatchableStackRenderer<Item, ItemStack
     }
 
     @Override
-    public void render(GuiGraphics graphics, ItemStack stack, int width, int height, float delta) {
-        renderBase(graphics, stack, width, height, delta);
-        decorate(graphics, stack, width, height, delta);
+    public String formatCount(ContentStack<Item, ItemStack> stack) {
+        return countDecorationText(stack.amount());
     }
 
     @Override
-    public void renderAt(GuiGraphics graphics, ItemStack stack, int x, int y, int width, int height, float delta) {
-        renderBaseAt(graphics, stack, x, y, width, height, delta);
-        decorateAt(graphics, stack, x, y, width, height, delta);
-    }
-
-    @Override
-    public void render(GuiGraphics graphics, ContentStack<Item, ItemStack> stack, int width, int height, float delta) {
-        renderBase(graphics, stack.value(), width, height, delta);
-        decorate(graphics, stack, width, height, delta);
-    }
-
-    @Override
-    public void renderAt(
-        GuiGraphics graphics,
+    public void submit(
+        ContentRenderBatch batch,
         ContentStack<Item, ItemStack> stack,
         int x,
         int y,
         int width,
         int height,
-        float delta
+        RenderOptions options
     ) {
-        renderBaseAt(graphics, stack.value(), x, y, width, height, delta);
-        decorateAt(graphics, stack, x, y, width, height, delta);
-    }
-
-    @Override
-    public void renderBase(GuiGraphics graphics, ItemStack stack, int width, int height, float delta) {
-        if (stack.isEmpty()) return;
-        graphics.pose().pushPose();
-        RenderSystem.enableDepthTest();
-        graphics.pose().scale(width / 16f, height / 16f, 1f);
-        graphics.pose().last().normal().identity();
-        graphics.renderFakeItem(stack, 0, 0);
-        graphics.pose().popPose();
-    }
-
-    @Override
-    public void renderBaseAt(GuiGraphics graphics, ItemStack stack, int x, int y, int width, int height, float delta) {
-        if (stack.isEmpty()) return;
-        RenderSystem.enableDepthTest();
-        graphics.pose().pushPose();
-        try {
-            if (width == 16 && height == 16) {
-                graphics.pose().last().normal().identity();
-                graphics.renderFakeItem(stack, x, y);
-                return;
-            }
-            graphics.pose().translate(x, y, 0);
-            graphics.pose().scale(width / 16f, height / 16f, 1f);
-            graphics.pose().last().normal().identity();
-            graphics.renderFakeItem(stack, 0, 0);
-        } finally {
-            graphics.pose().popPose();
-        }
-    }
-
-    @Override
-    public void renderBase(
-        GuiGraphics graphics,
-        ContentStack<Item, ItemStack> stack,
-        int width,
-        int height,
-        float delta
-    ) {
-        if (stack.isEmpty()) return;
-        renderBase(graphics, stack.value(), width, height, delta);
-    }
-
-    @Override
-    public void renderBaseAt(
-        GuiGraphics graphics,
-        ContentStack<Item, ItemStack> stack,
-        int x,
-        int y,
-        int width,
-        int height,
-        float delta
-    ) {
-        if (stack.isEmpty()) return;
-        renderBaseAt(graphics, stack.value(), x, y, width, height, delta);
-    }
-
-    @Override
-    public void renderBaseBatch(
-        GuiGraphics graphics,
-        List<BatchableStackRenderer.Entry<Item, ItemStack>> entries,
-        float delta
-    ) {
-        renderBaseBatch(graphics, entries, delta, null);
-    }
-
-    @Override
-    public void renderBaseBatch(
-        GuiGraphics graphics,
-        List<BatchableStackRenderer.Entry<Item, ItemStack>> entries,
-        float delta,
-        @Nullable Object context
-    ) {
-        if (entries.isEmpty()) {
+        if (stack.isEmpty() || width <= 0 || height <= 0) {
             return;
         }
-        BatchContext batchContext = context instanceof BatchContext typed ? typed : new BatchContext();
-        batchContext.resetForBase();
-        Lighting.setupFor3DItems();
-        try {
-            for (BatchableStackRenderer.Entry<Item, ItemStack> entry : entries) {
-                ItemStack stack = entry.stack().value();
-                if (stack.isEmpty()) {
-                    continue;
+        ItemStack value = stack.value();
+        if (value.isEmpty()) {
+            return;
+        }
+        Minecraft minecraft = Minecraft.getInstance();
+        if (options.drawBase()) {
+            submitBaseModel(batch, minecraft, value, x, y, width, height, options);
+        }
+        if (!options.hasAnyDecoration()) {
+            return;
+        }
+        if (options.drawCount()) {
+            String countLabel = options.resolveCountLabel(stack.amount(), ItemStackRenderer::countDecorationText);
+            if (!countLabel.isEmpty()) {
+                Font font = getFont(value, minecraft);
+                int textColor = RenderOptions.multiplyColor(0xFFFFFFFF, options.tintColor());
+                batch.slotCountText(countLabel, x, y, width, height, font, textColor, true);
+            }
+        }
+        if (options.drawOverlay()) {
+            submitOverlays(batch, minecraft, value, x, y, width, height, options.tintColor());
+        }
+        if (options.drawCustomDecorators()) {
+            DecoratorState decorator = decoratorStateFor(value);
+            if (decorator.hasCustomDecorators()) {
+                batch.stateFor(postDecoratorPass)
+                        .add(
+                            new PostDecoratorEntry(
+                                value,
+                                x,
+                                y,
+                                width,
+                                height,
+                                getFont(value, minecraft),
+                                decorator.handler()
+                            )
+                        );
+            }
+        }
+    }
+
+    private static void submitBaseModel(
+        ContentRenderBatch batch,
+        Minecraft minecraft,
+        ItemStack value,
+        int x,
+        int y,
+        int width,
+        int height,
+        RenderOptions options
+    ) {
+        ItemRenderer itemRenderer = minecraft.getItemRenderer();
+        Level level = minecraft.level;
+        syncModelCacheAtlas(minecraft);
+        BakedModel model = itemRenderer.getModel(value, level, null, 0);
+        if (model.isCustomRenderer()) {
+            batch.stateFor(customModelPass)
+                    .add(new CustomModelEntry(value, x, y, width, height, options.tintColor(), options.zOffset()));
+        } else if (!model.usesBlockLight()) {
+            BakedModel resolved = options.fastFlatModels() ? resolveFlatGuiModel(model) : model;
+            batch.stateFor(flatModelPass)
+                    .add(
+                        new ResolvedModelEntry(
+                            value,
+                            resolved,
+                            x,
+                            y,
+                            width,
+                            height,
+                            options.tintColor(),
+                            options.zOffset()
+                        )
+                    );
+        } else {
+            batch.stateFor(litModelPass)
+                    .add(
+                        new ResolvedModelEntry(
+                            value,
+                            model,
+                            x,
+                            y,
+                            width,
+                            height,
+                            options.tintColor(),
+                            options.zOffset()
+                        )
+                    );
+        }
+    }
+
+    private static void submitOverlays(
+        ContentRenderBatch batch,
+        Minecraft minecraft,
+        ItemStack value,
+        int x,
+        int y,
+        int width,
+        int height,
+        int tintColor
+    ) {
+        if (value.isBarVisible()) {
+            int barWidth = value.getBarWidth();
+            int barColor = value.getBarColor() | 0xFF000000;
+            int bgColor = RenderOptions.multiplyColor(0xFF000000, tintColor);
+            int fgColor = RenderOptions.multiplyColor(barColor, tintColor);
+            if (width == 16 && height == 16) {
+                batch.fill(RenderPass.overlay, x + 2, y + 13, 13, 2, bgColor);
+                if (barWidth > 0) {
+                    batch.fill(RenderPass.overlay, x + 2, y + 13, barWidth, 1, fgColor);
                 }
-                batchContext.renderBase(graphics, stack, entry.x(), entry.y(), entry.width(), entry.height(), delta);
+            } else {
+                float sx = width / 16.0F;
+                float sy = height / 16.0F;
+                int barX = x + Math.round(2.0F * sx);
+                int barY = y + Math.round(13.0F * sy);
+                int bgW = Math.max(1, Math.round(13.0F * sx));
+                int bgH = Math.max(1, Math.round(2.0F * sy));
+                int fillW = barWidth <= 0 ? 0 : Math.max(1, Math.round(barWidth * sx));
+                int fillH = Math.max(1, Math.round(sy));
+                batch.fill(RenderPass.overlay, barX, barY, bgW, bgH, bgColor);
+                if (fillW > 0) {
+                    batch.fill(RenderPass.overlay, barX, barY, fillW, fillH, fgColor);
+                }
+            }
+        }
+        LocalPlayer player = minecraft.player;
+        if (player != null) {
+            float partialTick = minecraft.getTimer().getGameTimeDeltaPartialTick(true);
+            float cooldown = player.getCooldowns().getCooldownPercent(value.getItem(), partialTick);
+            if (cooldown > 0.0F) {
+                int top = y + Mth.floor(height * (1.0F - cooldown));
+                int curtainH = Mth.ceil(height * cooldown);
+                batch.fill(
+                    RenderPass.overlay,
+                    x,
+                    top,
+                    width,
+                    curtainH,
+                    RenderOptions.multiplyColor(Integer.MAX_VALUE, tintColor)
+                );
+            }
+        }
+    }
+
+    private static DecoratorState decoratorStateFor(ItemStack value) {
+        return decoratorStateCache.computeIfAbsent(value.getItem(), ignored -> {
+            ItemDecoratorHandler handler = ItemDecoratorHandler.of(value); // NOPMD - NeoForge offers no public replacement for the internal decorator handler
+            return new DecoratorState(handler, hasItemDecorators(handler));
+        });
+    }
+
+    private static boolean hasItemDecorators(ItemDecoratorHandler handler) {
+        return !((ItemDecoratorHandlerAccessor) (Object) handler).cirrusGetItemDecorators().isEmpty();
+    }
+
+    private static void renderModelPass(BatchRenderContext context, List<ResolvedModelEntry> entries) {
+        GuiGraphics graphics = context.graphics();
+        ItemRenderer itemRenderer = Minecraft.getInstance().getItemRenderer();
+        MultiBufferSource bufferSource = context.bufferSource();
+        PoseStack pose = graphics.pose();
+
+        int activeTint = 0xFFFFFFFF;
+        float @Nullable [] savedShaderColor = null;
+        try {
+            for (int i = 0; i < entries.size(); i++) {
+                ResolvedModelEntry entry = entries.get(i);
+                if (entry.tintColor() != activeTint) {
+                    context.flushBuffers(true);
+                    if (savedShaderColor == null) {
+                        float[] cur = RenderSystem.getShaderColor();
+                        savedShaderColor = new float[]{cur[0], cur[1], cur[2], cur[3]};
+                    }
+                    activeTint = entry.tintColor();
+                    applyMultipliedShaderColor(savedShaderColor, activeTint);
+                }
+                renderSingleModel(pose, itemRenderer, entry, bufferSource);
+            }
+            if (activeTint != 0xFFFFFFFF) {
+                context.flushBuffers(true);
             }
         } finally {
-            Lighting.setupForFlatItems();
-        }
-    }
-
-    @Override
-    public @Nullable Object createBatchContext() {
-        return new BatchContext();
-    }
-
-    @Override
-    public void decorateBatch(
-        GuiGraphics graphics,
-        List<BatchableStackRenderer.Entry<Item, ItemStack>> entries,
-        float delta,
-        @Nullable Object context
-    ) {
-        BatchContext batchContext = context instanceof BatchContext typed ? typed : new BatchContext();
-        batchContext.resetForDecorate();
-        Minecraft minecraft = batchContext.minecraft();
-        LocalPlayer player = batchContext.player();
-        float partialTick = batchContext.partialTick();
-        ArrayList<DecorationEntry> batched = batchContext.batched();
-        HashMap<Item, DecoratorState> decorators = batchContext.decorators();
-        HashMap<Item, Font> fonts = batchContext.fonts();
-        boolean hasCountText = false;
-        boolean hasOverlay = false;
-        boolean hasCustomDecorators = false;
-        for (BatchableStackRenderer.Entry<Item, ItemStack> entry : entries) {
-            ContentStack<Item, ItemStack> stack = entry.stack();
-            if (stack.isEmpty()) {
-                continue;
-            }
-            ItemStack value = stack.value();
-            if (value.isEmpty()) {
-                continue;
-            }
-            if (entry.width() == 16 && entry.height() == 16) {
-                String countText = countDecorationText(stack.amount());
-                float cooldown = player == null
-                        ? 0.0F
-                        : player.getCooldowns().getCooldownPercent(value.getItem(), partialTick);
-                boolean overlay = value.isBarVisible() || cooldown > 0.0F;
-                DecoratorState decorator = decorators.computeIfAbsent(value.getItem(), ignored -> {
-                    ItemDecoratorHandler handler = ItemDecoratorHandler.of(value); // NOPMD - NeoForge offers no public replacement for the internal decorator handler
-                    return new DecoratorState(handler, hasItemDecorators(handler));
-                });
-                boolean customDecorators = decorator.hasCustomDecorators();
-                if (countText.isEmpty() && !overlay && !customDecorators) {
-                    continue;
-                }
-                hasCountText |= !countText.isEmpty();
-                hasOverlay |= overlay;
-                hasCustomDecorators |= customDecorators;
-                Font font = fonts.computeIfAbsent(value.getItem(), ignored -> instance.getFont(value, minecraft));
-                batched.add(
-                    new DecorationEntry(
-                        value,
-                        entry.x(),
-                        entry.y(),
-                        countText,
-                        customDecorators,
-                        font,
-                        decorator.handler(),
-                        cooldown
-                    )
+            if (savedShaderColor != null) {
+                RenderSystem.setShaderColor(
+                    savedShaderColor[0],
+                    savedShaderColor[1],
+                    savedShaderColor[2],
+                    savedShaderColor[3]
                 );
-            } else {
-                decorateAt(graphics, stack, entry.x(), entry.y(), entry.width(), entry.height(), delta);
             }
         }
-        if (!batched.isEmpty()) {
-            if (hasCountText) {
-                drawCountTextBatch(graphics, batched);
+    }
+
+    private static void renderSingleModel(
+        PoseStack pose,
+        ItemRenderer itemRenderer,
+        ResolvedModelEntry entry,
+        MultiBufferSource bufferSource
+    ) {
+        pose.pushPose();
+        try {
+            float z = 150.0F + entry.zOffset();
+            if (entry.width() == 16 && entry.height() == 16) {
+                pose.last().normal().identity();
+                pose.translate(entry.x() + 8.0F, entry.y() + 8.0F, z);
+            } else {
+                pose.translate(entry.x(), entry.y(), 0.0F);
+                pose.scale(entry.width() / 16.0F, entry.height() / 16.0F, 1.0F);
+                pose.last().normal().identity();
+                pose.translate(8.0F, 8.0F, z);
             }
-            if (hasOverlay) {
-                drawOverlayBatch(graphics, minecraft, batched);
+            pose.scale(16.0F, -16.0F, 16.0F);
+            itemRenderer.render(
+                entry.stack(),
+                ItemDisplayContext.GUI,
+                false,
+                pose,
+                bufferSource,
+                LightTexture.FULL_BRIGHT,
+                OverlayTexture.NO_OVERLAY,
+                entry.model()
+            );
+        } finally {
+            pose.popPose();
+        }
+    }
+
+    private static void renderCustomModelPass(GuiGraphics graphics, List<CustomModelEntry> entries) {
+        PoseStack pose = graphics.pose();
+        int activeTint = 0xFFFFFFFF;
+        float @Nullable [] savedShaderColor = null;
+        try {
+            for (int i = 0; i < entries.size(); i++) {
+                CustomModelEntry entry = entries.get(i);
+                if (entry.tintColor() != activeTint) {
+                    graphics.flush();
+                    if (savedShaderColor == null) {
+                        float[] cur = RenderSystem.getShaderColor();
+                        savedShaderColor = new float[]{cur[0], cur[1], cur[2], cur[3]};
+                    }
+                    activeTint = entry.tintColor();
+                    applyMultipliedShaderColor(savedShaderColor, activeTint);
+                }
+                pose.pushPose();
+                try {
+                    RenderSystem.enableDepthTest();
+                    if (entry.width() == 16 && entry.height() == 16) {
+                        if (entry.zOffset() != 0.0F) {
+                            pose.translate(0.0F, 0.0F, entry.zOffset());
+                        }
+                        pose.last().normal().identity();
+                        graphics.renderFakeItem(entry.stack(), entry.x(), entry.y());
+                    } else {
+                        pose.translate(entry.x(), entry.y(), entry.zOffset());
+                        pose.scale(entry.width() / 16.0F, entry.height() / 16.0F, 1.0F);
+                        pose.last().normal().identity();
+                        graphics.renderFakeItem(entry.stack(), 0, 0);
+                    }
+                } finally {
+                    pose.popPose();
+                }
             }
-            if (hasCountText || hasOverlay) {
+            if (activeTint != 0xFFFFFFFF) {
                 graphics.flush();
             }
-            if (hasCustomDecorators) {
-                for (DecorationEntry entry : batched) {
-                    if (entry.customDecorators()) {
-                        entry.handler().render(graphics, entry.font(), entry.stack(), entry.x(), entry.y()); // NOPMD - same internal decorator handler
-                    }
+        } finally {
+            if (savedShaderColor != null) {
+                RenderSystem.setShaderColor(
+                    savedShaderColor[0],
+                    savedShaderColor[1],
+                    savedShaderColor[2],
+                    savedShaderColor[3]
+                );
+            }
+        }
+    }
+
+    private static void renderPostDecorators(GuiGraphics graphics, List<PostDecoratorEntry> entries) {
+        PoseStack pose = graphics.pose();
+        for (int i = 0; i < entries.size(); i++) {
+            PostDecoratorEntry entry = entries.get(i);
+            if (entry.width() == 16 && entry.height() == 16) {
+                entry.handler().render(graphics, entry.font(), entry.stack(), entry.x(), entry.y()); // NOPMD - NeoForge internal decorator handler
+            } else {
+                pose.pushPose();
+                try {
+                    pose.translate(entry.x(), entry.y(), 0.0F);
+                    pose.scale(entry.width() / 16.0F, entry.height() / 16.0F, 1.0F);
+                    entry.handler().render(graphics, entry.font(), entry.stack(), 0, 0); // NOPMD - NeoForge internal decorator handler
+                } finally {
+                    pose.popPose();
                 }
             }
         }
     }
+
+    private static void applyMultipliedShaderColor(float[] base, int tintColor) {
+        if (tintColor == 0xFFFFFFFF) {
+            RenderSystem.setShaderColor(base[0], base[1], base[2], base[3]);
+            return;
+        }
+        float a = ((tintColor >>> 24) & 0xFF) / 255.0F;
+        float r = ((tintColor >>> 16) & 0xFF) / 255.0F;
+        float g = ((tintColor >>> 8) & 0xFF) / 255.0F;
+        float b = (tintColor & 0xFF) / 255.0F;
+        RenderSystem.setShaderColor(base[0] * r, base[1] * g, base[2] * b, base[3] * a);
+    }
+
+    private static void syncModelCacheAtlas(Minecraft minecraft) {
+        TextureAtlas atlas = minecraft.getModelManager().getAtlas(InventoryMenu.BLOCK_ATLAS);
+        if (atlas != cachedBlockAtlas) {
+            cachedBlockAtlas = atlas;
+            flatGuiModelCache.clear();
+        }
+    }
+
+    private static BakedModel resolveFlatGuiModel(BakedModel model) {
+        BakedModel cached = flatGuiModelCache.get(model);
+        if (cached != null) {
+            return cached;
+        }
+        BakedModel resolved = tryBuildSouthFaceOnlyModel(model);
+        flatGuiModelCache.put(model, resolved);
+        return resolved;
+    }
+
+    private static BakedModel tryBuildSouthFaceOnlyModel(BakedModel model) {
+        if (model.getClass() != SimpleBakedModel.class
+                || model.isGui3d()
+                || model.usesBlockLight()
+                || model.isCustomRenderer()) {
+            return model;
+        }
+        ItemTransform gui = model.getTransforms().gui;
+        if (!isZeroRotationPositiveScale(gui)) {
+            return model;
+        }
+        for (Direction dir : Direction.values()) {
+            if (!model.getQuads(null, dir, modelInspectRandom).isEmpty()) {
+                return model;
+            }
+        }
+        List<BakedQuad> allQuads = model.getQuads(null, null, modelInspectRandom);
+        List<BakedQuad> southQuads = extractSafeSouthFaces(allQuads);
+        if (southQuads == null) {
+            return model;
+        }
+        return new SouthFaceOnlyModel(model, southQuads);
+    }
+
+    static boolean isZeroRotationPositiveScale(@Nullable ItemTransform transform) {
+        if (transform == null || transform == ItemTransform.NO_TRANSFORM) {
+            return true;
+        }
+        return Math.abs(transform.rotation.x()) < edgeTolerance
+                && Math.abs(transform.rotation.y()) < edgeTolerance
+                && Math.abs(transform.rotation.z()) < edgeTolerance
+                && Math.abs(transform.rightRotation.x()) < edgeTolerance
+                && Math.abs(transform.rightRotation.y()) < edgeTolerance
+                && Math.abs(transform.rightRotation.z()) < edgeTolerance
+                && transform.scale.x() > 0.0f
+                && transform.scale.y() > 0.0f
+                && transform.scale.z() > 0.0f;
+    }
+
+    /**
+     * Extracts front-facing {@link Direction#SOUTH} quads from a flat orthographic 2D item model
+     * only when every discarded quad is mathematically proven to be either edge-on (zero screen
+     * area under zero-rotation orthographic GUI projection) or strictly behind the front face.
+     * Returns {@code null} whenever the model is ineligible or contains any tilted/visible side quad.
+     */
+    static @Nullable List<BakedQuad> extractSafeSouthFaces(List<BakedQuad> allQuads) {
+        int total = allQuads.size();
+        if (total <= 4) {
+            return null;
+        }
+        List<BakedQuad> southQuads = new ArrayList<>(4);
+        float minSouthZ = Float.POSITIVE_INFINITY;
+        for (int i = 0; i < total; i++) {
+            BakedQuad quad = allQuads.get(i);
+            if (quad.getDirection() == Direction.SOUTH) {
+                int[] verts = quad.getVertices();
+                if (verts.length < blockVertexStrideInts * 4) {
+                    return null;
+                }
+                for (int v = 0; v < 4; v++) {
+                    float z = Float.intBitsToFloat(verts[v * blockVertexStrideInts + 2]);
+                    if (z < minSouthZ) {
+                        minSouthZ = z;
+                    }
+                }
+                southQuads.add(quad);
+            }
+        }
+        if (southQuads.isEmpty() || southQuads.size() == total || !Float.isFinite(minSouthZ)) {
+            return null;
+        }
+        for (int i = 0; i < total; i++) {
+            BakedQuad quad = allQuads.get(i);
+            Direction dir = quad.getDirection();
+            if (dir == Direction.SOUTH) {
+                continue;
+            }
+            if (!isStrictlyHiddenFlatGuiQuad(quad, dir, minSouthZ)) {
+                return null;
+            }
+        }
+        return List.copyOf(southQuads);
+    }
+
+    private static boolean isStrictlyHiddenFlatGuiQuad(BakedQuad quad, @Nullable Direction dir, float minSouthZ) {
+        if (dir == null) {
+            return false;
+        }
+        int[] verts = quad.getVertices();
+        if (verts.length < blockVertexStrideInts * 4) {
+            return false;
+        }
+        return switch (dir) {
+            case EAST, WEST -> {
+                float x0 = Float.intBitsToFloat(verts[0]);
+                for (int v = 1; v < 4; v++) {
+                    if (Math.abs(Float.intBitsToFloat(verts[v * blockVertexStrideInts]) - x0) >= edgeTolerance) {
+                        yield false;
+                    }
+                }
+                yield true;
+            }
+            case UP, DOWN -> {
+                float y0 = Float.intBitsToFloat(verts[1]);
+                for (int v = 1; v < 4; v++) {
+                    if (Math.abs(Float.intBitsToFloat(verts[v * blockVertexStrideInts + 1]) - y0) >= edgeTolerance) {
+                        yield false;
+                    }
+                }
+                yield true;
+            }
+            case NORTH -> {
+                for (int v = 0; v < 4; v++) {
+                    float z = Float.intBitsToFloat(verts[v * blockVertexStrideInts + 2]);
+                    if (z > minSouthZ + edgeTolerance) {
+                        yield false;
+                    }
+                }
+                yield true;
+            }
+            case SOUTH -> true;
+        };
+    }
+
+    @Override
+    public Font getFont(ItemStack stack, Minecraft minecraft) {
+        IClientItemExtensions extensions = IClientItemExtensions.of(stack);
+        Font font = extensions.getFont(stack, IClientItemExtensions.FontContext.TOOLTIP);
+        return font == null ? minecraft.font : font;
+    }
+
+    @Override
+    public Tooltip getTooltip(ItemStack stack, TooltipContext context) {
+        if (stack.isEmpty()) return new Tooltip();
+        var tooltip = new Tooltip();
+        var lines = stack.getTooltipLines(context, context.player(), context.flag());
+        for (var line : lines) tooltip.add(line);
+        var tooltipImage = stack.getTooltipImage();
+        tooltipImage.ifPresent(
+            tooltipComponent -> tooltip
+                    .insert(TooltipEntry.component(tooltipComponent), Tooltip.body, TooltipLocator.after(Tooltip.title))
+        );
+        return tooltip;
+    }
+
+    @Override
+    public Component getName(ItemStack stack) {
+        return stack.getDisplayName();
+    }
+
+    private record ModelPassKey(RenderPass pass) implements BatchPassKey<List<ResolvedModelEntry>> {
+        @Override
+        public List<ResolvedModelEntry> createState() {
+            return new ArrayList<>(64);
+        }
+
+        @Override
+        public void flush(BatchRenderContext context, List<ResolvedModelEntry> entries) {
+            if (entries.isEmpty()) {
+                return;
+            }
+            renderModelPass(context, entries);
+        }
+
+        @Override
+        public void reset(List<ResolvedModelEntry> entries) {
+            entries.clear();
+        }
+    }
+
+    private record ResolvedModelEntry(
+        ItemStack stack,
+        BakedModel model,
+        int x,
+        int y,
+        int width,
+        int height,
+        int tintColor,
+        float zOffset
+    ) {}
+
+    private record CustomModelEntry(
+        ItemStack stack,
+        int x,
+        int y,
+        int width,
+        int height,
+        int tintColor,
+        float zOffset
+    ) {}
+
+    private record DecoratorState(ItemDecoratorHandler handler, boolean hasCustomDecorators) {}
+
+    private record PostDecoratorEntry(
+        ItemStack stack,
+        int x,
+        int y,
+        int width,
+        int height,
+        Font font,
+        ItemDecoratorHandler handler
+    ) {}
 
     private static final class SouthFaceOnlyModel implements BakedModel {
         private final BakedModel delegate;
-        private @Nullable List<BakedQuad> quads;
+        private final List<BakedQuad> southQuads;
 
-        private SouthFaceOnlyModel(BakedModel delegate) {
+        private SouthFaceOnlyModel(BakedModel delegate, List<BakedQuad> southQuads) {
             this.delegate = delegate;
+            this.southQuads = southQuads;
         }
 
         @Override
@@ -273,16 +682,18 @@ public class ItemStackRenderer implements BatchableStackRenderer<Item, ItemStack
             @Nullable Direction direction,
             RandomSource random
         ) {
-            if (direction != null) {
-                return Collections.emptyList();
-            }
-            List<BakedQuad> cached = quads;
-            if (cached == null) {
-                cached = delegate.getQuads(state, null, random).stream()
-                        .filter(quad -> quad.getDirection() == Direction.SOUTH).toList();
-                quads = cached;
-            }
-            return cached;
+            return direction == null ? southQuads : Collections.emptyList();
+        }
+
+        @Override
+        public List<BakedQuad> getQuads(
+            @Nullable BlockState state,
+            @Nullable Direction side,
+            RandomSource rand,
+            ModelData data,
+            @Nullable RenderType renderType
+        ) {
+            return side == null ? southQuads : Collections.emptyList();
         }
 
         @Override
@@ -319,268 +730,15 @@ public class ItemStackRenderer implements BatchableStackRenderer<Item, ItemStack
         public ItemOverrides getOverrides() {
             return delegate.getOverrides();
         }
-    }
 
-    @Override
-    public void decorate(GuiGraphics graphics, ItemStack stack, int width, int height, float delta) {
-        if (stack.isEmpty()) return;
-        //TODO:support custom number formater,also see FluidStackRenderer
-        graphics.pose().pushPose();
-        graphics.pose().scale(width / 16f, height / 16f, 1f);
-        graphics.renderItemDecorations(
-            getFont(stack, Minecraft.getInstance()),
-            stack,
-            0,
-            0,
-            countDecorationText(stack.getCount())
-        );
-        graphics.pose().popPose();
-    }
-
-    @Override
-    public void decorateAt(GuiGraphics graphics, ItemStack stack, int x, int y, int width, int height, float delta) {
-        if (stack.isEmpty()) return;
-        if (width == 16 && height == 16) {
-            graphics.renderItemDecorations(
-                getFont(stack, Minecraft.getInstance()),
-                stack,
-                x,
-                y,
-                countDecorationText(stack.getCount())
-            );
-            return;
+        @Override
+        public ChunkRenderTypeSet getRenderTypes(BlockState state, RandomSource rand, ModelData data) {
+            return delegate.getRenderTypes(state, rand, data);
         }
-        graphics.pose().pushPose();
-        graphics.pose().translate(x, y, 0);
-        graphics.pose().scale(width / 16f, height / 16f, 1f);
-        graphics.renderItemDecorations(
-            getFont(stack, Minecraft.getInstance()),
-            stack,
-            0,
-            0,
-            countDecorationText(stack.getCount())
-        );
-        graphics.pose().popPose();
-    }
 
-    @Override
-    public void decorate(
-        GuiGraphics graphics,
-        ContentStack<Item, ItemStack> stack,
-        int width,
-        int height,
-        float delta
-    ) {
-        if (stack.isEmpty()) return;
-        graphics.pose().pushPose();
-        graphics.pose().scale(width / 16f, height / 16f, 1f);
-        var content = stack.value();
-        graphics.renderItemDecorations(
-            getFont(content, Minecraft.getInstance()),
-            content,
-            0,
-            0,
-            countDecorationText(stack.amount())
-        );
-        graphics.pose().popPose();
-    }
-
-    @Override
-    public void decorateAt(
-        GuiGraphics graphics,
-        ContentStack<Item, ItemStack> stack,
-        int x,
-        int y,
-        int width,
-        int height,
-        float delta
-    ) {
-        if (stack.isEmpty()) return;
-        var content = stack.value();
-        if (width == 16 && height == 16) {
-            graphics.renderItemDecorations(
-                getFont(content, Minecraft.getInstance()),
-                content,
-                x,
-                y,
-                countDecorationText(stack.amount())
-            );
-            return;
-        }
-        graphics.pose().pushPose();
-        graphics.pose().translate(x, y, 0);
-        graphics.pose().scale(width / 16f, height / 16f, 1f);
-        graphics.renderItemDecorations(
-            getFont(content, Minecraft.getInstance()),
-            content,
-            0,
-            0,
-            countDecorationText(stack.amount())
-        );
-        graphics.pose().popPose();
-    }
-
-    private static boolean hasItemDecorators(ItemDecoratorHandler handler) {
-        return !((ItemDecoratorHandlerAccessor) (Object) handler).cirrusGetItemDecorators().isEmpty();
-    }
-
-    private static void drawCountTextBatch(GuiGraphics graphics, List<DecorationEntry> entries) {
-        graphics.pose().pushPose();
-        graphics.pose().translate(0.0F, 0.0F, 200.0F);
-        for (DecorationEntry entry : entries) {
-            if (!entry.text().isEmpty()) {
-                Font font = entry.font();
-                font.drawInBatch(
-                    entry.text(),
-                    entry.x() + 19 - 2 - font.width(entry.text()),
-                    entry.y() + 6 + 3,
-                    0xFFFFFF,
-                    true,
-                    graphics.pose().last().pose(),
-                    graphics.bufferSource(),
-                    Font.DisplayMode.NORMAL,
-                    0,
-                    15728880
-                );
-            }
-        }
-        graphics.pose().popPose();
-    }
-
-    private static void drawOverlayBatch(GuiGraphics graphics, Minecraft minecraft, List<DecorationEntry> entries) {
-        LocalPlayer player = minecraft.player;
-        for (DecorationEntry entry : entries) {
-            ItemStack stack = entry.stack();
-            int x = entry.x();
-            int y = entry.y();
-            if (stack.isBarVisible()) {
-                int width = stack.getBarWidth();
-                int color = stack.getBarColor();
-                int barX = x + 2;
-                int barY = y + 13;
-                graphics.fill(RenderType.guiOverlay(), barX, barY, barX + 13, barY + 2, 0xFF000000);
-                graphics.fill(RenderType.guiOverlay(), barX, barY, barX + width, barY + 1, color | 0xFF000000);
-            }
-            float cooldown = player == null ? 0.0F : entry.cooldown();
-            if (cooldown > 0.0F) {
-                int top = y + Mth.floor(16.0F * (1.0F - cooldown));
-                int bottom = top + Mth.ceil(16.0F * cooldown);
-                graphics.fill(RenderType.guiOverlay(), x, top, x + 16, bottom, Integer.MAX_VALUE);
-            }
+        @Override
+        public List<RenderType> getRenderTypes(ItemStack itemStack, boolean fabulous) {
+            return delegate.getRenderTypes(itemStack, fabulous);
         }
     }
-
-    private static final class BatchContext {
-        private final Minecraft minecraft = Minecraft.getInstance();
-        private final ArrayList<DecorationEntry> batched = new ArrayList<>();
-        private final HashMap<Item, DecoratorState> decorators = new HashMap<>();
-        private final HashMap<Item, Font> fonts = new HashMap<>();
-        private final LocalPlayer player = minecraft.player;
-        private final float partialTick = minecraft.getTimer().getGameTimeDeltaPartialTick(true);
-
-        private void resetForBase() {
-            batched.clear();
-            decorators.clear();
-            fonts.clear();
-        }
-
-        private void resetForDecorate() {
-            batched.clear();
-            decorators.clear();
-            fonts.clear();
-        }
-
-        private void renderBase(
-            GuiGraphics graphics,
-            ItemStack stack,
-            int x,
-            int y,
-            int width,
-            int height,
-            float delta
-        ) {
-            if (stack.isEmpty()) {
-                return;
-            }
-            graphics.pose().pushPose();
-            try {
-                RenderSystem.enableDepthTest();
-                if (width == 16 && height == 16) {
-                    graphics.pose().last().normal().identity();
-                    graphics.renderFakeItem(stack, x, y);
-                    return;
-                }
-                graphics.pose().translate(x, y, 0);
-                graphics.pose().scale(width / 16f, height / 16f, 1f);
-                graphics.pose().last().normal().identity();
-                graphics.renderFakeItem(stack, 0, 0);
-            } finally {
-                graphics.pose().popPose();
-            }
-        }
-
-        private Minecraft minecraft() {
-            return minecraft;
-        }
-
-        private LocalPlayer player() {
-            return player;
-        }
-
-        private float partialTick() {
-            return partialTick;
-        }
-
-        private ArrayList<DecorationEntry> batched() {
-            return batched;
-        }
-
-        private HashMap<Item, DecoratorState> decorators() {
-            return decorators;
-        }
-
-        private HashMap<Item, Font> fonts() {
-            return fonts;
-        }
-    }
-
-    private record DecoratorState(ItemDecoratorHandler handler, boolean hasCustomDecorators) {}
-
-    private record DecorationEntry(
-        ItemStack stack,
-        int x,
-        int y,
-        String text,
-        boolean customDecorators,
-        Font font,
-        ItemDecoratorHandler handler,
-        float cooldown
-    ) {}
-
-    @Override
-    public Font getFont(ItemStack stack, Minecraft minecraft) {
-        IClientItemExtensions extensions = IClientItemExtensions.of(stack);
-        Font font = extensions.getFont(stack, IClientItemExtensions.FontContext.TOOLTIP);
-        return font == null ? minecraft.font : font;
-    }
-
-    @Override
-    public Tooltip getTooltip(ItemStack stack, TooltipContext context) {
-        if (stack.isEmpty()) return new Tooltip();
-        var tooltip = new Tooltip();
-        var lines = stack.getTooltipLines(context, context.player(), context.flag());
-        for (var line : lines) tooltip.add(line);
-        var tooltipImage = stack.getTooltipImage();
-        tooltipImage.ifPresent(
-            tooltipComponent -> tooltip
-                    .insert(TooltipEntry.component(tooltipComponent), Tooltip.body, TooltipLocator.after(Tooltip.title))
-        );
-        return tooltip;
-    }
-
-    @Override
-    public Component getName(ItemStack stack) {
-        return stack.getDisplayName();
-    }
-
 }

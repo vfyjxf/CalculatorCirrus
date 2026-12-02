@@ -231,6 +231,7 @@ public final class DefaultPlanningService implements PlanningService {
         boolean refinedFully = true;
         ConeLpBuilder.@Nullable BuiltConeLp primaryLpBuilt = null;
         RevisedSimplexSolver.@Nullable SolveResult primaryLpResult = null;
+        List<UnifiedConePlanner.LpAttemptDiagnostic> lpAttemptDiagnostics = List.of();
 
         boolean targetsReachable = areAllTargetsReachable(cone, request);
         if (targetsReachable) {
@@ -249,6 +250,7 @@ public final class DefaultPlanningService implements PlanningService {
             unmetReasons.putAll(lpOut.unmetReasons());
             coupledEvaluated += lpOut.irlsRoundsTotal();
             refinedFully = lpOut.refinedFully();
+            lpAttemptDiagnostics = lpOut.attemptDiagnostics();
         } else {
             collectUnreachableReasons(cone, request, unmetReasons);
         }
@@ -297,8 +299,9 @@ public final class DefaultPlanningService implements PlanningService {
                 if (firstVerifierViolation == null && !cert.violations().isEmpty()) {
                     firstVerifierViolation = cert.violations().get(0);
                 }
-                verifierRejections.add(raw.planId() + ": " + cert.violations());
-                logger.warn("Planning candidate {} rejected by verifier: {}", raw.planId(), cert.violations());
+                String detail = describeRejectionDetails(raw, cert.violations());
+                verifierRejections.add(raw.planId() + ": " + cert.violations() + detail);
+                logger.warn("Planning candidate {} rejected by verifier: {}{}", raw.planId(), cert.violations(), detail);
                 continue;
             }
 
@@ -386,19 +389,36 @@ public final class DefaultPlanningService implements PlanningService {
                     unmetDetail.append(rk).append("=").append(entry.getValue()).append("[notInCone]");
                 }
             }
+            String lpDiagSummary = "";
+            if (!lpAttemptDiagnostics.isEmpty()) {
+                var first = lpAttemptDiagnostics.get(0);
+                lpDiagSummary = " lpDiag[0]={preset=" + first.preset()
+                        + ",lastResort=" + first.allowLastResort()
+                        + ",cutRound=" + first.cutRound()
+                        + ",dims=" + first.lpRows() + "x" + first.lpCols()
+                        + ",lpStatus=" + first.lpStatus()
+                        + ",pivots=" + first.lpPivots()
+                        + ",p1Obj=" + first.phaseOneObjective()
+                        + ",maxBasic=" + first.maxAbsBasic()
+                        + ",sched=" + first.schedOutcome()
+                        + ",victim=" + first.cutVictimRecipe()
+                        + ",farkasTop=" + (first.topFarkasRows().isEmpty() ? "[]" : first.topFarkasRows().get(0))
+                        + "}";
+            }
             logger.warn(
-                "Planning produced no feasible plan for targets={} (reachable={}, nodes={}, rawCandidates={}, unmet=[{}])",
+                "Planning produced no feasible plan for targets={} (reachable={}, nodes={}, rawCandidates={}, unmet=[{}]){}",
                 request.targets(),
                 targetsReachable,
                 cone.nodeCount,
                 rawCandidates.size(),
-                unmetDetail
+                unmetDetail,
+                lpDiagSummary
             );
             Optional<ConflictDiagnosis> conflict = conflictDiagnoser.diagnose(request, cone, unmetReasons, workBudget);
             PlanningStatus status;
             if (conflict.isPresent()) {
                 status = PlanningStatus.infeasibleByHumanRules;
-            } else if (cone.truncatedByBudget || workBudget.anyTimeHit() || workBudget.workCapHit()) {
+            } else if (cone.truncatedByBudget || workBudget.hardTimeHit() || workBudget.workCapHit()) {
                 status = PlanningStatus.noPlanWithinBudget;
             } else {
                 status = PlanningStatus.provenInfeasible;
@@ -423,7 +443,8 @@ public final class DefaultPlanningService implements PlanningService {
                 rawCandidates.size(),
                 verifierRejections,
                 failResult,
-                false
+                false,
+                lpAttemptDiagnostics
             );
             return failResult;
         }
@@ -520,7 +541,19 @@ public final class DefaultPlanningService implements PlanningService {
                     .thenComparing(DecisionPrompt::promptId)
         );
         int limit = request.budget().maxDecisionPrompts();
-        return all.size() > limit ? List.copyOf(all.subList(0, limit)) : List.copyOf(all);
+        List<DecisionPrompt> deduped = new ArrayList<>(Math.min(limit, all.size()));
+        Set<String> seenSubjects = new LinkedHashSet<>();
+        for (DecisionPrompt p : all) {
+            String canonical = DecisionPointDetector.canonicalSubjectKey(p, graph);
+            if (!canonical.isEmpty() && !seenSubjects.add(canonical)) {
+                continue;
+            }
+            deduped.add(p);
+            if (deduped.size() >= limit) {
+                break;
+            }
+        }
+        return List.copyOf(deduped);
     }
 
     private List<ProductionPlan> selectWithConditionedFrontier(
@@ -838,6 +871,37 @@ public final class DefaultPlanningService implements PlanningService {
                 foundLeaves++;
             }
         }
+    }
+
+    private static String describeRejectionDetails(ProductionPlan plan, List<String> violations) {
+        if (violations.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        int shown = 0;
+        for (String v : violations) {
+            if (shown >= 3) break;
+            String[] parts = v.split(":");
+            if (parts.length < 2) continue;
+            String sid = parts[1];
+            for (PlanStep step : plan.steps()) {
+                if (step.stepId().equals(sid)) {
+                    if (step instanceof CraftStep cs) {
+                        sb.append(" [").append(sid).append("=")
+                                .append(cs.recipeKey().shortString())
+                                .append(" cats=").append(cs.catalystBindings())
+                                .append(" mach=").append(cs.chosenMachine().map(MachineEntry::canonicalKey).orElse("hand"))
+                                .append(']');
+                        shown++;
+                    } else if (step instanceof CycleLoopStep loop) {
+                        sb.append(" [").append(sid).append("=cycle:").append(loop.macroKey().macroId()).append(']');
+                        shown++;
+                    }
+                    break;
+                }
+            }
+        }
+        return sb.toString();
     }
 
     private record ConeCacheKey(

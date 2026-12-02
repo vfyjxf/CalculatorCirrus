@@ -186,6 +186,17 @@ public final class ShellSpatialDagHost implements SpatialDagHost {
     }
 
     @Override
+    public void onToggleLoopExpanded(String stepId) {
+        if (stepId == null || stepId.isBlank()) {
+            return;
+        }
+        PlannerWorkbenchController controller = context.activeController();
+        if (controller != null) {
+            controller.toggleLoopExpanded(stepId);
+        }
+    }
+
+    @Override
     public boolean isReducedMotion() {
         return reducedMotion.getAsBoolean();
     }

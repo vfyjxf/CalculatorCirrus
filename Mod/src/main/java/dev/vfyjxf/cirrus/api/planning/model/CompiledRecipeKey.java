@@ -16,8 +16,10 @@ public record CompiledRecipeKey(Namespace systemId, Optional<ResourceLocation> e
     }
 
     public String shortString() {
-        return explicitRecipeId.map(id -> systemId + "::" + id)
-                .orElseGet(() -> systemId + "::#" + Long.toHexString(structuralHash64));
+        if (explicitRecipeId.isPresent()) {
+            return systemId + "::" + explicitRecipeId.get();
+        }
+        return systemId + "::#" + Long.toHexString(structuralHash64);
     }
 
     @Override

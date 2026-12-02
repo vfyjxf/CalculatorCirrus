@@ -1,5 +1,6 @@
 package dev.vfyjxf.cirrus.ui.widget.content;
 
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
 import dev.vfyjxf.cirrus.api.content.render.StackRenderer;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
@@ -32,6 +33,6 @@ public class StackWidget<T, S> extends Widget {
     protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
         super.renderInternal(canvas, mouseX, mouseY, partialTicks);
         if (stack.isEmpty()) return;
-        renderer.render(canvas.layeredGraphics(), stack, width(), height(), partialTicks);
+        ContentRenderBatch.render(canvas, partialTicks, batch -> renderer.submit(batch, stack, 0, 0, width(), height()));
     }
 }

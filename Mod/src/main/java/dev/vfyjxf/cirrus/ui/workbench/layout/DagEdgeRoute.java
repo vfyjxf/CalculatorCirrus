@@ -25,7 +25,11 @@ public record DagEdgeRoute(
 ) {
 
     public enum EdgeKind {
-        material, catalyst, machine, autoLine, loopBack
+        material, catalyst, machine, autoLine, loopBack, cycleFeed, cycleTransfer, cycleOutput;
+
+        public boolean isCycleInternal() {
+            return this == loopBack || this == cycleFeed || this == cycleTransfer || this == cycleOutput;
+        }
     }
 
     public DagEdgeRoute {

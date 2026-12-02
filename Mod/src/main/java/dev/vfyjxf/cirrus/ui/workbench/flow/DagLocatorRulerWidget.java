@@ -1,6 +1,7 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.planning.plan.AcquireStep;
 import dev.vfyjxf.cirrus.api.planning.plan.ConvertStep;
 import dev.vfyjxf.cirrus.api.planning.plan.CraftStep;
@@ -13,12 +14,12 @@ import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
+import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeButtons;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
 import dev.vfyjxf.cirrus.ui.workbench.layout.DagNodeBox;
 import dev.vfyjxf.cirrus.ui.workbench.layout.PlanDagLayoutResult;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiMotion;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
-import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiSlotAmount;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagLayoutMode;
 import dev.vfyjxf.cirrus.ui.workbench.state.PlanVisualResolver;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
@@ -68,6 +69,8 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
     public static final int slotSize = 16;
     public static final int verticalHeaderHeight = 14;
     public static final int maxIconsPerCell = 3;
+    /** Hover dwell before opening the floating neighborhood preview strip (prevents accidental graze popups). */
+    public static final long hoverPreviewDelayMs = 280L;
 
     public record NodeIconHit(DagNodeBox node, int x, int y, int size) {
         public boolean contains(double px, double py) {
@@ -120,10 +123,47 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
     private @Nullable Integer hoveredStageIndex;
     private @Nullable String hoveredNodeStepId;
     private boolean hoveringTrack;
+    private long hoverEnteredAtMs;
+    private record LayerSummary(
+        int layer,
+        List<DagNodeBox> nodes,
+        float minX,
+        float maxX,
+        float minY,
+        float maxY,
+        float avgCenterX,
+        float avgCenterY,
+        double maxWaitSec
+    ) {}
+
     private List<StageCell> cachedCells = List.of();
     private @Nullable PlanDagLayoutResult cachedLayersLayout;
     private @Nullable DagLayoutMode cachedLayersMode;
-    private List<Map.Entry<Integer, List<DagNodeBox>>> cachedOrderedLayers = List.of();
+    private List<LayerSummary> cachedLayerSummaries = List.of();
+    private @Nullable PlanDagLayoutResult cachedFlagsLayout;
+    private @Nullable DagLayoutMode cachedFlagsMode;
+    private @Nullable Set<String> cachedFlagsSelected;
+    private @Nullable Set<String> cachedFlagsCritical;
+    private @Nullable Map<String, String> cachedFlagsBeacons;
+    private boolean[] cachedHasSelected = new boolean[0];
+    private boolean[] cachedHasCritical = new boolean[0];
+    private boolean[] cachedHasBeacon = new boolean[0];
+    private @Nullable PlanStep[] cachedLeadSteps = new PlanStep[0];
+    private long cellsCacheStamp = Long.MIN_VALUE;
+    private @Nullable PlanDagLayoutResult cachedCellsLayout;
+    private @Nullable DagLayoutMode cachedCellsMode;
+    private int cachedCellsW = -1;
+    private int cachedCellsH = -1;
+    private int cachedCellsAppliedX = -1;
+    private int cachedCellsAppliedY = -1;
+    private int cachedCellsCanvasW = -1;
+    private int cachedCellsCanvasH = -1;
+    private float cachedCellsScroll = Float.NaN;
+    private float cachedCellsCamX = Float.NaN;
+    private float cachedCellsCamY = Float.NaN;
+    private float cachedCellsZoom = Float.NaN;
+    private long flagsVersion;
+    private final DagRenderBatch rulerBatch = new DagRenderBatch();
     private @Nullable PlanDagLayoutResult cachedTimeLayout;
     private double cachedTotalPlanTime;
     private final OreUiMotion.SmoothValue thumbPos = new OreUiMotion.SmoothValue();
@@ -198,7 +238,7 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
             }
             setScrollOffset(scrollOffsetPx + (float) (delta * 34.0));
             FloatPos local = sceneToLocal(mx, my);
-            updateHover(local.x, local.y);
+            syncPointerHover(local.x, local.y);
             context.consume();
             return EventDispatch.consumed;
         });
@@ -209,7 +249,7 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
             }
             FloatPos local = sceneToLocal(input.mouseX(), input.mouseY());
             scrubTo(local.x, local.y);
-            updateHover(local.x, local.y);
+            syncPointerHover(local.x, local.y);
             context.consume();
             return EventDispatch.consumed;
         });
@@ -219,20 +259,18 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
                 return EventDispatch.pass;
             }
             scrubbing = false;
+            FloatPos local = sceneToLocal(input.mouseX(), input.mouseY());
+            syncPointerHover(local.x, local.y);
             context.consume();
             return EventDispatch.consumed;
         });
 
         onEvent(InputEvents.onMouseMoved, (double mx, double my, InterruptibleContext ignored) -> {
             FloatPos local = sceneToLocal(mx, my);
-            updateHover(local.x, local.y);
+            syncPointerHover(local.x, local.y);
         });
 
-        onMouseLeave((mx, my, ctx) -> {
-            hoveredStageIndex = null;
-            hoveredNodeStepId = null;
-            hoveringTrack = false;
-        });
+        onMouseLeave((mx, my, ctx) -> clearHover());
     }
 
     public static DagLocatorRulerWidget of(DagViewport viewport) {
@@ -275,10 +313,19 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
         this.collapsed = collapsed;
         if (collapsed) {
             scrubbing = false;
-            hoveredStageIndex = null;
-            hoveredNodeStepId = null;
-            hoveringTrack = false;
+            clearHover();
         }
+    }
+
+    public boolean scrubbing() {
+        return scrubbing;
+    }
+
+    public void clearHover() {
+        hoveredStageIndex = null;
+        hoveredNodeStepId = null;
+        hoveringTrack = false;
+        hoverEnteredAtMs = 0L;
     }
 
     private void toggleCollapsed() {
@@ -344,6 +391,8 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
         boolean visible = !this.layout.isEmpty() && canvasWidth >= 160 && canvasHeight >= 110;
         setVisible(visible);
         if (!visible) {
+            scrubbing = false;
+            clearHover();
             return;
         }
         int x;
@@ -430,19 +479,61 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
         return hoveringTrack;
     }
 
+    public @Nullable Integer activePreviewStageIndex() {
+        return activePreviewStageIndex(OreUiMotion.nowMs());
+    }
+
+    public @Nullable Integer activePreviewStageIndex(long nowMs) {
+        if (!visible() || collapsed || hoveredStageIndex == null) {
+            return null;
+        }
+        if (scrubbing) {
+            return hoveredStageIndex;
+        }
+        if (hoverEnteredAtMs <= 0L || nowMs - hoverEnteredAtMs < hoverPreviewDelayMs) {
+            return null;
+        }
+        return hoveredStageIndex;
+    }
+
+    public boolean isCursorPreviewActive() {
+        return activePreviewStageIndex() != null;
+    }
+
+    public void syncPointerHover(double localX, double localY) {
+        syncPointerHover(localX, localY, OreUiMotion.nowMs());
+    }
+
+    public void syncPointerHover(double localX, double localY, long nowMs) {
+        if (!visible() || collapsed || layout.isEmpty()) {
+            clearHover();
+            return;
+        }
+        int w = width() > 0 ? width() : appliedW;
+        int h = height() > 0 ? height() : appliedH;
+        boolean inside = w > 0 && h > 0 && localX >= 0 && localX < w && localY >= 0 && localY < h;
+        if (!inside && !scrubbing) {
+            clearHover();
+            return;
+        }
+        List<StageCell> cells = cachedCells.isEmpty() ? computeCells() : cachedCells;
+        updateHover(localX, localY, cells, nowMs);
+    }
+
     public List<StageCell> cachedStageCells() {
         return cachedCells.isEmpty() ? computeCells() : cachedCells;
     }
 
     public Set<String> hoveredHighlightStepIds() {
+        Integer activeStage = activePreviewStageIndex();
+        if (activeStage == null) {
+            return Set.of();
+        }
         if (hoveredNodeStepId != null) {
             return Set.of(hoveredNodeStepId);
         }
-        if (hoveredStageIndex == null) {
-            return Set.of();
-        }
         for (StageCell cell : cachedStageCells()) {
-            if (cell.displayIndex() == hoveredStageIndex) {
+            if (cell.displayIndex() == activeStage) {
                 LinkedHashSet<String> ids = new LinkedHashSet<>(cell.nodes().size());
                 for (DagNodeBox node : cell.nodes()) {
                     ids.add(node.stepId());
@@ -462,41 +553,6 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
         if (!visible() || layout.isEmpty()) {
             return null;
         }
-        CirrusPalette activePalette = palette.get();
-        List<StageCell> cells = computeCells();
-        for (StageCell cell : cells) {
-            for (NodeIconHit icon : cell.iconHits()) {
-                if (icon.contains(localX, localY)) {
-                    DagNodeBox node = icon.node();
-                    StepNodeCardRenderer.StepVisuals data = visuals
-                            .getOrDefault(node.stepId(), StepNodeCardRenderer.StepVisuals.empty());
-                    int up = countUpstream(node.stepId());
-                    int down = countDownstream(node.stepId());
-                    return DagRichTooltips.stepNode(
-                        node,
-                        data,
-                        resolver,
-                        activePalette,
-                        criticalStepIds.contains(node.stepId()),
-                        inlineBeacons.containsKey(node.stepId()),
-                        up,
-                        down
-                    );
-                }
-            }
-            if (cell.contains(localX, localY)) {
-                return DagRichTooltips.stageSummary(
-                    cell.displayIndex(),
-                    cell.nodes(),
-                    visuals,
-                    resolver,
-                    activePalette,
-                    criticalStepIds,
-                    inlineBeacons,
-                    totalPlanTime()
-                );
-            }
-        }
         if (collapsed) {
             return OreUiRichTooltip.builder(CirrusLangs.Workbench.Flow.locatorRuler.get())
                     .badge(Component.translatable("cirrus.ui.workbench.flow.collapsed_badge"), OreUiRichTooltip.Tone.muted)
@@ -507,6 +563,43 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
                     .badge(Component.translatable("cirrus.ui.workbench.badge.fold"), OreUiRichTooltip.Tone.accent)
                     .text(CirrusLangs.Workbench.Flow.locatorCollapseHint.get(), OreUiRichTooltip.Tone.secondary)
                     .build();
+        }
+        CirrusPalette activePalette = palette.get();
+        if (inCellsViewport(localX, localY)) {
+            List<StageCell> cells = computeCells();
+            for (StageCell cell : cells) {
+                for (NodeIconHit icon : cell.iconHits()) {
+                    if (icon.contains(localX, localY)) {
+                        DagNodeBox node = icon.node();
+                        StepNodeCardRenderer.StepVisuals data = visuals
+                                .getOrDefault(node.stepId(), StepNodeCardRenderer.StepVisuals.empty());
+                        int up = countUpstream(node.stepId());
+                        int down = countDownstream(node.stepId());
+                        return DagRichTooltips.stepNode(
+                            node,
+                            data,
+                            resolver,
+                            activePalette,
+                            criticalStepIds.contains(node.stepId()),
+                            inlineBeacons.containsKey(node.stepId()),
+                            up,
+                            down
+                        );
+                    }
+                }
+                if (cell.contains(localX, localY)) {
+                    return DagRichTooltips.stageSummary(
+                        cell.displayIndex(),
+                        cell.nodes(),
+                        visuals,
+                        resolver,
+                        activePalette,
+                        criticalStepIds,
+                        inlineBeacons,
+                        totalPlanTime()
+                    );
+                }
+            }
         }
         if (hitsTrack(localX, localY)) {
             return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.track_title"))
@@ -526,13 +619,16 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
         }
         CirrusPalette p = palette.get();
         if (collapsed) {
+            clearHover();
             renderCollapsedPill(canvas, w, h, p, mouseX, mouseY);
             return;
         }
         List<StageCell> cells = computeCells();
         cachedCells = cells;
         if (mouseX >= 0 && mouseX < w && mouseY >= 0 && mouseY < h) {
-            updateHover(mouseX, mouseY, cells);
+            updateHover(mouseX, mouseY, cells, OreUiMotion.nowMs());
+        } else if (!scrubbing) {
+            clearHover();
         }
 
         canvas.shadow(0, 0, w, h, 2f, 3f, 6f, p.dropShadow());
@@ -552,7 +648,9 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
         int clipW = cellsClipW(w);
         int clipH = cellsClipH(h);
         canvas.withClip(clipX, clipY, clipW, clipH, () -> {
-            for (StageCell cell : cells) {
+            rulerBatch.clear();
+            for (int i = 0; i < cells.size(); i++) {
+                StageCell cell = cells.get(i);
                 if (cell.x() + cell.width() < clipX
                         || cell.x() > clipX + clipW
                         || cell.y() + cell.height() < clipY
@@ -561,6 +659,7 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
                 }
                 renderStageCell(canvas, cell, anchorStage, planTime, p, mouseX, mouseY);
             }
+            rulerBatch.flush(canvas);
         });
         renderScrollIndicators(canvas, w, h, p, mouseX, mouseY);
         renderCollapseButton(canvas, w, h, p, mouseX, mouseY);
@@ -912,14 +1011,18 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
         }
 
         int stageAccent = dominantAccent(cell, p);
-        double waitSec = stageWaitOf(cell);
+        double waitSec = cell.displayIndex() < cachedLayerSummaries.size()
+                ? cachedLayerSummaries.get(cell.displayIndex()).maxWaitSec()
+                : stageWaitOf(cell);
         double stageTime = waitSec;
         double totalShare = planTime > 0.05 ? Math.max(0.0, Math.min(1.0, stageTime / planTime)) : 0.0;
         double workShare = 0.0;
         double waitShare = totalShare;
         String relLabel = relativeOffsetLabel(cell.displayIndex(), anchorStage);
         String timeText = waitSec > 0.05 ? WorkbenchFormatters.formatSeconds(waitSec) : "";
-        PlanStep leadStep = leadStepOf(cell);
+        PlanStep leadStep = cell.displayIndex() < cachedLeadSteps.length
+                ? cachedLeadSteps[cell.displayIndex()]
+                : leadStepOf(cell);
 
         if (isVertical()) {
             renderVerticalStageBody(
@@ -981,14 +1084,13 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
         int badgeX = x + 4;
         int badgeY = innerTop + 1;
         drawStageBadge(canvas, cell, badgeX, badgeY, badgeW, badgeH, stageAccent, p);
-        Component relComp = Component.literal(relLabel);
-        int relW = ChromeText.width(canvas, relComp);
-        ChromeText.draw(
-            canvas,
-            relComp,
+        int relW = canvas.font().width(relLabel);
+        rulerBatch.addText(
+            relLabel,
             badgeX + Math.max(0, (badgeW - relW) / 2),
             innerTop + 14,
-            "@".equals(relLabel) ? p.focusRing() : p.textMuted()
+            "@".equals(relLabel) ? p.focusRing() : p.textMuted(),
+            false
         );
 
         // Contiguous 16x16 item slots with native in-slot quantities.
@@ -1029,13 +1131,12 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
                 fixedStats = "\u00d7" + cell.nodes().size();
             }
             int statMaxW = Math.max(8, x + cw - (cell.hasBeacon() || cell.hasCritical() ? 13 : 5) - gx);
-            ChromeText.drawFitted(
-                canvas,
-                Component.literal(fixedStats),
+            rulerBatch.addText(
+                StepNodeCardRenderer.ellipsize(canvas.font(), fixedStats, statMaxW),
                 gx,
                 innerTop + 2,
-                statMaxW,
-                cell.hasCritical() ? p.edgeCriticalPath() : p.textPrimary()
+                cell.hasCritical() ? p.edgeCriticalPath() : p.textPrimary(),
+                false
             );
             if (totalShare > 0.0) {
                 drawSplitTimeBar(canvas, featX, innerTop + 14, featW, 5, workShare, waitShare, totalShare, p);
@@ -1076,28 +1177,26 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
             canvas.fill(rightX - 4, row1Y + 4, 4, 4, dotColor);
             rightX -= 7;
         }
-        Component timeComp = timeText.isEmpty() ? Component.empty() : Component.literal(timeText);
-        int timeW = timeText.isEmpty() ? 0 : ChromeText.width(canvas, timeComp);
+        int timeW = timeText.isEmpty() ? 0 : canvas.font().width(timeText);
         int cursorX = x + 4 + badgeW + 3;
-        Component relComp = Component.literal(relLabel);
-        ChromeText.draw(
-            canvas,
-            relComp,
+        rulerBatch.addText(
+            relLabel,
             cursorX,
             ChromeText.centeredY(row1Y, badgeH, canvas),
-            "@".equals(relLabel) ? p.focusRing() : p.textMuted()
+            "@".equals(relLabel) ? p.focusRing() : p.textMuted(),
+            false
         );
-        cursorX += ChromeText.width(canvas, relComp) + 3;
+        cursorX += canvas.font().width(relLabel) + 3;
         if (leadStep != null && cursorX + 10 <= rightX - timeW - 2) {
             drawStepKindGlyph(canvas, leadStep, cursorX, row1Y + 2, stageAccent);
         }
         if (!timeText.isEmpty()) {
-            ChromeText.drawRight(
-                canvas,
-                timeComp,
-                rightX,
+            rulerBatch.addText(
+                timeText,
+                rightX - timeW,
                 ChromeText.centeredY(row1Y, badgeH, canvas),
-                cell.hasCritical() ? p.edgeCriticalPath() : p.textPrimary()
+                cell.hasCritical() ? p.edgeCriticalPath() : p.textPrimary(),
+                false
             );
         }
 
@@ -1116,12 +1215,12 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
                     ? "\u00d7" + cell.nodes().size()
                     : (totalShare > 0.0 ? Math.round(totalShare * 100.0) + "%" : "");
             if (!fixedCount.isEmpty()) {
-                ChromeText.drawRight(
-                    canvas,
-                    Component.literal(fixedCount),
-                    x + cw - 5,
+                rulerBatch.addText(
+                    fixedCount,
+                    x + cw - 5 - canvas.font().width(fixedCount),
                     ChromeText.centeredY(cell.iconHits().get(0).y(), slotSize, canvas),
-                    cell.hasCritical() ? p.edgeCriticalPath() : p.textMuted()
+                    cell.hasCritical() ? p.edgeCriticalPath() : p.textMuted(),
+                    false
                 );
             }
         }
@@ -1196,10 +1295,7 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
                 canvas.fill(x + 2, y + 5, 6, 1, color);
                 canvas.fill(x + 2, y + 4, 2, 3, color);
             }
-            case CycleLoopStep ignored -> {
-                canvas.strokeRect(x + 1, y + 1, 6, 6, color, 1);
-                canvas.fill(x + 6, y + 2, 2, 2, color);
-            }
+            case CycleLoopStep ignored -> ChromeButtons.cycleLoop(canvas, x, y, color);
             case CraftStep ignored -> {
                 canvas.fill(x + 1, y + 1, 2, 2, color);
                 canvas.fill(x + 5, y + 1, 2, 2, color);
@@ -1227,9 +1323,8 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
         int badgeInk = cell.hasSelected() ? p.textOnAccent() : stageAccent;
         canvas.fill(bx, by, bw, bh, badgeFill);
         canvas.strokeRect(bx, by, bw, bh, OreUiPaint.withAlpha(stageAccent, 0.68f), 1);
-        Component numComp = Component.literal(numText);
-        int numX = bx + (bw - ChromeText.width(canvas, numComp)) / 2;
-        ChromeText.draw(canvas, numComp, numX, ChromeText.centeredY(by, bh, canvas), badgeInk);
+        int numX = bx + (bw - canvas.font().width(numText)) / 2;
+        rulerBatch.addText(numText, numX, ChromeText.centeredY(by, bh, canvas), badgeInk, false);
     }
 
     private void drawNodeSlot(SceneCanvas canvas, NodeIconHit icon, CirrusPalette p, int mouseX, int mouseY) {
@@ -1239,25 +1334,29 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
                 .getOrDefault(icon.node().stepId(), StepNodeCardRenderer.StepVisuals.empty());
         ComponentStackKey resource = DagRichTooltips.primaryIconOf(icon.node().step(), data);
         long amount = data.outputAmount() > 0L ? data.outputAmount() : data.count();
-        OreUiSlotAmount.drawSlot(canvas, resource, amount, icon.x(), icon.y(), icon.size(), p);
+        int sx = icon.x();
+        int sy = icon.y();
+        int size = icon.size();
+        OreUiPaint.slot(canvas, sx, sy, size, p);
         if (iconSelected) {
-            canvas.strokeRect(icon.x(), icon.y(), icon.size(), icon.size(), p.focusRing(), 1);
+            canvas.strokeRect(sx, sy, size, size, p.focusRing(), 1);
         } else if (iconHover) {
-            canvas.strokeRect(icon.x(), icon.y(), icon.size(), icon.size(), p.stepTint(icon.node().step()).accent(), 1);
+            canvas.strokeRect(sx, sy, size, size, p.stepTint(icon.node().step()).accent(), 1);
         }
+        ContentStack<?, ?> stack = StepNodeCardRenderer.contentStackOf(resource, resolver);
+        if (stack != null && !stack.isEmpty()) {
+            int iconSize = Math.max(8, size - 2);
+            int pad = Math.max(1, (size - iconSize) / 2);
+            rulerBatch.addStack(stack, sx + pad, sy + pad, iconSize);
+        }
+        rulerBatch.addScaledSlotAmount(canvas.font(), sx, sy, size, amount, p);
     }
 
-    private static void drawOverflowSlot(SceneCanvas canvas, int overflow, int x, int y, int size, CirrusPalette p) {
+    private void drawOverflowSlot(SceneCanvas canvas, int overflow, int x, int y, int size, CirrusPalette p) {
         OreUiPaint.slot(canvas, x, y, size, p);
-        Component more = Component.literal("+" + overflow);
-        int mw = ChromeText.width(canvas, more);
-        ChromeText.draw(
-            canvas,
-            more,
-            x + Math.max(1, (size - mw) / 2),
-            ChromeText.centeredY(y, size, canvas),
-            p.focusRing()
-        );
+        String more = "+" + overflow;
+        int mw = canvas.font().width(more);
+        rulerBatch.addText(more, x + Math.max(1, (size - mw) / 2), ChromeText.centeredY(y, size, canvas), p.focusRing(), false);
     }
 
     public @Nullable PlanStep leadStepOf(StageCell cell) {
@@ -1295,46 +1394,173 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
         return maxWait;
     }
 
-    private List<Map.Entry<Integer, List<DagNodeBox>>> orderedLayers() {
+    private List<LayerSummary> orderedLayerSummaries() {
         if (cachedLayersLayout == layout && cachedLayersMode == layoutMode) {
-            return cachedOrderedLayers;
+            return cachedLayerSummaries;
         }
         TreeMap<Integer, List<DagNodeBox>> byLayer = new TreeMap<>();
         for (DagNodeBox node : layout.nodes()) {
             byLayer.computeIfAbsent(node.layer(), ignored -> new ArrayList<>()).add(node);
         }
-        List<Map.Entry<Integer, List<DagNodeBox>>> ordered = new ArrayList<>(byLayer.size());
+        List<LayerSummary> ordered = new ArrayList<>(byLayer.size());
         boolean vertical = isVertical();
         Comparator<DagNodeBox> withinStage = Comparator
                 .comparingDouble((DagNodeBox n) -> vertical ? n.centerX() : n.centerY())
                 .thenComparing(DagNodeBox::stepId);
         for (var entry : byLayer.entrySet()) {
-            entry.getValue().sort(withinStage);
-            ordered.add(Map.entry(entry.getKey(), List.copyOf(entry.getValue())));
+            List<DagNodeBox> layerNodes = entry.getValue();
+            layerNodes.sort(withinStage);
+            List<DagNodeBox> immutable = List.copyOf(layerNodes);
+            float minX = Float.POSITIVE_INFINITY;
+            float maxX = Float.NEGATIVE_INFINITY;
+            float minY = Float.POSITIVE_INFINITY;
+            float maxY = Float.NEGATIVE_INFINITY;
+            float sumCx = 0f;
+            float sumCy = 0f;
+            double maxWait = 0.0;
+            for (int i = 0; i < immutable.size(); i++) {
+                DagNodeBox n = immutable.get(i);
+                if (n.x() < minX) minX = n.x();
+                if (n.maxX() > maxX) maxX = n.maxX();
+                if (n.y() < minY) minY = n.y();
+                if (n.maxY() > maxY) maxY = n.maxY();
+                sumCx += n.centerX();
+                sumCy += n.centerY();
+                maxWait = Math.max(maxWait, n.step().stepCost().passiveWaitSeconds());
+            }
+            int count = Math.max(1, immutable.size());
+            ordered.add(
+                new LayerSummary(
+                    entry.getKey(),
+                    immutable,
+                    Float.isFinite(minX) ? minX : 0f,
+                    Float.isFinite(maxX) ? maxX : 0f,
+                    Float.isFinite(minY) ? minY : 0f,
+                    Float.isFinite(maxY) ? maxY : 0f,
+                    sumCx / count,
+                    sumCy / count,
+                    maxWait
+                )
+            );
         }
         if (layoutMode == DagLayoutMode.horizontalRl || layoutMode == DagLayoutMode.verticalBt) {
             Collections.reverse(ordered);
         }
         cachedLayersLayout = layout;
         cachedLayersMode = layoutMode;
-        cachedOrderedLayers = List.copyOf(ordered);
-        return cachedOrderedLayers;
+        cachedLayerSummaries = List.copyOf(ordered);
+        return cachedLayerSummaries;
+    }
+
+    private void ensureLayerFlags(List<LayerSummary> summaries) {
+        if (cachedFlagsLayout == layout
+                && cachedFlagsMode == layoutMode
+                && cachedFlagsSelected == selectedStepIds
+                && cachedFlagsCritical == criticalStepIds
+                && cachedFlagsBeacons == inlineBeacons
+                && cachedHasSelected.length == summaries.size()) {
+            return;
+        }
+        int n = summaries.size();
+        cachedHasSelected = new boolean[n];
+        cachedHasCritical = new boolean[n];
+        cachedHasBeacon = new boolean[n];
+        cachedLeadSteps = new PlanStep[n];
+        for (int i = 0; i < n; i++) {
+            List<DagNodeBox> nodes = summaries.get(i).nodes();
+            boolean hasSel = false;
+            boolean hasCrit = false;
+            boolean hasBea = false;
+            DagNodeBox lead = nodes.isEmpty() ? null : nodes.get(0);
+            double bestTime = -1.0;
+            boolean leadCriticalLocked = false;
+            for (int k = 0; k < nodes.size(); k++) {
+                DagNodeBox node = nodes.get(k);
+                String id = node.stepId();
+                if (!hasSel && selectedStepIds.contains(id)) {
+                    hasSel = true;
+                }
+                boolean crit = criticalStepIds.contains(id);
+                if (crit) {
+                    hasCrit = true;
+                }
+                if (!hasBea && inlineBeacons.containsKey(id)) {
+                    hasBea = true;
+                }
+                if (!leadCriticalLocked) {
+                    double t = node.step().stepCost().humanActiveSeconds() + node.step().stepCost().passiveWaitSeconds();
+                    if (crit || t > bestTime) {
+                        lead = node;
+                        bestTime = t;
+                        if (crit) {
+                            leadCriticalLocked = true;
+                        }
+                    }
+                }
+            }
+            cachedHasSelected[i] = hasSel;
+            cachedHasCritical[i] = hasCrit;
+            cachedHasBeacon[i] = hasBea;
+            cachedLeadSteps[i] = lead == null ? null : lead.step();
+        }
+        cachedFlagsLayout = layout;
+        cachedFlagsMode = layoutMode;
+        cachedFlagsSelected = selectedStepIds;
+        cachedFlagsCritical = criticalStepIds;
+        cachedFlagsBeacons = inlineBeacons;
+        flagsVersion++;
     }
 
     private List<StageCell> computeCells() {
         int w = width() > 0 ? width() : appliedW;
         int h = height() > 0 ? height() : appliedH;
         if (w <= 0 || h <= 0 || layout.isEmpty()) {
+            cachedCells = List.of();
             return List.of();
         }
-        List<Map.Entry<Integer, List<DagNodeBox>>> ordered = orderedLayers();
+        List<LayerSummary> ordered = orderedLayerSummaries();
         if (ordered.isEmpty()) {
+            cachedCells = List.of();
             return List.of();
         }
-        return isVertical() ? layoutVerticalCells(ordered, w, h) : layoutHorizontalCells(ordered, w, h);
+        ensureLayerFlags(ordered);
+        float camX = viewport.camX();
+        float camY = viewport.camY();
+        float zoom = viewport.zoom();
+        if (cachedCellsLayout == layout
+                && cachedCellsMode == layoutMode
+                && cachedCellsW == w
+                && cachedCellsH == h
+                && cachedCellsAppliedX == appliedX
+                && cachedCellsAppliedY == appliedY
+                && cachedCellsCanvasW == canvasWidth
+                && cachedCellsCanvasH == canvasHeight
+                && cachedCellsScroll == scrollOffsetPx
+                && cachedCellsCamX == camX
+                && cachedCellsCamY == camY
+                && cachedCellsZoom == zoom
+                && cellsCacheStamp == flagsVersion) {
+            return cachedCells;
+        }
+        List<StageCell> built = isVertical() ? layoutVerticalCells(ordered, w, h) : layoutHorizontalCells(ordered, w, h);
+        cachedCellsLayout = layout;
+        cachedCellsMode = layoutMode;
+        cachedCellsW = w;
+        cachedCellsH = h;
+        cachedCellsAppliedX = appliedX;
+        cachedCellsAppliedY = appliedY;
+        cachedCellsCanvasW = canvasWidth;
+        cachedCellsCanvasH = canvasHeight;
+        cachedCellsScroll = scrollOffsetPx;
+        cachedCellsCamX = camX;
+        cachedCellsCamY = camY;
+        cachedCellsZoom = zoom;
+        cellsCacheStamp = flagsVersion;
+        cachedCells = built;
+        return built;
     }
 
-    private List<StageCell> layoutHorizontalCells(List<Map.Entry<Integer, List<DagNodeBox>>> ordered, int w, int h) {
+    private List<StageCell> layoutHorizontalCells(List<LayerSummary> ordered, int w, int h) {
         int stageCount = ordered.size();
         int innerLeft = railPad;
         int innerWidth = Math.max(28, w - railPad * 2);
@@ -1349,11 +1575,10 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
         double totalWeight = 0.0;
         float[] anchors = new float[stageCount];
         for (int i = 0; i < stageCount; i++) {
-            List<DagNodeBox> nodes = ordered.get(i).getValue();
-            weights[i] = 1.0 + 0.24 * Math.min(3, Math.max(0, nodes.size() - 1));
+            LayerSummary summary = ordered.get(i);
+            weights[i] = 1.0 + 0.24 * Math.min(3, Math.max(0, summary.nodes().size() - 1));
             totalWeight += weights[i];
-            float worldCenterX = averageCenterX(nodes);
-            anchors[i] = (float) viewport.worldToScreenX(worldCenterX) - appliedX;
+            anchors[i] = (float) viewport.worldToScreenX(summary.avgCenterX()) - appliedX;
         }
 
         int[] widths = new int[stageCount];
@@ -1378,28 +1603,11 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
         int slotStep = slotSize - 1;
 
         for (int i = 0; i < stageCount; i++) {
-            int layer = ordered.get(i).getKey();
-            List<DagNodeBox> nodes = List.copyOf(ordered.get(i).getValue());
+            LayerSummary summary = ordered.get(i);
+            List<DagNodeBox> nodes = summary.nodes();
             int cw = widths[i];
-            boolean inView = false;
-            boolean hasSelected = false;
-            boolean hasCritical = false;
-            boolean hasBeacon = false;
-            for (DagNodeBox node : nodes) {
-                if (node.maxX() >= visX0 && node.x() <= visX1) {
-                    inView = true;
-                }
-                if (selectedStepIds.contains(node.stepId())) {
-                    hasSelected = true;
-                }
-                if (criticalStepIds.contains(node.stepId())) {
-                    hasCritical = true;
-                }
-                if (inlineBeacons.containsKey(node.stepId())) {
-                    hasBeacon = true;
-                }
-            }
-            List<NodeIconHit> hits = new ArrayList<>();
+            boolean inView = summary.maxX() >= visX0 && summary.minX() <= visX1;
+            List<NodeIconHit> hits = new ArrayList<>(maxIconsPerCell);
             int innerTop = cellY + 2;
             int innerH = Math.max(18, cellH - 5);
             int slotX = cx + 24;
@@ -1417,7 +1625,7 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
             cells.add(
                 new StageCell(
                     i,
-                    layer,
+                    summary.layer(),
                     nodes,
                     cx,
                     cellY,
@@ -1425,9 +1633,9 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
                     cellH,
                     anchors[i],
                     inView,
-                    hasSelected,
-                    hasCritical,
-                    hasBeacon,
+                    cachedHasSelected[i],
+                    cachedHasCritical[i],
+                    cachedHasBeacon[i],
                     List.copyOf(hits)
                 )
             );
@@ -1436,7 +1644,7 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
         return cells;
     }
 
-    private List<StageCell> layoutVerticalCells(List<Map.Entry<Integer, List<DagNodeBox>>> ordered, int w, int h) {
+    private List<StageCell> layoutVerticalCells(List<LayerSummary> ordered, int w, int h) {
         int stageCount = ordered.size();
         int innerTop = railPad + verticalHeaderHeight + 3;
         int innerHeight = Math.max(46, h - innerTop - railPad);
@@ -1455,29 +1663,11 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
         int slotStep = slotSize - 1;
 
         for (int i = 0; i < stageCount; i++) {
-            int layer = ordered.get(i).getKey();
-            List<DagNodeBox> nodes = List.copyOf(ordered.get(i).getValue());
-            float worldCenterY = averageCenterY(nodes);
-            float anchorY = (float) viewport.worldToScreenY(worldCenterY) - appliedY;
-            boolean inView = false;
-            boolean hasSelected = false;
-            boolean hasCritical = false;
-            boolean hasBeacon = false;
-            for (DagNodeBox node : nodes) {
-                if (node.maxY() >= visY0 && node.y() <= visY1) {
-                    inView = true;
-                }
-                if (selectedStepIds.contains(node.stepId())) {
-                    hasSelected = true;
-                }
-                if (criticalStepIds.contains(node.stepId())) {
-                    hasCritical = true;
-                }
-                if (inlineBeacons.containsKey(node.stepId())) {
-                    hasBeacon = true;
-                }
-            }
-            List<NodeIconHit> hits = new ArrayList<>();
+            LayerSummary summary = ordered.get(i);
+            List<DagNodeBox> nodes = summary.nodes();
+            float anchorY = (float) viewport.worldToScreenY(summary.avgCenterY()) - appliedY;
+            boolean inView = summary.maxY() >= visY0 && summary.minY() <= visY1;
+            List<NodeIconHit> hits = new ArrayList<>(maxIconsPerCell);
             int slotX = cellX + 4;
             int slotY = cy + 18;
             if (slotY + slotSize <= cy + chBottomSafe(cellH)) {
@@ -1494,7 +1684,7 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
             cells.add(
                 new StageCell(
                     i,
-                    layer,
+                    summary.layer(),
                     nodes,
                     cellX,
                     cy,
@@ -1502,9 +1692,9 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
                     cellH,
                     anchorY,
                     inView,
-                    hasSelected,
-                    hasCritical,
-                    hasBeacon,
+                    cachedHasSelected[i],
+                    cachedHasCritical[i],
+                    cachedHasBeacon[i],
                     List.copyOf(hits)
                 )
             );
@@ -1518,12 +1708,17 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
     }
 
     private boolean hitsTrack(double localX, double localY) {
-        if (isVertical()) {
-            int tx = width() - railPad - trackThickness - 2;
-            return localX >= tx && localX <= width() && localY >= 0 && localY <= height();
+        int w = width() > 0 ? width() : appliedW;
+        int h = height() > 0 ? height() : appliedH;
+        if (w <= 0 || h <= 0) {
+            return false;
         }
-        int ty = height() - railPad - trackThickness - 2;
-        return localX >= 0 && localX <= width() && localY >= ty && localY <= height();
+        if (isVertical()) {
+            int tx = w - railPad - trackThickness - 2;
+            return localX >= tx && localX <= w && localY >= 0 && localY <= h;
+        }
+        int ty = h - railPad - trackThickness - 2;
+        return localX >= 0 && localX <= w && localY >= ty && localY <= h;
     }
 
     private void scrubTo(double localX, double localY) {
@@ -1546,31 +1741,31 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
         onCameraChanged.run();
     }
 
-    private void updateHover(double localX, double localY) {
-        updateHover(localX, localY, cachedCells.isEmpty() ? computeCells() : cachedCells);
-    }
-
-    private void updateHover(double localX, double localY, List<StageCell> cells) {
+    private void updateHover(double localX, double localY, List<StageCell> cells, long nowMs) {
         Integer nextStage = null;
         String nextNode = null;
         boolean onTrack = hitsTrack(localX, localY);
-        for (StageCell cell : cells) {
-            for (NodeIconHit icon : cell.iconHits()) {
-                if (icon.contains(localX, localY)) {
+        boolean onCells = inCellsViewport(localX, localY) && !hitsCollapseButton(localX, localY);
+        if (onCells) {
+            for (StageCell cell : cells) {
+                for (NodeIconHit icon : cell.iconHits()) {
+                    if (icon.contains(localX, localY)) {
+                        nextStage = cell.displayIndex();
+                        nextNode = icon.node().stepId();
+                        break;
+                    }
+                }
+                if (nextNode != null) {
+                    break;
+                }
+                if (cell.contains(localX, localY)) {
                     nextStage = cell.displayIndex();
-                    nextNode = icon.node().stepId();
                     break;
                 }
             }
-            if (nextNode != null) {
-                break;
-            }
-            if (cell.contains(localX, localY)) {
-                nextStage = cell.displayIndex();
-                break;
-            }
         }
-        if (nextStage == null && onTrack && !cells.isEmpty()) {
+        // Only track-nearest fallback while actively dragging the scrub thumb (grazing the track must not trigger hover)
+        if (nextStage == null && scrubbing && !cells.isEmpty()) {
             double bestDist = Double.MAX_VALUE;
             for (StageCell cell : cells) {
                 double center = isVertical() ? cell.y() + cell.height() * 0.5 : cell.x() + cell.width() * 0.5;
@@ -1580,6 +1775,11 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
                     nextStage = cell.displayIndex();
                 }
             }
+        }
+        if (nextStage == null) {
+            hoverEnteredAtMs = 0L;
+        } else if (hoveredStageIndex == null) {
+            hoverEnteredAtMs = nowMs;
         }
         hoveredStageIndex = nextStage;
         hoveredNodeStepId = nextNode;
@@ -1627,22 +1827,6 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
         cachedTimeLayout = layout;
         cachedTotalPlanTime = total;
         return total;
-    }
-
-    private static float averageCenterX(List<DagNodeBox> nodes) {
-        float sum = 0f;
-        for (DagNodeBox node : nodes) {
-            sum += node.centerX();
-        }
-        return nodes.isEmpty() ? 0f : sum / nodes.size();
-    }
-
-    private static float averageCenterY(List<DagNodeBox> nodes) {
-        float sum = 0f;
-        for (DagNodeBox node : nodes) {
-            sum += node.centerY();
-        }
-        return nodes.isEmpty() ? 0f : sum / nodes.size();
     }
 
     private static float clamp01(double value) {

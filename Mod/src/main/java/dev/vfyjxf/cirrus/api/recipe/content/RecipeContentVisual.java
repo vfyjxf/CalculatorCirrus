@@ -1,6 +1,7 @@
 package dev.vfyjxf.cirrus.api.recipe.content;
 
-import dev.vfyjxf.cirrus.api.content.render.BatchableStackRenderer;
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
+import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cloudlib.util.Checks;
 
@@ -73,11 +74,22 @@ public final class RecipeContentVisual {
         return (int) ((nowMillis / 1000L) % variants.size());
     }
 
-    public void submit(BatchableStackRenderer.Batch batch, int x, int y, int width, int height) {
-        batch.add(currentStack(), x, y, width, height);
+    public void submit(
+        ContentRenderBatch batch,
+        int x,
+        int y,
+        int width,
+        int height,
+        RenderOptions options
+    ) {
+        batch.submitVisual(this, x, y, width, height, options);
     }
 
-    public void submitBase(BatchableStackRenderer.Batch batch, int x, int y, int width, int height) {
-        batch.addBase(currentStack(), x, y, width, height);
+    public void submit(ContentRenderBatch batch, int x, int y, int width, int height) {
+        batch.submitVisual(this, x, y, width, height, RenderOptions.decorated);
+    }
+
+    public void submitBase(ContentRenderBatch batch, int x, int y, int width, int height) {
+        batch.submitVisual(this, x, y, width, height, RenderOptions.baseOnly);
     }
 }

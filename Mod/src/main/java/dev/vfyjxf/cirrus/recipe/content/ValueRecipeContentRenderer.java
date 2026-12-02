@@ -1,24 +1,27 @@
 package dev.vfyjxf.cirrus.recipe.content;
 
-import dev.vfyjxf.cirrus.api.recipe.content.BatchableRecipeContentRenderer;
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
+import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
+import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.content.ValueContent;
-import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 
-public final class ValueRecipeContentRenderer implements BatchableRecipeContentRenderer<ValueContent<?>> {
+public final class ValueRecipeContentRenderer implements RecipeContentRenderer<ValueContent<?>> {
 
     public static final ValueRecipeContentRenderer instance = new ValueRecipeContentRenderer();
 
     private ValueRecipeContentRenderer() {}
 
     @Override
-    public void render(
-        GuiGraphics graphics,
+    public void submit(
+        ContentRenderBatch batch,
         ValueContent<?> content,
         int visualIndex,
+        int x,
+        int y,
         int width,
         int height,
-        float delta
+        RenderOptions options
     ) {}
 
     @Override

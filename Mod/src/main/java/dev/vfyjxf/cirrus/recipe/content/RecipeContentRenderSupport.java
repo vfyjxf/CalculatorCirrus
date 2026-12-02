@@ -1,18 +1,18 @@
 package dev.vfyjxf.cirrus.recipe.content;
 
 import dev.vfyjxf.cirrus.api.CirrusTypes;
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
+import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
 import dev.vfyjxf.cirrus.api.content.render.StackRenderer;
 import dev.vfyjxf.cirrus.api.content.value.ContentKind;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.ContentValue;
 import dev.vfyjxf.cirrus.api.content.value.ContentVariant;
-import dev.vfyjxf.cirrus.api.recipe.content.BatchableRecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.TooltipContext;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.TooltipStack;
-import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -29,75 +29,23 @@ final class RecipeContentRenderSupport {
 
     private RecipeContentRenderSupport() {}
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    static void renderBaseStack(GuiGraphics graphics, ContentStack<?, ?> stack, int width, int height, float delta) {
-        renderBaseStackAt(graphics, stack, 0, 0, width, height, delta);
-    }
-
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    static void renderBaseStackAt(
-        GuiGraphics graphics,
-        ContentStack<?, ?> stack,
+    static void submitContentStack(
+        ContentRenderBatch batch,
+        RecipeContent content,
+        ContentStack<?, ?> rawStack,
         int x,
         int y,
         int width,
         int height,
-        float delta
+        RenderOptions options
     ) {
-        ContentStack<?, ?> visual = visualStack(stack);
+        ContentStack<?, ?> visual = options.hasAnyDecoration()
+                ? stackForTooltipDisplay(content, rawStack)
+                : visualStack(rawStack);
         if (visual.isEmpty()) {
             return;
         }
-        StackRenderer renderer = StackRenderer.getStackRenderer(visual.type());
-        renderer.renderBaseAt(graphics, visual, x, y, width, height, delta);
-    }
-
-    static void submitBaseStack(
-        BatchableRecipeContentRenderer.Batch batch,
-        ContentStack<?, ?> stack,
-        int x,
-        int y,
-        int width,
-        int height
-    ) {
-        ContentStack<?, ?> visual = visualStack(stack);
-        if (visual.isEmpty()) {
-            return;
-        }
-        batch.addBaseStack(visual, x, y, width, height);
-    }
-
-    @SuppressWarnings({"rawtypes", "unchecked"})
-    static void renderStackAt(
-        GuiGraphics graphics,
-        ContentStack<?, ?> stack,
-        int x,
-        int y,
-        int width,
-        int height,
-        float delta
-    ) {
-        ContentStack<?, ?> visual = visualStack(stack);
-        if (visual.isEmpty()) {
-            return;
-        }
-        StackRenderer renderer = StackRenderer.getStackRenderer(visual.type());
-        renderer.renderAt(graphics, visual, x, y, width, height, delta);
-    }
-
-    static void submitStack(
-        BatchableRecipeContentRenderer.Batch batch,
-        ContentStack<?, ?> stack,
-        int x,
-        int y,
-        int width,
-        int height
-    ) {
-        ContentStack<?, ?> visual = visualStack(stack);
-        if (visual.isEmpty()) {
-            return;
-        }
-        batch.addStack(visual, x, y, width, height);
+        batch.submitStack(visual, x, y, width, height, options);
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})

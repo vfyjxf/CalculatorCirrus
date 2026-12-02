@@ -70,7 +70,26 @@ public final class DefaultDomainProfileProvider implements BaseBoundaryProvider 
             ComponentStackKey.ofItem(Items.ECHO_SHARD),
             ComponentStackKey.ofItem(Items.BLAZE_ROD),
             ComponentStackKey.ofItem(Items.ENDER_PEARL),
-            ComponentStackKey.ofItem(Items.GHAST_TEAR)
+            ComponentStackKey.ofItem(Items.GHAST_TEAR),
+            // Unobtainable operator / creative / technical blocks (not in certifiedNatural => strictly unacquirable)
+            ComponentStackKey.ofItem(Items.BARRIER),
+            ComponentStackKey.ofItem(Items.STRUCTURE_VOID),
+            ComponentStackKey.ofItem(Items.STRUCTURE_BLOCK),
+            ComponentStackKey.ofItem(Items.JIGSAW),
+            ComponentStackKey.ofItem(Items.COMMAND_BLOCK),
+            ComponentStackKey.ofItem(Items.CHAIN_COMMAND_BLOCK),
+            ComponentStackKey.ofItem(Items.REPEATING_COMMAND_BLOCK),
+            ComponentStackKey.ofItem(Items.COMMAND_BLOCK_MINECART),
+            ComponentStackKey.ofItem(Items.LIGHT),
+            ComponentStackKey.ofItem(Items.DEBUG_STICK),
+            ComponentStackKey.ofItem(Items.BEDROCK),
+            ComponentStackKey.ofItem(Items.SPAWNER),
+            ComponentStackKey.ofItem(Items.TRIAL_SPAWNER),
+            ComponentStackKey.ofItem(Items.VAULT),
+            ComponentStackKey.ofItem(Items.REINFORCED_DEEPSLATE),
+            ComponentStackKey.ofItem(Items.KNOWLEDGE_BOOK),
+            ComponentStackKey.ofItem(Items.END_PORTAL_FRAME),
+            ComponentStackKey.ofItem(Items.BUDDING_AMETHYST)
         );
 
         Set<ComponentStackKey> certifiedNatural = Set.of(

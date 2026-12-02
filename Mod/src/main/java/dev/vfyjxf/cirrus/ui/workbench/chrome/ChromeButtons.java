@@ -197,6 +197,89 @@ public final class ChromeButtons {
         canvas.fill(x + 7, y + 5, 1, 3, color);
     }
 
+    /**
+     * Crisp 8x8 symmetric clockwise dual-arrow cycle loop glyph (pixel-aligned for OreUI headers & badges).
+     */
+    public static void cycleLoop(SceneCanvas canvas, int x, int y, int color) {
+        // Top arrow (left -> right) with 3px arrowhead at right
+        canvas.fill(x + 5, y, 1, 1, color);
+        canvas.fill(x + 1, y + 1, 6, 1, color);
+        canvas.fill(x + 5, y + 2, 1, 1, color);
+        // Left ascending leg & right descending leg with clean 1px breathing gaps before arrowheads
+        canvas.fill(x, y + 2, 1, 3, color);
+        canvas.fill(x + 7, y + 3, 1, 3, color);
+        // Bottom arrow (right -> left) with 3px arrowhead at left
+        canvas.fill(x + 2, y + 5, 1, 1, color);
+        canvas.fill(x + 1, y + 6, 6, 1, color);
+        canvas.fill(x + 2, y + 7, 1, 1, color);
+    }
+
+    /**
+     * Crisp 8x8 inward-facing four right-angle corner brackets converging on the center (inverse of
+     * {@link #zenGlyph}) for OreUI focus/recenter buttons.
+     */
+    public static void focusInwardBrackets(SceneCanvas canvas, int x, int y, int color) {
+        // Top-left inward bracket (⌟)
+        canvas.fill(x + 2, y, 1, 3, color);
+        canvas.fill(x, y + 2, 3, 1, color);
+        // Top-right inward bracket (⌞)
+        canvas.fill(x + 5, y, 1, 3, color);
+        canvas.fill(x + 5, y + 2, 3, 1, color);
+        // Bottom-left inward bracket (⌝)
+        canvas.fill(x, y + 5, 3, 1, color);
+        canvas.fill(x + 2, y + 5, 1, 3, color);
+        // Bottom-right inward bracket (⌜)
+        canvas.fill(x + 5, y + 5, 3, 1, color);
+        canvas.fill(x + 5, y + 5, 1, 3, color);
+    }
+
+    /**
+     * Crisp 9x7 inward port glyph ({@code [→}) representing external feeds entering a compound bay.
+     */
+    public static void portImport(SceneCanvas canvas, int x, int y, int color) {
+        // Left boundary bracket '['
+        canvas.fill(x, y, 2, 1, color);
+        canvas.fill(x, y, 1, 7, color);
+        canvas.fill(x, y + 6, 2, 1, color);
+        // Right-pointing entry arrow '→'
+        canvas.fill(x + 2, y + 3, 7, 1, color);
+        canvas.fill(x + 7, y + 2, 1, 1, color);
+        canvas.fill(x + 7, y + 4, 1, 1, color);
+        canvas.fill(x + 6, y + 1, 1, 1, color);
+        canvas.fill(x + 6, y + 5, 1, 1, color);
+    }
+
+    /**
+     * Crisp 9x7 outward port glyph ({@code →]}) representing net outputs exiting a compound bay.
+     */
+    public static void portExport(SceneCanvas canvas, int x, int y, int color) {
+        // Right-pointing exit arrow '→'
+        canvas.fill(x, y + 3, 7, 1, color);
+        canvas.fill(x + 5, y + 2, 1, 1, color);
+        canvas.fill(x + 5, y + 4, 1, 1, color);
+        canvas.fill(x + 4, y + 1, 1, 1, color);
+        canvas.fill(x + 4, y + 5, 1, 1, color);
+        // Right boundary bracket ']'
+        canvas.fill(x + 7, y, 2, 1, color);
+        canvas.fill(x + 8, y, 1, 7, color);
+        canvas.fill(x + 7, y + 6, 2, 1, color);
+    }
+
+    /**
+     * Crisp 7x7 target reticle glyph for OreUI focus/center buttons.
+     */
+    public static void focusReticle(SceneCanvas canvas, int x, int y, int color) {
+        canvas.fill(x + 3, y, 1, 1, color);
+        canvas.fill(x + 2, y + 1, 3, 1, color);
+        canvas.fill(x + 1, y + 2, 1, 3, color);
+        canvas.fill(x + 5, y + 2, 1, 3, color);
+        canvas.fill(x, y + 3, 2, 1, color);
+        canvas.fill(x + 3, y + 3, 1, 1, color);
+        canvas.fill(x + 5, y + 3, 2, 1, color);
+        canvas.fill(x + 2, y + 5, 3, 1, color);
+        canvas.fill(x + 3, y + 6, 1, 1, color);
+    }
+
     public static void drawMiniItem(
         SceneCanvas canvas,
         @Nullable ComponentStackKey resource,

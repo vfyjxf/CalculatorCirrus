@@ -2,12 +2,13 @@ package dev.vfyjxf.cirrus.ui.widget.calculator.page;
 
 import com.mojang.blaze3d.platform.InputConstants;
 import dev.vfyjxf.cirrus.api.CirrusTypes;
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
+import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.planning.tag.CanonicalRecipeTag;
 import dev.vfyjxf.cirrus.api.recipe.RecipeApi;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
-import dev.vfyjxf.cirrus.api.recipe.content.BatchableRecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
@@ -4437,26 +4438,25 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                     true
                 );
             }
-            BatchableRecipeContentRenderer.Batch batch = BatchableRecipeContentRenderer.Batch
-                    .create(canvas.layeredGraphics(), partialTicks);
-            for (int index = first; index <= last; index++) {
-                SystemRecipeSelection selection = selections.get(index);
-                RowLayout layout = rowLayout(selection, index);
-                if (layout.outputWidth() <= 0) {
-                    continue;
+            ContentRenderBatch.render(canvas, partialTicks, batch -> {
+                for (int index = first; index <= last; index++) {
+                    SystemRecipeSelection selection = selections.get(index);
+                    RowLayout layout = rowLayout(selection, index);
+                    if (layout.outputWidth() <= 0) {
+                        continue;
+                    }
+                    RecipeContentSlotsWidget.submitContents(
+                        batch,
+                        visualCache,
+                        selection.outputPreviews(),
+                        layout.outputX(),
+                        layout.outputY(),
+                        listOutputSlotLimit,
+                        listOutputSlotGap,
+                        true
+                    );
                 }
-                RecipeContentSlotsWidget.submitContents(
-                    batch,
-                    visualCache,
-                    selection.outputPreviews(),
-                    layout.outputX(),
-                    layout.outputY(),
-                    listOutputSlotLimit,
-                    listOutputSlotGap,
-                    true
-                );
-            }
-            batch.flush();
+            });
             Font font = context().font();
             canvas.textBatch(text -> {
                 for (int index = first; index <= last; index++) {
@@ -4869,10 +4869,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                 renderChrome(canvas, plan, mouseX, mouseY);
                 renderSlotBackgrounds(canvas, plan);
                 if (plan.hasVisibleCards()) {
-                    BatchableRecipeContentRenderer.Batch batch = BatchableRecipeContentRenderer.Batch
-                            .create(canvas.layeredGraphics(), partialTicks);
-                    submitVisibleSlotContents(batch, plan);
-                    batch.flush();
+                    ContentRenderBatch.render(canvas, partialTicks, batch -> submitVisibleSlotContents(batch, plan));
                     renderVisibleSlotAmounts(canvas, plan);
                 }
                 renderText(canvas, plan);
@@ -5687,7 +5684,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             }
         }
 
-        private void submitVisibleSlotContents(BatchableRecipeContentRenderer.Batch batch, RenderPlan plan) {
+        private void submitVisibleSlotContents(ContentRenderBatch batch, RenderPlan plan) {
             int stride = RecipeContentSlotWidget.slotSize - 1;
             for (int i = 0; i < plan.cardCount(); i++) {
                 PlannedCard card = plan.card(i);
@@ -7145,7 +7142,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             }
 
             private void submitSlotVisuals(
-                BatchableRecipeContentRenderer.Batch batch,
+                ContentRenderBatch batch,
                 LocalClip clip,
                 int limit,
                 int x,
@@ -7158,19 +7155,20 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                 for (int i = 0; i < visible; i++) {
                     RecipeContentVisual visual = slotVisuals[i];
                     if (visual != null && visual.notEmpty() && intersects(clip, y, RecipeContentSlotWidget.slotSize)) {
-                        batch.addBaseVisual(
+                        batch.submitVisual(
                             visual,
                             x + i * stride + RecipeContentSlotsWidget.slotBorder,
                             y + RecipeContentSlotsWidget.slotBorder,
                             RecipeContentSlotsWidget.contentSize,
-                            RecipeContentSlotsWidget.contentSize
+                            RecipeContentSlotsWidget.contentSize,
+                            RenderOptions.baseOnly
                         );
                     }
                 }
             }
 
             private void submitFormulaVisuals(
-                BatchableRecipeContentRenderer.Batch batch,
+                ContentRenderBatch batch,
                 LocalClip clip,
                 int inShown,
                 int inX,
@@ -7187,24 +7185,25 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                 int inVis = Math.min(formulaInCount, Math.max(0, inShown));
                 for (int i = 0; i < inVis; i++) {
                     if (i < inList.size() && inList.get(i) instanceof DurabilityContent durability) {
-                        batch.add(
+                        batch.submitRecipeContent(
                             durability,
-                            ExecutionOverlayContentHelper.currentVisualIndex(durability),
                             inX + i * stride + RecipeContentSlotsWidget.slotBorder,
                             y + RecipeContentSlotsWidget.slotBorder,
                             RecipeContentSlotsWidget.contentSize,
-                            RecipeContentSlotsWidget.contentSize
+                            RecipeContentSlotsWidget.contentSize,
+                            RenderOptions.baseOnly
                         );
                         continue;
                     }
                     RecipeContentVisual visual = formulaInVisuals[i];
                     if (visual != null && visual.notEmpty()) {
-                        batch.addBaseVisual(
+                        batch.submitVisual(
                             visual,
                             inX + i * stride + RecipeContentSlotsWidget.slotBorder,
                             y + RecipeContentSlotsWidget.slotBorder,
                             RecipeContentSlotsWidget.contentSize,
-                            RecipeContentSlotsWidget.contentSize
+                            RecipeContentSlotsWidget.contentSize,
+                            RenderOptions.baseOnly
                         );
                     }
                 }
@@ -7212,12 +7211,13 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                 for (int i = 0; i < outVis; i++) {
                     RecipeContentVisual visual = formulaOutVisuals[i];
                     if (visual != null && visual.notEmpty()) {
-                        batch.addBaseVisual(
+                        batch.submitVisual(
                             visual,
                             outX + i * stride + RecipeContentSlotsWidget.slotBorder,
                             y + RecipeContentSlotsWidget.slotBorder,
                             RecipeContentSlotsWidget.contentSize,
-                            RecipeContentSlotsWidget.contentSize
+                            RecipeContentSlotsWidget.contentSize,
+                            RenderOptions.baseOnly
                         );
                     }
                 }

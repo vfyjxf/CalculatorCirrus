@@ -317,6 +317,7 @@ cirrus:
         recenter_desc: 把镜头居中到当前选中的步骤。
         recenter_title: 居中当前步骤
         tab_flow: 流程
+        tip_machine_footer: 按住 [Shift] 固定 · 点击设为同类别默认机器 · Alt+点击仅修改此步骤
         tip_stage_footer: 点阶段聚焦 · 点物品跳到对应步骤
         tip_step_footer: 点击查看详情 · 拖动移位 · 右键更多操作
         track_badge: 定位
@@ -522,5 +523,28 @@ cirrus.ui.workbench.theme.light_short: 浅色
 cirrus.ui.workbench.timeline.recipes_evaluated: 评估配方
 cirrus.ui.workbench.timeline.solve_time: 计算耗时
 cirrus.ui.workbench.timeline.subgraph_nodes: 涉及物品
+cirrus.ui.workbench.assistant.apply: 应用
+cirrus.ui.workbench.assistant.apply_next: 应用并继续
+cirrus.ui.workbench.assistant.skip_continue: 跳过并继续
+cirrus.ui.workbench.flow.sub.role_input: 输入
+cirrus.ui.workbench.flow.sub.role_output: 输出
+cirrus.ui.workbench.flow.sub.role_catalyst: 催化剂
+cirrus.ui.workbench.flow.sub.role_seed: 循环种子
+cirrus.ui.workbench.flow.sub.role_feed: 净投入
+cirrus.ui.workbench.flow.sub.role_acquire: 获取来源
+cirrus.ui.workbench.flow.sub.role_pull: 产线拉取
+cirrus.ui.workbench.flow.sub.amount: 总量
+cirrus.ui.workbench.flow.sub.per_batch: 单批用量
+cirrus.ui.workbench.flow.sub.batches: 批次数
+cirrus.ui.workbench.flow.sub.flow_title: 合成流向
+cirrus.ui.workbench.flow.sub.convert_title: 转换流向
+cirrus.ui.workbench.flow.sub.cycle_title: 循环净流向
+cirrus.ui.workbench.flow.sub.catalysts: 催化剂 / 工具
+cirrus.ui.workbench.flow.sub.time_title: 步骤耗时明细
+cirrus.ui.workbench.flow.sub.time_total: 总耗时
+cirrus.ui.workbench.flow.sub.time_active: 人工操作
+cirrus.ui.workbench.flow.sub.time_wait: 机器等待
+cirrus.ui.workbench.flow.sub.advisory_title: 配方提示
+cirrus.ui.workbench.flow.sub.context_title: 工艺条件
 cirrus.ui.workbench.topbar.demands: 目标
 cirrus.ui.workbench.topbar.zen_short: 专注

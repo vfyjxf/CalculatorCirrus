@@ -1,10 +1,13 @@
 package dev.vfyjxf.cirrus.planning.core.service;
 
+import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionOracle;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.OwnedMachineGroup;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningContext;
+import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
+import dev.vfyjxf.cirrus.api.planning.cost.PreferenceModifiers;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledCycleMacro;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
@@ -14,6 +17,7 @@ import dev.vfyjxf.cirrus.api.planning.human.CostOverrideRule;
 import dev.vfyjxf.cirrus.api.planning.human.CycleBreakRule;
 import dev.vfyjxf.cirrus.api.planning.human.DecisionOption;
 import dev.vfyjxf.cirrus.api.planning.human.DecisionPrompt;
+import dev.vfyjxf.cirrus.api.planning.human.DecisionPromptKind;
 import dev.vfyjxf.cirrus.api.planning.human.DeclareOwnedMachineFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceRule;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceScope;
@@ -120,10 +124,17 @@ final class PlanningSessionImpl implements PlanningSession {
                 .withInventory(delta.inventory)
                 .withFacilities(delta.facilities)
                 .withOracleAndGuidance(nextOracle, nextGuidance);
+        PlanningProfile nextProfile = current.request().profile();
+        if (delta.stockOverridden
+                && nextProfile.modifiers().stockMode() == PreferenceModifiers.StockReferenceMode.ignore) {
+            nextProfile = nextProfile.withModifiers(
+                nextProfile.modifiers().withStockMode(PreferenceModifiers.StockReferenceMode.expectedFirst)
+            );
+        }
         PlanningRequest nextReq = new PlanningRequest(
             current.request().targets(),
             nextCtx,
-            current.request().profile(),
+            nextProfile,
             current.request().budget()
         );
 
@@ -210,7 +221,8 @@ final class PlanningSessionImpl implements PlanningSession {
             }
         }
         if (matchedPrompt == null) {
-            throw new IllegalArgumentException("Unknown promptId: " + apf.promptId());
+            delta.dismissedPromptIds.add(apf.promptId());
+            return;
         }
         DecisionOption matchedOption = null;
         for (DecisionOption o : matchedPrompt.options()) {
@@ -229,8 +241,8 @@ final class PlanningSessionImpl implements PlanningSession {
         appendRules(matchedOption.compiledRules(), apf.persistToWorld(), delta);
         if (matchedOption.followUp().isPresent()) {
             HumanFeedback follow = matchedOption.followUp().get();
-            if (follow instanceof DeclareOwnedMachineFeedback dmf && apf.persistToWorld() && !dmf.persistToWorld()) {
-                follow = new DeclareOwnedMachineFeedback(dmf.machine(), dmf.ownedCount(), true);
+            if (follow instanceof DeclareOwnedMachineFeedback dmf) {
+                follow = new DeclareOwnedMachineFeedback(dmf.machine(), dmf.ownedCount(), apf.persistToWorld());
             }
             applyFeedback(follow, delta);
         }
@@ -261,6 +273,13 @@ final class PlanningSessionImpl implements PlanningSession {
             oldFac.automatedRecipes(),
             oldFac.unlockedSystems()
         );
+        // Dismiss any active machineAvailability prompt for this machine so answering via follow-up or stepper clears it.
+        for (DecisionPrompt p : current.result().decisionPrompts()) {
+            if (p.kind() == DecisionPromptKind.machineAvailability && promptMatchesMachine(p, dmf.machine())) {
+                delta.dismissedPromptIds.add(p.promptId());
+                service.recordPromptAnswered(p.questionKey());
+            }
+        }
         if (dmf.persistToWorld() && machinePersistenceListener != null) {
             machinePersistenceListener.accept(dmf);
         }
@@ -268,6 +287,61 @@ final class PlanningSessionImpl implements PlanningSession {
 
     private void applyOverrideStock(OverrideStockFeedback osf, MutableDelta delta) {
         delta.inventory = delta.inventory.withOverriddenStock(osf.resource(), osf.newAvailableAmount());
+        delta.stockOverridden = true;
+        // Dismiss matching supply/catalyst/field-trip prompts for this resource when stock is explicitly declared.
+        for (DecisionPrompt p : current.result().decisionPrompts()) {
+            if ((p.kind() == DecisionPromptKind.baseOrSupplyBoundary
+                    || p.kind() == DecisionPromptKind.reusableCatalystCheck
+                    || p.kind() == DecisionPromptKind.fieldTripConfirm)
+                    && promptMatchesResource(p, osf.resource())) {
+                delta.dismissedPromptIds.add(p.promptId());
+                service.recordPromptAnswered(p.questionKey());
+                if (p.kind() == DecisionPromptKind.reusableCatalystCheck && osf.newAvailableAmount() > 0L) {
+                    appendRules(
+                        List.of(
+                            new ResourceRule(
+                                "rule:cat_own:" + osf.resource().canonicalKey(),
+                                GuidanceScope.session,
+                                RuleStrength.hardPin,
+                                osf.resource(),
+                                true
+                            )
+                        ),
+                        false,
+                        delta
+                    );
+                }
+            }
+        }
+    }
+
+    private static boolean promptMatchesMachine(DecisionPrompt prompt, MachineEntry machine) {
+        for (DecisionOption opt : prompt.options()) {
+            for (GuidanceRule r : opt.compiledRules()) {
+                if (r instanceof MachineRule mr && (mr.machine().equals(machine) || mr.machine().matches(machine))) {
+                    return true;
+                }
+            }
+            if (opt.followUp().isPresent()
+                    && opt.followUp().get() instanceof DeclareOwnedMachineFeedback dmf
+                    && (dmf.machine().equals(machine) || dmf.machine().matches(machine))) {
+                return true;
+            }
+        }
+        return prompt.promptId().equals("prompt:machine:" + machine.canonicalKey());
+    }
+
+    private static boolean promptMatchesResource(DecisionPrompt prompt, ComponentStackKey resource) {
+        var base = resource.withoutComponents();
+        for (DecisionOption opt : prompt.options()) {
+            for (GuidanceRule r : opt.compiledRules()) {
+                if (r instanceof ResourceRule rr
+                        && (rr.resource().equals(resource) || rr.resource().withoutComponents().equals(base))) {
+                    return true;
+                }
+            }
+        }
+        return prompt.questionKey().subjectId().equals(resource.canonicalKey());
     }
 
     private void applyPinRecipe(PinResourceRecipeFeedback prf, MutableDelta delta) {
@@ -440,8 +514,9 @@ final class PlanningSessionImpl implements PlanningSession {
         if (rules == null || rules.isEmpty()) {
             return;
         }
+        GuidanceScope targetScope = persistToWorld ? GuidanceScope.worldSave : GuidanceScope.session;
         for (GuidanceRule raw : rules) {
-            GuidanceRule effective = persistToWorld ? withScope(raw, GuidanceScope.worldSave) : raw;
+            GuidanceRule effective = withScope(raw, targetScope);
             delta.sessionRules.add(effective);
             if (persistToWorld && guidanceStore != null) {
                 GuidanceRule previous = findExistingWorldSaveRule(effective.ruleId());
@@ -514,6 +589,7 @@ final class PlanningSessionImpl implements PlanningSession {
         final List<GuidanceRule> sessionRules;
         final Set<String> dismissedPromptIds;
         final List<WorldSaveMutation> worldSaveMutations = new ArrayList<>();
+        boolean stockOverridden;
 
         MutableDelta(
             InventorySnapshot inventory,

@@ -1,5 +1,7 @@
 package dev.vfyjxf.cirrus.ui.widget.calculator.calc;
 
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
+import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
@@ -272,46 +274,54 @@ public class RecipeContentSlotWidget extends Widget implements OreUiTooltipProvi
             }
             return;
         }
-        RecipeContentRenderer<RecipeContent> renderer = renderer();
-        int count = renderer.visualCount(content);
+        int count = renderer().visualCount(content);
         if (count <= 0) {
             return;
         }
-        var graphics = canvas.layeredGraphics();
+        int visualIndex = currentVisualIndex(count);
         if (content instanceof DurabilityContent) {
-            renderer.renderDecoratedAt(
-                graphics,
-                content,
-                currentVisualIndex(count),
-                slotBorder,
-                slotBorder,
-                contentSize,
-                contentSize,
-                partialTicks
+            ContentRenderBatch.render(
+                canvas,
+                partialTicks,
+                batch -> batch.submitRecipeContent(
+                    content,
+                    visualIndex,
+                    slotBorder,
+                    slotBorder,
+                    contentSize,
+                    contentSize,
+                    RenderOptions.decorated
+                )
             );
             return;
         }
         if (decorated && content.amount() <= 1L) {
-            renderer.renderDecoratedAt(
-                graphics,
-                content,
-                currentVisualIndex(count),
-                slotBorder,
-                slotBorder,
-                contentSize,
-                contentSize,
-                partialTicks
+            ContentRenderBatch.render(
+                canvas,
+                partialTicks,
+                batch -> batch.submitRecipeContent(
+                    content,
+                    visualIndex,
+                    slotBorder,
+                    slotBorder,
+                    contentSize,
+                    contentSize,
+                    RenderOptions.decorated
+                )
             );
         } else {
-            renderer.renderAt(
-                graphics,
-                content,
-                currentVisualIndex(count),
-                slotBorder,
-                slotBorder,
-                contentSize,
-                contentSize,
-                partialTicks
+            ContentRenderBatch.render(
+                canvas,
+                partialTicks,
+                batch -> batch.submitRecipeContent(
+                    content,
+                    visualIndex,
+                    slotBorder,
+                    slotBorder,
+                    contentSize,
+                    contentSize,
+                    RenderOptions.baseOnly
+                )
             );
             if (decorated && content.amount() > 1L) {
                 OreUiSlotAmount.drawInSlot(canvas, 0, 0, width(), content.amount(), CirrusUiTheme.palette(this));

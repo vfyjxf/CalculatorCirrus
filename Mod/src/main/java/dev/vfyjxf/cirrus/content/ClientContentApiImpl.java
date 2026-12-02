@@ -80,9 +80,14 @@ public final class ClientContentApiImpl extends ContentApiImpl {
             "HandlerEntryRenderer should only be used on client side!"
         );
         MachineEntryRenderer<T> handlerEntryRenderer = (MachineEntryRenderer<T>) handlerEntryRenderers.get(type);
-        if (handlerEntryRenderer == null) {
-            throw new IllegalStateException("No renderer found for handler entry type: " + type);
+        if (handlerEntryRenderer != null) {
+            return handlerEntryRenderer;
         }
-        return handlerEntryRenderer;
+        for (Map.Entry<Class<? extends MachineEntry>, MachineEntryRenderer<?>> entry : handlerEntryRenderers.entrySet()) {
+            if (entry.getKey().isAssignableFrom(type)) {
+                return (MachineEntryRenderer<T>) entry.getValue();
+            }
+        }
+        throw new IllegalStateException("No renderer found for handler entry type: " + type);
     }
 }

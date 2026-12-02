@@ -83,6 +83,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
     private final Set<ComponentStackKey> sourcePackingLeaves;
     private final Set<ComponentStackKey> unresolvedOutputs;
     private final Set<ComponentStackKey> dormantResources;
+    private final Map<ComponentStackKey, Long> uncertifiedHandYield;
     private final BaseBoundarySnapshot baseBoundary;
     private final @Nullable HumanGuidanceView guidance;
     private final List<AcquisitionEstimatorSpi> estimatorSpis;
@@ -129,6 +130,9 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         this.sourcePackingLeaves = allowFallbackLeafGather
                 ? computeClosedSourceSccLeaves(graph, this.baseBoundary, this.unresolvedOutputs)
                 : Set.of();
+        this.uncertifiedHandYield = allowFallbackLeafGather && !this.baseBoundary.certifiedNaturalResources().isEmpty()
+                ? computeUncertifiedHandYield(graph, this.baseBoundary, this.producibleResources)
+                : Map.of();
         this.dormantResources = Set.of();
         this.guidance = guidance;
         this.estimatorSpis = sortSpis(estimatorSpis);
@@ -141,6 +145,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         this.sourcePackingLeaves = Set.of();
         this.unresolvedOutputs = Set.of();
         this.dormantResources = Set.of();
+        this.uncertifiedHandYield = Map.of();
         this.baseBoundary = BaseBoundarySnapshot.empty;
         this.guidance = null;
         this.estimatorSpis = List.of();
@@ -153,6 +158,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         Set<ComponentStackKey> sourcePackingLeaves,
         Set<ComponentStackKey> unresolvedOutputs,
         Set<ComponentStackKey> dormantResources,
+        Map<ComponentStackKey, Long> uncertifiedHandYield,
         BaseBoundarySnapshot baseBoundary,
         @Nullable HumanGuidanceView guidance,
         List<AcquisitionEstimatorSpi> estimatorSpis,
@@ -163,11 +169,59 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         this.sourcePackingLeaves = sourcePackingLeaves;
         this.unresolvedOutputs = unresolvedOutputs;
         this.dormantResources = dormantResources;
+        this.uncertifiedHandYield = uncertifiedHandYield;
         this.baseBoundary = baseBoundary;
         this.guidance = guidance;
         this.estimatorSpis = estimatorSpis;
         this.spiContext = spiContext;
         this.allowFallbackLeafGather = allowFallbackLeafGather;
+    }
+
+    private static Map<ComponentStackKey, Long> computeUncertifiedHandYield(
+        CompiledRecipeGraph graph,
+        BaseBoundarySnapshot boundary,
+        Set<ComponentStackKey> producible
+    ) {
+        Map<ComponentStackKey, Long> yields = new HashMap<>();
+        int count = graph.stats().compiledRecipes();
+        for (int cid = 0; cid < count; cid++) {
+            CompiledRecipe r = graph.recipeByCompactId(cid).orElse(null);
+            if (r == null
+                    || graph.admissionOf(r.key().systemId()) == SystemAdmission.optInOnly
+                    || r.inputs().isEmpty()
+                    || r.outputs().isEmpty()) {
+                continue;
+            }
+            boolean isHandOrCrafting = r.machineRequirement().handCraftable()
+                    || "crafting".equals(r.key().systemId().path());
+            if (!isHandOrCrafting && r.inputs().size() != 1) {
+                continue;
+            }
+            long minRatio = isHandOrCrafting ? 2L : 4L;
+            for (InputSlot in : r.inputs()) {
+                if (in.candidates().size() != 1) {
+                    continue;
+                }
+                ComponentStackKey cand = in.candidates().get(0);
+                if (boundary.isCertifiedNatural(cand) || producible.contains(cand)) {
+                    continue;
+                }
+                long inAmt = Math.max(1L, in.amountPerBatch());
+                for (var out : r.outputs()) {
+                    if (out.resource().stackType().quantity() != 1L) {
+                        continue;
+                    }
+                    long outAmt = out.amountPerBatch();
+                    if (outAmt > inAmt) {
+                        long ratio = Math.min(64L, (outAmt + inAmt - 1L) / inAmt);
+                        if (ratio >= minRatio) {
+                            yields.merge(cand, ratio, Math::max);
+                        }
+                    }
+                }
+            }
+        }
+        return yields.isEmpty() ? Map.of() : Map.copyOf(yields);
     }
 
     private static List<AcquisitionEstimatorSpi> sortSpis(@Nullable List<AcquisitionEstimatorSpi> spis) {
@@ -695,6 +749,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
             sourcePackingLeaves,
             unresolvedOutputs,
             dormantResources,
+            uncertifiedHandYield,
             baseBoundary,
             newGuidance,
             estimatorSpis,
@@ -710,6 +765,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
             sourcePackingLeaves,
             unresolvedOutputs,
             copy,
+            uncertifiedHandYield,
             baseBoundary,
             guidance,
             estimatorSpis,
@@ -724,10 +780,37 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
             sourcePackingLeaves,
             unresolvedOutputs,
             dormantResources,
+            uncertifiedHandYield,
             baseBoundary,
             guidance,
             estimatorSpis,
             context,
+            allowFallbackLeafGather
+        );
+    }
+
+    /**
+     * Derives a query-scoped oracle reusing this instance's precomputed graph SCC/hand-yield tables
+     * when the {@link BaseBoundarySnapshot} is unchanged (avoids ~50-80ms graph-wide recomputation).
+     */
+    public DefaultAcquisitionOracle withQueryContext(
+        @Nullable HumanGuidanceView newGuidance,
+        List<AcquisitionEstimatorSpi> newEstimators,
+        @Nullable PlanningContext newSpiContext
+    ) {
+        List<AcquisitionEstimatorSpi> sorted = (newEstimators == null || newEstimators.isEmpty())
+                ? List.of()
+                : sortSpis(newEstimators);
+        return new DefaultAcquisitionOracle(
+            producibleResources,
+            sourcePackingLeaves,
+            unresolvedOutputs,
+            dormantResources,
+            uncertifiedHandYield,
+            baseBoundary,
+            newGuidance,
+            sorted,
+            newSpiContext,
             allowFallbackLeafGather
         );
     }
@@ -843,6 +926,35 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         // 8. Pure-topology leaf fallback (disabled in strict boundary-only mode).
         if (!allowFallbackLeafGather) {
             return Optional.empty();
+        }
+        // When a domain boundary declares certified natural resources, price uncertified 0-producer
+        // fallback leaves strictly above certified natural raw materials (and steeply scaled for
+        // direct hand-craftable unpacking blocks/tokens like block_steel -> 9 steel_ingot or
+        // overworld_prediction -> 8 iron_ingot so they never undercut genuine multi-step crafting).
+        if (!baseBoundary.certifiedNaturalResources().isEmpty()) {
+            long yield = uncertifiedHandYield.getOrDefault(key, 1L);
+            if (yield >= 2L) {
+                return Optional.of(
+                    new AcquisitionOption(
+                        AcquisitionKind.manualGather,
+                        45.0 * yield,
+                        0.0,
+                        60.0,
+                        45.0 * yield,
+                        keyNaturalLeaf
+                    )
+                );
+            }
+            return Optional.of(
+                new AcquisitionOption(
+                    AcquisitionKind.manualGather,
+                    15.0,
+                    0.0,
+                    30.0,
+                    12.0,
+                    keyNaturalLeaf
+                )
+            );
         }
         return Optional.of(leafGatherOpt);
     }

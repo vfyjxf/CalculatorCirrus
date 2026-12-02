@@ -1,10 +1,10 @@
 package dev.vfyjxf.cirrus.ui.tooltip;
 
-import com.mojang.blaze3d.platform.Lighting;
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
+import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
+import dev.vfyjxf.cirrus.api.content.render.RenderPass;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
-import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
-import dev.vfyjxf.cirrus.content.renderer.FluidStackRenderer;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayUi;
@@ -15,10 +15,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.inventory.tooltip.ClientTooltipComponent;
 import net.minecraft.world.inventory.tooltip.TooltipComponent;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
-import net.minecraft.world.level.material.Fluid;
-import net.neoforged.neoforge.fluids.FluidStack;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -449,12 +446,15 @@ public final class RichTooltipComponent implements TooltipComponent {
                             graphics.drawString(font, sr.label(), x + padX, curY, sr.labelColor(), true);
                             curY += labelH;
                         }
-                        // Render each slot as an icon with a mini-slot background
-                        int iconX = x + padX;
-                        for (MaterialSlot slot : sr.slots()) {
-                            renderSlot(font, graphics, slot, iconX, curY);
-                            iconX += iconStep;
-                        }
+                        // Render each slot as an icon in one unified batch
+                        final int rowY = curY;
+                        ContentRenderBatch.render(graphics, 0.0f, batch -> {
+                            int iconX = x + padX;
+                            for (MaterialSlot slot : sr.slots()) {
+                                submitSlot(font, batch, slot, iconX, rowY);
+                                iconX += iconStep;
+                            }
+                        });
                         curY += iconStep;
                     }
                     case Entry.Divider d -> {
@@ -543,13 +543,24 @@ public final class RichTooltipComponent implements TooltipComponent {
                             break;
                         }
                         int columns = Math.min(6, visible);
-                        for (int i = 0; i < visible; i++) {
-                            int col = i % columns;
-                            int row = i / columns;
-                            int sx = x + padX + col * (iconSize + 3);
-                            int sy = curY + row * (iconSize + 3);
-                            renderRecipeContentIcon(graphics, it.content(), i, sx, sy);
-                        }
+                        final int gridY = curY;
+                        ContentRenderBatch.render(graphics, 0.0f, batch -> {
+                            for (int i = 0; i < visible; i++) {
+                                int col = i % columns;
+                                int row = i / columns;
+                                int sx = x + padX + col * (iconSize + 3);
+                                int sy = gridY + row * (iconSize + 3);
+                                batch.submitRecipeContent(
+                                    it.content(),
+                                    i,
+                                    sx,
+                                    sy,
+                                    iconSize,
+                                    iconSize,
+                                    RenderOptions.baseOnly
+                                );
+                            }
+                        });
                         if (it.count() > visible) {
                             int rows = (int) Math.ceil(visible / (double) columns);
                             String more = "+" + (it.count() - visible);
@@ -824,45 +835,53 @@ public final class RichTooltipComponent implements TooltipComponent {
             int startY
         ) {
             int safeCols = Math.max(1, columns);
-            for (int i = 0; i < slots.size(); i++) {
-                int col = i % safeCols;
-                int row = i / safeCols;
-                int iconX = startX + col * iconStep;
-                int iconY = startY + row * iconStep;
-                renderSlot(font, graphics, slots.get(i), iconX, iconY);
-            }
+            ContentRenderBatch.render(graphics, 0.0f, batch -> {
+                for (int i = 0; i < slots.size(); i++) {
+                    int col = i % safeCols;
+                    int row = i / safeCols;
+                    int iconX = startX + col * iconStep;
+                    int iconY = startY + row * iconStep;
+                    submitSlot(font, batch, slots.get(i), iconX, iconY);
+                }
+            });
         }
 
         private static void renderSlot(Font font, GuiGraphics graphics, MaterialSlot slot, int iconX, int iconY) {
+            ContentRenderBatch.render(graphics, 0.0f, batch -> submitSlot(font, batch, slot, iconX, iconY));
+        }
+
+        private static void submitSlot(
+            Font font,
+            ContentRenderBatch batch,
+            MaterialSlot slot,
+            int iconX,
+            int iconY
+        ) {
             ContentStack<?, ?> stack = slot.visualStack();
-            if (stack.notEmpty() && stack.isItem()) {
-                ContentStack<Item, ItemStack> item = stack.cast();
-                ItemStack itemStack = item.value();
-                graphics.renderItem(itemStack, iconX, iconY);
-                graphics.renderItemDecorations(font, itemStack, iconX, iconY);
-            } else if (stack.notEmpty() && stack.isFluid()) {
-                ContentStack<Fluid, FluidStack> fluid = stack.cast();
-                var pose = graphics.pose();
-                pose.pushPose();
-                pose.translate(iconX, iconY, 0);
-                FluidStackRenderer.instance.renderBase(graphics, fluid.value(), iconSize, iconSize, 0);
-                pose.popPose();
-                String amt = shortAmount(slot.amount());
-                graphics.drawString(
-                    font,
-                    amt,
-                    iconX + iconSize - font.width(amt),
-                    iconY + iconSize - 8,
-                    0xFFFFFFFF,
-                    true
-                );
-            } else {
-                int typeColor = slot.category().color();
-                graphics.fill(iconX + 1, iconY + 1, iconX + iconSize - 1, iconY + iconSize - 1, typeColor);
-                String initial = slot.category().name().substring(0, 1);
-                int tw = font.width(initial);
-                graphics.drawString(font, initial, iconX + (iconSize - tw) / 2, iconY + 4, 0xFFFFFFFF, true);
+            if (stack.notEmpty()) {
+                if (stack.isItem()) {
+                    batch.submitStack(stack, iconX, iconY, iconSize, iconSize, RenderOptions.decorated);
+                } else {
+                    String amt = shortAmount(slot.amount());
+                    batch.submitStackBase(stack, iconX, iconY, iconSize, iconSize);
+                    if (!amt.isEmpty()) {
+                        batch.text(
+                            amt,
+                            iconX + iconSize - font.width(amt),
+                            iconY + iconSize - 8,
+                            0xFFFFFFFF,
+                            true,
+                            font
+                        );
+                    }
+                }
+                return;
             }
+            int typeColor = slot.category().color();
+            batch.fill(RenderPass.underlay, iconX + 1, iconY + 1, iconSize - 2, iconSize - 2, typeColor);
+            String initial = slot.category().name().substring(0, 1);
+            int tw = font.width(initial);
+            batch.text(initial, iconX + (iconSize - tw) / 2, iconY + 4, 0xFFFFFFFF, true, font);
         }
 
         private static void drawRect(GuiGraphics g, int x, int y, int w, int h, int color) {
@@ -936,33 +955,11 @@ public final class RichTooltipComponent implements TooltipComponent {
             if (content == null || content.isEmpty()) {
                 return;
             }
-            int visualIndex = ExecutionOverlayContentHelper.currentVisualIndex(content);
-            renderRecipeContentIcon(graphics, content, visualIndex, x, y);
-        }
-
-        @SuppressWarnings("unchecked")
-        private static void renderRecipeContentIcon(
-            GuiGraphics graphics,
-            RecipeContent content,
-            int visualIndex,
-            int x,
-            int y
-        ) {
-            graphics.pose().pushPose();
-            graphics.pose().translate(x, y, 200.0F);
-            Lighting.setupFor3DItems();
-            try {
-                RecipeContentRenderer<RecipeContent> renderer = recipeContentRenderer(content);
-                renderer.render(graphics, content, Math.max(0, visualIndex), iconSize, iconSize, 0);
-            } finally {
-                Lighting.setupForFlatItems();
-                graphics.pose().popPose();
-            }
-        }
-
-        @SuppressWarnings("unchecked")
-        private static RecipeContentRenderer<RecipeContent> recipeContentRenderer(RecipeContent content) {
-            return (RecipeContentRenderer<RecipeContent>) RecipeContentRenderer.getRenderer(content);
+            ContentRenderBatch.render(
+                graphics,
+                0.0f,
+                batch -> batch.submitRecipeContent(content, x, y, iconSize, iconSize, RenderOptions.baseOnly)
+            );
         }
 
         private static void renderTextureIcon(GuiGraphics graphics, ImageTexture icon, int x, int y) {

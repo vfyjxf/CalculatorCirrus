@@ -1,14 +1,12 @@
 package dev.vfyjxf.cirrus.api.content.render;
 
+import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.TooltipContext;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 
 @SuppressWarnings({"rawtypes", "unchecked"})
-class EmptyStackRenderer implements StackRenderer {
+final class EmptyStackRenderer implements StackRenderer {
 
     private static final EmptyStackRenderer instance = new EmptyStackRenderer();
 
@@ -19,19 +17,15 @@ class EmptyStackRenderer implements StackRenderer {
     private EmptyStackRenderer() {}
 
     @Override
-    public void renderBase(GuiGraphics graphics, Object stack, int width, int height, float delta) {
-
-    }
-
-    @Override
-    public void decorate(GuiGraphics graphics, Object stack, int width, int height, float delta) {
-
-    }
-
-    @Override
-    public Font getFont(Object stack, Minecraft minecraft) {
-        return minecraft.font;
-    }
+    public void submit(
+        ContentRenderBatch batch,
+        ContentStack stack,
+        int x,
+        int y,
+        int width,
+        int height,
+        RenderOptions options
+    ) {}
 
     @Override
     public Tooltip getTooltip(Object stack, TooltipContext context) {
@@ -42,5 +36,4 @@ class EmptyStackRenderer implements StackRenderer {
     public Component getName(Object stack) {
         return Component.empty();
     }
-
 }

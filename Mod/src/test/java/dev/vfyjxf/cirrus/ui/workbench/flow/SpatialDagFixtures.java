@@ -54,6 +54,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
+import java.util.function.Consumer;
 
 final class SpatialDagFixtures {
 
@@ -178,6 +179,15 @@ final class SpatialDagFixtures {
     }
 
     static WorkbenchUiSnapshot snapshot(ProductionPlan plan, DagLayoutMode mode, Set<String> selected) {
+        return snapshot(plan, mode, selected, Set.of());
+    }
+
+    static WorkbenchUiSnapshot snapshot(
+        ProductionPlan plan,
+        DagLayoutMode mode,
+        Set<String> selected,
+        Set<String> expandedLoopStepIds
+    ) {
         PlanningResult result = new PlanningResult(
             PlanningStatus.feasible,
             List.of(plan),
@@ -205,7 +215,7 @@ final class SpatialDagFixtures {
             null,
             FlowViewMode.spatialDag,
             mode,
-            Set.of(),
+            Set.copyOf(expandedLoopStepIds),
             Map.<String, FloatPos>of(),
             List.of(),
             List.of(),
@@ -221,6 +231,7 @@ final class SpatialDagFixtures {
         final Map<String, FloatPos> moved = new TreeMap<>();
         final List<DragPayload> drops = new ArrayList<>();
         final List<DagLayoutMode> layoutModes = new ArrayList<>();
+        final List<String> toggledLoops = new ArrayList<>();
         int clearOffsetsCount;
         int canvasMenus;
         int nodeMenus;
@@ -228,6 +239,8 @@ final class SpatialDagFixtures {
         @Nullable
         String hoveredStep;
         boolean reducedMotion;
+        @Nullable
+        Consumer<String> onToggleLoop;
 
         RecordingHost(WorkbenchUiSnapshot snapshot) {
             this.snapshot = snapshot;
@@ -297,6 +310,14 @@ final class SpatialDagFixtures {
         @Override
         public void onSetLayoutMode(DagLayoutMode mode) {
             layoutModes.add(mode);
+        }
+
+        @Override
+        public void onToggleLoopExpanded(String stepId) {
+            toggledLoops.add(stepId);
+            if (onToggleLoop != null) {
+                onToggleLoop.accept(stepId);
+            }
         }
 
         @Override

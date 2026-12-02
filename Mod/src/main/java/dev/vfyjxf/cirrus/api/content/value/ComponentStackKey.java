@@ -37,6 +37,7 @@ public final class ComponentStackKey implements Comparable<ComponentStackKey> {
     private final ContentStack<?, ?> stack;
     private final int hash;
     private transient volatile @Nullable String cachedCanonicalKey;
+    private transient volatile @Nullable String cachedDisplayId;
 
     private ComponentStackKey(
         StackType<?, ?> type,
@@ -172,8 +173,7 @@ public final class ComponentStackKey implements Comparable<ComponentStackKey> {
         if (cached != null) {
             return cached;
         }
-        ResourceLocation loc = location();
-        String idStr = loc != null ? loc.toString() : contentTypeOf(type).asString(content);
+        String idStr = displayId();
         String base = contentTypeId() + "|" + idStr;
         DataComponentPatch patch = stack.componentsPatch();
         if (patch.isEmpty()) {
@@ -208,11 +208,14 @@ public final class ComponentStackKey implements Comparable<ComponentStackKey> {
     }
 
     public String displayId() {
-        ResourceLocation loc = location();
-        if (loc != null) {
-            return loc.toString();
+        String cached = cachedDisplayId;
+        if (cached != null) {
+            return cached;
         }
-        return contentTypeOf(type).asString(content);
+        ResourceLocation loc = location();
+        String computed = loc != null ? loc.toString() : contentTypeOf(type).asString(content);
+        cachedDisplayId = computed;
+        return computed;
     }
 
     /**
@@ -221,7 +224,10 @@ public final class ComponentStackKey implements Comparable<ComponentStackKey> {
      * remain valid for the new stack reference.
      */
     ComponentStackKey forStack(ContentStack<?, ?> stack) {
-        return new ComponentStackKey(type, content, components, canonicalComponents, stack, hash);
+        ComponentStackKey copy = new ComponentStackKey(type, content, components, canonicalComponents, stack, hash);
+        copy.cachedDisplayId = cachedDisplayId;
+        copy.cachedCanonicalKey = cachedCanonicalKey;
+        return copy;
     }
 
     @Override

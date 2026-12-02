@@ -7,9 +7,15 @@ import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.TooltipContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 
+/**
+ * Unified, batch-first renderer contract for {@link ContentStack} types (items, fluids, Mekanism
+ * chemicals, and third-party modded stacks).
+ *
+ * <p>All rendering goes through {@link ContentRenderBatch} ({@link #submit},
+ * {@link ContentRenderBatch#submitStack}, or {@link ContentRenderBatch#render}).
+ */
 public interface StackRenderer<T, S> {
 
     static <T, S> StackRenderer<T, S> getStackRenderer(StackType<T, S> stackType) {
@@ -24,90 +30,42 @@ public interface StackRenderer<T, S> {
         return stack.isEmpty() ? emptyRenderer() : getStackRenderer(stack.type());
     }
 
-    default void render(GuiGraphics graphics, S stack, int width, int height, float delta) {
-        renderBase(graphics, stack, width, height, delta);
-        decorate(graphics, stack, width, height, delta);
-    }
-
-    default void renderAt(GuiGraphics graphics, S stack, int x, int y, int width, int height, float delta) {
-        renderBaseAt(graphics, stack, x, y, width, height, delta);
-        decorateAt(graphics, stack, x, y, width, height, delta);
-    }
-
-    default void render(GuiGraphics graphics, ContentStack<T, S> stack, int width, int height, float delta) {
-        this.render(graphics, stack.value(), width, height, delta);
-    }
-
-    default void renderAt(
-        GuiGraphics graphics,
+    /**
+     * Submits {@code stack} into {@code batch} at {@code (x, y, width, height)} honoring all
+     * pass/decoration/tint controls in {@code options}.
+     */
+    void submit(
+        ContentRenderBatch batch,
         ContentStack<T, S> stack,
         int x,
         int y,
         int width,
         int height,
-        float delta
-    ) {
-        this.renderAt(graphics, stack.value(), x, y, width, height, delta);
+        RenderOptions options
+    );
+
+    default void submit(ContentRenderBatch batch, ContentStack<T, S> stack, int x, int y, int width, int height) {
+        submit(batch, stack, x, y, width, height, RenderOptions.decorated);
     }
 
-    //region base
-
-    void renderBase(GuiGraphics graphics, S stack, int width, int height, float delta);
-
-    default void renderBaseAt(GuiGraphics graphics, S stack, int x, int y, int width, int height, float delta) {
-        graphics.pose().pushPose();
-        graphics.pose().translate(x, y, 0);
-        renderBase(graphics, stack, width, height, delta);
-        graphics.pose().popPose();
+    default void submitBase(ContentRenderBatch batch, ContentStack<T, S> stack, int x, int y, int width, int height) {
+        submit(batch, stack, x, y, width, height, RenderOptions.baseOnly);
     }
 
-    default void renderBase(GuiGraphics graphics, ContentStack<T, S> stack, int width, int height, float delta) {
-        renderBase(graphics, stack.value(), width, height, delta);
+    /**
+     * Default human-readable count/amount overlay text for this stack type (empty when omitted).
+     * Callers can override per submission via {@link RenderOptions#countFormatter()} or
+     * {@link RenderOptions#countLabelOverride()}.
+     */
+    default String formatCount(ContentStack<T, S> stack) {
+        return "";
     }
 
-    default void renderBaseAt(
-        GuiGraphics graphics,
-        ContentStack<T, S> stack,
-        int x,
-        int y,
-        int width,
-        int height,
-        float delta
-    ) {
-        renderBaseAt(graphics, stack.value(), x, y, width, height, delta);
+    default Font getFont(S stack, Minecraft minecraft) {
+        return minecraft.font;
     }
-
-    void decorate(GuiGraphics graphics, S stack, int width, int height, float delta);
-
-    default void decorateAt(GuiGraphics graphics, S stack, int x, int y, int width, int height, float delta) {
-        graphics.pose().pushPose();
-        graphics.pose().translate(x, y, 0);
-        decorate(graphics, stack, width, height, delta);
-        graphics.pose().popPose();
-    }
-
-    default void decorate(GuiGraphics graphics, ContentStack<T, S> stack, int width, int height, float delta) {
-        this.decorate(graphics, stack.value(), width, height, delta);
-    }
-
-    default void decorateAt(
-        GuiGraphics graphics,
-        ContentStack<T, S> stack,
-        int x,
-        int y,
-        int width,
-        int height,
-        float delta
-    ) {
-        this.decorateAt(graphics, stack.value(), x, y, width, height, delta);
-    }
-
-    //endregion
-
-    Font getFont(S stack, Minecraft minecraft);
 
     Tooltip getTooltip(S stack, TooltipContext context);
 
     Component getName(S stack);
-
 }

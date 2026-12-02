@@ -20,9 +20,11 @@ import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagLayoutMode;
 import dev.vfyjxf.cloudlib.api.math.FloatPos;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -225,7 +227,7 @@ public final class PlanDagLayout {
         };
         applyOffsets(placement.rects(), offsets);
 
-        List<DagNodeBox> nodes = buildNodes(byId, placement.rects(), layers, laneOf, laneIdOf, sizes);
+        List<DagNodeBox> nodes = buildNodes(byId, placement.rects(), layers, laneOf, laneIdOf, sizes, graph);
         List<DagEdgeRoute> edges = buildEdges(byId, preds, nodes, graph, mode, critical, expanded);
         return finish(nodes, edges, placement.bands());
     }
@@ -267,7 +269,7 @@ public final class PlanDagLayout {
     }
 
     private static Map<String, List<String>> predecessorIndex(Map<String, PlanStep> byId) {
-        Map<String, List<String>> preds = new TreeMap<>();
+        Map<String, List<String>> preds = new HashMap<>(byId.size() * 2);
         for (PlanStep step : byId.values()) {
             SortedSet<String> deps = new TreeSet<>();
             for (String dep : step.dependsOnStepIds()) {
@@ -284,7 +286,7 @@ public final class PlanDagLayout {
         Map<String, PlanStep> byId,
         Map<String, List<String>> preds
     ) {
-        Map<String, SortedSet<String>> mutable = new TreeMap<>();
+        Map<String, SortedSet<String>> mutable = new HashMap<>(byId.size() * 2);
         for (String stepId : byId.keySet()) {
             mutable.put(stepId, new TreeSet<>());
         }
@@ -293,7 +295,7 @@ public final class PlanDagLayout {
                 Objects.requireNonNull(mutable.get(dep)).add(entry.getKey());
             }
         }
-        Map<String, List<String>> succs = new TreeMap<>();
+        Map<String, List<String>> succs = new HashMap<>(byId.size() * 2);
         for (var entry : mutable.entrySet()) {
             succs.put(entry.getKey(), List.copyOf(entry.getValue()));
         }
@@ -305,17 +307,16 @@ public final class PlanDagLayout {
         Map<String, List<String>> preds,
         Map<String, List<String>> succs
     ) {
-        Map<String, Integer> indegree = new TreeMap<>();
-        for (String stepId : byId.keySet()) {
-            indegree.put(stepId, preds.getOrDefault(stepId, List.of()).size());
-        }
+        Object2IntOpenHashMap<String> indegree = new Object2IntOpenHashMap<>(byId.size() * 2);
         TreeSet<String> ready = new TreeSet<>();
-        for (var entry : indegree.entrySet()) {
-            if (entry.getValue() == 0) {
-                ready.add(entry.getKey());
+        for (String stepId : byId.keySet()) {
+            int deg = preds.getOrDefault(stepId, List.of()).size();
+            indegree.put(stepId, deg);
+            if (deg == 0) {
+                ready.add(stepId);
             }
         }
-        Map<String, Integer> layers = new TreeMap<>();
+        Map<String, Integer> layers = new HashMap<>(byId.size() * 2);
         while (!ready.isEmpty()) {
             String stepId = ready.pollFirst();
             int layer = 0;
@@ -324,7 +325,7 @@ public final class PlanDagLayout {
             }
             layers.put(stepId, layer);
             for (String successor : succs.getOrDefault(stepId, List.of())) {
-                int remaining = Objects.requireNonNull(indegree.get(successor)) - 1;
+                int remaining = indegree.getInt(successor) - 1;
                 indegree.put(successor, remaining);
                 if (remaining == 0) {
                     ready.add(successor);
@@ -350,7 +351,7 @@ public final class PlanDagLayout {
         CompiledRecipeGraph graph,
         Set<String> expanded
     ) {
-        Map<String, LayoutGeometry.NodeSize> sizes = new TreeMap<>();
+        Map<String, LayoutGeometry.NodeSize> sizes = new HashMap<>(byId.size() * 2);
         for (PlanStep step : byId.values()) {
             sizes.put(step.stepId(), LayoutGeometry.sizeOf(step, graph, expanded.contains(step.stepId())));
         }
@@ -409,56 +410,67 @@ public final class PlanDagLayout {
         List<String> reference,
         Map<String, List<String>> neighbors
     ) {
-        if (row.size() < 2 || reference.isEmpty()) {
+        int n = row.size();
+        if (n < 2 || reference.isEmpty()) {
             return;
         }
-        Map<String, Integer> refPos = new HashMap<>(reference.size() * 2);
-        for (int i = 0; i < reference.size(); i++) {
+        Object2IntOpenHashMap<String> refPos = new Object2IntOpenHashMap<>(reference.size() * 2);
+        refPos.defaultReturnValue(-1);
+        for (int i = 0, rs = reference.size(); i < rs; i++) {
             refPos.put(reference.get(i), i);
         }
+        int[][] adjPos = new int[n][];
+        int[] tmp = new int[16];
+        for (int i = 0; i < n; i++) {
+            List<String> list = neighbors.get(row.get(i));
+            if (list == null || list.isEmpty()) {
+                adjPos[i] = new int[0];
+                continue;
+            }
+            int len = 0;
+            for (int j = 0, ls = list.size(); j < ls; j++) {
+                int p = refPos.getInt(list.get(j));
+                if (p >= 0) {
+                    if (len == tmp.length) {
+                        tmp = Arrays.copyOf(tmp, tmp.length * 2);
+                    }
+                    tmp[len++] = p;
+                }
+            }
+            adjPos[i] = len == 0 ? new int[0] : Arrays.copyOf(tmp, len);
+        }
+
         boolean improved = true;
         int guard = 0;
         while (improved && guard++ < 6) {
             improved = false;
-            for (int i = 0; i < row.size() - 1; i++) {
-                String a = row.get(i);
-                String b = row.get(i + 1);
-                int before = pairCrossings(a, b, neighbors, refPos);
-                int after = pairCrossings(b, a, neighbors, refPos);
+            for (int i = 0; i < n - 1; i++) {
+                int[] pa = adjPos[i];
+                int[] pb = adjPos[i + 1];
+                if (pa.length == 0 || pb.length == 0) {
+                    continue;
+                }
+                int before = 0;
+                int after = 0;
+                for (int tp : pa) {
+                    for (int bp : pb) {
+                        if (tp > bp) {
+                            before++;
+                        } else if (bp > tp) {
+                            after++;
+                        }
+                    }
+                }
                 if (after < before) {
-                    row.set(i, b);
+                    String a = row.get(i);
+                    row.set(i, row.get(i + 1));
                     row.set(i + 1, a);
+                    adjPos[i] = pb;
+                    adjPos[i + 1] = pa;
                     improved = true;
                 }
             }
         }
-    }
-
-    private static int pairCrossings(
-        String top,
-        String bottom,
-        Map<String, List<String>> neighbors,
-        Map<String, Integer> refPos
-    ) {
-        List<String> topN = neighbors.getOrDefault(top, List.of());
-        List<String> botN = neighbors.getOrDefault(bottom, List.of());
-        if (topN.isEmpty() || botN.isEmpty()) {
-            return 0;
-        }
-        int crossings = 0;
-        for (String tn : topN) {
-            Integer tp = refPos.get(tn);
-            if (tp == null) {
-                continue;
-            }
-            for (String bn : botN) {
-                Integer bp = refPos.get(bn);
-                if (bp != null && tp > bp) {
-                    crossings++;
-                }
-            }
-        }
-        return crossings;
     }
 
     private static void reorderRow(
@@ -467,25 +479,43 @@ public final class PlanDagLayout {
         Map<String, List<String>> neighbors,
         Comparator<String> tieBreak
     ) {
-        Map<String, Integer> positions = new HashMap<>();
-        for (int i = 0; i < reference.size(); i++) {
+        int n = row.size();
+        if (n <= 1) {
+            return;
+        }
+        Object2IntOpenHashMap<String> positions = new Object2IntOpenHashMap<>(reference.size() * 2);
+        positions.defaultReturnValue(-1);
+        for (int i = 0, rs = reference.size(); i < rs; i++) {
             positions.put(reference.get(i), i);
         }
-        Map<String, Double> barycenter = new HashMap<>();
-        for (int i = 0; i < row.size(); i++) {
+        String[] ids = new String[n];
+        double[] bary = new double[n];
+        Integer[] order = new Integer[n];
+        for (int i = 0; i < n; i++) {
             String stepId = row.get(i);
+            ids[i] = stepId;
+            order[i] = i;
             double sum = 0.0;
             int count = 0;
-            for (String neighbor : neighbors.getOrDefault(stepId, List.of())) {
-                Integer position = positions.get(neighbor);
-                if (position != null) {
-                    sum += position;
-                    count++;
+            List<String> list = neighbors.get(stepId);
+            if (list != null) {
+                for (int j = 0, ls = list.size(); j < ls; j++) {
+                    int pos = positions.getInt(list.get(j));
+                    if (pos >= 0) {
+                        sum += pos;
+                        count++;
+                    }
                 }
             }
-            barycenter.put(stepId, count == 0 ? i : sum / count);
+            bary[i] = count == 0 ? i : sum / count;
         }
-        row.sort(Comparator.comparingDouble((String id) -> barycenter.getOrDefault(id, 0.0)).thenComparing(tieBreak));
+        Arrays.sort(order, (a, b) -> {
+            int cmp = Double.compare(bary[a], bary[b]);
+            return cmp != 0 ? cmp : tieBreak.compare(ids[a], ids[b]);
+        });
+        for (int i = 0; i < n; i++) {
+            row.set(i, ids[order[i]]);
+        }
     }
 
     private static int maxLayerOf(Map<String, Integer> layers) {
@@ -497,6 +527,15 @@ public final class PlanDagLayout {
     }
 
     private static float[] columnOffsets(List<List<String>> rows, Map<String, LayoutGeometry.NodeSize> sizes) {
+        return columnOffsets(rows, sizes, Map.of(), false);
+    }
+
+    private static float[] columnOffsets(
+        List<List<String>> rows,
+        Map<String, LayoutGeometry.NodeSize> sizes,
+        Map<String, List<String>> preds,
+        boolean reversed
+    ) {
         int count = rows.size();
         float[] widths = new float[count];
         for (int layer = 0; layer < count; layer++) {
@@ -505,8 +544,19 @@ public final class PlanDagLayout {
             }
         }
         float[] offsets = new float[count];
-        for (int layer = 1; layer < count; layer++) {
-            offsets[layer] = offsets[layer - 1] + widths[layer - 1] + LayoutGeometry.layerGap;
+        for (int col = 1; col < count; col++) {
+            // Adapt inter-column corridor width to unique incoming source bus density so dense
+            // ATM-Star-scale layers get crisp parallel wire spacing instead of sub-pixel pileups.
+            List<String> targetCol = reversed ? rows.get(col - 1) : rows.get(col);
+            Set<String> uniqueSources = new HashSet<>();
+            for (String stepId : targetCol) {
+                uniqueSources.addAll(preds.getOrDefault(stepId, List.of()));
+            }
+            int busDemand = uniqueSources.size();
+            float gap = busDemand <= 6
+                    ? LayoutGeometry.layerGap
+                    : Math.min(LayoutGeometry.maxLayerGap, LayoutGeometry.layerGap + (busDemand - 6) * 3.8f);
+            offsets[col] = offsets[col - 1] + widths[col - 1] + gap;
         }
         return offsets;
     }
@@ -534,7 +584,7 @@ public final class PlanDagLayout {
         for (int col = 0; col <= maxLayer; col++) {
             ordered.add(rows.get(reversed ? maxLayer - col : col));
         }
-        float[] offsets = columnOffsets(ordered, sizes);
+        float[] offsets = columnOffsets(ordered, sizes, preds, reversed);
         float[] widths = columnWidths(ordered, sizes);
         float[] heights = new float[maxLayer + 1];
         for (int col = 0; col <= maxLayer; col++) {
@@ -550,7 +600,7 @@ public final class PlanDagLayout {
         for (float height : heights) {
             tallest = Math.max(tallest, height);
         }
-        Map<String, Rect> rects = new TreeMap<>();
+        Map<String, Rect> rects = new HashMap<>(sizes.size() * 2);
         for (int col = 0; col <= maxLayer; col++) {
             float cursor = (tallest - heights[col]) * 0.5f;
             for (String stepId : ordered.get(col)) {
@@ -570,28 +620,40 @@ public final class PlanDagLayout {
         Map<String, List<String>> preds,
         Map<String, List<String>> succs
     ) {
+        int colCount = ordered.size();
+        Rect[][] colRects = new Rect[colCount][];
+        for (int col = 0; col < colCount; col++) {
+            List<String> column = ordered.get(col);
+            Rect[] arr = new Rect[column.size()];
+            for (int i = 0; i < arr.length; i++) {
+                arr[i] = rects.get(column.get(i));
+            }
+            colRects[col] = arr;
+        }
         for (int pass = 0; pass < 3; pass++) {
             boolean forward = (pass % 2 == 0);
-            int start = forward ? 1 : ordered.size() - 2;
-            int end = forward ? ordered.size() : -1;
+            int start = forward ? 1 : colCount - 2;
+            int end = forward ? colCount : -1;
             int step = forward ? 1 : -1;
             for (int col = start; col != end; col += step) {
                 List<String> column = ordered.get(col);
-                if (column.isEmpty()) {
+                int colSize = column.size();
+                if (colSize == 0) {
                     continue;
                 }
-                float[] desiredY = new float[column.size()];
-                for (int i = 0; i < column.size(); i++) {
-                    String id = column.get(i);
-                    Rect self = rects.get(id);
+                Rect[] cRects = colRects[col];
+                float[] desiredY = new float[colSize];
+                for (int i = 0; i < colSize; i++) {
+                    Rect self = cRects[i];
                     if (self == null) {
                         continue;
                     }
+                    String id = column.get(i);
                     float sumCenter = 0.0f;
                     int count = 0;
                     List<String> ref = forward ? preds.getOrDefault(id, List.of()) : succs.getOrDefault(id, List.of());
-                    for (String nb : ref) {
-                        Rect nr = rects.get(nb);
+                    for (int ri = 0, rLen = ref.size(); ri < rLen; ri++) {
+                        Rect nr = rects.get(ref.get(ri));
                         if (nr != null) {
                             sumCenter += nr.y + nr.height * 0.5f;
                             count++;
@@ -605,8 +667,8 @@ public final class PlanDagLayout {
                     }
                 }
                 // Enforce non-overlapping top-to-bottom spacing
-                for (int i = 1; i < column.size(); i++) {
-                    Rect prev = rects.get(column.get(i - 1));
+                for (int i = 1; i < colSize; i++) {
+                    Rect prev = cRects[i - 1];
                     if (prev != null) {
                         float minTop = desiredY[i - 1] + prev.height + LayoutGeometry.nodeGap;
                         if (desiredY[i] < minTop) {
@@ -614,8 +676,8 @@ public final class PlanDagLayout {
                         }
                     }
                 }
-                for (int i = 0; i < column.size(); i++) {
-                    Rect self = rects.get(column.get(i));
+                for (int i = 0; i < colSize; i++) {
+                    Rect self = cRects[i];
                     if (self != null) {
                         self.y = desiredY[i];
                     }
@@ -670,7 +732,7 @@ public final class PlanDagLayout {
         for (int row = 1; row <= maxLayer; row++) {
             rowOffsets[row] = rowOffsets[row - 1] + rowHeights[row - 1] + LayoutGeometry.rowGap;
         }
-        Map<String, Rect> rects = new TreeMap<>();
+        Map<String, Rect> rects = new HashMap<>(sizes.size() * 2);
         for (int row = 0; row <= maxLayer; row++) {
             float cursor = (widest - rowWidths[row]) * 0.5f;
             for (String stepId : rows.get(row)) {
@@ -693,7 +755,7 @@ public final class PlanDagLayout {
         int maxLayer = maxLayerOf(layers);
         float[] offsets = columnOffsets(layerRows, sizes);
         float[] widths = columnWidths(layerRows, sizes);
-        Map<String, Rect> rects = new TreeMap<>();
+        Map<String, Rect> rects = new HashMap<>(sizes.size() * 2);
         List<SwimlaneBand> bands = new ArrayList<>(lanes.size());
         float bandY = 0.0f;
         for (Lane lane : lanes) {
@@ -762,7 +824,8 @@ public final class PlanDagLayout {
         Map<String, Integer> layers,
         Map<String, Integer> laneOf,
         Map<String, String> laneIdOf,
-        Map<String, LayoutGeometry.NodeSize> sizes
+        Map<String, LayoutGeometry.NodeSize> sizes,
+        CompiledRecipeGraph graph
     ) {
         List<DagNodeBox> nodes = new ArrayList<>(byId.size());
         for (PlanStep step : byId.values()) {
@@ -775,7 +838,9 @@ public final class PlanDagLayout {
             int layer = layers.getOrDefault(stepId, 0);
             int laneIndex = laneOf.getOrDefault(stepId, 0);
             String laneId = laneIdOf.get(stepId);
-            List<DagNodeBox> inner = size.expanded() ? innerLoopNodes(step, rect, layer, laneIndex, laneId) : List.of();
+            List<DagNodeBox> inner = size.expanded()
+                    ? innerLoopNodes(step, rect, layer, laneIndex, laneId, graph)
+                    : List.of();
             nodes.add(
                 new DagNodeBox(
                     stepId,
@@ -801,19 +866,24 @@ public final class PlanDagLayout {
         Rect rect,
         int layer,
         int laneIndex,
-        @Nullable String laneId
+        @Nullable String laneId,
+        CompiledRecipeGraph graph
     ) {
         if (!(step instanceof CycleLoopStep loop) || loop.singleIterationTemplate().isEmpty()) {
             return List.of();
         }
+        CycleTopologyModel.Analysis analysis = CycleTopologyModel.analyze(loop, graph);
         List<CraftStep> template = loop.singleIterationTemplate();
+        int cols = Math.min(template.size(), LayoutGeometry.innerMaxCols);
+        float leftRail = LayoutGeometry.expandedLeftRail(analysis);
+        float startY = rect.y + LayoutGeometry.innerTopBar + CycleChamberGeometry.topCardMargin;
         List<DagNodeBox> inner = new ArrayList<>(template.size());
-        float y = rect.y + LayoutGeometry.innerTopBar + LayoutGeometry.innerPadding;
         for (int index = 0; index < template.size(); index++) {
             CraftStep card = template.get(index);
-            float x = rect.x
-                    + LayoutGeometry.innerPadding
-                    + index * (LayoutGeometry.innerCardWidth + LayoutGeometry.innerCardGap);
+            int col = index % cols;
+            int row = index / cols;
+            float x = rect.x + leftRail + col * (LayoutGeometry.innerCardWidth + LayoutGeometry.innerCardGap);
+            float y = startY + row * (LayoutGeometry.innerCardHeight + LayoutGeometry.innerRowGap);
             inner.add(
                 new DagNodeBox(
                     innerStepId(step.stepId(), card.stepId()),
@@ -888,28 +958,226 @@ public final class PlanDagLayout {
                 }
             }
         }
+        List<DagEdgeRoute> directCycleEdges = new ArrayList<>();
         for (PlanStep step : byId.values()) {
             if (!(step instanceof CycleLoopStep loop) || !expanded.contains(step.stepId())) {
                 continue;
             }
-            List<DagNodeBox> inner = boxes.get(step.stepId()) == null
-                    ? List.of()
-                    : boxes.get(step.stepId()).innerLoopNodes();
-            if (inner.size() < 2) {
+            DagNodeBox loopBox = boxes.get(step.stepId());
+            List<DagNodeBox> inner = loopBox == null ? List.of() : loopBox.innerLoopNodes();
+            if (loopBox == null || inner.isEmpty()) {
                 continue;
             }
-            DagNodeBox first = inner.get(0);
-            DagNodeBox last = inner.get(inner.size() - 1);
-            collectPendingEdge(
-                pending,
-                seen,
-                boxes,
-                last.stepId(),
-                first.stepId(),
-                new EdgeSpec(DagEdgeRoute.EdgeKind.loopBack, null, 0L, 0L)
+            CycleTopologyModel.Analysis analysis = CycleTopologyModel.analyze(loop, graph);
+            CycleChamberGeometry.ChamberLayout chamber = CycleChamberGeometry.compute(loopBox, analysis);
+            collectExpandedCycleEdges(loopBox, inner, analysis, chamber, seen, pending, directCycleEdges);
+        }
+        List<DagEdgeRoute> realized = realizeEdges(pending, boxes, mode, critical);
+        if (directCycleEdges.isEmpty()) {
+            return realized;
+        }
+        List<DagEdgeRoute> combined = new ArrayList<>(realized.size() + directCycleEdges.size());
+        combined.addAll(realized);
+        combined.addAll(directCycleEdges);
+        return combined;
+    }
+
+    private static void collectExpandedCycleEdges(
+        DagNodeBox loopBox,
+        List<DagNodeBox> inner,
+        CycleTopologyModel.Analysis analysis,
+        CycleChamberGeometry.ChamberLayout chamber,
+        Set<String> seen,
+        List<PendingEdge> pending,
+        List<DagEdgeRoute> directCycleEdges
+    ) {
+        String loopId = loopBox.stepId();
+        int[] inTotal = new int[inner.size()];
+        int[] outTotal = new int[inner.size()];
+        for (CycleChamberGeometry.PortAnchor anchor : chamber.leftAnchors()) {
+            int targetIdx = anchor.port().innerStepIndex();
+            if (targetIdx >= 0 && targetIdx < inner.size()) {
+                inTotal[targetIdx]++;
+            }
+        }
+        for (CycleTopologyModel.InternalFlowEdge fwd : analysis.forwardEdges()) {
+            if (fwd.fromIndex() >= 0 && fwd.fromIndex() < inner.size() && fwd.toIndex() >= 0 && fwd.toIndex() < inner.size()) {
+                outTotal[fwd.fromIndex()]++;
+                inTotal[fwd.toIndex()]++;
+            }
+        }
+        for (CycleChamberGeometry.PortAnchor anchor : chamber.rightAnchors()) {
+            int srcIdx = anchor.port().innerStepIndex();
+            if (srcIdx >= 0 && srcIdx < inner.size()) {
+                outTotal[srcIdx]++;
+            }
+        }
+        int[] inCursor = new int[inner.size()];
+        int[] outCursor = new int[inner.size()];
+
+        // 1. Left Terminal Bay -> Inner card boundary feed/seed edges (real DagEdgeRoutes!)
+        for (int i = 0; i < chamber.leftAnchors().size(); i++) {
+            CycleChamberGeometry.PortAnchor anchor = chamber.leftAnchors().get(i);
+            CycleTopologyModel.BoundaryPort port = anchor.port();
+            int targetIdx = port.innerStepIndex();
+            if (targetIdx < 0 || targetIdx >= inner.size()) {
+                continue;
+            }
+            DagNodeBox target = inner.get(targetIdx);
+            float x0 = anchor.jackX();
+            float y0 = anchor.jackY();
+            float x1 = target.x();
+            float y1 = distributedPort(target.y(), target.height(), 18f, 10f, 12f, inCursor[targetIdx]++, Math.max(1, inTotal[targetIdx]));
+            float ctrl = Math.max(18.0f, Math.abs(x1 - x0) * 0.42f);
+            String portId = loopId + (port.role() == CycleTopologyModel.PortRole.seed ? "/$seed/" : "/$feed/") + i;
+            directCycleEdges.add(
+                new DagEdgeRoute(
+                    portId,
+                    target.stepId(),
+                    DagEdgeRoute.EdgeKind.cycleFeed,
+                    port.resource(),
+                    port.perIterAmount(),
+                    port.totalAmount(),
+                    LayoutGeometry.round(x0),
+                    LayoutGeometry.round(y0),
+                    LayoutGeometry.round(x0 + ctrl),
+                    LayoutGeometry.round(y0),
+                    LayoutGeometry.round(x1 - ctrl),
+                    LayoutGeometry.round(y1),
+                    LayoutGeometry.round(x1),
+                    LayoutGeometry.round(y1),
+                    false,
+                    DagNodeBox.DiffStatus.kept
+                )
             );
         }
-        return realizeEdges(pending, boxes, mode, critical);
+
+        // 2. Inner step -> inner step forward transfer edges (real DagEdgeRoutes!)
+        for (CycleTopologyModel.InternalFlowEdge fwd : analysis.forwardEdges()) {
+            if (fwd.fromIndex() < 0
+                    || fwd.fromIndex() >= inner.size()
+                    || fwd.toIndex() < 0
+                    || fwd.toIndex() >= inner.size()) {
+                continue;
+            }
+            DagNodeBox fromCard = inner.get(fwd.fromIndex());
+            DagNodeBox toCard = inner.get(fwd.toIndex());
+            String dedupKey = fromCard.stepId() + "->" + toCard.stepId() + ":cycleTransfer:"
+                    + (fwd.resource() == null ? fwd.trackIndex() : fwd.resource().canonicalKey());
+            if (!seen.add(dedupKey)) {
+                continue;
+            }
+            float x0 = fromCard.maxX();
+            float y0 = distributedPort(
+                fromCard.y(),
+                fromCard.height(),
+                18f,
+                10f,
+                12f,
+                outCursor[fwd.fromIndex()]++,
+                Math.max(1, outTotal[fwd.fromIndex()])
+            );
+            float x1 = toCard.x();
+            float y1 = distributedPort(
+                toCard.y(),
+                toCard.height(),
+                18f,
+                10f,
+                12f,
+                inCursor[fwd.toIndex()]++,
+                Math.max(1, inTotal[fwd.toIndex()])
+            );
+            float ctrl = Math.max(18.0f, Math.abs(x1 - x0) * 0.42f);
+            directCycleEdges.add(
+                new DagEdgeRoute(
+                    fromCard.stepId(),
+                    toCard.stepId(),
+                    DagEdgeRoute.EdgeKind.cycleTransfer,
+                    fwd.resource(),
+                    fwd.perIterAmount(),
+                    fwd.totalAmount(),
+                    LayoutGeometry.round(x0),
+                    LayoutGeometry.round(y0),
+                    LayoutGeometry.round(x0 + ctrl),
+                    LayoutGeometry.round(y0),
+                    LayoutGeometry.round(x1 - ctrl),
+                    LayoutGeometry.round(y1),
+                    LayoutGeometry.round(x1),
+                    LayoutGeometry.round(y1),
+                    false,
+                    DagNodeBox.DiffStatus.kept
+                )
+            );
+        }
+
+        // 3. Inner card -> Right Terminal Bay net output / byproduct edges (real DagEdgeRoutes!)
+        for (int i = 0; i < chamber.rightAnchors().size(); i++) {
+            CycleChamberGeometry.PortAnchor anchor = chamber.rightAnchors().get(i);
+            CycleTopologyModel.BoundaryPort port = anchor.port();
+            int srcIdx = port.innerStepIndex();
+            if (srcIdx < 0 || srcIdx >= inner.size()) {
+                continue;
+            }
+            DagNodeBox src = inner.get(srcIdx);
+            float x0 = src.maxX();
+            float y0 = distributedPort(src.y(), src.height(), 18f, 10f, 12f, outCursor[srcIdx]++, Math.max(1, outTotal[srcIdx]));
+            float x1 = anchor.jackX();
+            float y1 = anchor.jackY();
+            float ctrl = Math.max(18.0f, Math.abs(x1 - x0) * 0.42f);
+            String portId = loopId + (port.role() == CycleTopologyModel.PortRole.primaryOutput ? "/$out/" : "/$byp/") + i;
+            directCycleEdges.add(
+                new DagEdgeRoute(
+                    src.stepId(),
+                    portId,
+                    DagEdgeRoute.EdgeKind.cycleOutput,
+                    port.resource(),
+                    port.perIterAmount(),
+                    port.totalAmount(),
+                    LayoutGeometry.round(x0),
+                    LayoutGeometry.round(y0),
+                    LayoutGeometry.round(x0 + ctrl),
+                    LayoutGeometry.round(y0),
+                    LayoutGeometry.round(x1 - ctrl),
+                    LayoutGeometry.round(y1),
+                    LayoutGeometry.round(x1),
+                    LayoutGeometry.round(y1),
+                    false,
+                    DagNodeBox.DiffStatus.kept
+                )
+            );
+        }
+
+        // 4. Bottom return-carrier loopBack arcs
+        float returnTrackBaseY = chamber.busTop() + 18.0f;
+        for (CycleTopologyModel.InternalFlowEdge arc : analysis.returnArcs()) {
+            if (arc.fromIndex() < 0
+                    || arc.fromIndex() >= inner.size()
+                    || arc.toIndex() < 0
+                    || arc.toIndex() >= inner.size()) {
+                continue;
+            }
+            DagNodeBox fromCard = inner.get(arc.fromIndex());
+            DagNodeBox toCard = inner.get(arc.toIndex());
+            float trackDropY = returnTrackBaseY + arc.trackIndex() * LayoutGeometry.innerReturnTrackPitch;
+            String dedupKey = fromCard.stepId() + "->" + toCard.stepId() + ":loopBack:"
+                    + (arc.resource() == null ? arc.trackIndex() : arc.resource().canonicalKey());
+            if (!seen.add(dedupKey)) {
+                continue;
+            }
+            pending.add(
+                new PendingEdge(
+                    fromCard.stepId(),
+                    toCard.stepId(),
+                    new EdgeSpec(
+                        DagEdgeRoute.EdgeKind.loopBack,
+                        arc.resource(),
+                        arc.perIterAmount(),
+                        arc.totalAmount(),
+                        trackDropY
+                    )
+                )
+            );
+        }
     }
 
     private static EdgeSpec dependencyEdge(Flow flow, PlanStep source, String from, String to) {
@@ -1005,7 +1273,8 @@ public final class PlanDagLayout {
                 outIndex,
                 outCount,
                 inIndex,
-                inCount
+                inCount,
+                item.spec().loopDropY()
             );
             edges.add(
                 new DagEdgeRoute(
@@ -1058,18 +1327,17 @@ public final class PlanDagLayout {
                 result.put(sourceId, new OutgoingPortAllocation(Map.of(), 1));
                 continue;
             }
-            // Detect whether any reusable (kind, resource, forwardDir) group straddles far on both sides
+            // Share a single trunk exit per (kind, resource, forwardDir) for reusable machine/catalyst
+            // edges AND high-fanout (>= 3) material buses so source faces stay crisp and uncluttered.
+            Map<String, Integer> groupCounts = new HashMap<>();
             Map<String, float[]> perpBounds = new HashMap<>();
             for (PendingEdge edge : list) {
-                DagEdgeRoute.EdgeKind kind = edge.spec().kind();
-                if (kind != DagEdgeRoute.EdgeKind.machine && kind != DagEdgeRoute.EdgeKind.catalyst) {
-                    continue;
-                }
                 DagNodeBox target = boxes.get(edge.to());
                 if (target == null) {
                     continue;
                 }
                 String baseKey = reusableBaseKey(edge, source, target, mode);
+                groupCounts.merge(baseKey, 1, Integer::sum);
                 float perp = vertical ? target.centerX() : target.centerY();
                 float[] mm = perpBounds.computeIfAbsent(baseKey, k -> new float[]{perp, perp});
                 mm[0] = Math.min(mm[0], perp);
@@ -1085,10 +1353,13 @@ public final class PlanDagLayout {
             int nextSlot = 0;
             for (PendingEdge edge : list) {
                 DagEdgeRoute.EdgeKind kind = edge.spec().kind();
-                if (kind == DagEdgeRoute.EdgeKind.machine || kind == DagEdgeRoute.EdgeKind.catalyst) {
-                    DagNodeBox target = boxes.get(edge.to());
-                    if (target != null) {
-                        String baseKey = reusableBaseKey(edge, source, target, mode);
+                DagNodeBox target = boxes.get(edge.to());
+                if (target != null) {
+                    String baseKey = reusableBaseKey(edge, source, target, mode);
+                    boolean shareTrunk = kind == DagEdgeRoute.EdgeKind.machine
+                            || kind == DagEdgeRoute.EdgeKind.catalyst
+                            || groupCounts.getOrDefault(baseKey, 0) >= 3;
+                    if (shareTrunk) {
                         float[] mm = perpBounds.get(baseKey);
                         String fullKey = baseKey;
                         if (mm != null && mm[0] < srcMinPerp - splitMargin && mm[1] > srcMaxPerp + splitMargin) {
@@ -1154,15 +1425,18 @@ public final class PlanDagLayout {
         int outIndex,
         int outCount,
         int inIndex,
-        int inCount
+        int inCount,
+        float explicitLoopDropY
     ) {
         if (kind == DagEdgeRoute.EdgeKind.loopBack) {
-            float x0 = source.centerX();
+            boolean selfLoop = source.stepId().equals(target.stepId());
+            float x0 = selfLoop ? source.centerX() + Math.min(26.0f, source.width() * 0.24f) : source.centerX();
             float y0 = source.maxY();
-            float x1 = target.centerX();
+            float x1 = selfLoop ? target.centerX() - Math.min(26.0f, target.width() * 0.24f) : target.centerX();
             float y1 = target.maxY();
+            float dropY = explicitLoopDropY > 0.0f ? explicitLoopDropY : (Math.max(y0, y1) + loopSag);
             float bend = Math.max(loopControlMin, Math.abs(x1 - x0) * 0.25f);
-            return new float[]{x0, y0, x0 + bend, y0 + loopSag, x1 - bend, y1 + loopSag, x1, y1};
+            return new float[]{x0, y0, x0 + bend, dropY, x1 - bend, dropY, x1, y1};
         }
         if (mode == DagLayoutMode.verticalTb) {
             float x0 = distributedPort(source.x(), source.width(), 22f, 22f, 26f, outIndex, outCount);
@@ -1286,13 +1560,15 @@ public final class PlanDagLayout {
             );
         }
         List<Map.Entry<String, List<String>>> systemLanes = new ArrayList<>(bySystem.entrySet());
+        Map<String, Double> avgLayerBySystem = new HashMap<>(systemLanes.size() * 2);
         for (Map.Entry<String, List<String>> entry : systemLanes) {
             entry.getValue()
                     .sort(Comparator.comparingInt((String id) -> layers.getOrDefault(id, 0)).thenComparing(comparator));
+            avgLayerBySystem.put(entry.getKey(), averageLayer(entry.getValue(), layers));
         }
         systemLanes.sort(
             Comparator
-                    .comparingDouble((Map.Entry<String, List<String>> entry) -> averageLayer(entry.getValue(), layers))
+                    .comparingDouble((Map.Entry<String, List<String>> entry) -> avgLayerBySystem.getOrDefault(entry.getKey(), 0.0))
                     .thenComparing(Map.Entry::getKey)
         );
         for (Map.Entry<String, List<String>> entry : systemLanes) {
@@ -1370,8 +1646,13 @@ public final class PlanDagLayout {
         DagEdgeRoute.EdgeKind kind,
         @Nullable ComponentStackKey resource,
         long amountFlow,
-        long sourceTotalProduced
-    ) {}
+        long sourceTotalProduced,
+        float loopDropY
+    ) {
+        EdgeSpec(DagEdgeRoute.EdgeKind kind, @Nullable ComponentStackKey resource, long amountFlow, long sourceTotalProduced) {
+            this(kind, resource, amountFlow, sourceTotalProduced, 0.0f);
+        }
+    }
 
     private static final class Rect {
         private float x;

@@ -1,7 +1,8 @@
 package dev.vfyjxf.cirrus.ui.widget.calculator.page;
 
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
+import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
-import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
 import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionPlugin;
 import dev.vfyjxf.cirrus.api.recipe.projection.RecipeProjection;
@@ -34,7 +35,6 @@ import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import org.eclipse.collections.api.factory.Lists;
@@ -1541,7 +1541,6 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
         }
     }
 
-    @SuppressWarnings("unchecked")
     private static void renderPendingMiniSlots(
         SceneCanvas canvas,
         List<MiniSlotDraw> pendingSlots,
@@ -1551,32 +1550,28 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
         if (pendingSlots.isEmpty()) {
             return;
         }
-        GuiGraphics graphics = canvas.layeredGraphics();
         Font font = canvas.font();
-        for (MiniSlotDraw slot : pendingSlots) {
-            RecipeContent content = slot.content();
-            try {
-                RecipeContentRenderer<RecipeContent> renderer = (RecipeContentRenderer<RecipeContent>) RecipeContentRenderer
-                        .getRenderer(content);
-                int count = renderer.visualCount(content);
-                if (count > 0) {
-                    int visualIndex = ExecutionOverlayContentHelper.currentVisualIndex(content) % count;
+        try {
+            ContentRenderBatch.render(canvas, partialTicks, batch -> {
+                for (MiniSlotDraw slot : pendingSlots) {
+                    RecipeContent content = slot.content();
+                    if (!ExecutionOverlayContentHelper.hasRenderableVisual(content)) {
+                        continue;
+                    }
                     int inner = Math.max(12, slot.slotSize() - 2);
                     int padPx = Math.max(1, (slot.slotSize() - inner) / 2);
-                    renderer.renderAt(
-                        graphics,
+                    batch.submitRecipeContent(
                         content,
-                        visualIndex,
                         slot.x() + padPx,
                         slot.y() + padPx,
                         inner,
                         inner,
-                        partialTicks
+                        RenderOptions.baseOnly
                     );
                     if (!(content instanceof DurabilityContent)) {
-                        drawScaledSlotAmount(
+                        submitScaledSlotAmount(
+                            batch,
                             font,
-                            graphics,
                             slot.x(),
                             slot.y(),
                             slot.slotSize(),
@@ -1585,15 +1580,15 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
                         );
                     }
                 }
-            } catch (RuntimeException ignored) {
-                // Skip slot rendering when client renderer is unavailable in headless tests.
-            }
+            });
+        } catch (RuntimeException ignored) {
+            // Skip slot rendering when client renderer is unavailable in headless tests.
         }
     }
 
-    private static void drawScaledSlotAmount(
+    private static void submitScaledSlotAmount(
+        ContentRenderBatch batch,
         Font font,
-        GuiGraphics graphics,
         int sx,
         int sy,
         int slotSize,
@@ -1611,16 +1606,8 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
         float scaledH = 8f * scale;
         float tx = sx + slotSize - 1.5f - scaledW;
         float ty = sy + slotSize - 1.5f - scaledH;
-        int bgX = Math.max(sx + 1, (int) Math.floor(tx - 1.0f));
-        int bgY = Math.max(sy + 1, (int) Math.floor(ty - 0.5f));
-        int bgW = Math.min(sx + slotSize - 1 - bgX, (int) Math.ceil(scaledW + 2.0f));
-        int bgH = Math.min(sy + slotSize - 1 - bgY, (int) Math.ceil(scaledH + 1.5f));
-        graphics.pose().pushPose();
-        graphics.pose().translate(0f, 0f, 200f);
         int ink = OreUiSlotAmount.tierColor(amount, palette);
-        graphics.pose().translate(tx, ty, 0f);
-        graphics.pose().scale(scale, scale, 1f);
-        OreUiSlotAmount.drawAdaptiveText(graphics, font, text, ink, palette);
-        graphics.pose().popPose();
+        boolean dark = OreUiPaint.isDark(palette);
+        batch.textScaled(text, tx, ty, scale, ink, dark, dark ? 0 : 0xE6F1F5F9, font);
     }
 }

@@ -5,6 +5,7 @@ import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.plan.AcquireStep;
 import dev.vfyjxf.cirrus.api.planning.plan.PlanStep;
 import dev.vfyjxf.cirrus.api.planning.plan.ProductionPlan;
+import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.workbench.layout.DagEdgeRoute;
@@ -13,6 +14,7 @@ import dev.vfyjxf.cirrus.ui.workbench.layout.PlanDagLayoutResult;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiRecipeGrid;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiSlotAmount;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagLayoutMode;
+import dev.vfyjxf.cirrus.ui.workbench.state.SessionTabState;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltipRenderer;
 import net.minecraft.network.chat.Component;
@@ -24,8 +26,10 @@ import java.util.Map;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DagLocatorAndRichTooltipTest {
@@ -259,5 +263,94 @@ class DagLocatorAndRichTooltipTest {
             "long tooltip content must wrap vertically instead of single-line truncation"
         );
         assertTrue(longM.footerHeight() > 14, "long footer hint must wrap onto multiple lines");
+    }
+
+    @Test
+    void locatorRulerRequiresHoverDwellAndDismissesImmediatelyOnPointerLeave() {
+        PlanDagLayoutResult layout = PlanDagLayout.compute(
+            multiInputPlan(),
+            null,
+            SpatialDagFixtures.graph(),
+            DagLayoutMode.horizontalLr,
+            Set.of(),
+            Map.of(),
+            Set.of("a1", "c1")
+        );
+        DagViewport viewport = new DagViewport();
+        DagLocatorRulerWidget ruler = DagLocatorRulerWidget.of(viewport);
+        ruler.syncState(
+            layout,
+            DagLayoutMode.horizontalLr,
+            Map.of(),
+            null,
+            Set.of("c1"),
+            Set.of("a1", "c1"),
+            Map.of(),
+            780,
+            600,
+            150
+        );
+        List<DagLocatorRulerWidget.StageCell> cells = ruler.stageCells();
+        assertEquals(3, cells.size());
+        DagLocatorRulerWidget.StageCell first = cells.get(0);
+        DagLocatorRulerWidget.StageCell second = cells.get(1);
+
+        // 1. Grazing the scrub track without dragging must NOT trigger stage hover or preview
+        ruler.syncPointerHover(first.x() + 8, ruler.appliedHeight() - 3, 1_000L);
+        assertNull(ruler.hoveredStageIndex(), "track graze must not trigger stage hover");
+        assertNull(ruler.activePreviewStageIndex(1_500L), "track graze must not open neighborhood preview");
+
+        // 2. Entering a stage cell requires dwell time before opening preview (no accidental fly-by trigger)
+        ruler.syncPointerHover(first.x() + 8, first.y() + 8, 2_000L);
+        assertEquals(0, ruler.hoveredStageIndex());
+        assertNull(
+            ruler.activePreviewStageIndex(2_000L + DagLocatorRulerWidget.hoverPreviewDelayMs - 1L),
+            "preview must wait for hover dwell delay"
+        );
+        assertEquals(
+            0,
+            ruler.activePreviewStageIndex(2_000L + DagLocatorRulerWidget.hoverPreviewDelayMs),
+            "preview must open once hover dwell elapses"
+        );
+
+        // 3. Sliding to an adjacent stage cell while preview is open stays responsive without re-delaying
+        ruler.syncPointerHover(second.x() + 8, second.y() + 8, 2_400L);
+        assertEquals(1, ruler.activePreviewStageIndex(2_400L));
+
+        // 4. Moving pointer outside the ruler immediately dismisses hover & preview and resets dwell timer
+        ruler.syncPointerHover(first.x() + 8, -4, 2_450L);
+        assertNull(ruler.hoveredStageIndex(), "leaving ruler must immediately clear hovered stage");
+        assertNull(ruler.hoveredNodeStepId(), "leaving ruler must immediately clear hovered node");
+        assertNull(ruler.activePreviewStageIndex(2_450L), "leaving ruler must immediately dismiss preview");
+
+        // 5. Re-entering requires fresh dwell again
+        ruler.syncPointerHover(first.x() + 8, first.y() + 8, 2_500L);
+        assertNull(ruler.activePreviewStageIndex(2_550L), "re-entering after leave must require fresh dwell");
+    }
+
+    @Test
+    void locatorRulerToggleStatePersistsAcrossNewTabsAndCanvases() {
+        boolean previous = ExecutionOverlayClientConfig.workbenchLocatorRulerVisible();
+        try {
+            SpatialDagCanvasWidget firstCanvas = SpatialDagCanvasWidget.create();
+            firstCanvas.setLocatorUserVisible(false);
+            assertFalse(firstCanvas.locatorUserVisible());
+            assertTrue(firstCanvas.locatorRuler().collapsed());
+            assertFalse(ExecutionOverlayClientConfig.workbenchLocatorRulerVisible());
+
+            SessionTabState freshTab = new SessionTabState("remember-collapsed-tab");
+            assertFalse(freshTab.locatorRulerVisible(), "new tab must remember collapsed locator ruler preference");
+
+            SpatialDagCanvasWidget reopenedCanvas = SpatialDagCanvasWidget.create();
+            assertFalse(reopenedCanvas.locatorUserVisible(), "reopened canvas must remember collapsed locator ruler");
+            assertTrue(reopenedCanvas.locatorRuler().collapsed());
+
+            reopenedCanvas.setLocatorUserVisible(true);
+            assertTrue(ExecutionOverlayClientConfig.workbenchLocatorRulerVisible());
+            SessionTabState reopenedTab = new SessionTabState("remember-expanded-tab");
+            assertTrue(reopenedTab.locatorRulerVisible(), "new tab must remember expanded locator ruler preference");
+        } finally {
+            ExecutionOverlayClientConfig.setWorkbenchLocatorRulerVisible(previous);
+        }
     }
 }

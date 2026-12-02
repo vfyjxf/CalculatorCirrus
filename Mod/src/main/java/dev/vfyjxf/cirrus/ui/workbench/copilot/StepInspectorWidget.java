@@ -614,10 +614,13 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
                 List<OreUiRichTooltip.ItemBadge> inputs = new ArrayList<>();
                 for (InputSlot in : recipe.inputs()) {
                     if (!in.candidates().isEmpty()) {
+                        ComponentStackKey cand = in.candidates().get(0);
                         inputs.add(
                             OreUiRichTooltip.ItemBadge.of(
-                                in.candidates().get(0),
-                                in.amountPerBatch() > 1 ? "\u00d7" + in.amountPerBatch() : null
+                                cand,
+                                (in.amountPerBatch() > 1L || WorkbenchFormatters.isFluid(cand))
+                                        ? WorkbenchFormatters.formatResourceFlow(cand, in.amountPerBatch())
+                                        : null
                             )
                         );
                     }
@@ -625,8 +628,12 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
                 List<OreUiRichTooltip.ItemBadge> outputs = new ArrayList<>();
                 for (OutputSlot out : recipe.outputs()) {
                     outputs.add(
-                        OreUiRichTooltip.ItemBadge
-                                .of(out.resource(), out.amountPerBatch() > 1 ? "\u00d7" + out.amountPerBatch() : null)
+                        OreUiRichTooltip.ItemBadge.of(
+                            out.resource(),
+                            (out.amountPerBatch() > 1L || WorkbenchFormatters.isFluid(out.resource()))
+                                    ? WorkbenchFormatters.formatResourceFlow(out.resource(), out.amountPerBatch())
+                                    : null
+                        )
                     );
                 }
                 ComponentStackKey outKey = recipe.outputs().isEmpty() ? null : recipe.outputs().get(0).resource();
@@ -1058,10 +1065,21 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
 
     private void renderActions(SceneCanvas canvas, CirrusPalette palette, int mouseX, int mouseY) {
         List<Action> actions = availableActions();
+        int primaryIndex = -1;
+        for (int i = 0; i < actions.size(); i++) {
+            Action a = actions.get(i);
+            if (a == Action.answer || a == Action.declareOwned) {
+                primaryIndex = i;
+                break;
+            }
+        }
+        if (primaryIndex < 0 && !actions.isEmpty()) {
+            primaryIndex = actions.indexOf(Action.pinRecipe);
+        }
         for (int index = 0; index < actions.size(); index++) {
             Rect rect = actionRect(index);
             boolean hover = rect.contains(mouseX, mouseY);
-            boolean primary = actions.get(index) == Action.declareOwned || actions.get(index) == Action.pinRecipe;
+            boolean primary = index == primaryIndex;
             OreUiPaint.raisedButton(
                 canvas,
                 rect.x(),
@@ -1237,15 +1255,16 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
             if (index > 0) {
                 sb.append(" + ");
             }
-            sb.append(WorkbenchFormatters.formatAmount(slot.amountPerBatch())).append("× ")
-                    .append(CoPilotPaint.resourceName(slot.candidates().get(0)).getString());
+            ComponentStackKey inRes = slot.candidates().get(0);
+            sb.append(WorkbenchFormatters.formatResourceFlow(inRes, slot.amountPerBatch())).append(' ')
+                    .append(CoPilotPaint.resourceName(inRes).getString());
         }
         if (recipe.inputs().size() > inLimit) {
             sb.append(" +").append(recipe.inputs().size() - inLimit);
         }
         if (!recipe.outputs().isEmpty()) {
             OutputSlot out = recipe.outputs().get(0);
-            sb.append(" → ").append(WorkbenchFormatters.formatAmount(out.amountPerBatch())).append("× ")
+            sb.append(" → ").append(WorkbenchFormatters.formatResourceFlow(out.resource(), out.amountPerBatch())).append(' ')
                     .append(CoPilotPaint.resourceName(out.resource()).getString());
         }
         return sb.toString();

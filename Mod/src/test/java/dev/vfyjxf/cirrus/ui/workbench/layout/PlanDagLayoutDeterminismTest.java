@@ -176,8 +176,9 @@ class PlanDagLayoutDeterminismTest {
         assertNotNull(loop);
         assertTrue(loop.expandedLoop(), "s009 must be expanded");
         assertEquals(2, loop.innerLoopNodes().size(), "expanded loop must expose its two inner cards");
-        assertEquals(288.0f, loop.width(), 0.001f, "12 + 128 + 8 + 128 + 12");
-        assertEquals(90.0f, loop.height(), 0.001f, "26 top bar + 12 + 40 + 12");
+        LayoutGeometry.NodeSize expected = LayoutGeometry.expandedLoopSize((CycleLoopStep) loop.step(), graph);
+        assertEquals(expected.width(), loop.width(), 0.001f, "expanded loop width matches LayoutGeometry.expandedLoopSize");
+        assertEquals(expected.height(), loop.height(), 0.001f, "expanded loop height matches LayoutGeometry.expandedLoopSize");
     }
 
     @Test

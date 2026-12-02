@@ -45,6 +45,7 @@ import dev.vfyjxf.cirrus.planning.core.cost.PlanCosts;
 import dev.vfyjxf.cirrus.planning.core.graph.MachineCapabilityGroups;
 import dev.vfyjxf.cirrus.planning.core.lang.SafeMath;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -168,8 +169,11 @@ public final class DefaultPlanVerifier implements PlanVerifier {
         Set<ComponentStackKey> actualCatalysts = new TreeSet<>();
         Map<ComponentStackKey, Long> cumulativeDurabilityUsed = new HashMap<>();
 
-        // Provenance: resource -> compiled recipe keys that contributed to it (for CycleBreakRule).
-        Map<ComponentStackKey, Set<CompiledRecipeKey>> provenance = new HashMap<>();
+        // Provenance: resource -> compiled recipe keys that contributed to it (only needed when guidance has rules).
+        @Nullable
+        Map<ComponentStackKey, Set<CompiledRecipeKey>> provenance = guidance.allRules().isEmpty()
+                ? null
+                : new HashMap<>();
         // Directed single-input conversions for plan-level round-trip detection.
         Set<ConversionPair> conversions = new HashSet<>();
         // Retained working seeds checked after target delivery when profile.retainWorkingSeed() is true.
@@ -332,7 +336,7 @@ public final class DefaultPlanVerifier implements PlanVerifier {
         for (var e : mergedTargets.entrySet()) {
             ComponentStackKey targetRes = e.getKey();
             long need = e.getValue();
-            Set<CompiledRecipeKey> contributors = provenance.get(targetRes);
+            Set<CompiledRecipeKey> contributors = provenance == null ? null : provenance.get(targetRes);
             if (contributors != null) {
                 for (CompiledRecipeKey rk : contributors) {
                     if (guidance.isRecipeBannedForTarget(targetRes, rk)) {
@@ -427,7 +431,7 @@ public final class DefaultPlanVerifier implements PlanVerifier {
         boolean[] flags,
         Set<ComponentStackKey> actualCatalysts,
         Map<ComponentStackKey, Long> cumulativeDurabilityUsed,
-        Map<ComponentStackKey, Set<CompiledRecipeKey>> provenance,
+        @Nullable Map<ComponentStackKey, Set<CompiledRecipeKey>> provenance,
         Set<ConversionPair> conversions,
         boolean recordConversion
     ) {
@@ -516,7 +520,7 @@ public final class DefaultPlanVerifier implements PlanVerifier {
         HumanGuidanceView guidance,
         List<String> violations,
         boolean[] flags,
-        Map<ComponentStackKey, Set<CompiledRecipeKey>> provenance,
+        @Nullable Map<ComponentStackKey, Set<CompiledRecipeKey>> provenance,
         Set<ConversionPair> conversions
     ) {
         if (conv.batches() <= 0L) {
@@ -568,13 +572,16 @@ public final class DefaultPlanVerifier implements PlanVerifier {
         HumanGuidanceView guidance,
         List<String> violations,
         boolean[] flags,
-        Map<ComponentStackKey, Set<CompiledRecipeKey>> provenance,
+        @Nullable Map<ComponentStackKey, Set<CompiledRecipeKey>> provenance,
         Set<ConversionPair> conversions,
         boolean recordConversion
     ) {
         boolean ok = true;
-        Set<CompiledRecipeKey> inheritedProv = new HashSet<>();
-        inheritedProv.add(rec.key());
+        @Nullable
+        Set<CompiledRecipeKey> inheritedProv = provenance == null ? null : new HashSet<>();
+        if (inheritedProv != null) {
+            inheritedProv.add(rec.key());
+        }
         ComponentStackKey singleInputChosen = null;
 
         for (InputSlot slot : rec.inputs()) {
@@ -602,9 +609,11 @@ public final class DefaultPlanVerifier implements PlanVerifier {
                 flags[1] = false;
                 ok = false;
             }
-            Set<CompiledRecipeKey> inProv = provenance.get(b.chosenResource());
-            if (inProv != null) {
-                inheritedProv.addAll(inProv);
+            if (provenance != null && inheritedProv != null) {
+                Set<CompiledRecipeKey> inProv = provenance.get(b.chosenResource());
+                if (inProv != null) {
+                    inheritedProv.addAll(inProv);
+                }
             }
             if (rec.inputs().size() == 1) {
                 singleInputChosen = b.chosenResource();
@@ -621,7 +630,9 @@ public final class DefaultPlanVerifier implements PlanVerifier {
             }
             long produced = batches * out.amountPerBatch();
             ledger.produce(out.resource(), produced, stepId);
-            provenance.computeIfAbsent(out.resource(), ignored -> new HashSet<>()).addAll(inheritedProv);
+            if (provenance != null && inheritedProv != null) {
+                provenance.computeIfAbsent(out.resource(), ignored -> new HashSet<>()).addAll(inheritedProv);
+            }
             if (recordConversion
                     && singleInputChosen != null
                     && rec.outputs().size() == 1
@@ -645,7 +656,7 @@ public final class DefaultPlanVerifier implements PlanVerifier {
         boolean[] flags,
         Set<ComponentStackKey> actualCatalysts,
         Map<ComponentStackKey, Long> cumulativeDurabilityUsed,
-        Map<ComponentStackKey, Set<CompiledRecipeKey>> provenance
+        @Nullable Map<ComponentStackKey, Set<CompiledRecipeKey>> provenance
     ) {
         if (loop.iterations() <= 0L || loop.singleIterationTemplate().isEmpty()) {
             violations.add(ErrorCodes.errInvalidCycleIter + ":" + loop.stepId());
@@ -686,14 +697,17 @@ public final class DefaultPlanVerifier implements PlanVerifier {
 
         // Sandbox simulation of 1 iteration sampling peakDraw after every input consumption.
         Map<ComponentStackKey, Long> beforeMap = ledger.snapshotTotals();
-        Map<ComponentStackKey, Long> sim = new TreeMap<>(beforeMap);
+        Map<ComponentStackKey, Long> sim = new HashMap<>(beforeMap);
         Map<ComponentStackKey, Long> peakDraw = new HashMap<>();
         Set<ComponentStackKey> touched = new TreeSet<>(loop.netDeltaPerIteration().keySet());
-        Set<CompiledRecipeKey> loopProv = new HashSet<>();
+        @Nullable
+        Set<CompiledRecipeKey> loopProv = provenance == null ? null : new HashSet<>();
         long iters = loop.iterations();
 
         for (CraftStep inner : loop.singleIterationTemplate()) {
-            loopProv.add(inner.recipeKey());
+            if (loopProv != null) {
+                loopProv.add(inner.recipeKey());
+            }
             if (inner.batches() <= 0L) {
                 violations.add(ErrorCodes.errNonPositiveBatch + ":" + inner.stepId());
                 flags[3] = false;
@@ -765,9 +779,11 @@ public final class DefaultPlanVerifier implements PlanVerifier {
                     violations.add(ErrorCodes.errBannedResource + ":" + b.chosenResource().displayId());
                     flags[1] = false;
                 }
-                Set<CompiledRecipeKey> inProv = provenance.get(b.chosenResource());
-                if (inProv != null) {
-                    loopProv.addAll(inProv);
+                if (provenance != null && loopProv != null) {
+                    Set<CompiledRecipeKey> inProv = provenance.get(b.chosenResource());
+                    if (inProv != null) {
+                        loopProv.addAll(inProv);
+                    }
                 }
                 long need = SafeMath.mulSaturating(inner.batches(), slot.amountPerBatch());
                 ComponentStackKey rk = b.chosenResource();
@@ -817,7 +833,9 @@ public final class DefaultPlanVerifier implements PlanVerifier {
                         flags[1] = false;
                     } else {
                         ledger.produce(rk, iters * actualDelta, loop.stepId());
-                        provenance.computeIfAbsent(rk, ignored -> new HashSet<>()).addAll(loopProv);
+                        if (provenance != null && loopProv != null) {
+                            provenance.computeIfAbsent(rk, ignored -> new HashSet<>()).addAll(loopProv);
+                        }
                     }
                 }
             } else {

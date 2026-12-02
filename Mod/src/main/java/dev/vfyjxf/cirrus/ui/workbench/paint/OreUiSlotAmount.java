@@ -4,6 +4,7 @@ import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.OreUiTextures;
+import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.CoPilotPaint;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import net.minecraft.client.gui.Font;
@@ -41,8 +42,30 @@ public final class OreUiSlotAmount {
         return formatScaled(amount, 1_000_000_000_000.0, "T");
     }
 
+    public static String format(@Nullable ComponentStackKey resource, long amount) {
+        if (WorkbenchFormatters.isFluid(resource)) {
+            return formatFluid(amount);
+        }
+        return format(amount);
+    }
+
+    public static String format(@Nullable ContentStack<?, ?> stack, long amount) {
+        if (WorkbenchFormatters.isFluid(stack)) {
+            return formatFluid(amount);
+        }
+        return format(amount);
+    }
+
+    public static String formatFluid(long millibuckets) {
+        if (millibuckets <= 0L) {
+            return "";
+        }
+        return WorkbenchFormatters.formatFluidAmount(millibuckets);
+    }
+
     /**
-     * Parses a count label such as "×32", "x16", or "128" into a numeric count, returning 0 when non-numeric.
+     * Parses a count or fluid label such as "×32", "1.5K", "500mB", "1.5B", or "2kB" into its raw amount
+     * (items for counts, millibuckets for fluids), returning 0 when non-numeric.
      */
     public static long parseCount(@Nullable String label) {
         if (label == null || label.isBlank()) {
@@ -55,17 +78,41 @@ public final class OreUiSlotAmount {
         if (trimmed.isEmpty()) {
             return 0L;
         }
-        char last = Character.toUpperCase(trimmed.charAt(trimmed.length() - 1));
+        String upper = trimmed.toUpperCase(Locale.ROOT);
         double mult = 1.0;
-        if (last == 'K') {
-            mult = 1_000.0;
-            trimmed = trimmed.substring(0, trimmed.length() - 1);
-        } else if (last == 'M') {
-            mult = 1_000_000.0;
-            trimmed = trimmed.substring(0, trimmed.length() - 1);
-        } else if (last == 'G' || last == 'B') {
+        if (upper.endsWith("MB") && trimmed.endsWith("mB")) {
+            mult = 1.0;
+            trimmed = trimmed.substring(0, trimmed.length() - 2).trim();
+        } else if (upper.endsWith("TB")) {
+            mult = 1_000_000_000_000_000.0;
+            trimmed = trimmed.substring(0, trimmed.length() - 2).trim();
+        } else if (upper.endsWith("GB")) {
+            mult = 1_000_000_000_000.0;
+            trimmed = trimmed.substring(0, trimmed.length() - 2).trim();
+        } else if (upper.endsWith("MB")) {
             mult = 1_000_000_000.0;
-            trimmed = trimmed.substring(0, trimmed.length() - 1);
+            trimmed = trimmed.substring(0, trimmed.length() - 2).trim();
+        } else if (upper.endsWith("KB")) {
+            mult = 1_000_000.0;
+            trimmed = trimmed.substring(0, trimmed.length() - 2).trim();
+        } else {
+            char last = upper.charAt(upper.length() - 1);
+            if (last == 'B') {
+                mult = 1_000.0;
+                trimmed = trimmed.substring(0, trimmed.length() - 1).trim();
+            } else if (last == 'K') {
+                mult = 1_000.0;
+                trimmed = trimmed.substring(0, trimmed.length() - 1).trim();
+            } else if (last == 'M') {
+                mult = 1_000_000.0;
+                trimmed = trimmed.substring(0, trimmed.length() - 1).trim();
+            } else if (last == 'G') {
+                mult = 1_000_000_000.0;
+                trimmed = trimmed.substring(0, trimmed.length() - 1).trim();
+            } else if (last == 'T') {
+                mult = 1_000_000_000_000.0;
+                trimmed = trimmed.substring(0, trimmed.length() - 1).trim();
+            }
         }
         try {
             return Math.round(Double.parseDouble(trimmed) * mult);
@@ -75,7 +122,8 @@ public final class OreUiSlotAmount {
     }
 
     /**
-     * Renders a recessed OreUI item slot, centered item sprite, and native bottom-right count overlay when amount > 1.
+     * Renders a recessed OreUI item slot, centered item sprite, and native bottom-right count overlay when amount > 1
+     * (or fluid volume overlay when resource is a fluid).
      */
     public static void drawSlot(
         SceneCanvas canvas,
@@ -86,7 +134,17 @@ public final class OreUiSlotAmount {
         int slotSize,
         CirrusPalette palette
     ) {
-        drawSlot(canvas, resource == null ? null : CoPilotPaint.stackOf(resource, 1L), amount, x, y, slotSize, palette);
+        ContentStack<?, ?> stack = resource == null ? null : CoPilotPaint.stackOf(resource, 1L);
+        if (canvas == null || slotSize <= 0) {
+            return;
+        }
+        OreUiPaint.slot(canvas, x, y, slotSize, palette);
+        int iconSize = Math.max(8, slotSize - 2);
+        int pad = Math.max(1, (slotSize - iconSize) / 2);
+        if (stack != null && !stack.isEmpty()) {
+            CoPilotPaint.renderStack(canvas, stack, x + pad, y + pad, iconSize);
+        }
+        drawInSlot(canvas, resource, x, y, slotSize, amount, palette);
     }
 
     public static void drawSlot(
@@ -107,7 +165,7 @@ public final class OreUiSlotAmount {
         if (stack != null && !stack.isEmpty()) {
             CoPilotPaint.renderStack(canvas, stack, x + pad, y + pad, iconSize);
         }
-        drawInSlot(canvas, x, y, slotSize, amount, palette);
+        drawInSlot(canvas, stack, x, y, slotSize, amount, palette);
     }
 
     /**
@@ -121,7 +179,60 @@ public final class OreUiSlotAmount {
         long amount,
         CirrusPalette palette
     ) {
-        String text = format(amount);
+        drawInSlotText(canvas, slotX, slotY, slotSize, format(amount), tierColor(false, amount, palette), palette);
+    }
+
+    public static void drawInSlot(
+        SceneCanvas canvas,
+        @Nullable ComponentStackKey resource,
+        int slotX,
+        int slotY,
+        int slotSize,
+        long amount,
+        CirrusPalette palette
+    ) {
+        boolean fluid = WorkbenchFormatters.isFluid(resource);
+        drawInSlotText(
+            canvas,
+            slotX,
+            slotY,
+            slotSize,
+            fluid ? formatFluid(amount) : format(amount),
+            tierColor(fluid, amount, palette),
+            palette
+        );
+    }
+
+    public static void drawInSlot(
+        SceneCanvas canvas,
+        @Nullable ContentStack<?, ?> stack,
+        int slotX,
+        int slotY,
+        int slotSize,
+        long amount,
+        CirrusPalette palette
+    ) {
+        boolean fluid = WorkbenchFormatters.isFluid(stack);
+        drawInSlotText(
+            canvas,
+            slotX,
+            slotY,
+            slotSize,
+            fluid ? formatFluid(amount) : format(amount),
+            tierColor(fluid, amount, palette),
+            palette
+        );
+    }
+
+    private static void drawInSlotText(
+        SceneCanvas canvas,
+        int slotX,
+        int slotY,
+        int slotSize,
+        String text,
+        int ink,
+        CirrusPalette palette
+    ) {
         if (text.isEmpty() || canvas == null || slotSize < 12) {
             return;
         }
@@ -138,7 +249,6 @@ public final class OreUiSlotAmount {
         float tx = slotX + slotSize - 1.5f - scaledW;
         float ty = slotY + slotSize - 1.5f - scaledH;
 
-        int ink = tierColor(amount, palette);
         canvas.pushTransform();
         canvas.translate(tx, ty);
         canvas.scale(scale, scale);
@@ -264,11 +374,20 @@ public final class OreUiSlotAmount {
     }
 
     public static int tierColor(long amount, CirrusPalette palette) {
+        return tierColor(false, amount, palette);
+    }
+
+    public static int tierColor(@Nullable ComponentStackKey resource, long amount, CirrusPalette palette) {
+        return tierColor(WorkbenchFormatters.isFluid(resource), amount, palette);
+    }
+
+    public static int tierColor(boolean fluid, long amount, CirrusPalette palette) {
         boolean dark = OreUiPaint.isDark(palette);
-        if (amount >= 1_000_000L) {
+        long effective = fluid ? amount / WorkbenchFormatters.millibucketsPerBucket : amount;
+        if (effective >= 1_000_000L) {
             return dark ? CirrusPalette.slotCyanInkDark : CirrusPalette.slotCyanInkLight;
         }
-        if (amount >= 1_000L) {
+        if (effective >= 1_000L) {
             return dark ? CirrusPalette.slotAmberInkDark : CirrusPalette.slotAmberInkLight;
         }
         return dark ? CirrusPalette.slotNeutralInkDark : CirrusPalette.slotNeutralInkLight;

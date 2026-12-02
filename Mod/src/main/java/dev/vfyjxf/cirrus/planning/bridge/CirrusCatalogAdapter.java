@@ -58,6 +58,7 @@ import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -651,7 +652,7 @@ public final class CirrusCatalogAdapter {
     }
 
     private static List<MachineEntry> extractSystemMachines(RecipeApi api, RecipeSystem<?> system) {
-        TreeSet<MachineEntry> entries = new TreeSet<>(MachineEntry.comparator);
+        LinkedHashSet<MachineEntry> entries = new LinkedHashSet<>();
         try {
             MachineEntry convention = system.conventionMachine();
             if (convention != null && !convention.isEmpty()) {

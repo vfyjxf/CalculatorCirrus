@@ -9,6 +9,7 @@ import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.OwnedMachineGroup;
 import dev.vfyjxf.cirrus.api.planning.cost.CostMetadataProvider;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
+import dev.vfyjxf.cirrus.api.planning.cost.CostWeights;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.plan.CraftStep;
@@ -97,6 +98,24 @@ public final class StepCosts {
         FacilitySnapshot facilities,
         CostMetadataProvider meta
     ) {
+        double[] hpf = new double[3];
+        craftCostInto(recipe, batches, chosenMachine, executedByAutomation, facilities, meta, hpf);
+        return new CostVector(hpf[0], hpf[1], 0.0, 0.0, hpf[2]);
+    }
+
+    /**
+     * Zero-allocation variant of {@link #craftCost} writing {@code [humanActiveSeconds,
+     * passiveWaitSeconds, cognitiveFriction]} into {@code outHpf[0..2]}.
+     */
+    public static void craftCostInto(
+        CompiledRecipe recipe,
+        long batches,
+        Optional<MachineEntry> chosenMachine,
+        boolean executedByAutomation,
+        FacilitySnapshot facilities,
+        CostMetadataProvider meta,
+        double[] outHpf
+    ) {
         Namespace systemId = recipe.key().systemId();
         Set<Namespace> systemTags = recipe.systemTags();
 
@@ -107,13 +126,14 @@ public final class StepCosts {
             );
             int parallel = autoCap.map(AutomatedRecipeCapability::parallelCrafters).orElse(4);
             long waves = SafeMath.ceilDiv(batches, Math.max(1, parallel));
-            double p = waves * passivePerBatch;
-            return new CostVector(0.5, p, 0.0, 0.0, 0.3);
+            outHpf[0] = 0.5;
+            outHpf[1] = waves * passivePerBatch;
+            outHpf[2] = 0.3;
+            return;
         }
 
         OwnedMachineGroup ownedGroup = resolveOwnedGroup(recipe, chosenMachine, facilities);
         double hBase;
-        double pBase;
         double passivePerBatch = meta.estimatePassiveSecondsPerBatch(
             systemId,
             systemTags,
@@ -136,8 +156,9 @@ public final class StepCosts {
         int machineCount = ownedGroup != null ? Math.max(1, ownedGroup.count()) : 1;
         double speed = ownedGroup != null ? ownedGroup.passiveSpeedMultiplier() : 1.0;
         long waves = SafeMath.ceilDiv(batches, machineCount);
-        pBase = (waves * passivePerBatch) / speed;
-        return new CostVector(hBase, pBase, 0.0, 0.0, 1.0);
+        outHpf[0] = hBase;
+        outHpf[1] = (waves * passivePerBatch) / speed;
+        outHpf[2] = 1.0;
     }
 
     /**
@@ -146,11 +167,13 @@ public final class StepCosts {
      * leaving item recipes (stackType.quantity == 1) completely unchanged.
      */
     private static long normalizeHumanCraftBatches(CompiledRecipe recipe, long batches) {
-        if (batches <= 1L || recipe.outputs().isEmpty()) {
+        var outputs = recipe.outputs();
+        if (batches <= 1L || outputs.isEmpty()) {
             return batches;
         }
         long maxScaleDivisor = 1L;
-        for (var out : recipe.outputs()) {
+        for (int i = 0, n = outputs.size(); i < n; i++) {
+            var out = outputs.get(i);
             long stdUnit = out.resource().stackType().quantity();
             if (stdUnit <= 1L) {
                 return batches;
@@ -164,6 +187,22 @@ public final class StepCosts {
             }
         }
         return maxScaleDivisor > 1L ? SafeMath.ceilDiv(batches, maxScaleDivisor) : batches;
+    }
+
+    public static double provisionMachineScalar(
+        MachineEntry machine,
+        Namespace systemId,
+        Set<Namespace> systemTags,
+        int countToBuild,
+        CostMetadataProvider meta,
+        CostWeights weights
+    ) {
+        int c = Math.max(1, countToBuild);
+        double h = c * meta.estimateMachineSetupHumanSeconds(machine, systemId, systemTags);
+        double k = c * meta.estimateMachineSetupCapital(machine, systemId, systemTags);
+        return weights.humanActiveWeight() * h
+                + weights.machineSetupWeight() * (k * weights.capitalToSeconds())
+                + weights.cognitiveFrictionWeight() * (3.0 * c * weights.stepToSeconds());
     }
 
     public static CostVector provisionMachineCost(
@@ -216,9 +255,14 @@ public final class StepCosts {
         Optional<MachineEntry> chosenMachine,
         FacilitySnapshot facilities
     ) {
+        List<OwnedMachineGroup> owned = facilities.ownedMachines();
+        if (owned.isEmpty()) {
+            return null;
+        }
         if (chosenMachine.isPresent()) {
             MachineEntry m = chosenMachine.get();
-            for (OwnedMachineGroup g : facilities.ownedMachines()) {
+            for (int i = 0, n = owned.size(); i < n; i++) {
+                OwnedMachineGroup g = owned.get(i);
                 if (g.count() > 0 && (g.machine().equals(m) || g.machine().matches(m))) {
                     return g;
                 }
@@ -227,7 +271,8 @@ public final class StepCosts {
         if (recipe.machineRequirement().capabilityId().isPresent()) {
             MachineCapabilityId cap = recipe.machineRequirement().capabilityId().get();
             OwnedMachineGroup best = null;
-            for (OwnedMachineGroup g : facilities.ownedMachines()) {
+            for (int i = 0, n = owned.size(); i < n; i++) {
+                OwnedMachineGroup g = owned.get(i);
                 if (g.count() > 0 && g.capability().equals(cap)) {
                     if (best == null || g.passiveSpeedMultiplier() > best.passiveSpeedMultiplier()) {
                         best = g;

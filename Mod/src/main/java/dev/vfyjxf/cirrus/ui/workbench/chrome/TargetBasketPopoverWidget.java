@@ -777,7 +777,7 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
             CompiledRecipeGraph graph = shellContext.activeGraph();
             int producers = graph == null ? 0 : graph.producersOf(demand.resource()).size();
             return OreUiRichTooltip.builder(CoPilotPaint.resourceName(demand.resource())).icon(demand.resource())
-                    .badge("\u00d7" + WorkbenchFormatters.formatAmount(demand.amount()), OreUiRichTooltip.Tone.accent)
+                    .badge(WorkbenchFormatters.formatResourceFlow(demand.resource(), demand.amount()), OreUiRichTooltip.Tone.accent)
                     .keyValue(Component.translatable("cirrus.ui.workbench.basket.available_recipes"), Component.literal(String.valueOf(producers)), OreUiRichTooltip.Tone.positive)
                     .footer(Component.translatable("cirrus.ui.workbench.basket.row_footer")).build();
         }
@@ -795,7 +795,8 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
             List<OreUiRichTooltip.ItemBadge> ins = new ArrayList<>();
             for (InputSlot in : first.inputs()) {
                 if (!in.candidates().isEmpty()) {
-                    ins.add(OreUiRichTooltip.ItemBadge.of(in.candidates().get(0), "\u00d7" + in.amountPerBatch()));
+                    ComponentStackKey cand = in.candidates().get(0);
+                    ins.add(OreUiRichTooltip.ItemBadge.of(cand, WorkbenchFormatters.formatResourceFlow(cand, in.amountPerBatch())));
                 }
             }
             List<OreUiRichTooltip.ItemBadge> outs = new ArrayList<>();

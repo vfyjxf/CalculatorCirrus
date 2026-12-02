@@ -2,7 +2,9 @@ package dev.vfyjxf.cirrus.planning.core.human;
 
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
+import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.MachineReadiness;
+import dev.vfyjxf.cirrus.api.planning.context.OwnedMachineGroup;
 import dev.vfyjxf.cirrus.api.planning.cost.CostMetadataProvider;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
@@ -115,9 +117,9 @@ public final class DecisionPointDetector {
         Map<String, DecisionPrompt> byId = new LinkedHashMap<>();
         double queryScaleA = Math.max(10.0, plans.get(0).scoreBreakdown().queryScaleA());
 
-        detectMachineAvailability(plans, guidance, dismissed, machineClassifications, queryScaleA, byId);
-        detectSupplyBoundary(plans.get(0), guidance, dismissed, queryScaleA, byId);
-        detectReusableCatalyst(plans.get(0), graph, guidance, dismissed, queryScaleA, byId);
+        detectMachineAvailability(request, plans, guidance, dismissed, machineClassifications, queryScaleA, byId);
+        detectSupplyBoundary(request, plans.get(0), guidance, dismissed, queryScaleA, byId);
+        detectReusableCatalyst(request, plans.get(0), graph, guidance, dismissed, queryScaleA, byId);
         detectTagDefault(request, plans.get(0), graph, guidance, dismissed, queryScaleA, byId);
         detectUnverifiedRecipe(plans.get(0), graph, guidance, dismissed, queryScaleA, byId);
 
@@ -141,9 +143,14 @@ public final class DecisionPointDetector {
         );
         List<DecisionPrompt> deduped = new ArrayList<>(filtered.size());
         Set<String> seenSubjects = new LinkedHashSet<>();
+        Set<String> seenCanonicalSubjects = new LinkedHashSet<>();
         for (DecisionPrompt p : filtered) {
             String subject = p.questionKey().subjectId();
             if (subject != null && !subject.isEmpty() && !seenSubjects.add(subject)) {
+                continue;
+            }
+            String canonicalSubject = canonicalSubjectKey(p, graph);
+            if (!canonicalSubject.isEmpty() && !seenCanonicalSubjects.add(canonicalSubject)) {
                 continue;
             }
             deduped.add(p);
@@ -154,8 +161,67 @@ public final class DecisionPointDetector {
         return List.copyOf(deduped);
     }
 
+    /**
+     * Canonical item/machine/tag deduplication identity across all prompt kinds so the same resource
+     * never spawns multiple competing decision prompts (e.g., supply boundary + unverified recipe + catalyst).
+     */
+    public static String canonicalSubjectKey(DecisionPrompt prompt, @Nullable CompiledRecipeGraph graph) {
+        if (prompt == null) {
+            return "";
+        }
+        for (DecisionOption opt : prompt.options()) {
+            for (GuidanceRule rule : opt.compiledRules()) {
+                if (rule instanceof ResourceRule rr) {
+                    return "res:" + rr.resource().withoutComponents().canonicalKey();
+                }
+                if (rule instanceof MachineRule mr) {
+                    return "res:" + baseMachineKey(mr.machine());
+                }
+                if (rule instanceof TagDefaultRule tr) {
+                    return "tag:" + PlanningTagKeys.canonicalString(tr.tag());
+                }
+                if (rule instanceof RecipeRule rr) {
+                    if (graph != null) {
+                        Optional<CompiledRecipe> rec = graph.recipeByKey(rr.recipeKey());
+                        if (rec.isPresent() && !rec.get().outputs().isEmpty()) {
+                            return "res:" + rec.get().outputs().get(0).resource().withoutComponents().canonicalKey();
+                        }
+                    }
+                    return "rec:" + rr.recipeKey().shortString();
+                }
+            }
+            if (opt.followUp().isPresent() && opt.followUp().get() instanceof DeclareOwnedMachineFeedback dmf) {
+                return "res:" + baseMachineKey(dmf.machine());
+            }
+        }
+        String subj = prompt.questionKey().subjectId();
+        return subj == null ? "" : subj;
+    }
+
+    private static String baseMachineKey(MachineEntry machine) {
+        return machine.contentKey()
+                .map(k -> k.withoutComponents().canonicalKey())
+                .orElseGet(machine::canonicalKey);
+    }
+
+    private static boolean isMachineOwned(FacilitySnapshot facilities, MachineEntry machine) {
+        if (facilities == null || machine == null || machine.isEmpty()) {
+            return false;
+        }
+        if (facilities.ownsMachineFor(machine)) {
+            return true;
+        }
+        for (OwnedMachineGroup g : facilities.ownedMachines()) {
+            if (g.count() > 0 && (g.machine().equals(machine) || g.machine().matches(machine))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** Heavy machine availability confirmation (skips owned and trivialToBuild machines). */
     private void detectMachineAvailability(
+        PlanningRequest request,
         List<ProductionPlan> plans,
         HumanGuidanceView guidance,
         Set<String> dismissed,
@@ -164,6 +230,7 @@ public final class DecisionPointDetector {
         Map<String, DecisionPrompt> out
     ) {
         ProductionPlan primary = plans.get(0);
+        FacilitySnapshot facilities = request.context().facilities();
         // Collect all newly provisioned machines across primary & alternative plans and map to their recipe system.
         Map<MachineEntry, Namespace> machineToSystem = new LinkedHashMap<>();
         for (ProductionPlan plan : plans) {
@@ -171,19 +238,23 @@ public final class DecisionPointDetector {
                 cs.chosenMachine().ifPresent(m -> machineToSystem.putIfAbsent(m, cs.recipeKey().systemId()));
             }
         }
-        Map<MachineEntry, @Nullable Namespace> provisionedToSystem = new LinkedHashMap<>();
+        Map<String, MachineEntry> provisionedByBaseKey = new LinkedHashMap<>();
+        Map<String, @Nullable Namespace> provisionedToSystem = new LinkedHashMap<>();
         for (ProductionPlan plan : plans) {
             for (PlanStep step : plan.steps()) {
                 if (step instanceof ProvisionMachineStep pm) {
-                    provisionedToSystem.putIfAbsent(pm.machine(), machineToSystem.get(pm.machine()));
+                    String bk = baseMachineKey(pm.machine());
+                    provisionedByBaseKey.putIfAbsent(bk, pm.machine());
+                    provisionedToSystem.putIfAbsent(bk, machineToSystem.get(pm.machine()));
                 }
             }
         }
-        for (var entry : provisionedToSystem.entrySet()) {
-            MachineEntry machine = entry.getKey();
+        for (var entry : provisionedByBaseKey.entrySet()) {
+            String baseKey = entry.getKey();
+            MachineEntry machine = entry.getValue();
             @Nullable
-            Namespace systemId = entry.getValue();
-            if (isMachineAnswered(guidance, machine)) continue;
+            Namespace systemId = provisionedToSystem.get(baseKey);
+            if (isMachineAnswered(guidance, machine) || isMachineOwned(facilities, machine)) continue;
             MachineReadiness.Classification cls = readinessMap != null ? readinessMap.get(machine) : null;
             if (cls != null && cls.readiness() != MachineReadiness.heavyInvestment) {
                 continue;
@@ -266,6 +337,7 @@ public final class DecisionPointDetector {
 
     /** Base stop-here boundary / automated supply confirmation for high-cost leaves or intermediates. */
     private void detectSupplyBoundary(
+        PlanningRequest request,
         ProductionPlan primary,
         HumanGuidanceView guidance,
         Set<String> dismissed,
@@ -277,7 +349,9 @@ public final class DecisionPointDetector {
 
         for (PlanStep step : primary.steps()) {
             if (!(step instanceof AcquireStep a)) continue;
-            if (guidance.isResourceTreatedAsBase(a.resource()) || isResourceAnswered(guidance, a.resource())) {
+            if (guidance.isResourceTreatedAsBase(a.resource())
+                    || isResourceAnswered(guidance, a.resource())
+                    || request.context().inventory().usableAmount(a.resource()) >= a.amount()) {
                 continue;
             }
             double share = Math.max(
@@ -360,6 +434,7 @@ public final class DecisionPointDetector {
 
     /** Non-consumable mold, template, tool, or catalytic cycle seed confirmation. */
     private void detectReusableCatalyst(
+        PlanningRequest request,
         ProductionPlan primary,
         CompiledRecipeGraph graph,
         HumanGuidanceView guidance,
@@ -370,7 +445,9 @@ public final class DecisionPointDetector {
         for (CraftStep cs : allCraftSteps(primary)) {
             if (cs.catalystBindings().isEmpty()) continue;
             for (ComponentStackKey catRes : cs.catalystBindings().values()) {
-                if (guidance.isResourceTreatedAsBase(catRes) || isResourceAnswered(guidance, catRes)) {
+                if (guidance.isResourceTreatedAsBase(catRes)
+                        || isResourceAnswered(guidance, catRes)
+                        || request.context().inventory().usableAmount(catRes) > 0L) {
                     continue;
                 }
                 String resKey = catRes.canonicalKey();
@@ -648,14 +725,20 @@ public final class DecisionPointDetector {
 
     private static boolean isMachineAnswered(HumanGuidanceView guidance, MachineEntry machine) {
         for (GuidanceRule r : guidance.allRules()) {
-            if (r instanceof MachineRule mr && mr.machine().equals(machine)) return true;
+            if (r instanceof MachineRule mr && (mr.machine().equals(machine) || mr.machine().matches(machine))) {
+                return true;
+            }
         }
         return false;
     }
 
     private static boolean isResourceAnswered(HumanGuidanceView guidance, ComponentStackKey key) {
+        ComponentStackKey base = key.withoutComponents();
         for (GuidanceRule r : guidance.allRules()) {
-            if (r instanceof ResourceRule rr && rr.resource().equals(key)) return true;
+            if (r instanceof ResourceRule rr
+                    && (rr.resource().equals(key) || rr.resource().withoutComponents().equals(base))) {
+                return true;
+            }
         }
         return false;
     }

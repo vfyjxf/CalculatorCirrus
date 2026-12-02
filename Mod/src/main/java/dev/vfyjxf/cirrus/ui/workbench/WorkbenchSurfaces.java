@@ -297,13 +297,13 @@ public final class WorkbenchSurfaces {
                 activeState.setLeftDockMode(leftDock.mode().name());
                 activeState.setRightDockTab(rightDock.tab().name());
             }
-            boolean contentChanged = tabChanged
+            boolean resultOrSelectionChanged = tabChanged
                     || nextResult != lastResult.get()
                     || nextGraph != lastGraph.get()
                     || !Objects.equals(snapshot.selectedPlanId(), lastSelectedPlanId.get())
                     || !Objects.equals(snapshot.comparePlanId(), lastComparePlanId.get())
-                    || snapshot.phase() != lastPhase.get()
                     || !Objects.equals(snapshot.targets(), lastTargets.get());
+            boolean contentChanged = resultOrSelectionChanged || snapshot.phase() != lastPhase.get();
             if (!contentChanged) {
                 return;
             }
@@ -321,7 +321,9 @@ public final class WorkbenchSurfaces {
                 stage.inlineBeacons(WorkbenchIntegrationProvider.inlineBeaconsOf(snapshot, nextGraph));
             }
             leftDock.refresh();
-            rightDock.rebuildPrompts();
+            if (resultOrSelectionChanged) {
+                rightDock.rebuildPrompts();
+            }
         };
         leftDock.onMount((scene, ctx, handle) -> syncDirty.set(true));
         shell.onTick(() -> {

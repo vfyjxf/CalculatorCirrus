@@ -1,7 +1,9 @@
 package dev.vfyjxf.cirrus.ui.execution.tooltip;
 
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
+import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
+import dev.vfyjxf.cirrus.api.content.render.RenderPass;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
-import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
 import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
@@ -141,10 +143,6 @@ public record ExecutionRecipeLayoutTooltipComponent(
                 renderSection(graphics, section, baseX, baseY);
             }
 
-            for (ExecutionRecipePreviewLayout.SlotEntry entry : layout.inputs()) {
-                renderSlot(font, graphics, entry.slot(), baseX + entry.x(), baseY + entry.y());
-            }
-
             if (layout.showArrow()) {
                 CirrusTextures.Icon.Middle.arrowRight.render(
                     graphics,
@@ -155,8 +153,24 @@ public record ExecutionRecipeLayoutTooltipComponent(
                 );
             }
 
+            ContentRenderBatch.render(graphics, 0.0f, batch -> {
+                for (ExecutionRecipePreviewLayout.SlotEntry entry : layout.inputs()) {
+                    submitSlot(batch, entry.slot(), baseX + entry.x(), baseY + entry.y());
+                }
+                for (ExecutionRecipePreviewLayout.SlotEntry entry : layout.outputs()) {
+                    submitSlot(batch, entry.slot(), baseX + entry.x(), baseY + entry.y());
+                }
+            });
+
+            for (ExecutionRecipePreviewLayout.SlotEntry entry : layout.inputs()) {
+                if (entry.slot() != null) {
+                    renderAmount(font, graphics, entry.slot().amount(), baseX + entry.x(), baseY + entry.y());
+                }
+            }
             for (ExecutionRecipePreviewLayout.SlotEntry entry : layout.outputs()) {
-                renderSlot(font, graphics, entry.slot(), baseX + entry.x(), baseY + entry.y());
+                if (entry.slot() != null) {
+                    renderAmount(font, graphics, entry.slot().amount(), baseX + entry.x(), baseY + entry.y());
+                }
             }
         }
 
@@ -187,25 +201,31 @@ public record ExecutionRecipeLayoutTooltipComponent(
             }
         }
 
-        private static void renderSlot(Font font, GuiGraphics graphics, @Nullable MaterialSlot slot, int x, int y) {
+        private static void submitSlot(ContentRenderBatch batch, @Nullable MaterialSlot slot, int x, int y) {
             if (slot == null) {
                 return;
             }
             RecipeContent content = ExecutionRecipePreviewLayout.slotContent(slot);
             if (!ExecutionOverlayContentHelper.hasRenderableVisual(content)) {
-                renderFallbackMarker(graphics, slot, x, y);
+                submitFallbackMarker(batch, slot, x, y);
             } else {
-                renderRecipeContent(graphics, content, x + 1, y + 1);
+                batch.submitRecipeContent(
+                    content,
+                    x + 1,
+                    y + 1,
+                    ExecutionRecipePreviewLayout.slotInnerSize,
+                    ExecutionRecipePreviewLayout.slotInnerSize,
+                    RenderOptions.baseOnly
+                );
             }
-            renderAmount(font, graphics, slot.amount(), x, y);
         }
 
-        private static void renderFallbackMarker(GuiGraphics graphics, MaterialSlot slot, int x, int y) {
+        private static void submitFallbackMarker(ContentRenderBatch batch, MaterialSlot slot, int x, int y) {
             int color = slot.isCatalyst() ? 0xFFE5B567 : 0xFF7FA6C4;
             int cx = x + ExecutionRecipePreviewLayout.slotSize / 2;
             int cy = y + ExecutionRecipePreviewLayout.slotSize / 2;
-            graphics.fill(cx - 2, cy - 2, cx + 2, cy + 2, color);
-            graphics.fill(cx - 1, cy - 1, cx + 1, cy + 1, 0xFF1F242D);
+            batch.fill(RenderPass.underlay, cx - 2, cy - 2, 4, 4, color);
+            batch.fill(RenderPass.underlay, cx - 1, cy - 1, 2, 2, 0xFF1F242D);
         }
 
         private static void renderAmount(Font font, GuiGraphics graphics, int amount, int x, int y) {
@@ -230,21 +250,5 @@ public record ExecutionRecipeLayoutTooltipComponent(
             OreUiSlotAmount.drawAdaptiveText(graphics, font, text, OreUiSlotAmount.tierColor(amount, palette), palette);
             graphics.pose().popPose();
         }
-
-        @SuppressWarnings({"rawtypes", "unchecked"})
-        private static void renderRecipeContent(GuiGraphics graphics, RecipeContent content, int x, int y) {
-            RecipeContentRenderer renderer = RecipeContentRenderer.getRenderer(content);
-            renderer.renderAt(
-                graphics,
-                content,
-                ExecutionOverlayContentHelper.currentVisualIndex(content),
-                x,
-                y,
-                ExecutionRecipePreviewLayout.slotInnerSize,
-                ExecutionRecipePreviewLayout.slotInnerSize,
-                0
-            );
-        }
-
     }
 }

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.execution.support;
 
-import dev.vfyjxf.cirrus.api.content.render.StackRenderer;
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
@@ -355,17 +355,15 @@ public final class ExecutionOverlayUi {
         canvas.renderItemDecorations(stack, x + 1, y + 1);
     }
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
     public static void drawSlot(SceneCanvas canvas, ContentStack<?, ?> stack, int x, int y) {
         canvas.texture(Background.Slot.dark, x, y, slotSize, slotSize);
         if (stack == null || stack.isEmpty()) {
             return;
         }
-        StackRenderer renderer = StackRenderer.getStackRenderer(stack.type());
-        canvas.translated(
-            x + 1,
-            y + 1,
-            () -> renderer.render(canvas.layeredGraphics(), stack, slotSize - 2, slotSize - 2, 0)
+        ContentRenderBatch.render(
+            canvas,
+            0.0f,
+            batch -> batch.submitStack(stack, x + 1, y + 1, slotSize - 2, slotSize - 2)
         );
     }
 

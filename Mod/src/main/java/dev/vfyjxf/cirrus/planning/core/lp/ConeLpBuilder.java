@@ -147,8 +147,26 @@ public final class ConeLpBuilder {
         boolean[] resourceHasPinnedProducer,
         Map<MachineEntry, Integer> machineConeCoverage,
         Map<Integer, Integer> unstockedCatConeCoverage,
-        long demandScale
+        long demandScale,
+        int[] resToRow,
+        int[] rowToRes
     ) {
+        public int rowOfResource(int localRes) {
+            return (localRes >= 0 && localRes < resToRow.length) ? resToRow[localRes] : -1;
+        }
+
+        public int resourceOfRow(int row) {
+            return (row >= 0 && row < rowToRes.length) ? rowToRes[row] : -1;
+        }
+
+        public double dualOfResource(double @Nullable [] dual, int localRes) {
+            if (dual == null) {
+                return Double.NaN;
+            }
+            int row = rowOfResource(localRes);
+            return (row >= 0 && row < dual.length) ? dual[row] : Double.NaN;
+        }
+
         public BuiltConeLp withCosts(double[] newCosts) {
             RevisedSimplexSolver.SparseLpProblem p = problem;
             RevisedSimplexSolver.SparseLpProblem updated = new RevisedSimplexSolver.SparseLpProblem(
@@ -174,7 +192,9 @@ public final class ConeLpBuilder {
                 resourceHasPinnedProducer,
                 machineConeCoverage,
                 unstockedCatConeCoverage,
-                demandScale
+                demandScale,
+                resToRow,
+                rowToRes
             );
         }
 
@@ -216,7 +236,11 @@ public final class ConeLpBuilder {
                     default -> {}
                 }
             }
-            double[] resDuals = Arrays.copyOf(dual, cone.nodeCount);
+            double[] resDuals = new double[cone.nodeCount];
+            int lim = Math.min(rowToRes.length, dual.length);
+            for (int row = 0; row < lim; row++) {
+                resDuals[rowToRes[row]] = dual[row];
+            }
             return new IrlsState(machFlow, catFlow, tripFlow, lineFlow, recFlow, resDuals);
         }
     }
@@ -302,7 +326,119 @@ public final class ConeLpBuilder {
         }
 
         // 3. Identify eligible recipes, shared Tag pools, and pinned-output markers.
+        //    When overrideDemands is set (PostSolveScheduler seed/machine/catalyst sub-LPs),
+        //    run an exact backward BFS from the demanded resources to compact the LP strictly
+        //    to the reachable sub-cone instead of rebuilding/solving the full graph.
         int recipeCount = cone.recipeCount;
+        boolean[] maskedRec = new boolean[recipeCount];
+        for (int mr : opts.maskedLocalRecipes()) {
+            if (mr >= 0 && mr < recipeCount) {
+                maskedRec[mr] = true;
+            }
+        }
+
+        boolean pruneSubCone = opts.overrideDemands() != null;
+        boolean[] subRecMask = null;
+        int[] resToRow = new int[nodeCount];
+        int[] rowToRes;
+        int activeResCount;
+
+        if (pruneSubCone) {
+            boolean[] inSubRes = new boolean[nodeCount];
+            boolean[] rowNeeded = new boolean[nodeCount];
+            subRecMask = new boolean[recipeCount];
+            int[] bfsQ = new int[nodeCount];
+            int qHead = 0;
+            int qTail = 0;
+            for (int u = 0; u < nodeCount; u++) {
+                if (baseRhs[u] > 0.0) {
+                    inSubRes[u] = true;
+                    rowNeeded[u] = true;
+                    bfsQ[qTail++] = u;
+                }
+            }
+            int[] lpProdStart = cone.lpProdStart();
+            int[] lpProdRecipe = cone.lpProdRecipe();
+            while (qHead < qTail) {
+                int u = bfsQ[qHead++];
+                int ps = lpProdStart[u];
+                int pe = lpProdStart[u + 1];
+                for (int pi = ps; pi < pe; pi++) {
+                    int r = lpProdRecipe[pi];
+                    if (subRecMask[r] || maskedRec[r]) continue;
+                    if (!opts.allowLastResort()
+                            && cone.recAdvisory[r] == RecipeAdvisory.lastResort
+                            && !cone.recPinned[r]) {
+                        continue;
+                    }
+                    if (!cone.recHandCraftable[r]
+                            && !cone.recCompatMachines[r].isEmpty()
+                            && !isOwnedOrFreeMachine(cone, r, fac, ownedMachines, ownedCaps)) {
+                        boolean anyWilling = false;
+                        for (MachineEntry m : cone.recCompatMachines[r]) {
+                            if (guidance.isWillingToBuild(m)) {
+                                anyWilling = true;
+                                break;
+                            }
+                        }
+                        if (!anyWilling) continue;
+                    }
+                    subRecMask[r] = true;
+                    for (int pos = cone.inStart[r]; pos < cone.inStart[r + 1]; pos++) {
+                        int cs = cone.lpInClassStart[pos];
+                        int ce = cone.lpInClassStart[pos + 1];
+                        for (int c = cs; c < ce; c++) {
+                            int cu = cone.lpClassRep[c];
+                            if (!inSubRes[cu]) {
+                                inSubRes[cu] = true;
+                                rowNeeded[cu] = true;
+                                bfsQ[qTail++] = cu;
+                            }
+                        }
+                    }
+                    for (int cpos = cone.catStart[r]; cpos < cone.catStart[r + 1]; cpos++) {
+                        if (cone.catDurCost[cpos] > 0 && cone.catMaxDur[cpos] > 0) {
+                            int cs = cone.lpCatCandStart[cpos];
+                            int ce = cone.lpCatCandStart[cpos + 1];
+                            for (int c = cs; c < ce; c++) {
+                                int cu = cone.lpCatCandRes[c];
+                                if (!inSubRes[cu]) {
+                                    inSubRes[cu] = true;
+                                    rowNeeded[cu] = true;
+                                    bfsQ[qTail++] = cu;
+                                }
+                            }
+                        }
+                    }
+                    for (int oi = cone.outStart[r]; oi < cone.outStart[r + 1]; oi++) {
+                        rowNeeded[cone.outRes[oi]] = true;
+                    }
+                }
+            }
+            Arrays.fill(resToRow, -1);
+            int count = 0;
+            for (int u = 0; u < nodeCount; u++) {
+                if (rowNeeded[u]) {
+                    resToRow[u] = count++;
+                }
+            }
+            activeResCount = count;
+            rowToRes = new int[activeResCount];
+            for (int u = 0; u < nodeCount; u++) {
+                int row = resToRow[u];
+                if (row >= 0) {
+                    rowToRes[row] = u;
+                }
+            }
+        } else {
+            activeResCount = nodeCount;
+            rowToRes = new int[nodeCount];
+            for (int u = 0; u < nodeCount; u++) {
+                resToRow[u] = u;
+                rowToRes[u] = u;
+            }
+        }
+
         boolean[] recEligible = new boolean[recipeCount];
         boolean[] resHasPinned = new boolean[nodeCount];
         int totalInSlots = cone.inStart[recipeCount];
@@ -316,7 +452,10 @@ public final class ConeLpBuilder {
         List<TagPoolMeta> tagPoolsList = new ArrayList<>();
 
         for (int r = 0; r < recipeCount; r++) {
-            if (!cone.lpRecActive[r] || opts.maskedLocalRecipes().contains(r)) {
+            if (subRecMask != null && !subRecMask[r]) {
+                continue;
+            }
+            if (!cone.lpRecActive[r] || maskedRec[r]) {
                 continue;
             }
             CompiledRecipe rec = cone.recObjects[r];
@@ -329,7 +468,8 @@ public final class ConeLpBuilder {
                 continue;
             }
             // Verify machine willingness for non-handcraftable recipes.
-            if (!cone.recHandCraftable[r]
+            if (subRecMask == null
+                    && !cone.recHandCraftable[r]
                     && !cone.recCompatMachines[r].isEmpty()
                     && !isOwnedOrFreeMachine(cone, r, fac, ownedMachines, ownedCaps)) {
                 boolean anyWilling = false;
@@ -363,7 +503,7 @@ public final class ConeLpBuilder {
                         int poolIdx = registerTagPool(
                             cone.inTag[pos],
                             reps,
-                            nodeCount,
+                            activeResCount,
                             poolByKey,
                             tagPoolsList
                         );
@@ -383,7 +523,7 @@ public final class ConeLpBuilder {
                 if (cone.catDurCost[cpos] > 0 && cone.catMaxDur[cpos] > 0 && ce - cs > 1) {
                     int[] cands = Arrays.copyOfRange(cone.lpCatCandRes, cs, ce);
                     Arrays.sort(cands);
-                    int poolIdx = registerTagPool(null, cands, nodeCount, poolByKey, tagPoolsList);
+                    int poolIdx = registerTagPool(null, cands, activeResCount, poolByKey, tagPoolsList);
                     catSlotToTagPool[cpos] = poolIdx;
                 }
             }
@@ -398,38 +538,61 @@ public final class ConeLpBuilder {
         }
 
         int numPools = tagPoolsList.size();
-        int numRows = nodeCount + numPools;
+        int numRows = activeResCount + numPools;
         double[] rhs = new double[numRows];
-        System.arraycopy(baseRhs, 0, rhs, 0, nodeCount);
+        for (int row = 0; row < activeResCount; row++) {
+            rhs[row] = baseRhs[rowToRes[row]];
+        }
 
         // 4. Assemble sparse CSC columns.
-        List<ColumnMeta> colMetas = new ArrayList<>(recipeCount + nodeCount * 3);
-        IntBuf colStartBuf = new IntBuf(recipeCount + nodeCount * 3 + 16);
-        IntBuf rowIdxBuf = new IntBuf((recipeCount + nodeCount) * 6);
-        DoubleBuf valBuf = new DoubleBuf((recipeCount + nodeCount) * 6);
-        DoubleBuf ubBuf = new DoubleBuf(recipeCount + nodeCount * 3);
+        int estRecs = pruneSubCone ? Math.min(recipeCount, activeResCount * 3 + 16) : recipeCount;
+        List<ColumnMeta> colMetas = new ArrayList<>(estRecs + activeResCount * 3 + 16);
+        IntBuf colStartBuf = new IntBuf(estRecs + activeResCount * 3 + 16);
+        IntBuf rowIdxBuf = new IntBuf((estRecs + activeResCount) * 6 + 32);
+        DoubleBuf valBuf = new DoubleBuf((estRecs + activeResCount) * 6 + 32);
+        DoubleBuf ubBuf = new DoubleBuf(estRecs + activeResCount * 3 + 16);
 
         Map<MachineEntry, Integer> machineCoverage = new HashMap<>();
         Map<Integer, Integer> unstockedCatCoverage = new HashMap<>();
 
-        // 4a. Recipe columns.
-        Map<Integer, Double> colEntries = new LinkedHashMap<>();
+        // 4a. Recipe columns using zero-allocation primitive row accumulator.
+        int[] rowMark = new int[numRows];
+        int[] rowPos = new int[numRows];
+        int[] accRows = new int[32];
+        double[] accVals = new double[32];
+        int markEpoch = 0;
+
         for (int r = 0; r < recipeCount; r++) {
             if (!recEligible[r]) continue;
-            colEntries.clear();
+            markEpoch++;
+            int accLen = 0;
 
             // Outputs (+)
             for (int oi = cone.outStart[r]; oi < cone.outStart[r + 1]; oi++) {
-                int outU = cone.outRes[oi];
-                colEntries.merge(outU, (double) cone.outAmount[oi], Double::sum);
+                int row = resToRow[cone.outRes[oi]];
+                if (row < 0) continue;
+                double delta = (double) cone.outAmount[oi];
+                if (rowMark[row] != markEpoch) {
+                    if (accLen == accRows.length) {
+                        accRows = Arrays.copyOf(accRows, accRows.length * 2);
+                        accVals = Arrays.copyOf(accVals, accVals.length * 2);
+                    }
+                    rowMark[row] = markEpoch;
+                    rowPos[row] = accLen;
+                    accRows[accLen] = row;
+                    accVals[accLen] = delta;
+                    accLen++;
+                } else {
+                    accVals[rowPos[row]] += delta;
+                }
             }
 
             // Inputs (-)
             for (int pos = cone.inStart[r]; pos < cone.inStart[r + 1]; pos++) {
                 int poolIdx = slotToTagPool[pos];
+                int row;
                 if (poolIdx >= 0) {
-                    int poolRow = nodeCount + poolIdx;
-                    colEntries.merge(poolRow, -(double) cone.inAmount[pos], Double::sum);
+                    row = activeResCount + poolIdx;
                 } else {
                     int cs = cone.lpInClassStart[pos];
                     int ce = cone.lpInClassStart[pos + 1];
@@ -440,7 +603,22 @@ public final class ConeLpBuilder {
                         int[] reps = filterSlotRepsForPool(cone, pos, cs, ce, effectiveStock, inv, stockMode);
                         singleRep = reps[0];
                     }
-                    colEntries.merge(singleRep, -(double) cone.inAmount[pos], Double::sum);
+                    row = resToRow[singleRep];
+                }
+                if (row < 0) continue;
+                double delta = -(double) cone.inAmount[pos];
+                if (rowMark[row] != markEpoch) {
+                    if (accLen == accRows.length) {
+                        accRows = Arrays.copyOf(accRows, accRows.length * 2);
+                        accVals = Arrays.copyOf(accVals, accVals.length * 2);
+                    }
+                    rowMark[row] = markEpoch;
+                    rowPos[row] = accLen;
+                    accRows[accLen] = row;
+                    accVals[accLen] = delta;
+                    accLen++;
+                } else {
+                    accVals[rowPos[row]] += delta;
                 }
             }
 
@@ -454,10 +632,21 @@ public final class ConeLpBuilder {
                 if (dur > 0 && maxDur > 0) {
                     double wear = (double) dur / (double) maxDur;
                     int poolIdx = catSlotToTagPool[cpos];
-                    if (poolIdx >= 0) {
-                        colEntries.merge(nodeCount + poolIdx, -wear, Double::sum);
-                    } else {
-                        colEntries.merge(cone.lpCatCandRes[cs], -wear, Double::sum);
+                    int row = poolIdx >= 0 ? (activeResCount + poolIdx) : resToRow[cone.lpCatCandRes[cs]];
+                    if (row >= 0) {
+                        if (rowMark[row] != markEpoch) {
+                            if (accLen == accRows.length) {
+                                accRows = Arrays.copyOf(accRows, accRows.length * 2);
+                                accVals = Arrays.copyOf(accVals, accVals.length * 2);
+                            }
+                            rowMark[row] = markEpoch;
+                            rowPos[row] = accLen;
+                            accRows[accLen] = row;
+                            accVals[accLen] = -wear;
+                            accLen++;
+                        } else {
+                            accVals[rowPos[row]] -= wear;
+                        }
                     }
                 } else {
                     boolean anyStocked = false;
@@ -478,15 +667,13 @@ public final class ConeLpBuilder {
                 }
             }
 
-            // Remove exact zeros (e.g., if a multi-slot recipe cancels itself on one resource).
-            int[] rowsArr = new int[colEntries.size()];
-            double[] valsArr = new double[colEntries.size()];
+            // Compact non-zeros in-place (removes exact zeros when a multi-slot recipe cancels itself).
             int entryCount = 0;
-            for (var e : colEntries.entrySet()) {
-                double v = e.getValue();
+            for (int i = 0; i < accLen; i++) {
+                double v = accVals[i];
                 if (Math.abs(v) > 1e-12) {
-                    rowsArr[entryCount] = e.getKey();
-                    valsArr[entryCount] = v;
+                    accRows[entryCount] = accRows[i];
+                    accVals[entryCount] = v;
                     entryCount++;
                 }
             }
@@ -502,8 +689,8 @@ public final class ConeLpBuilder {
                     rowIdxBuf,
                     valBuf,
                     ubBuf,
-                    rowsArr,
-                    valsArr,
+                    accRows,
+                    accVals,
                     entryCount,
                     Double.POSITIVE_INFINITY
                 );
@@ -513,16 +700,18 @@ public final class ConeLpBuilder {
                 }
             } else {
                 int added = 0;
-                for (MachineEntry m : cone.recCompatMachines[r]) {
+                List<MachineEntry> compat = cone.recCompatMachines[r];
+                for (int mi = 0, mLen = compat.size(); mi < mLen; mi++) {
                     if (added >= maxMachinesPerRecipeCols) break;
+                    MachineEntry m = compat.get(mi);
                     if (!guidance.isWillingToBuild(m)) continue;
                     appendColumn(
                         colStartBuf,
                         rowIdxBuf,
                         valBuf,
                         ubBuf,
-                        rowsArr,
-                        valsArr,
+                        accRows,
+                        accVals,
                         entryCount,
                         Double.POSITIVE_INFINITY
                     );
@@ -538,15 +727,17 @@ public final class ConeLpBuilder {
 
         // 4b. Stock columns (0 <= u_i <= usableStock[i]).
         if (!ignoreStock) {
-            for (int u = 0; u < nodeCount; u++) {
+            for (int row = 0; row < activeResCount; row++) {
+                int u = rowToRes[row];
                 if (cone.bannedRes[u] || effectiveStock[u] <= 0L) continue;
-                appendSingleton(colStartBuf, rowIdxBuf, valBuf, ubBuf, u, 1.0, (double) effectiveStock[u]);
+                appendSingleton(colStartBuf, rowIdxBuf, valBuf, ubBuf, row, 1.0, (double) effectiveStock[u]);
                 colMetas.add(new ColumnMeta(ColumnKind.stock, u, -1, null, true, -1, null));
             }
         }
 
         // 4c. Acquire columns (0 <= a_i <= guaranteedQuantity).
-        for (int u = 0; u < nodeCount; u++) {
+        for (int row = 0; row < activeResCount; row++) {
+            int u = rowToRes[row];
             if (cone.bannedRes[u]) continue;
             AcquisitionOption opt = cone.acquireOption[u];
             boolean freeOrOverride = cone.freeBase[u] || guidance.overriddenUnitCost(cone.resKeys[u]).isPresent();
@@ -557,21 +748,22 @@ public final class ConeLpBuilder {
                 if (opt.guaranteedQuantity() <= 0L) continue;
                 ub = (double) opt.guaranteedQuantity();
             }
-            appendSingleton(colStartBuf, rowIdxBuf, valBuf, ubBuf, u, 1.0, ub);
+            appendSingleton(colStartBuf, rowIdxBuf, valBuf, ubBuf, row, 1.0, ub);
             colMetas.add(new ColumnMeta(ColumnKind.acquire, u, -1, null, true, -1, null));
         }
 
         // 4d. AutomatedLine columns (buffered + continuous stream).
-        for (int u = 0; u < nodeCount; u++) {
+        for (int row = 0; row < activeResCount; row++) {
+            int u = rowToRes[row];
             if (cone.bannedRes[u]) continue;
             AutomatedLine line = cone.bestLine[u];
             if (line == null) continue;
             if (line.bufferedStock() > 0L) {
-                appendSingleton(colStartBuf, rowIdxBuf, valBuf, ubBuf, u, 1.0, (double) line.bufferedStock());
+                appendSingleton(colStartBuf, rowIdxBuf, valBuf, ubBuf, row, 1.0, (double) line.bufferedStock());
                 colMetas.add(new ColumnMeta(ColumnKind.lineBuffered, u, 0, null, true, -1, null));
             }
             if (line.throughputPerMinute() > 0.0) {
-                appendSingleton(colStartBuf, rowIdxBuf, valBuf, ubBuf, u, 1.0, Double.POSITIVE_INFINITY);
+                appendSingleton(colStartBuf, rowIdxBuf, valBuf, ubBuf, row, 1.0, Double.POSITIVE_INFINITY);
                 colMetas.add(new ColumnMeta(ColumnKind.lineStream, u, 0, null, true, -1, null));
             }
         }
@@ -580,8 +772,10 @@ public final class ConeLpBuilder {
         for (TagPoolMeta pool : tagPoolsList) {
             int poolRow = pool.rowIndex();
             for (int candU : pool.candidateReps()) {
+                int candRow = resToRow[candU];
+                if (candRow < 0) continue;
                 colStartBuf.add(rowIdxBuf.size);
-                rowIdxBuf.add(candU);
+                rowIdxBuf.add(candRow);
                 valBuf.add(-1.0);
                 rowIdxBuf.add(poolRow);
                 valBuf.add(1.0);
@@ -624,7 +818,9 @@ public final class ConeLpBuilder {
             resHasPinned,
             machineCoverage,
             unstockedCatCoverage,
-            demandScale
+            demandScale,
+            resToRow,
+            rowToRes
         );
         double[] costs = computeCostVector(built, effectiveWeights, irlsState);
         return built.withCosts(costs);
@@ -661,6 +857,8 @@ public final class ConeLpBuilder {
 
         ColumnMeta[] cols = built.columns();
         double[] costs = new double[cols.length];
+        double[] hpfScratch = new double[3];
+        Map<MachineEntry, Optional<MachineEntry>> machOptCache = new HashMap<>(64);
 
         for (int j = 0; j < cols.length; j++) {
             ColumnMeta cm = cols[j];
@@ -677,24 +875,29 @@ public final class ConeLpBuilder {
                     built,
                     delta,
                     demandScale,
-                    isWarmRound
+                    isWarmRound,
+                    hpfScratch,
+                    machOptCache
                 );
-                case stock -> computeStockCost(
-                    cm.primaryId(),
-                    cone,
-                    inv,
-                    guidance,
-                    weights,
-                    stockMode,
-                    irls,
-                    demandScale,
-                    built.problem().rhs()[cm.primaryId()] > 0.0
-                );
+                case stock -> {
+                    int stockRow = built.rowOfResource(cm.primaryId());
+                    yield computeStockCost(
+                        cm.primaryId(),
+                        cone,
+                        inv,
+                        guidance,
+                        weights,
+                        stockMode,
+                        irls,
+                        demandScale,
+                        stockRow >= 0 && built.problem().rhs()[stockRow] > 0.0
+                    );
+                }
                 case acquire -> computeAcquireCost(cm.primaryId(), cone, guidance, weights, irls, delta, demandScale, isWarmRound);
                 case lineBuffered -> computeLineCost(cm.primaryId(), true, cone, weights, irls, delta, demandScale, isWarmRound);
                 case lineStream -> computeLineCost(cm.primaryId(), false, cone, weights, irls, delta, demandScale, isWarmRound);
                 case tagRoute -> computeTagRouteCost(cm, cone, guidance);
-                case surplus -> computeSurplusCost(cm.primaryId(), cone);
+                case surplus -> computeSurplusCost(cm.primaryId(), built);
             };
         }
         return costs;
@@ -712,21 +915,26 @@ public final class ConeLpBuilder {
         BuiltConeLp built,
         double delta,
         long demandScale,
-        boolean isWarmRound
+        boolean isWarmRound,
+        double[] hpfScratch,
+        Map<MachineEntry, Optional<MachineEntry>> machOptCache
     ) {
         int r = cm.primaryId();
         CompiledRecipe rec = cone.recObjects[r];
-        Optional<MachineEntry> machOpt = Optional.ofNullable(cm.chosenMachine());
+        MachineEntry chosenM = cm.chosenMachine();
+        Optional<MachineEntry> machOpt = chosenM == null
+                ? Optional.empty()
+                : machOptCache.computeIfAbsent(chosenM, Optional::of);
         boolean autoAvail = fac.automatedRecipe(rec.key()).isPresent();
 
         // Marginal variable crafting cost per batch (using sub-unit fluid normalization where applicable).
         long refBatches = referenceBatchScale(cone, r);
-        CostVector refVec = StepCosts.craftCost(rec, refBatches, machOpt, autoAvail, fac, meta);
-        double varScalar = (weights.humanActiveWeight() * refVec.humanActiveSeconds()
-                + weights.passiveWaitWeight() * refVec.passiveWaitSeconds()) / (double) refBatches;
+        StepCosts.craftCostInto(rec, refBatches, machOpt, autoAvail, fac, meta, hpfScratch);
+        double varScalar = (weights.humanActiveWeight() * hpfScratch[0]
+                + weights.passiveWaitWeight() * hpfScratch[1]) / (double) refBatches;
 
         // Fixed cognitive friction per step, amortized via IRLS.
-        double stepFriction = weights.cognitiveFrictionWeight() * refVec.cognitiveFriction() * weights.stepToSeconds();
+        double stepFriction = weights.cognitiveFrictionWeight() * hpfScratch[2] * weights.stepToSeconds();
         double prevRecFlow = isWarmRound
                 ? irls.recipeColFlow().getOrDefault(colIdx, 0.0)
                 : Math.max(1.0, (double) demandScale / Math.max(1L, primaryOutAmount(cone, r)));
@@ -734,13 +942,19 @@ public final class ConeLpBuilder {
 
         // Fixed machine setup + estimated machine item cost for unowned machines, amortized via IRLS.
         double amortizedMach = 0.0;
-        if (!cm.machineOwned() && cm.chosenMachine() != null) {
-            MachineEntry m = cm.chosenMachine();
-            double setupCost = weights.scalarize(
-                StepCosts.provisionMachineCost(m, rec.key().systemId(), rec.systemTags(), 1, meta)
+        if (!cm.machineOwned() && chosenM != null) {
+            double setupCost = StepCosts.provisionMachineScalar(
+                chosenM,
+                rec.key().systemId(),
+                rec.systemTags(),
+                1,
+                meta,
+                weights
             );
+            Optional<ComponentStackKey> mKeyOpt = chosenM.contentKey();
+            int mLocalRes = mKeyOpt.isPresent() ? cone.localRes(mKeyOpt.get()) : -1;
             double machItemEst = estimateResourceCost(
-                m.contentKey().map(cone::localRes).orElse(-1),
+                mLocalRes,
                 cone,
                 weights,
                 irls,
@@ -749,10 +963,10 @@ public final class ConeLpBuilder {
             double totalMachBuild = setupCost + machItemEst;
             double machDenom;
             if (isWarmRound) {
-                machDenom = Math.max(delta, irls.machineFlow().getOrDefault(m, 0.0));
+                machDenom = Math.max(delta, irls.machineFlow().getOrDefault(chosenM, 0.0));
             } else {
                 // Round 0 coverage boost breaks ties cleanly toward shared multi-recipe machines (e.g. tc09).
-                int cov = Math.max(1, built.machineConeCoverage().getOrDefault(m, 1));
+                int cov = Math.max(1, built.machineConeCoverage().getOrDefault(chosenM, 1));
                 machDenom = Math.max(1.0, (double) cov * Math.min(8.0, (double) demandScale));
             }
             amortizedMach = totalMachBuild / machDenom;
@@ -906,10 +1120,13 @@ public final class ConeLpBuilder {
             fixedTripScalar = weights.humanActiveWeight() * fixedTrip
                     + weights.cognitiveFrictionWeight() * (0.5 * weights.stepToSeconds());
         }
-        String ep = opt.tripEpisodeId().isEmpty() ? ("res:" + rk.canonicalKey()) : opt.tripEpisodeId();
-        double tripDenom = isWarmRound
-                ? Math.max(delta, irls.tripEpisodeFlow().getOrDefault(ep, 0.0))
-                : Math.max(1.0, (double) demandScale * invScale);
+        double tripDenom;
+        if (isWarmRound) {
+            String ep = opt.tripEpisodeId().isEmpty() ? ("res:" + rk.canonicalKey()) : opt.tripEpisodeId();
+            tripDenom = Math.max(delta, irls.tripEpisodeFlow().getOrDefault(ep, 0.0));
+        } else {
+            tripDenom = Math.max(1.0, (double) demandScale * invScale);
+        }
         double amortizedTrip = (fixedTripScalar / tripDenom) * invScale;
         double total = (varScalar + amortizedTrip) * guidance.resourceSoftMultiplier(rk);
         if (DefaultAcquisitionOracle.keyNaturalLeaf.equals(opt.translationKey()) && isCatalyticSccCarrier(cone, u)) {
@@ -966,9 +1183,10 @@ public final class ConeLpBuilder {
         return tagRouteBaseCost;
     }
 
-    private static double computeSurplusCost(int row, ConeModel cone) {
-        if (row < cone.nodeCount) {
-            return surplusPenaltyBase / StepCosts.unitScale(cone.resKeys[row]);
+    private static double computeSurplusCost(int row, BuiltConeLp built) {
+        int resU = built.resourceOfRow(row);
+        if (resU >= 0) {
+            return surplusPenaltyBase / StepCosts.unitScale(built.cone().resKeys[resU]);
         }
         return surplusPenaltyBase;
     }

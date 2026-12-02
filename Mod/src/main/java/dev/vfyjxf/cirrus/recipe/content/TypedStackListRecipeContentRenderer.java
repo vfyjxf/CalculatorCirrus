@@ -1,18 +1,17 @@
 package dev.vfyjxf.cirrus.recipe.content;
 
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
+import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
-import dev.vfyjxf.cirrus.api.recipe.content.BatchableRecipeContentRenderer;
+import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.content.TypedStackListContent;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.TooltipContext;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.TooltipStack;
-import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
-public final class TypedStackListRecipeContentRenderer
-        implements
-            BatchableRecipeContentRenderer<TypedStackListContent<?, ?>> {
+public final class TypedStackListRecipeContentRenderer implements RecipeContentRenderer<TypedStackListContent<?, ?>> {
 
     public static final TypedStackListRecipeContentRenderer instance = new TypedStackListRecipeContentRenderer();
 
@@ -24,93 +23,18 @@ public final class TypedStackListRecipeContentRenderer
     }
 
     @Override
-    public void render(
-        GuiGraphics graphics,
-        TypedStackListContent<?, ?> content,
-        int visualIndex,
-        int width,
-        int height,
-        float delta
-    ) {
-        renderAt(graphics, content, visualIndex, 0, 0, width, height, delta);
-    }
-
-    @Override
-    public void renderAt(
-        GuiGraphics graphics,
-        TypedStackListContent<?, ?> content,
-        int visualIndex,
-        int x,
-        int y,
-        int width,
-        int height,
-        float delta
-    ) {
-        ContentStack<?, ?> stack = RecipeContentRenderSupport
-                .visualStack(RecipeContentRenderSupport.visualAt(content.stacks(), visualIndex));
-        if (stack.notEmpty()) {
-            RecipeContentRenderSupport.renderBaseStackAt(graphics, stack, x, y, width, height, delta);
-        }
-    }
-
-    @Override
-    public void renderDecorated(
-        GuiGraphics graphics,
-        TypedStackListContent<?, ?> content,
-        int visualIndex,
-        int width,
-        int height,
-        float delta
-    ) {
-        renderDecoratedAt(graphics, content, visualIndex, 0, 0, width, height, delta);
-    }
-
-    @Override
-    public void renderDecoratedAt(
-        GuiGraphics graphics,
-        TypedStackListContent<?, ?> content,
-        int visualIndex,
-        int x,
-        int y,
-        int width,
-        int height,
-        float delta
-    ) {
-        ContentStack<?, ?> stack = RecipeContentRenderSupport
-                .stackForTooltipDisplay(content, RecipeContentRenderSupport.visualAt(content.stacks(), visualIndex));
-        RecipeContentRenderSupport.renderStackAt(graphics, stack, x, y, width, height, delta);
-    }
-
-    @Override
     public void submit(
-        Batch batch,
+        ContentRenderBatch batch,
         TypedStackListContent<?, ?> content,
         int visualIndex,
         int x,
         int y,
         int width,
-        int height
+        int height,
+        RenderOptions options
     ) {
-        ContentStack<?, ?> stack = RecipeContentRenderSupport
-                .visualStack(RecipeContentRenderSupport.visualAt(content.stacks(), visualIndex));
-        if (stack.notEmpty()) {
-            RecipeContentRenderSupport.submitBaseStack(batch, stack, x, y, width, height);
-        }
-    }
-
-    @Override
-    public void submitDecorated(
-        Batch batch,
-        TypedStackListContent<?, ?> content,
-        int visualIndex,
-        int x,
-        int y,
-        int width,
-        int height
-    ) {
-        ContentStack<?, ?> stack = RecipeContentRenderSupport
-                .stackForTooltipDisplay(content, RecipeContentRenderSupport.visualAt(content.stacks(), visualIndex));
-        RecipeContentRenderSupport.submitStack(batch, stack, x, y, width, height);
+        ContentStack<?, ?> candidate = RecipeContentRenderSupport.visualAt(content.stacks(), visualIndex);
+        RecipeContentRenderSupport.submitContentStack(batch, content, candidate, x, y, width, height, options);
     }
 
     @Override

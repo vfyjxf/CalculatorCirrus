@@ -21,9 +21,10 @@ import java.util.TreeMap;
 final class LayoutGeometry {
 
     static final float layerGap = 86.0f;
-    static final float nodeGap = 20.0f;
-    static final float rowGap = 68.0f;
-    static final float colGap = 22.0f;
+    static final float maxLayerGap = 280.0f;
+    static final float nodeGap = 24.0f;
+    static final float rowGap = 72.0f;
+    static final float colGap = 24.0f;
 
     static final float acquireWidth = 148.0f;
     static final float acquireHeight = 46.0f;
@@ -33,8 +34,8 @@ final class LayoutGeometry {
     static final float craftHeight = 62.0f;
     static final float convertWidth = 148.0f;
     static final float convertHeight = 46.0f;
-    static final float cycleCollapsedWidth = 184.0f;
-    static final float cycleCollapsedHeight = 66.0f;
+    static final float cycleCollapsedWidth = 244.0f;
+    static final float cycleCollapsedHeight = 104.0f;
     static final float provisionWidth = 164.0f;
     static final float provisionHeight = 58.0f;
     static final float setupWidth = 174.0f;
@@ -42,11 +43,16 @@ final class LayoutGeometry {
     static final float linePullWidth = 154.0f;
     static final float linePullHeight = 48.0f;
 
-    static final float innerCardWidth = 128.0f;
-    static final float innerCardHeight = 40.0f;
-    static final float innerCardGap = 8.0f;
-    static final float innerPadding = 12.0f;
-    static final float innerTopBar = 26.0f;
+    static final float innerCardWidth = 168.0f;
+    static final float innerCardHeight = 64.0f;
+    static final float innerCardGap = 68.0f;
+    static final float innerRowGap = 60.0f;
+    static final float innerPadding = CycleChamberGeometry.sidePadding;
+    static final float innerTopBar = CycleChamberGeometry.topBarHeight;
+    static final float innerBoundaryRail = CycleChamberGeometry.terminalBayWidth
+            + CycleChamberGeometry.terminalCorridorGap;
+    static final float innerReturnTrackPitch = CycleChamberGeometry.returnTrackPitch;
+    static final int innerMaxCols = 4;
 
     static final float swimlanePadding = 10.0f;
     static final float swimlaneGap = 12.0f;
@@ -83,7 +89,7 @@ final class LayoutGeometry {
             case CraftStep craft -> adaptiveCraftSize(craft, graph);
             case ConvertStep ignored -> new NodeSize(convertWidth, convertHeight, false);
             case CycleLoopStep loop -> expand && !loop.singleIterationTemplate().isEmpty()
-                    ? expandedLoopSize(loop)
+                    ? expandedLoopSize(loop, graph)
                     : new NodeSize(cycleCollapsedWidth, cycleCollapsedHeight, false);
         };
     }
@@ -134,11 +140,38 @@ final class LayoutGeometry {
         return recipe.advisory() != RecipeAdvisory.none;
     }
 
-    private static NodeSize expandedLoopSize(CycleLoopStep loop) {
-        int cards = loop.singleIterationTemplate().size();
-        float width = innerPadding * 2.0f + cards * innerCardWidth + (cards - 1) * innerCardGap;
-        float height = innerTopBar + innerPadding * 2.0f + innerCardHeight;
+    static NodeSize expandedLoopSize(CycleLoopStep loop, @Nullable CompiledRecipeGraph graph) {
+        CycleTopologyModel.Analysis analysis = CycleTopologyModel.analyze(loop, graph);
+        int cards = Math.max(1, loop.singleIterationTemplate().size());
+        int cols = Math.min(cards, innerMaxCols);
+        int rows = (cards + cols - 1) / cols;
+        float leftRail = expandedLeftRail(analysis);
+        float rightRail = expandedRightRail(analysis);
+        float gridW = cols * innerCardWidth + Math.max(0, cols - 1) * innerCardGap;
+        float gridH = rows * innerCardHeight + Math.max(0, rows - 1) * innerRowGap;
+        float bayNeed = Math.max(
+            CycleChamberGeometry.bayRequiredHeight(CycleChamberGeometry.feedPortsOf(analysis)),
+            CycleChamberGeometry.bayRequiredHeight(analysis.rightPorts())
+        );
+        float bodyH = Math.max(
+            CycleChamberGeometry.topCardMargin + gridH + CycleChamberGeometry.bottomCardMargin,
+            bayNeed + 28.0f
+        );
+        float returnBusH = Math.max(
+            CycleChamberGeometry.returnBusMinHeight,
+            analysis.returnTrackCount() * innerReturnTrackPitch + 20.0f
+        );
+        float width = Math.max(cycleCollapsedWidth, leftRail + gridW + rightRail);
+        float height = innerTopBar + bodyH + returnBusH + 4.0f;
         return new NodeSize(width, height, true);
+    }
+
+    static float expandedLeftRail(CycleTopologyModel.Analysis analysis) {
+        return CycleChamberGeometry.feedPortsOf(analysis).isEmpty() ? innerPadding : (innerPadding + innerBoundaryRail);
+    }
+
+    static float expandedRightRail(CycleTopologyModel.Analysis analysis) {
+        return analysis.rightPorts().isEmpty() ? innerPadding : (innerPadding + innerBoundaryRail);
     }
 
     static int stepTypeOrdinal(PlanStep step) {

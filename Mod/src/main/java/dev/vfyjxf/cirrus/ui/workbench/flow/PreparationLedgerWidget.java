@@ -1425,10 +1425,10 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
                         false
                     );
                     String status = missing > 0L
-                            ? CirrusLangs.Workbench.Ledger.missing.get(WorkbenchFormatters.formatAmount(missing))
+                            ? CirrusLangs.Workbench.Ledger.missing.get(WorkbenchFormatters.formatResourceAmount(row.resource(), missing))
                                     .getString()
                             : CirrusLangs.Workbench.Ledger.done.get().getString();
-                    String needStr = CirrusLangs.Workbench.Ledger.need.get(WorkbenchFormatters.formatAmount(needed))
+                    String needStr = CirrusLangs.Workbench.Ledger.need.get(WorkbenchFormatters.formatResourceAmount(row.resource(), needed))
                             .getString();
                     canvas.text(
                         ChromeText.fitText(needStr + " \u00b7 " + status, textW, font::width, "..."),
@@ -1468,19 +1468,27 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
 
     private OreUiRichTooltip acquireRowTooltip(AcquireRow row, long have, long missing, double ratio) {
         Component name = CoPilotPaint.resourceName(row.resource());
-        return OreUiRichTooltip.builder(name).icon(row.resource())
+        OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(name).icon(row.resource())
                 .badge(
-                    missing > 0L ? "MISSING " + WorkbenchFormatters.formatAmount(missing) : "READY",
+                    missing > 0L ? "MISSING " + WorkbenchFormatters.formatResourceAmount(row.resource(), missing) : "READY",
                     missing > 0L ? OreUiRichTooltip.Tone.costH : OreUiRichTooltip.Tone.positive
                 )
                 .meter(
                     "Stock Progress",
                     ratio,
-                    WorkbenchFormatters.formatAmount(have) + " / "
-                            + WorkbenchFormatters.formatAmount(row.neededAmount()) + " (" + Math.round(ratio * 100.0)
+                    WorkbenchFormatters.formatResourceAmount(row.resource(), have) + " / "
+                            + WorkbenchFormatters.formatResourceAmount(row.resource(), row.neededAmount()) + " (" + Math.round(ratio * 100.0)
                             + "%)",
                     missing > 0L ? OreUiRichTooltip.Tone.costH : OreUiRichTooltip.Tone.positive
-                )
+                );
+        if (WorkbenchFormatters.isFluid(row.resource())) {
+            builder.keyValue(
+                Component.translatable("cirrus.ui.workbench.flow.sub.amount"),
+                Component.literal(WorkbenchFormatters.formatFluidDetailed(row.neededAmount())),
+                OreUiRichTooltip.Tone.primary
+            );
+        }
+        return builder
                 .keyValue(
                     Component.translatable("cirrus.ui.workbench.ledger.used_in"),
                     Component.translatable("cirrus.ui.workbench.ledger.steps_count", row.stepIds().size()),
@@ -1562,7 +1570,7 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
                         card,
                         textY,
                         0,
-                        WorkbenchFormatters.formatAmount(available),
+                        WorkbenchFormatters.formatResourceAmount(row.resource(), available),
                         missing > 0L ? palette.costH() : palette.costS()
                     );
                     drawStockValue(
@@ -1572,7 +1580,7 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
                         card,
                         textY,
                         1,
-                        WorkbenchFormatters.formatAmount(row.neededAmount()),
+                        WorkbenchFormatters.formatResourceAmount(row.resource(), row.neededAmount()),
                         palette.textSecondary()
                     );
                     drawStockValue(
@@ -1582,7 +1590,7 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
                         card,
                         textY,
                         2,
-                        WorkbenchFormatters.formatAmount(row.reservedStock()),
+                        WorkbenchFormatters.formatResourceAmount(row.resource(), row.reservedStock()),
                         palette.textMuted()
                     );
                 }

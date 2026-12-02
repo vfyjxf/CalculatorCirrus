@@ -4,6 +4,7 @@ import dev.vfyjxf.cirrus.planning.core.lang.WorkBudget;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Arrays;
+import java.util.Locale;
 import java.util.Objects;
 
 /**
@@ -30,10 +31,10 @@ public final class RevisedSimplexSolver {
     private static final double pivotTol = 1e-9;
     private static final double harrisTol = 1e-7;
     private static final double luPivotThreshold = 0.1;
-    private static final double luZeroTol = 1e-12;
+    private static final double luZeroTol = 1e-14;
     private static final double stepDegenerateTol = 1e-12;
     private static final double phaseOneTol = 1e-6;
-    private static final int blandTriggerDegeneratePivots = 20;
+    private static final int blandTriggerDegeneratePivots = 250;
     private static final int budgetCheckMask = 31;
 
     private RevisedSimplexSolver() {}
@@ -92,8 +93,37 @@ public final class RevisedSimplexSolver {
         double[] dual,
         double @Nullable [] ray,
         @Nullable WarmStartBasis basis,
-        int pivots
-    ) {}
+        int pivots,
+        double phaseOneObjective,
+        double maxAbsBasic,
+        String failureDetail
+    ) {
+        public SolveResult(
+            Status status,
+            double objective,
+            double[] primal,
+            double[] dual,
+            double @Nullable [] ray,
+            @Nullable WarmStartBasis basis,
+            int pivots
+        ) {
+            this(status, objective, primal, dual, ray, basis, pivots, 0.0, 0.0, "");
+        }
+
+        public SolveResult(
+            Status status,
+            double objective,
+            double[] primal,
+            double[] dual,
+            double @Nullable [] ray,
+            @Nullable WarmStartBasis basis,
+            int pivots,
+            double phaseOneObjective,
+            double maxAbsBasic
+        ) {
+            this(status, objective, primal, dual, ray, basis, pivots, phaseOneObjective, maxAbsBasic, "");
+        }
+    }
 
     public record RayResult(boolean found, double[] recipeWeights, double totalPositiveNet) {}
 
@@ -151,25 +181,62 @@ public final class RevisedSimplexSolver {
         }
 
         // 4. Phase I if warm-start was unavailable or primal infeasible.
+        double finalP1Obj = 0.0;
         if (!warmReady) {
             st.initPhaseOneBasis();
             Status p1Status = st.runSimplex(true);
+            finalP1Obj = st.phaseOneObjective();
+            double p1MaxBasic = st.maxAbsBasicValue();
             if (p1Status == Status.budgetExceeded) {
-                return new SolveResult(Status.budgetExceeded, Double.NaN, new double[n], new double[m], null, null, st.totalPivots);
+                return new SolveResult(
+                    Status.budgetExceeded,
+                    Double.NaN,
+                    new double[n],
+                    new double[m],
+                    null,
+                    null,
+                    st.totalPivots,
+                    finalP1Obj,
+                    p1MaxBasic,
+                    st.lastFailureDetail.isEmpty() ? "p1_budget" : st.lastFailureDetail
+                );
             }
             if (p1Status != Status.optimal) {
-                return new SolveResult(Status.numericalError, Double.NaN, new double[n], new double[m], null, null, st.totalPivots);
+                return new SolveResult(
+                    Status.numericalError,
+                    Double.NaN,
+                    new double[n],
+                    new double[m],
+                    null,
+                    null,
+                    st.totalPivots,
+                    finalP1Obj,
+                    p1MaxBasic,
+                    "p1_" + p1Status.name() + (st.lastFailureDetail.isEmpty() ? "" : ":" + st.lastFailureDetail)
+                );
             }
-            double p1Obj = st.phaseOneObjective();
-            if (p1Obj > phaseOneTol * (1.0 + sp.rhsNorm)) {
+            double p1Tol = Math.max(phaseOneTol * (1.0 + sp.rhsNorm), 1e-12 * p1MaxBasic);
+            if (finalP1Obj > p1Tol) {
                 double[] farkasDual = st.unscaledDual(true);
-                return new SolveResult(Status.infeasible, Double.POSITIVE_INFINITY, new double[n], farkasDual, null, null, st.totalPivots);
+                return new SolveResult(
+                    Status.infeasible,
+                    Double.POSITIVE_INFINITY,
+                    new double[n],
+                    farkasDual,
+                    null,
+                    null,
+                    st.totalPivots,
+                    finalP1Obj,
+                    p1MaxBasic,
+                    ""
+                );
             }
             st.driveOutArtificials();
         }
 
         // 5. Phase II: optimize original objective.
         Status p2Status = st.runSimplex(false);
+        double p2MaxBasic = st.maxAbsBasicValue();
         if (p2Status == Status.optimal) {
             double[] primal = st.unscaledPrimal();
             double[] dual = st.unscaledDual(false);
@@ -178,15 +245,37 @@ public final class RevisedSimplexSolver {
                 obj += problem.cost()[j] * primal[j];
             }
             WarmStartBasis basis = st.exportWarmStart();
-            return new SolveResult(Status.optimal, obj, primal, dual, null, basis, st.totalPivots);
+            return new SolveResult(Status.optimal, obj, primal, dual, null, basis, st.totalPivots, finalP1Obj, p2MaxBasic, "");
         }
         if (p2Status == Status.unbounded) {
             double[] primal = st.unscaledPrimal();
             double[] dual = st.unscaledDual(false);
             double[] ray = st.unscaledRay();
-            return new SolveResult(Status.unbounded, Double.NEGATIVE_INFINITY, primal, dual, ray, null, st.totalPivots);
+            return new SolveResult(
+                Status.unbounded,
+                Double.NEGATIVE_INFINITY,
+                primal,
+                dual,
+                ray,
+                null,
+                st.totalPivots,
+                finalP1Obj,
+                p2MaxBasic,
+                st.lastFailureDetail
+            );
         }
-        return new SolveResult(p2Status, Double.NaN, new double[n], new double[m], null, null, st.totalPivots);
+        return new SolveResult(
+            p2Status,
+            Double.NaN,
+            new double[n],
+            new double[m],
+            null,
+            null,
+            st.totalPivots,
+            finalP1Obj,
+            p2MaxBasic,
+            "p2_" + p2Status.name() + (st.lastFailureDetail.isEmpty() ? "" : ":" + st.lastFailureDetail)
+        );
     }
 
     /**
@@ -416,16 +505,39 @@ public final class RevisedSimplexSolver {
         private final double[] xB;
         private final double[] pi;
         private final double[] devexWeight;
+        private final double[] invSqrtDevex;
+        private final double[] phaseOneCostFactor;
         private final boolean[] devexRef;
 
         private final double[] workCol;
         private final double[] ftranDir;
+        private final int[] ftranNzIdx;
         private final double[] btranWork;
+        private final int[] btranNzIdx;
         private final SparseBasisLu lu;
+        private final int[] colRejectEpoch;
+        private int rejectEpoch = 1;
+        private static final int candListCapacity = 24;
+        private final int[] candCols = new int[candListCapacity];
+        private final double[] candScores = new double[candListCapacity];
+        private int candCount = 0;
+        private double candThreshold = 0.0;
+
+        // Lazily-built row-CSR of A + scratch arrays for exact sparse Phase-I pricing.
+        private int @Nullable [] rowStart;
+        private int @Nullable [] rowColIdx;
+        private double @Nullable [] rowVals;
+        private int @Nullable [] piNzRows;
+        private int @Nullable [] colMark;
+        private int @Nullable [] touchedCols;
+        private double @Nullable [] colDot;
+        private double @Nullable [] colSumAbs;
+        private int colMarkEpoch = 0;
 
         private int totalPivots;
         private int lastUnboundedCol = -1;
         private double lastUnboundedSign = 1.0;
+        private String lastFailureDetail = "";
 
         SimplexState(ScaledProblem sp, SparseLpProblem orig, @Nullable WorkBudget budget) {
             this.sp = sp;
@@ -445,13 +557,25 @@ public final class RevisedSimplexSolver {
             this.xB = new double[m];
             this.pi = new double[m];
             this.devexWeight = new double[n + m];
+            this.invSqrtDevex = new double[n + m];
+            this.phaseOneCostFactor = new double[n + m];
             this.devexRef = new boolean[n + m];
             Arrays.fill(devexWeight, 1.0);
+            Arrays.fill(invSqrtDevex, 1.0);
+            double[] spCosts = sp.cost();
+            for (int j = 0; j < n; j++) {
+                double cj = spCosts[j];
+                phaseOneCostFactor[j] = (Double.isFinite(cj) && cj > 0.0) ? (1.0 / (1.0 + Math.sqrt(cj))) : 1.0;
+            }
+            Arrays.fill(phaseOneCostFactor, n, n + m, 1.0);
 
             this.workCol = new double[m];
             this.ftranDir = new double[m];
+            this.ftranNzIdx = new int[m];
             this.btranWork = new double[m];
+            this.btranNzIdx = new int[m];
             this.lu = new SparseBasisLu(m, maxEta);
+            this.colRejectEpoch = new int[n + m];
         }
 
         boolean tryInstallWarmStart(WarmStartBasis warm) {
@@ -474,11 +598,12 @@ public final class RevisedSimplexSolver {
                 return false;
             }
             recomputeBasicValues();
+            double warmTol = Math.max(feasTol, 1e-12 * maxAbsBasicValue());
             for (int i = 0; i < m; i++) {
                 int col = basis[i];
                 double val = xB[i];
                 double u = upperBoundOf(col);
-                if (!Double.isFinite(val) || val < -feasTol || val > u + feasTol) {
+                if (!Double.isFinite(val) || val < -warmTol || val > u + warmTol) {
                     return false;
                 }
                 if (val < 0.0) xB[i] = 0.0;
@@ -562,8 +687,7 @@ public final class RevisedSimplexSolver {
                     }
                 }
                 if (bestEnter >= 0) {
-                    extractColumn(bestEnter, workCol);
-                    lu.solveFtran(workCol, ftranDir);
+                    int nzCount = lu.solveFtranColumn(bestEnter, sp, n, artRow, artSign, ftranDir, ftranNzIdx);
                     double piv = ftranDir[i];
                     if (Math.abs(piv) > 1e-7) {
                         double enterVal = status[bestEnter] == statusUpper ? upperBoundOf(bestEnter) : 0.0;
@@ -571,7 +695,7 @@ public final class RevisedSimplexSolver {
                         basis[i] = bestEnter;
                         status[bestEnter] = statusBasic;
                         xB[i] = enterVal;
-                        if (!lu.appendEta(i, ftranDir)) {
+                        if (!lu.appendEta(i, ftranDir, ftranNzIdx, nzCount)) {
                             refactorizeBasis(false);
                         }
                     }
@@ -587,38 +711,67 @@ public final class RevisedSimplexSolver {
             double sum = 0.0;
             for (int i = 0; i < m; i++) {
                 if (basis[i] >= n) {
-                    sum += Math.max(0.0, xB[i]);
+                    sum += Math.abs(xB[i]);
                 }
             }
             return sum;
+        }
+
+        double maxAbsBasicValue() {
+            double max = 1.0;
+            for (int i = 0; i < m; i++) {
+                double av = Math.abs(xB[i]);
+                if (Double.isFinite(av) && av > max) {
+                    max = av;
+                }
+            }
+            return max;
         }
 
         Status runSimplex(boolean phaseOne) {
             int totalCols = phaseOne ? (n + numArt) : n;
             int degenerateRun = 0;
             boolean blandMode = false;
+            boolean inStrictPhaseOne = false;
             int localPivots = 0;
             int refactorSinceCheck = 0;
+            rejectEpoch++;
+            candCount = 0;
+            candThreshold = 0.0;
 
             computeDuals(phaseOne);
 
             while (localPivots < maxPivots) {
                 if ((localPivots & budgetCheckMask) == 0 && budget != null && budget.isHardTimeExceeded()) {
+                    lastFailureDetail = "hard_time_hit(piv=" + localPivots + ")";
                     return Status.budgetExceeded;
                 }
 
                 // 1. Pricing.
-                int enterCol = selectEnteringColumn(phaseOne, totalCols, blandMode);
+                int enterCol = selectEnteringColumn(phaseOne, totalCols, blandMode, inStrictPhaseOne);
                 if (enterCol < 0) {
                     // Verify optimality on a fresh factorization before stopping.
                     if (lu.etaCount() > 0) {
                         if (!refactorizeBasis(phaseOne)) {
+                            lastFailureDetail = "lu_singular_on_pricing(piv=" + localPivots + ")";
                             return Status.numericalError;
                         }
+                        totalCols = phaseOne ? (n + numArt) : n;
                         recomputeBasicValues();
                         clampBasicValues();
                         computeDuals(phaseOne);
-                        enterCol = selectEnteringColumn(phaseOne, totalCols, blandMode);
+                        candCount = 0;
+                        enterCol = selectEnteringColumn(phaseOne, totalCols, blandMode, inStrictPhaseOne);
+                    }
+                    // Scale-free Phase-I fallback for extreme stoichiometry chains (e.g., 10^11 mB fluid -> 1 item)
+                    // where exact Phase-I duals drop below fixed dualTol (1e-7) with zero cancellation error.
+                    if (enterCol < 0 && phaseOne && !inStrictPhaseOne) {
+                        double p1Tol = Math.max(phaseOneTol * (1.0 + sp.rhsNorm), 1e-12 * maxAbsBasicValue());
+                        if (phaseOneObjective() > p1Tol) {
+                            inStrictPhaseOne = true;
+                            candCount = 0;
+                            enterCol = selectEnteringColumn(true, totalCols, blandMode, true);
+                        }
                     }
                     if (enterCol < 0) {
                         return Status.optimal;
@@ -626,202 +779,345 @@ public final class RevisedSimplexSolver {
                 }
 
                 double enterSign = status[enterCol] == statusUpper ? -1.0 : 1.0;
+                double enterRc = reducedCost(enterCol, phaseOne);
 
-                // 2. FTRAN: d = B^-1 a_q.
-                extractColumn(enterCol, workCol);
-                lu.solveFtran(workCol, ftranDir);
+                // 2. FTRAN: d = B^-1 a_q (sparse column load + nonzero extraction).
+                int ftranNzCount = lu.solveFtranColumn(enterCol, sp, n, artRow, artSign, ftranDir, ftranNzIdx);
+                double maxAbsDir = 0.0;
+                for (int k = 0; k < ftranNzCount; k++) {
+                    double ad = Math.abs(ftranDir[ftranNzIdx[k]]);
+                    if (ad > maxAbsDir) maxAbsDir = ad;
+                }
 
-                // 3. Ratio test.
+                // 3. Ratio test (ensure initial activePivotTol >= minAcceptablePiv so Bland/Harris never select
+                //    a row that pivot stability immediately rejects when maxAbsDir > 1e6!).
                 double enterUb = upperBoundOf(enterCol);
                 int leavePos = -1;
                 boolean leaveToUpper = false;
                 double step = enterUb;
+                double tinyTol = Math.max(1e-16, 1e-15 * Math.max(1.0, maxAbsDir));
+                double activePivotTol = Math.max(pivotTol, 1e-12 * Math.max(1.0, maxAbsDir));
+                boolean retriedTinyPivot = false;
+                boolean needFreshLuForTiny = false;
+                boolean verifiedArtExit = false;
 
-                if (blandMode) {
-                    int bestBasicVar = Integer.MAX_VALUE;
-                    for (int i = 0; i < m; i++) {
-                        double g = enterSign * ftranDir[i];
-                        int bCol = basis[i];
-                        if (g > pivotTol) {
-                            double ratio = Math.max(0.0, xB[i]) / g;
-                            if (ratio < step - 1e-12 || (Math.abs(ratio - step) <= 1e-12 && bCol < bestBasicVar)) {
-                                step = ratio;
-                                leavePos = i;
-                                leaveToUpper = false;
-                                bestBasicVar = bCol;
-                            }
-                        } else if (g < -pivotTol) {
-                            double bu = upperBoundOf(bCol);
-                            if (Double.isFinite(bu)) {
-                                double ratio = Math.max(0.0, bu - xB[i]) / (-g);
+                while (true) {
+                    leavePos = -1;
+                    leaveToUpper = false;
+                    step = enterUb;
+
+                    if (blandMode) {
+                        int bestBasicVar = Integer.MAX_VALUE;
+                        for (int k = 0; k < ftranNzCount; k++) {
+                            int i = ftranNzIdx[k];
+                            double g = enterSign * ftranDir[i];
+                            int bCol = basis[i];
+                            if (g > activePivotTol) {
+                                double ratio = Math.max(0.0, xB[i]) / g;
                                 if (ratio < step - 1e-12 || (Math.abs(ratio - step) <= 1e-12 && bCol < bestBasicVar)) {
                                     step = ratio;
                                     leavePos = i;
-                                    leaveToUpper = true;
+                                    leaveToUpper = false;
                                     bestBasicVar = bCol;
+                                }
+                            } else if (g < -activePivotTol) {
+                                double bu = upperBoundOf(bCol);
+                                if (Double.isFinite(bu)) {
+                                    double ratio = Math.max(0.0, bu - xB[i]) / (-g);
+                                    if (ratio < step - 1e-12 || (Math.abs(ratio - step) <= 1e-12 && bCol < bestBasicVar)) {
+                                        step = ratio;
+                                        leavePos = i;
+                                        leaveToUpper = true;
+                                        bestBasicVar = bCol;
+                                    }
                                 }
                             }
                         }
-                    }
-                } else {
-                    // Harris two-pass ratio test.
-                    double harrisBound = Double.isFinite(enterUb) ? enterUb + harrisTol : Double.POSITIVE_INFINITY;
-                    for (int i = 0; i < m; i++) {
-                        double g = enterSign * ftranDir[i];
-                        if (g > pivotTol) {
-                            double r = (Math.max(0.0, xB[i]) + harrisTol) / g;
-                            if (r < harrisBound) {
-                                harrisBound = r;
-                            }
-                        } else if (g < -pivotTol) {
-                            double bu = upperBoundOf(basis[i]);
-                            if (Double.isFinite(bu)) {
-                                double r = (Math.max(0.0, bu - xB[i]) + harrisTol) / (-g);
+                    } else {
+                        // Harris two-pass ratio test over sparse nonzeros of ftranDir.
+                        double harrisBound = Double.isFinite(enterUb) ? enterUb + harrisTol : Double.POSITIVE_INFINITY;
+                        for (int k = 0; k < ftranNzCount; k++) {
+                            int i = ftranNzIdx[k];
+                            double g = enterSign * ftranDir[i];
+                            if (g > activePivotTol) {
+                                double r = (Math.max(0.0, xB[i]) + harrisTol) / g;
                                 if (r < harrisBound) {
                                     harrisBound = r;
                                 }
-                            }
-                        }
-                    }
-
-                    if (!Double.isFinite(harrisBound)) {
-                        // Potentially unbounded — confirm on fresh factorization before declaring.
-                        if (lu.etaCount() > 0) {
-                            if (!refactorizeBasis(phaseOne)) {
-                                return Status.numericalError;
-                            }
-                            recomputeBasicValues();
-                            clampBasicValues();
-                            computeDuals(phaseOne);
-                            continue;
-                        }
-                        lastUnboundedCol = enterCol;
-                        lastUnboundedSign = enterSign;
-                        return Status.unbounded;
-                    }
-
-                    // Pass 2: among rows whose exact ratio <= harrisBound, choose largest |g| for pivot stability.
-                    double bestAbsPivot = -1.0;
-                    double bestTrueStep = enterUb;
-                    if (Double.isFinite(enterUb) && enterUb <= harrisBound) {
-                        // Entering variable itself can flip bounds without basis change.
-                        bestTrueStep = enterUb;
-                    }
-                    for (int i = 0; i < m; i++) {
-                        double g = enterSign * ftranDir[i];
-                        double absG = Math.abs(g);
-                        if (g > pivotTol) {
-                            double trueRatio = Math.max(0.0, xB[i]) / g;
-                            if (trueRatio <= harrisBound && absG > bestAbsPivot) {
-                                bestAbsPivot = absG;
-                                bestTrueStep = trueRatio;
-                                leavePos = i;
-                                leaveToUpper = false;
-                            }
-                        } else if (g < -pivotTol) {
-                            double bu = upperBoundOf(basis[i]);
-                            if (Double.isFinite(bu)) {
-                                double trueRatio = Math.max(0.0, bu - xB[i]) / (-g);
-                                if (trueRatio <= harrisBound && absG > bestAbsPivot) {
-                                    bestAbsPivot = absG;
-                                    bestTrueStep = trueRatio;
-                                    leavePos = i;
-                                    leaveToUpper = true;
+                            } else if (g < -activePivotTol) {
+                                double bu = upperBoundOf(basis[i]);
+                                if (Double.isFinite(bu)) {
+                                    double r = (Math.max(0.0, bu - xB[i]) + harrisTol) / (-g);
+                                    if (r < harrisBound) {
+                                        harrisBound = r;
+                                    }
                                 }
                             }
                         }
+
+                        if (Double.isFinite(harrisBound)) {
+                            // Pass 2: among rows whose exact ratio <= harrisBound, choose largest |g| for pivot stability.
+                            double bestAbsPivot = -1.0;
+                            double bestTrueStep = enterUb;
+                            if (Double.isFinite(enterUb) && enterUb <= harrisBound) {
+                                bestTrueStep = enterUb;
+                            }
+                            for (int k = 0; k < ftranNzCount; k++) {
+                                int i = ftranNzIdx[k];
+                                double g = enterSign * ftranDir[i];
+                                double absG = Math.abs(g);
+                                if (g > activePivotTol) {
+                                    double trueRatio = Math.max(0.0, xB[i]) / g;
+                                    if (trueRatio <= harrisBound && absG > bestAbsPivot) {
+                                        bestAbsPivot = absG;
+                                        bestTrueStep = trueRatio;
+                                        leavePos = i;
+                                        leaveToUpper = false;
+                                    }
+                                } else if (g < -activePivotTol) {
+                                    double bu = upperBoundOf(basis[i]);
+                                    if (Double.isFinite(bu)) {
+                                        double trueRatio = Math.max(0.0, bu - xB[i]) / (-g);
+                                        if (trueRatio <= harrisBound && absG > bestAbsPivot) {
+                                            bestAbsPivot = absG;
+                                            bestTrueStep = trueRatio;
+                                            leavePos = i;
+                                            leaveToUpper = true;
+                                        }
+                                    }
+                                }
+                            }
+                            if (Double.isFinite(enterUb) && enterUb < bestTrueStep - feasTol) {
+                                leavePos = -1;
+                                step = enterUb;
+                            } else {
+                                step = Math.max(0.0, bestTrueStep);
+                            }
+                        }
                     }
-                    // If entering variable bound flip is strictly smaller than the chosen leaving row, prefer flip.
-                    if (Double.isFinite(enterUb) && enterUb < bestTrueStep - feasTol) {
-                        leavePos = -1;
-                        step = enterUb;
-                    } else {
-                        step = Math.max(0.0, bestTrueStep);
+
+                    // Protect tiny-pivot rows (e.g. g = 1e-11 on a 10^11 chain): never take a huge step
+                    // that drives a skipped tiny-g basic variable out of bounds, nor stop as unbounded prematurely.
+                    if (!retriedTinyPivot && tinyTol < activePivotTol) {
+                        boolean tinyViolated = (leavePos < 0 && !Double.isFinite(step));
+                        if (!tinyViolated && Double.isFinite(step) && step > 0.0) {
+                            for (int k = 0; k < ftranNzCount; k++) {
+                                int i = ftranNzIdx[k];
+                                double g = enterSign * ftranDir[i];
+                                double ag = Math.abs(g);
+                                if (ag > tinyTol && ag <= activePivotTol) {
+                                    if (g > 0.0 && xB[i] - step * g < -feasTol) {
+                                        tinyViolated = true;
+                                        break;
+                                    }
+                                    if (g < 0.0) {
+                                        double bu = upperBoundOf(basis[i]);
+                                        if (Double.isFinite(bu) && xB[i] - step * g > bu + feasTol) {
+                                            tinyViolated = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        if (tinyViolated) {
+                            if (lu.etaCount() > 0) {
+                                needFreshLuForTiny = true;
+                                break;
+                            }
+                            activePivotTol = tinyTol;
+                            retriedTinyPivot = true;
+                            continue;
+                        }
                     }
+                    break;
+                }
+
+                if (needFreshLuForTiny) {
+                    if (!refactorizeBasis(phaseOne)) {
+                        lastFailureDetail = "lu_singular_before_tiny(piv=" + localPivots + ")";
+                        return Status.numericalError;
+                    }
+                    totalCols = phaseOne ? (n + numArt) : n;
+                    recomputeBasicValues();
+                    clampBasicValues();
+                    computeDuals(phaseOne);
+                    continue;
                 }
 
                 if (leavePos < 0 && !Double.isFinite(step)) {
                     if (lu.etaCount() > 0) {
                         if (!refactorizeBasis(phaseOne)) {
+                            lastFailureDetail = "lu_singular_on_unbounded(piv=" + localPivots + ")";
                             return Status.numericalError;
                         }
+                        totalCols = phaseOne ? (n + numArt) : n;
                         recomputeBasicValues();
                         clampBasicValues();
                         computeDuals(phaseOne);
                         continue;
                     }
-                    lastUnboundedCol = enterCol;
-                    lastUnboundedSign = enterSign;
-                    return Status.unbounded;
+                    if (phaseOne) {
+                        // Phase-I objective is bounded below by 0: unboundedness is mathematically impossible.
+                        // Either an artificial has an exact tiny blocking pivot (< tinyTol) matching -enterRc,
+                        // or enterCol is numerical BTRAN noise / degenerate zero-cost ray -> reject for this basis.
+                        double artSum = 0.0;
+                        int bestArtPos = -1;
+                        double bestArtRatio = Double.POSITIVE_INFINITY;
+                        for (int i = 0; i < m; i++) {
+                            if (basis[i] >= n) {
+                                double g = enterSign * ftranDir[i];
+                                artSum += g;
+                                if (g > 1e-300) {
+                                    double r = Math.max(0.0, xB[i]) / g;
+                                    if (r < bestArtRatio) {
+                                        bestArtRatio = r;
+                                        bestArtPos = i;
+                                    }
+                                }
+                            }
+                        }
+                        double expectedDrop = -enterSign * enterRc;
+                        if (bestArtPos >= 0
+                                && artSum > 0.0
+                                && expectedDrop > 0.0
+                                && Math.abs(artSum - expectedDrop) <= 0.5 * Math.max(artSum, expectedDrop)) {
+                            leavePos = bestArtPos;
+                            leaveToUpper = false;
+                            step = bestArtRatio;
+                            verifiedArtExit = true;
+                        } else {
+                            colRejectEpoch[enterCol] = rejectEpoch;
+                            localPivots++;
+                            continue;
+                        }
+                    } else {
+                        lastUnboundedCol = enterCol;
+                        lastUnboundedSign = enterSign;
+                        lastFailureDetail = String.format(
+                            Locale.ROOT,
+                            "unbounded(col=%d,rc=%.3e,maxDir=%.3e)",
+                            enterCol,
+                            enterRc,
+                            maxAbsDir
+                        );
+                        return Status.unbounded;
+                    }
                 }
 
                 // 4. Update primal values & basis.
+                boolean dualUpdated = false;
                 if (leavePos < 0) {
-                    // Bound flip of entering variable (no basis change).
+                    // Bound flip of entering variable (basis unchanged => dual vector pi is invariant).
                     double delta = enterSign * step;
-                    for (int i = 0; i < m; i++) {
-                        double di = ftranDir[i];
-                        if (di != 0.0) {
-                            xB[i] -= delta * di;
-                        }
+                    for (int k = 0; k < ftranNzCount; k++) {
+                        int i = ftranNzIdx[k];
+                        xB[i] -= delta * ftranDir[i];
                     }
                     status[enterCol] = (status[enterCol] == statusLower) ? statusUpper : statusLower;
+                    rejectEpoch++;
+                    dualUpdated = true;
                 } else {
                     double piv = ftranDir[leavePos];
-                    if (Math.abs(piv) < 1e-10) {
+                    double pivScale = (phaseOne && basis[leavePos] >= n && lu.etaCount() == 0) ? 1e-16 : 1e-15;
+                    double minAcceptablePiv = Math.max(1e-16, pivScale * Math.max(1.0, maxAbsDir));
+                    if (!verifiedArtExit && Math.abs(piv) < minAcceptablePiv) {
                         if (lu.etaCount() > 0) {
                             if (!refactorizeBasis(phaseOne)) {
+                                lastFailureDetail = "lu_singular_on_tiny_piv(piv=" + localPivots + ")";
                                 return Status.numericalError;
                             }
+                            totalCols = phaseOne ? (n + numArt) : n;
                             recomputeBasicValues();
                             clampBasicValues();
                             computeDuals(phaseOne);
+                            candCount = 0;
                             continue;
                         }
-                        return Status.numericalError;
+                        if (phaseOne) {
+                            double gArt = enterSign * piv;
+                            double expectedDrop = -enterSign * enterRc;
+                            if (basis[leavePos] >= n
+                                    && gArt > 1e-300
+                                    && expectedDrop > 0.0
+                                    && Math.abs(gArt - expectedDrop) <= 0.5 * Math.max(gArt, expectedDrop)) {
+                                verifiedArtExit = true;
+                            } else {
+                                colRejectEpoch[enterCol] = rejectEpoch;
+                                localPivots++;
+                                continue;
+                            }
+                        } else {
+                            colRejectEpoch[enterCol] = rejectEpoch;
+                            localPivots++;
+                            continue;
+                        }
                     }
 
                     double delta = enterSign * step;
                     double enterStart = status[enterCol] == statusUpper ? enterUb : 0.0;
-                    for (int i = 0; i < m; i++) {
-                        double di = ftranDir[i];
-                        if (di != 0.0) {
-                            xB[i] -= delta * di;
-                        }
+                    for (int k = 0; k < ftranNzCount; k++) {
+                        int i = ftranNzIdx[k];
+                        xB[i] -= delta * ftranDir[i];
                     }
                     int leaveCol = basis[leavePos];
                     xB[leavePos] = enterStart + delta;
                     status[leaveCol] = leaveToUpper ? statusUpper : statusLower;
                     status[enterCol] = statusBasic;
                     basis[leavePos] = enterCol;
+                    rejectEpoch++;
 
-                    // Update approximate Devex weight for leaving variable.
-                    updateDevex(enterCol, leaveCol, leavePos, piv);
+                    // Update approximate Devex weight for leaving variable over sparse nonzeros.
+                    updateDevex(enterCol, leaveCol, piv, ftranNzCount);
 
-                    boolean needRefactor = Math.abs(piv) < 1e-6 || !lu.appendEta(leavePos, ftranDir);
+                    boolean willRefactor = verifiedArtExit
+                            || Math.abs(piv) < 1e-6 * Math.max(1.0, maxAbsDir)
+                            || (refactorSinceCheck + 1) >= maxEta
+                            || lu.etaCount() >= maxEta;
+
+                    // Incremental dual update using sparse unit-vector BTRAN (before eta append)
+                    // avoids dense c_B BTRAN on every non-refactorized pivot.
+                    double dualStep = enterRc / piv;
+                    boolean canIncrementalDual = !willRefactor
+                            && !inStrictPhaseOne
+                            && Double.isFinite(dualStep)
+                            && Math.abs(dualStep) <= 1e8;
+                    if (canIncrementalDual) {
+                        int btranNz = lu.solveBtranUnit(leavePos, btranWork, btranNzIdx);
+                        for (int k = 0; k < btranNz; k++) {
+                            int i = btranNzIdx[k];
+                            pi[i] += dualStep * btranWork[i];
+                        }
+                        dualUpdated = true;
+                    }
+
+                    boolean needRefactor = willRefactor || !lu.appendEta(leavePos, ftranDir, ftranNzIdx, ftranNzCount);
                     if (needRefactor) {
                         if (!refactorizeBasis(phaseOne)) {
+                            lastFailureDetail = String.format(
+                                Locale.ROOT,
+                                "lu_singular_after_pivot(piv=%d,col=%d,p=%.3e,maxDir=%.3e)",
+                                localPivots,
+                                enterCol,
+                                piv,
+                                maxAbsDir
+                            );
                             return Status.numericalError;
                         }
+                        totalCols = phaseOne ? (n + numArt) : n;
                         recomputeBasicValues();
                         clampBasicValues();
                         refactorSinceCheck = 0;
+                        dualUpdated = false;
+                        candCount = 0;
                     } else {
                         refactorSinceCheck++;
-                        if (refactorSinceCheck >= maxEta) {
-                            if (!refactorizeBasis(phaseOne)) {
-                                return Status.numericalError;
-                            }
-                            recomputeBasicValues();
-                            clampBasicValues();
-                            refactorSinceCheck = 0;
-                        }
                     }
                 }
 
                 // 5. Degeneracy tracking & Bland switch (scale threshold with m so structural zero-RHS
-                //    basis building on large crafting cones never falsely disables Devex steepest-edge).
-                int blandTrigger = Math.max(blandTriggerDegeneratePivots, Math.min(200, m));
+                //    basis building on large crafting cones never falsely disables Devex/Harris mid-tree).
+                int blandTrigger = Math.max(blandTriggerDegeneratePivots, Math.min(2000, m));
                 if (step <= stepDegenerateTol) {
                     degenerateRun++;
                     if (degenerateRun >= blandTrigger) {
@@ -836,82 +1132,323 @@ public final class RevisedSimplexSolver {
 
                 localPivots++;
                 totalPivots++;
-                computeDuals(phaseOne);
+                if (!dualUpdated) {
+                    computeDuals(phaseOne);
+                }
 
                 if (phaseOne && phaseOneObjective() <= 1e-11) {
                     return Status.optimal;
                 }
             }
+            lastFailureDetail = "max_pivots_hit(" + maxPivots + ")";
             return Status.budgetExceeded;
         }
 
-        private int selectEnteringColumn(boolean phaseOne, int totalCols, boolean blandMode) {
+        private int selectEnteringColumn(boolean phaseOne, int totalCols, boolean blandMode, boolean strictPhaseOneFallback) {
             int[] colStart = sp.colStart();
             int[] rowIdx = sp.rowIdx();
             double[] values = sp.values();
             double[] costs = sp.cost();
+            boolean strictP1 = phaseOne && strictPhaseOneFallback;
+            double cancelFactor = strictP1 ? 1e-14 : 1e-12;
+            double baseTol = strictP1 ? 1e-300 : dualTol;
+
             if (blandMode) {
                 for (int j = 0; j < totalCols; j++) {
                     byte st = status[j];
-                    if (st == statusBasic) continue;
-                    double dot;
+                    if (st == statusBasic || colRejectEpoch[j] == rejectEpoch) continue;
+                    double dot = 0.0;
+                    double sumAbs = 0.0;
                     if (j < n) {
-                        dot = 0.0;
                         for (int k = colStart[j]; k < colStart[j + 1]; k++) {
-                            dot += values[k] * pi[rowIdx[k]];
+                            double prod = values[k] * pi[rowIdx[k]];
+                            dot += prod;
+                            sumAbs += Math.abs(prod);
                         }
                     } else {
                         int a = j - n;
                         dot = artSign[a] * pi[artRow[a]];
+                        sumAbs = Math.abs(dot);
                     }
-                    double c = phaseOne ? (j >= n ? 1.0 : 0.0) : (j < n ? costs[j] : 0.0);
+                    double c = phaseOne ? (j >= n ? 1.0 : 0.0) : costs[j];
                     double rc = c - dot;
-                    if (st == statusLower && rc < -dualTol) {
+                    double tol = Math.max(baseTol, cancelFactor * (Math.abs(c) + sumAbs));
+                    if (st == statusLower && rc < -tol) {
                         return j;
                     }
-                    if (st == statusUpper && rc > dualTol) {
+                    if (st == statusUpper && rc > tol) {
                         return j;
                     }
                 }
                 return -1;
             }
+
+            if (!phaseOne) {
+                // Phase-II Multiple Pricing (Candidate List): re-price top K candidates from the
+                // last major scan in O(K) before performing a full column scan. Guarantees exact
+                // optimality because -1 is only returned after a full scan over all totalCols.
+                if (candCount > 0) {
+                    int bestCol = -1;
+                    double bestScore = 0.0;
+                    int write = 0;
+                    for (int ci = 0; ci < candCount; ci++) {
+                        int j = candCols[ci];
+                        byte st = status[j];
+                        if (st == statusBasic || colRejectEpoch[j] == rejectEpoch) continue;
+                        double dot = 0.0;
+                        double sumAbs = 0.0;
+                        for (int k = colStart[j]; k < colStart[j + 1]; k++) {
+                            double prod = values[k] * pi[rowIdx[k]];
+                            dot += prod;
+                            sumAbs += Math.abs(prod);
+                        }
+                        double c = costs[j];
+                        double rc = c - dot;
+                        double tol = Math.max(baseTol, cancelFactor * (Math.abs(c) + sumAbs));
+                        double viol;
+                        if (st == statusLower && rc < -tol) {
+                            viol = -rc;
+                        } else if (st == statusUpper && rc > tol) {
+                            viol = rc;
+                        } else {
+                            continue;
+                        }
+                        double score = viol * invSqrtDevex[j];
+                        candCols[write] = j;
+                        candScores[write] = score;
+                        write++;
+                        if (score > bestScore) {
+                            bestScore = score;
+                            bestCol = j;
+                        }
+                    }
+                    candCount = write;
+                    if (bestCol >= 0 && bestScore >= candThreshold) {
+                        return bestCol;
+                    }
+                }
+
+                // Major pricing pass: scan all columns, find global best, and populate top-K list.
+                int bestCol = -1;
+                double bestScore = 0.0;
+                int cLen = 0;
+                int minIdx = 0;
+                double minScore = Double.POSITIVE_INFINITY;
+                for (int j = 0; j < totalCols; j++) {
+                    byte st = status[j];
+                    if (st == statusBasic || colRejectEpoch[j] == rejectEpoch) continue;
+                    double dot = 0.0;
+                    double sumAbs = 0.0;
+                    for (int k = colStart[j]; k < colStart[j + 1]; k++) {
+                        double prod = values[k] * pi[rowIdx[k]];
+                        dot += prod;
+                        sumAbs += Math.abs(prod);
+                    }
+                    double c = costs[j];
+                    double rc = c - dot;
+                    double tol = Math.max(baseTol, cancelFactor * (Math.abs(c) + sumAbs));
+                    double viol;
+                    if (st == statusLower && rc < -tol) {
+                        viol = -rc;
+                    } else if (st == statusUpper && rc > tol) {
+                        viol = rc;
+                    } else {
+                        continue;
+                    }
+                    double score = viol * invSqrtDevex[j];
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestCol = j;
+                    }
+                    if (cLen < candListCapacity) {
+                        candCols[cLen] = j;
+                        candScores[cLen] = score;
+                        if (score < minScore) {
+                            minScore = score;
+                            minIdx = cLen;
+                        }
+                        cLen++;
+                    } else if (score > minScore) {
+                        candCols[minIdx] = j;
+                        candScores[minIdx] = score;
+                        // Recompute minimum inside the 24-slot pool.
+                        double nm = candScores[0];
+                        int ni = 0;
+                        for (int ci = 1; ci < candListCapacity; ci++) {
+                            if (candScores[ci] < nm) {
+                                nm = candScores[ci];
+                                ni = ci;
+                            }
+                        }
+                        minScore = nm;
+                        minIdx = ni;
+                    }
+                }
+                candCount = cLen;
+                candThreshold = bestScore * 0.20;
+                return bestCol;
+            }
+
+            // Phase I exact pricing with precomputed low-Phase-II-cost tie guidance.
+            // Uses exact sparse row-scatter when pi is sparse (typical in Phase I), guaranteeing
+            // bit-for-bit identical column selection and tie-breaking to full dense pricing.
+            int piNz = 0;
+            if (piNzRows == null) {
+                piNzRows = new int[m];
+            }
+            for (int r = 0; r < m; r++) {
+                if (pi[r] != 0.0) {
+                    piNzRows[piNz++] = r;
+                }
+            }
+
             int bestCol = -1;
             double bestScore = 0.0;
-            for (int j = 0; j < totalCols; j++) {
-                byte st = status[j];
-                if (st == statusBasic) continue;
-                double dot;
-                if (j < n) {
-                    dot = 0.0;
-                    for (int k = colStart[j]; k < colStart[j + 1]; k++) {
-                        dot += values[k] * pi[rowIdx[k]];
-                    }
-                } else {
-                    int a = j - n;
-                    dot = artSign[a] * pi[artRow[a]];
+            if (piNz > 0 && piNz * 4 <= m) {
+                ensureRowCsr();
+                int[] rStart = Objects.requireNonNull(rowStart);
+                int[] rCol = Objects.requireNonNull(rowColIdx);
+                double[] rVal = Objects.requireNonNull(rowVals);
+                int[] cMark = Objects.requireNonNull(colMark);
+                int[] tCols = Objects.requireNonNull(touchedCols);
+                double[] cDot = Objects.requireNonNull(colDot);
+                double[] cSum = Objects.requireNonNull(colSumAbs);
+
+                int epoch = ++colMarkEpoch;
+                if (epoch == Integer.MAX_VALUE) {
+                    Arrays.fill(cMark, 0);
+                    colMarkEpoch = 1;
+                    epoch = 1;
                 }
-                double c = phaseOne ? (j >= n ? 1.0 : 0.0) : (j < n ? costs[j] : 0.0);
-                double rc = c - dot;
+                int touchedCount = 0;
+                for (int piIdx = 0; piIdx < piNz; piIdx++) {
+                    int r = piNzRows[piIdx];
+                    double pir = pi[r];
+                    int s = rStart[r];
+                    int e = rStart[r + 1];
+                    for (int k = s; k < e; k++) {
+                        int j = rCol[k];
+                        byte st = status[j];
+                        if (st == statusBasic || colRejectEpoch[j] == rejectEpoch) continue;
+                        double prod = rVal[k] * pir;
+                        if (cMark[j] != epoch) {
+                            cMark[j] = epoch;
+                            tCols[touchedCount++] = j;
+                            cDot[j] = prod;
+                            cSum[j] = Math.abs(prod);
+                        } else {
+                            cDot[j] += prod;
+                            cSum[j] += Math.abs(prod);
+                        }
+                    }
+                }
+                for (int ti = 0; ti < touchedCount; ti++) {
+                    int j = tCols[ti];
+                    byte st = status[j];
+                    double rc = -cDot[j];
+                    double tol = Math.max(baseTol, cancelFactor * cSum[j]);
+                    double viol;
+                    if (st == statusLower && rc < -tol) {
+                        viol = -rc;
+                    } else if (st == statusUpper && rc > tol) {
+                        viol = rc;
+                    } else {
+                        continue;
+                    }
+                    double score = viol * invSqrtDevex[j] * phaseOneCostFactor[j];
+                    if (score > bestScore || (score == bestScore && bestCol >= 0 && j < bestCol)) {
+                        bestScore = score;
+                        bestCol = j;
+                    }
+                }
+            } else if (piNz > 0) {
+                for (int j = 0; j < n; j++) {
+                    byte st = status[j];
+                    if (st == statusBasic || colRejectEpoch[j] == rejectEpoch) continue;
+                    double dot = 0.0;
+                    double sumAbs = 0.0;
+                    for (int k = colStart[j]; k < colStart[j + 1]; k++) {
+                        double prod = values[k] * pi[rowIdx[k]];
+                        dot += prod;
+                        sumAbs += Math.abs(prod);
+                    }
+                    double rc = -dot;
+                    double tol = Math.max(baseTol, cancelFactor * sumAbs);
+                    double viol;
+                    if (st == statusLower && rc < -tol) {
+                        viol = -rc;
+                    } else if (st == statusUpper && rc > tol) {
+                        viol = rc;
+                    } else {
+                        continue;
+                    }
+                    double score = viol * invSqrtDevex[j] * phaseOneCostFactor[j];
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestCol = j;
+                    }
+                }
+            }
+
+            // Always check artificial columns (n..totalCols-1, c = 1.0).
+            for (int j = n; j < totalCols; j++) {
+                byte st = status[j];
+                if (st == statusBasic || colRejectEpoch[j] == rejectEpoch) continue;
+                int a = j - n;
+                double dot = artSign[a] * pi[artRow[a]];
+                double rc = 1.0 - dot;
+                double tol = Math.max(baseTol, cancelFactor * (1.0 + Math.abs(dot)));
                 double viol;
-                if (st == statusLower && rc < -dualTol) {
+                if (st == statusLower && rc < -tol) {
                     viol = -rc;
-                } else if (st == statusUpper && rc > dualTol) {
+                } else if (st == statusUpper && rc > tol) {
                     viol = rc;
                 } else {
                     continue;
                 }
-                double w = Math.max(1e-4, devexWeight[j]);
-                double score = (viol * viol) / w;
-                if (phaseOne && j < n) {
-                    // Guide Phase-I ties strongly toward low Phase-II cost columns so Phase II starts near-optimal.
-                    score /= (1.0 + Math.sqrt(Math.max(0.0, costs[j])));
-                }
+                double score = viol * invSqrtDevex[j];
                 if (score > bestScore) {
                     bestScore = score;
                     bestCol = j;
                 }
             }
             return bestCol;
+        }
+
+        private void ensureRowCsr() {
+            if (rowStart != null) {
+                return;
+            }
+            int[] cStart = sp.colStart();
+            int[] rIdx = sp.rowIdx();
+            double[] vals = sp.values();
+            int nnz = vals.length;
+            int[] rs = new int[m + 1];
+            for (int k = 0; k < nnz; k++) {
+                rs[rIdx[k] + 1]++;
+            }
+            for (int r = 0; r < m; r++) {
+                rs[r + 1] += rs[r];
+            }
+            int[] rc = new int[nnz];
+            double[] rv = new double[nnz];
+            int[] cursor = Arrays.copyOf(rs, m);
+            for (int j = 0; j < n; j++) {
+                int s = cStart[j];
+                int e = cStart[j + 1];
+                for (int k = s; k < e; k++) {
+                    int dst = cursor[rIdx[k]]++;
+                    rc[dst] = j;
+                    rv[dst] = vals[k];
+                }
+            }
+            this.rowStart = rs;
+            this.rowColIdx = rc;
+            this.rowVals = rv;
+            this.colMark = new int[n];
+            this.touchedCols = new int[n];
+            this.colDot = new double[n];
+            this.colSumAbs = new double[n];
         }
 
         private double reducedCost(int j, boolean phaseOne) {
@@ -984,11 +1521,12 @@ public final class RevisedSimplexSolver {
         }
 
         private void clampBasicValues() {
+            double clampTol = Math.max(1e-6, 1e-12 * maxAbsBasicValue());
             for (int i = 0; i < m; i++) {
                 double u = upperBoundOf(basis[i]);
-                if (xB[i] < 0.0 && xB[i] >= -1e-6) {
+                if (xB[i] < 0.0 && xB[i] >= -clampTol) {
                     xB[i] = 0.0;
-                } else if (Double.isFinite(u) && xB[i] > u && xB[i] <= u + 1e-6) {
+                } else if (Double.isFinite(u) && xB[i] > u && xB[i] <= u + clampTol) {
                     xB[i] = u;
                 }
             }
@@ -999,21 +1537,25 @@ public final class RevisedSimplexSolver {
             for (int j = 0; j < total; j++) {
                 devexRef[j] = status[j] != statusBasic;
                 devexWeight[j] = 1.0;
+                invSqrtDevex[j] = 1.0;
             }
         }
 
-        private void updateDevex(int enterCol, int leaveCol, int leavePos, double piv) {
+        private void updateDevex(int enterCol, int leaveCol, double piv, int ftranNzCount) {
             double normSq = devexRef[enterCol] ? 1.0 : 0.0;
-            for (int i = 0; i < m; i++) {
+            for (int k = 0; k < ftranNzCount; k++) {
+                int i = ftranNzIdx[k];
                 if (devexRef[basis[i]]) {
                     double d = ftranDir[i];
                     normSq += d * d;
                 }
             }
             double invPivSq = 1.0 / (piv * piv);
-            double newLeaveWeight = Math.max(1.0, normSq * invPivSq);
-            devexWeight[leaveCol] = Math.min(1e12, newLeaveWeight);
+            double newLeaveWeight = Math.min(1e12, Math.max(1.0, normSq * invPivSq));
+            devexWeight[leaveCol] = newLeaveWeight;
+            invSqrtDevex[leaveCol] = 1.0 / Math.sqrt(newLeaveWeight);
             devexWeight[enterCol] = 1.0;
+            invSqrtDevex[enterCol] = 1.0;
         }
 
         private boolean refactorizeBasis(boolean phaseOne) {
@@ -1108,37 +1650,65 @@ public final class RevisedSimplexSolver {
         // Permutation arrays: step k eliminates rowPerm[k] with basis position colPerm[k].
         private final int[] rowPerm;
         private final int[] colPerm;
+        private final int[] rowPosOf;
+        private final int[] colPosOf;
         private final double[] uDiag;
 
-        // Sparse L columns (step k eliminates original rows lRow[lStart[k]..lStart[k+1]]).
+        // Sparse L columns (step k eliminates original rows lRow[lStart[k]..lStart[k+1]], step lStep[i] > k).
         private final int[] lStart;
         private int[] lRow;
+        private int[] lStep;
         private double[] lVal;
         private int lSize;
 
-        // Sparse U rows (step k has off-diagonal entries at basis positions uCol[uStart[k]..uStart[k+1]]).
+        // Sparse L rows (indexed by elimination step j = rowPosOf[r], entries target step lrStep[i] < j).
+        private final int[] lrStart;
+        private int[] lrStep;
+        private double[] lrVal;
+
+        // Sparse U rows (step k has off-diagonal entries at basis positions uCol[uStart[k]..uStart[k+1]], step uStep[i] > k).
         private final int[] uStart;
         private int[] uCol;
+        private int[] uStep;
         private double[] uVal;
         private int uSize;
+
+        // Sparse U columns (indexed by elimination step k = colPosOf[c], entries target step ucStep[i] < k).
+        private final int[] ucStart;
+        private int[] ucStep;
+        private double[] ucVal;
 
         // Eta file for PFI updates between refactorizations.
         private final int[] etaPivotPos;
         private final double[] etaPivotVal;
         private final int[] etaStart;
+        private final int[] etaMinIdx;
+        private final int[] etaMaxIdx;
         private int[] etaIdx;
         private double[] etaVal;
         private int etaCount;
         private int etaNnz;
 
-        // Scratch arrays for LU construction.
+        // Scratch arrays for LU construction and hypersparse Gilbert-Peierls FTRAN/BTRAN.
         private final boolean[] rowDone;
         private final boolean[] colDone;
         private final double[] denseRow;
+        private final double[] denseStep;
         private final int[] touchedCols;
         private final boolean[] colInTouched;
         private final int[] rowCounts;
         private final int[] colCounts;
+        private final int[] dfsMark;
+        private int dfsEpoch;
+        private final int[] dfsNode;
+        private final int[] dfsEdge;
+        private final int[] topoStack;
+        private final int[] seedSteps;
+        private final int[] outMark;
+        private int outEpoch;
+        private double @Nullable [] lastFtranOut;
+        private final int[] lastFtranIdx;
+        private int lastFtranCount;
 
         // Dynamic sparse column and row-incidence storage for O(nnz) active elimination.
         private final int[][] dynColRows;
@@ -1146,43 +1716,75 @@ public final class RevisedSimplexSolver {
         private final int[] dynColLen;
         private final int[][] rowCols;
         private final int[] rowColLen;
+        private final int[] activeCols;
+        private final int[] activeColPos;
+        private int activeColCount;
         private int[] colSingletonQueue;
         private int sqHead;
         private int sqTail;
+        private int[] rowSingletonQueue;
+        private int rsqHead;
+        private int rsqTail;
 
         SparseBasisLu(int m, int maxEta) {
             this.m = m;
             this.maxEta = maxEta;
             this.rowPerm = new int[m];
             this.colPerm = new int[m];
+            this.rowPosOf = new int[m];
+            this.colPosOf = new int[m];
             this.uDiag = new double[m];
+            int initLCap = Math.max(16, m);
+            int initUCap = Math.max(16, m * 2);
             this.lStart = new int[m + 1];
-            this.lRow = new int[Math.max(16, m * 4)];
-            this.lVal = new double[Math.max(16, m * 4)];
+            this.lRow = new int[initLCap];
+            this.lStep = new int[0];
+            this.lVal = new double[initLCap];
+            this.lrStart = new int[m + 1];
+            this.lrStep = new int[0];
+            this.lrVal = new double[0];
             this.uStart = new int[m + 1];
-            this.uCol = new int[Math.max(16, m * 4)];
-            this.uVal = new double[Math.max(16, m * 4)];
+            this.uCol = new int[initUCap];
+            this.uStep = new int[0];
+            this.uVal = new double[initUCap];
+            this.ucStart = new int[m + 1];
+            this.ucStep = new int[0];
+            this.ucVal = new double[0];
 
             this.etaPivotPos = new int[maxEta];
             this.etaPivotVal = new double[maxEta];
             this.etaStart = new int[maxEta + 1];
-            this.etaIdx = new int[Math.max(32, maxEta * 16)];
-            this.etaVal = new double[Math.max(32, maxEta * 16)];
+            this.etaMinIdx = new int[maxEta];
+            this.etaMaxIdx = new int[maxEta];
+            int initEtaCap = Math.max(256, maxEta * 16);
+            this.etaIdx = new int[initEtaCap];
+            this.etaVal = new double[initEtaCap];
 
             this.rowDone = new boolean[m];
             this.colDone = new boolean[m];
             this.denseRow = new double[m];
+            this.denseStep = new double[m];
             this.touchedCols = new int[m];
             this.colInTouched = new boolean[m];
             this.rowCounts = new int[m];
             this.colCounts = new int[m];
+            this.dfsMark = new int[m];
+            this.dfsNode = new int[m];
+            this.dfsEdge = new int[m];
+            this.topoStack = new int[m];
+            this.seedSteps = new int[m];
+            this.outMark = new int[m];
+            this.lastFtranIdx = new int[m];
 
             this.dynColRows = new int[m][];
             this.dynColVals = new double[m][];
             this.dynColLen = new int[m];
             this.rowCols = new int[m][];
             this.rowColLen = new int[m];
+            this.activeCols = new int[m];
+            this.activeColPos = new int[m];
             this.colSingletonQueue = new int[Math.max(16, m * 2)];
+            this.rowSingletonQueue = new int[Math.max(16, m * 2)];
         }
 
         private void pushRowCol(int r, int c) {
@@ -1206,6 +1808,13 @@ public final class RevisedSimplexSolver {
             colSingletonQueue[sqTail++] = c;
         }
 
+        private void pushSingletonRow(int r) {
+            if (rsqTail >= rowSingletonQueue.length) {
+                rowSingletonQueue = Arrays.copyOf(rowSingletonQueue, rowSingletonQueue.length * 2);
+            }
+            rowSingletonQueue[rsqTail++] = r;
+        }
+
         int etaCount() {
             return etaCount;
         }
@@ -1218,6 +1827,15 @@ public final class RevisedSimplexSolver {
             uSize = 0;
             sqHead = 0;
             sqTail = 0;
+            rsqHead = 0;
+            rsqTail = 0;
+            lastFtranOut = null;
+            lastFtranCount = 0;
+            activeColCount = m;
+            for (int c = 0; c < m; c++) {
+                activeCols[c] = c;
+                activeColPos[c] = c;
+            }
             Arrays.fill(rowDone, false);
             Arrays.fill(colDone, false);
             Arrays.fill(rowCounts, 0);
@@ -1280,8 +1898,13 @@ public final class RevisedSimplexSolver {
                     pushSingletonCol(c);
                 }
             }
+            for (int r = 0; r < m; r++) {
+                if (rowCounts[r] == 1) {
+                    pushSingletonRow(r);
+                }
+            }
 
-            // Eliminate m pivots: O(1) column singletons first, then Markowitz with threshold pivoting.
+            // Eliminate m pivots: O(1) column/row singletons first, then active-column Markowitz with threshold pivoting.
             for (int step = 0; step < m; step++) {
                 lStart[step] = lSize;
                 uStart[step] = uSize;
@@ -1290,7 +1913,7 @@ public final class RevisedSimplexSolver {
                 int pivRow = -1;
                 double pivVal = 0.0;
 
-                // Fast path 1: O(1) amortized column singleton queue (zero fill-in, dominates crafting DAGs).
+                // Fast path 1a: O(1) amortized column singleton queue (zero fill-in, dominates crafting DAGs).
                 while (sqHead < sqTail) {
                     int c = colSingletonQueue[sqHead++];
                     if (colDone[c] || colCounts[c] != 1) continue;
@@ -1309,12 +1932,60 @@ public final class RevisedSimplexSolver {
                     if (pivCol >= 0) break;
                 }
 
-                // Fast path 2: Markowitz minimum (rowDeg - 1) * (colDeg - 1) with threshold partial pivoting.
+                // Fast path 1b: O(1) amortized row singleton queue with threshold partial pivoting (zero fill-in).
+                if (pivCol < 0) {
+                    while (rsqHead < rsqTail) {
+                        int r = rowSingletonQueue[rsqHead++];
+                        if (rowDone[r] || rowCounts[r] != 1) continue;
+                        int[] incident = rowCols[r];
+                        int incLen = rowColLen[r];
+                        if (incident == null) continue;
+                        int candCol = -1;
+                        double candVal = 0.0;
+                        int activeInc = 0;
+                        for (int ii = 0; ii < incLen; ii++) {
+                            int c = incident[ii];
+                            if (colDone[c]) continue;
+                            int len = dynColLen[c];
+                            int[] rows = dynColRows[c];
+                            double[] vals = dynColVals[c];
+                            for (int k = 0; k < len; k++) {
+                                if (rows[k] == r && Math.abs(vals[k]) > luZeroTol) {
+                                    candCol = c;
+                                    candVal = vals[k];
+                                    activeInc++;
+                                    break;
+                                }
+                            }
+                            if (activeInc > 1) break;
+                        }
+                        if (activeInc == 1 && candCol >= 0) {
+                            int len = dynColLen[candCol];
+                            int[] rows = dynColRows[candCol];
+                            double[] vals = dynColVals[candCol];
+                            double colMax = 0.0;
+                            for (int k = 0; k < len; k++) {
+                                if (!rowDone[rows[k]]) {
+                                    double av = Math.abs(vals[k]);
+                                    if (av > colMax) colMax = av;
+                                }
+                            }
+                            if (Math.abs(candVal) >= luPivotThreshold * colMax && colMax > luZeroTol) {
+                                pivCol = candCol;
+                                pivRow = r;
+                                pivVal = candVal;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                // Fast path 2: Markowitz minimum (rowDeg - 1) * (colDeg - 1) over active columns only.
                 if (pivCol < 0) {
                     long bestMarkowitz = Long.MAX_VALUE;
                     double bestAbs = 0.0;
-                    for (int c = 0; c < m; c++) {
-                        if (colDone[c]) continue;
+                    for (int ai = 0; ai < activeColCount; ai++) {
+                        int c = activeCols[ai];
                         int len = dynColLen[c];
                         int[] rows = dynColRows[c];
                         double[] vals = dynColVals[c];
@@ -1364,6 +2035,10 @@ public final class RevisedSimplexSolver {
                 uDiag[step] = pivVal;
                 rowDone[pivRow] = true;
                 colDone[pivCol] = true;
+                int pPos = activeColPos[pivCol];
+                int lastCol = activeCols[--activeColCount];
+                activeCols[pPos] = lastCol;
+                activeColPos[lastCol] = pPos;
 
                 // Collect L column (remaining active rows in pivCol).
                 int pLen = dynColLen[pivCol];
@@ -1379,7 +2054,9 @@ public final class RevisedSimplexSolver {
                         lRow[lSize] = r;
                         lVal[lSize] = v / pivVal;
                         lSize++;
-                        rowCounts[r]--;
+                        if (--rowCounts[r] == 1) {
+                            pushSingletonRow(r);
+                        }
                     }
                 }
 
@@ -1430,7 +2107,119 @@ public final class RevisedSimplexSolver {
             }
             lStart[m] = lSize;
             uStart[m] = uSize;
+            buildTransposeIndices();
             return true;
+        }
+
+        private void buildTransposeIndices() {
+            for (int k = 0; k < m; k++) {
+                rowPosOf[rowPerm[k]] = k;
+                colPosOf[colPerm[k]] = k;
+            }
+
+            // Populate step-indexed L and U targets for hypersparse Gilbert-Peierls DFS.
+            if (lStep.length < lSize) {
+                lStep = new int[Math.max(lSize, lStep.length * 2)];
+            }
+            for (int i = 0; i < lSize; i++) {
+                lStep[i] = rowPosOf[lRow[i]];
+            }
+            if (uStep.length < uSize) {
+                uStep = new int[Math.max(uSize, uStep.length * 2)];
+            }
+            for (int i = 0; i < uSize; i++) {
+                uStep[i] = colPosOf[uCol[i]];
+            }
+
+            // Build U column-CSC (indexed by elimination step k = colPosOf[c], targeting step ucStep[i] < k).
+            Arrays.fill(ucStart, 0);
+            for (int i = 0; i < uSize; i++) {
+                ucStart[uStep[i] + 1]++;
+            }
+            for (int k = 0; k < m; k++) {
+                ucStart[k + 1] += ucStart[k];
+            }
+            if (ucStep.length < uSize) {
+                int cap = Math.max(uSize, ucStep.length * 2);
+                ucStep = new int[cap];
+                ucVal = new double[cap];
+            }
+            System.arraycopy(ucStart, 0, colCounts, 0, m);
+            for (int k = 0; k < m; k++) {
+                int s = uStart[k];
+                int e = uStart[k + 1];
+                for (int i = s; i < e; i++) {
+                    int dst = colCounts[uStep[i]]++;
+                    ucStep[dst] = k;
+                    ucVal[dst] = uVal[i];
+                }
+            }
+
+            // Build L row-CSR (indexed by elimination step j = rowPosOf[r], targeting step lrStep[i] < j).
+            Arrays.fill(lrStart, 0);
+            for (int i = 0; i < lSize; i++) {
+                lrStart[lStep[i] + 1]++;
+            }
+            for (int k = 0; k < m; k++) {
+                lrStart[k + 1] += lrStart[k];
+            }
+            if (lrStep.length < lSize) {
+                int cap = Math.max(lSize, lrStep.length * 2);
+                lrStep = new int[cap];
+                lrVal = new double[cap];
+            }
+            System.arraycopy(lrStart, 0, rowCounts, 0, m);
+            for (int k = 0; k < m; k++) {
+                int s = lStart[k];
+                int e = lStart[k + 1];
+                for (int i = s; i < e; i++) {
+                    int dst = rowCounts[lStep[i]]++;
+                    lrStep[dst] = k;
+                    lrVal[dst] = lVal[i];
+                }
+            }
+        }
+
+        /**
+         * Gilbert-Peierls iterative post-order DFS computing exact topological reachability of
+         * {@code seeds[0..seedCount-1]} in a triangular factor DAG. Popping {@code outTopo} from
+         * {@code topoTop - 1} down to {@code 0} visits every parent strictly before its children.
+         */
+        private int computeReach(int[] seeds, int seedCount, int[] adjStart, int[] adjTarget, int[] outTopo) {
+            int epoch = ++dfsEpoch;
+            if (epoch == Integer.MAX_VALUE) {
+                Arrays.fill(dfsMark, 0);
+                dfsEpoch = 1;
+                epoch = 1;
+            }
+            int topoTop = 0;
+            for (int si = 0; si < seedCount; si++) {
+                int root = seeds[si];
+                if (dfsMark[root] == epoch) continue;
+                int stackTop = 0;
+                dfsMark[root] = epoch;
+                dfsNode[0] = root;
+                dfsEdge[0] = adjStart[root];
+                while (stackTop >= 0) {
+                    int u = dfsNode[stackTop];
+                    int ei = dfsEdge[stackTop];
+                    int end = adjStart[u + 1];
+                    if (ei < end) {
+                        dfsEdge[stackTop] = ei + 1;
+                        int v = adjTarget[ei];
+                        if (dfsMark[v] != epoch) {
+                            dfsMark[v] = epoch;
+                            stackTop++;
+                            dfsNode[stackTop] = v;
+                            dfsEdge[stackTop] = adjStart[v];
+                        }
+                    } else {
+                        outTopo[topoTop++] = u;
+                        stackTop--;
+                    }
+                }
+            }
+            return topoTop;
         }
 
         private void scatterSubtractGather(int c, int lFrom, int lTo, double uEntry) {
@@ -1479,7 +2268,11 @@ public final class RevisedSimplexSolver {
                     outV[w] = v;
                     w++;
                 } else {
-                    rowCounts[r] = Math.max(0, rowCounts[r] - 1);
+                    int rc = Math.max(0, rowCounts[r] - 1);
+                    rowCounts[r] = rc;
+                    if (rc == 1) {
+                        pushSingletonRow(r);
+                    }
                 }
             }
             dynColLen[c] = w;
@@ -1499,28 +2292,33 @@ public final class RevisedSimplexSolver {
             boolean phaseOne
         ) {
             boolean[] repaired = new boolean[m];
-            int nextArt = 0;
+            boolean[] artInBasis = new boolean[m];
             for (int i = 0; i < m; i++) {
-                if (basis[i] >= n) {
-                    nextArt = Math.max(nextArt, basis[i] - n + 1);
+                if (colDone[i] && basis[i] >= n && basis[i] - n < m) {
+                    artInBasis[basis[i] - n] = true;
                 }
             }
             int freeRowCursor = 0;
+            int freeArtCursor = 0;
             for (int c = 0; c < m; c++) {
                 if (colDone[c]) continue;
                 while (freeRowCursor < m && rowDone[freeRowCursor]) {
                     freeRowCursor++;
                 }
-                if (freeRowCursor >= m || nextArt >= m) {
+                while (freeArtCursor < m && artInBasis[freeArtCursor]) {
+                    freeArtCursor++;
+                }
+                if (freeRowCursor >= m || freeArtCursor >= m) {
                     return null;
                 }
                 int oldCol = basis[c];
                 status[oldCol] = statusLower;
-                int artCol = n + nextArt;
-                artRow[nextArt] = freeRowCursor;
-                artSign[nextArt] = 1.0;
-                artUb[nextArt] = phaseOne ? Double.POSITIVE_INFINITY : 0.0;
-                nextArt++;
+                int artCol = n + freeArtCursor;
+                artRow[freeArtCursor] = freeRowCursor;
+                artSign[freeArtCursor] = 1.0;
+                artUb[freeArtCursor] = phaseOne ? Double.POSITIVE_INFINITY : 0.0;
+                artInBasis[freeArtCursor] = true;
+                freeArtCursor++;
                 basis[c] = artCol;
                 status[artCol] = statusBasic;
                 rowDone[freeRowCursor] = true;
@@ -1529,7 +2327,7 @@ public final class RevisedSimplexSolver {
             return repaired;
         }
 
-        boolean appendEta(int pivotPos, double[] dir) {
+        boolean appendEta(int pivotPos, double[] dir, int[] nzIdx, int nzCount) {
             if (etaCount >= maxEta) {
                 return false;
             }
@@ -1537,48 +2335,258 @@ public final class RevisedSimplexSolver {
             if (Math.abs(piv) <= luZeroTol) {
                 return false;
             }
+            ensureEtaCapacity(etaNnz + nzCount);
             etaPivotPos[etaCount] = pivotPos;
             etaPivotVal[etaCount] = piv;
             etaStart[etaCount] = etaNnz;
-            for (int i = 0; i < m; i++) {
+            int minI = Integer.MAX_VALUE;
+            int maxI = -1;
+            for (int k = 0; k < nzCount; k++) {
+                int i = nzIdx[k];
                 if (i == pivotPos) continue;
                 double v = dir[i];
                 if (Math.abs(v) > luZeroTol) {
-                    ensureEtaCapacity(etaNnz + 1);
                     etaIdx[etaNnz] = i;
                     etaVal[etaNnz] = v;
                     etaNnz++;
+                    if (i < minI) minI = i;
+                    if (i > maxI) maxI = i;
                 }
             }
+            etaMinIdx[etaCount] = minI;
+            etaMaxIdx[etaCount] = maxI;
             etaCount++;
             etaStart[etaCount] = etaNnz;
             return true;
         }
 
-        /** Solves B x = rhs (input may alias denseWork, must not alias out). */
-        void solveFtran(double[] rhs, double[] out) {
-            System.arraycopy(rhs, 0, denseRow, 0, m);
+        /**
+         * Hypersparse Gilbert-Peierls FTRAN solving B x = a_col in O(nnz(x) + etaCount) time
+         * without scanning 0..m-1, returning the count of nonzeros written into {@code nzOut[0..nz-1]}.
+         */
+        @SuppressWarnings("PMD.ArrayIsStoredDirectly") // tracks caller's private scratch array identity for sparse clear
+        int solveFtranColumn(
+            int col,
+            ScaledProblem sp,
+            int n,
+            int[] artRow,
+            double[] artSign,
+            double[] out,
+            int[] nzOut
+        ) {
+            if (out == lastFtranOut) {
+                for (int i = 0; i < lastFtranCount; i++) {
+                    out[lastFtranIdx[i]] = 0.0;
+                }
+            } else {
+                Arrays.fill(out, 0.0);
+                lastFtranOut = out;
+            }
 
-            // 1. Forward L solve (in original row coordinates).
-            for (int k = 0; k < m; k++) {
-                double piv = denseRow[rowPerm[k]];
+            // denseStep is invariant zero upon entry; load sparse a_col directly in step coordinates.
+            int seedCount = 0;
+            if (col < n) {
+                int[] colStart = sp.colStart();
+                int[] rowIdx = sp.rowIdx();
+                double[] values = sp.values();
+                for (int k = colStart[col]; k < colStart[col + 1]; k++) {
+                    int st = rowPosOf[rowIdx[k]];
+                    denseStep[st] = values[k];
+                    seedSteps[seedCount++] = st;
+                }
+            } else {
+                int a = col - n;
+                int st = rowPosOf[artRow[a]];
+                denseStep[st] = artSign[a];
+                seedSteps[seedCount++] = st;
+            }
+
+            // 1. Hypersparse forward L solve (Gilbert-Peierls reach over lStart/lStep).
+            int lTopo = computeReach(seedSteps, seedCount, lStart, lStep, topoStack);
+            for (int ti = lTopo - 1; ti >= 0; ti--) {
+                int k = topoStack[ti];
+                double piv = denseStep[k];
                 if (piv == 0.0) continue;
                 int s = lStart[k];
                 int e = lStart[k + 1];
                 for (int i = s; i < e; i++) {
-                    denseRow[lRow[i]] -= lVal[i] * piv;
+                    denseStep[lStep[i]] -= lVal[i] * piv;
                 }
             }
 
-            // 2. Backward U solve (writes into basis-position coordinates).
-            for (int k = m - 1; k >= 0; k--) {
-                double val = denseRow[rowPerm[k]];
+            // 2. Hypersparse backward U solve (Gilbert-Peierls reach over ucStart/ucStep), clearing denseStep.
+            System.arraycopy(topoStack, 0, seedSteps, 0, lTopo);
+            int uTopo = computeReach(seedSteps, lTopo, ucStart, ucStep, topoStack);
+            int oEpoch = ++outEpoch;
+            if (oEpoch == Integer.MAX_VALUE) {
+                Arrays.fill(outMark, 0);
+                outEpoch = 1;
+                oEpoch = 1;
+            }
+            int touchedOut = 0;
+            for (int ti = uTopo - 1; ti >= 0; ti--) {
+                int k = topoStack[ti];
+                double val = denseStep[k];
+                if (val == 0.0) continue;
+                denseStep[k] = 0.0;
+                double x = val / uDiag[k];
+                int c = colPerm[k];
+                out[c] = x;
+                outMark[c] = oEpoch;
+                lastFtranIdx[touchedOut++] = c;
+                int s = ucStart[k];
+                int e = ucStart[k + 1];
+                for (int i = s; i < e; i++) {
+                    denseStep[ucStep[i]] -= ucVal[i] * x;
+                }
+            }
+
+            // 3. Apply PFI eta updates forward, tracking any newly touched positions in lastFtranIdx.
+            for (int e = 0; e < etaCount; e++) {
+                int p = etaPivotPos[e];
+                double t = out[p];
+                if (t == 0.0) continue;
+                t /= etaPivotVal[e];
+                out[p] = t;
+                int s = etaStart[e];
+                int end = etaStart[e + 1];
+                for (int i = s; i < end; i++) {
+                    int idx = etaIdx[i];
+                    if (outMark[idx] != oEpoch) {
+                        outMark[idx] = oEpoch;
+                        lastFtranIdx[touchedOut++] = idx;
+                    }
+                    out[idx] -= etaVal[i] * t;
+                }
+            }
+            lastFtranCount = touchedOut;
+
+            // 4. Compact exact nonzeros over only the touched subset.
+            int nz = 0;
+            for (int i = 0; i < touchedOut; i++) {
+                int idx = lastFtranIdx[i];
+                if (out[idx] != 0.0) {
+                    nzOut[nz++] = idx;
+                }
+            }
+            return nz;
+        }
+
+        /**
+         * Hypersparse Gilbert-Peierls unit-vector BTRAN solving B^T pi = e_{unitPos} in O(nnz(pi))
+         * time without scanning 0..m-1, returning nonzeros written into {@code nzOut[0..nz-1]}.
+         */
+        int solveBtranUnit(int unitPos, double[] piOut, int[] nzOut) {
+            int oEpoch = ++outEpoch;
+            if (oEpoch == Integer.MAX_VALUE) {
+                Arrays.fill(outMark, 0);
+                outEpoch = 1;
+                oEpoch = 1;
+            }
+            denseRow[unitPos] = 1.0;
+            outMark[unitPos] = oEpoch;
+            int etaTouched = 0;
+            seedSteps[etaTouched++] = colPosOf[unitPos];
+            int minNz = unitPos;
+            int maxNz = unitPos;
+
+            // 1. Apply PFI eta updates backward (E^-T) with bounding-box skip and touched-seed tracking.
+            for (int e = etaCount - 1; e >= 0; e--) {
+                int p = etaPivotPos[e];
+                double sum = denseRow[p];
+                if (etaMaxIdx[e] >= minNz && etaMinIdx[e] <= maxNz) {
+                    int s = etaStart[e];
+                    int end = etaStart[e + 1];
+                    for (int i = s; i < end; i++) {
+                        sum -= etaVal[i] * denseRow[etaIdx[i]];
+                    }
+                }
+                if (sum != 0.0) {
+                    denseRow[p] = sum / etaPivotVal[e];
+                    if (outMark[p] != oEpoch) {
+                        outMark[p] = oEpoch;
+                        seedSteps[etaTouched++] = colPosOf[p];
+                    }
+                    if (p < minNz) minNz = p;
+                    if (p > maxNz) maxNz = p;
+                } else {
+                    denseRow[p] = 0.0;
+                }
+            }
+
+            // 2. Hypersparse forward U^T solve (Gilbert-Peierls reach over uStart/uStep), clearing denseRow.
+            int uTopo = computeReach(seedSteps, etaTouched, uStart, uStep, topoStack);
+            for (int ti = uTopo - 1; ti >= 0; ti--) {
+                int k = topoStack[ti];
+                int pc = colPerm[k];
+                double raw = denseRow[pc];
+                if (raw == 0.0) continue;
+                denseRow[pc] = 0.0;
+                double z = raw / uDiag[k];
+                denseStep[k] = z;
                 int s = uStart[k];
                 int e = uStart[k + 1];
                 for (int i = s; i < e; i++) {
-                    val -= uVal[i] * out[uCol[i]];
+                    denseRow[uCol[i]] -= uVal[i] * z;
                 }
-                out[colPerm[k]] = val / uDiag[k];
+            }
+
+            // 3. Hypersparse backward L^T solve (Gilbert-Peierls reach over lrStart/lrStep), clearing denseStep.
+            System.arraycopy(topoStack, 0, seedSteps, 0, uTopo);
+            int lTopo = computeReach(seedSteps, uTopo, lrStart, lrStep, topoStack);
+            int nz = 0;
+            for (int ti = lTopo - 1; ti >= 0; ti--) {
+                int j = topoStack[ti];
+                double z = denseStep[j];
+                if (z == 0.0) continue;
+                denseStep[j] = 0.0;
+                int pr = rowPerm[j];
+                piOut[pr] = z;
+                nzOut[nz++] = pr;
+                int s = lrStart[j];
+                int e = lrStart[j + 1];
+                for (int i = s; i < e; i++) {
+                    denseStep[lrStep[i]] -= lrVal[i] * z;
+                }
+            }
+            return nz;
+        }
+
+        /** Solves B x = rhs (input may alias denseWork, must not alias out). */
+        void solveFtran(double[] rhs, double[] out) {
+            if (out == lastFtranOut) {
+                lastFtranOut = null;
+            }
+            for (int k = 0; k < m; k++) {
+                denseStep[k] = rhs[rowPerm[k]];
+            }
+
+            // 1. Forward L solve (in elimination-step coordinates).
+            for (int k = 0; k < m; k++) {
+                double piv = denseStep[k];
+                if (piv == 0.0) continue;
+                int s = lStart[k];
+                int e = lStart[k + 1];
+                for (int i = s; i < e; i++) {
+                    denseStep[lStep[i]] -= lVal[i] * piv;
+                }
+            }
+
+            // 2. Sparse column-scatter backward U solve (clears denseStep in-place).
+            for (int k = m - 1; k >= 0; k--) {
+                double val = denseStep[k];
+                if (val == 0.0) {
+                    out[colPerm[k]] = 0.0;
+                    continue;
+                }
+                denseStep[k] = 0.0;
+                double x = val / uDiag[k];
+                out[colPerm[k]] = x;
+                int s = ucStart[k];
+                int e = ucStart[k + 1];
+                for (int i = s; i < e; i++) {
+                    denseStep[ucStep[i]] -= ucVal[i] * x;
+                }
             }
 
             // 3. Apply PFI eta updates forward.
@@ -1593,7 +2601,6 @@ public final class RevisedSimplexSolver {
                     out[etaIdx[i]] -= etaVal[i] * t;
                 }
             }
-            Arrays.fill(denseRow, 0.0);
         }
 
         /** Solves B^T pi = cB (cB is modified in-place or copied; pi written in original row coordinates). */
@@ -1612,11 +2619,16 @@ public final class RevisedSimplexSolver {
                 denseRow[p] = sum / etaPivotVal[e];
             }
 
-            // 2. Forward U^T solve.
+            // 2. Forward U^T solve (clears denseRow in-place, writes denseStep).
             for (int k = 0; k < m; k++) {
-                double z = denseRow[colPerm[k]] / uDiag[k];
-                piOut[rowPerm[k]] = z;
-                if (z == 0.0) continue;
+                int pc = colPerm[k];
+                double raw = denseRow[pc];
+                if (raw == 0.0) {
+                    continue;
+                }
+                denseRow[pc] = 0.0;
+                double z = raw / uDiag[k];
+                denseStep[k] = z;
                 int s = uStart[k];
                 int e = uStart[k + 1];
                 for (int i = s; i < e; i++) {
@@ -1624,19 +2636,18 @@ public final class RevisedSimplexSolver {
                 }
             }
 
-            // 3. Backward L^T solve.
-            for (int k = m - 1; k >= 0; k--) {
-                int s = lStart[k];
-                int e = lStart[k + 1];
-                if (s == e) continue;
-                int pr = rowPerm[k];
-                double sum = piOut[pr];
+            // 3. Sparse row-scatter backward L^T solve (clears denseStep, writes piOut).
+            for (int j = m - 1; j >= 0; j--) {
+                double z = denseStep[j];
+                denseStep[j] = 0.0;
+                piOut[rowPerm[j]] = z;
+                if (z == 0.0) continue;
+                int s = lrStart[j];
+                int e = lrStart[j + 1];
                 for (int i = s; i < e; i++) {
-                    sum -= lVal[i] * piOut[lRow[i]];
+                    denseStep[lrStep[i]] -= lrVal[i] * z;
                 }
-                piOut[pr] = sum;
             }
-            Arrays.fill(denseRow, 0.0);
         }
 
         private void ensureLCapacity(int needed) {

@@ -1,6 +1,7 @@
 package dev.vfyjxf.cirrus.ui.widget.calculator.calc;
 
-import dev.vfyjxf.cirrus.api.recipe.content.BatchableRecipeContentRenderer;
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
+import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentVisual;
@@ -9,7 +10,6 @@ import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
-import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiTooltipProvider;
 import dev.vfyjxf.cirrus.util.NumberUtils;
@@ -45,6 +45,7 @@ public class RecipeContentSlotsWidget extends Widget implements OreUiTooltipProv
     private boolean slotBackground;
     private boolean decorated;
     private final RecipeContentVisualCache visualCache = RecipeContentVisualCache.create();
+    private final ContentRenderBatch renderBatch = new ContentRenderBatch();
 
     public RecipeContentSlotsWidget(List<? extends RecipeContent> contents) {
         this.contents = List.copyOf(contents);
@@ -82,10 +83,9 @@ public class RecipeContentSlotsWidget extends Widget implements OreUiTooltipProv
     protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
         super.renderInternal(canvas, mouseX, mouseY, partialTicks);
         renderBackgrounds(canvas, this, contents, 0, 0, limit, gap, slotBackground);
-        BatchableRecipeContentRenderer.Batch batch = BatchableRecipeContentRenderer.Batch
-                .create(canvas.layeredGraphics(), partialTicks);
-        submitContents(batch, visualCache, contents, 0, 0, limit, gap, decorated);
-        batch.flush();
+        renderBatch.begin();
+        submitContents(renderBatch, visualCache, contents, 0, 0, limit, gap, decorated);
+        renderBatch.flush(canvas, partialTicks);
         renderOverflowIndicator(canvas, contents, 0, 0, limit, gap);
     }
 
@@ -188,7 +188,7 @@ public class RecipeContentSlotsWidget extends Widget implements OreUiTooltipProv
     }
 
     public static void submitContents(
-        BatchableRecipeContentRenderer.Batch batch,
+        ContentRenderBatch batch,
         List<? extends RecipeContent> contents,
         int x,
         int y,
@@ -200,7 +200,7 @@ public class RecipeContentSlotsWidget extends Widget implements OreUiTooltipProv
     }
 
     public static void submitContents(
-        BatchableRecipeContentRenderer.Batch batch,
+        ContentRenderBatch batch,
         RecipeContentVisualCache visualCache,
         List<? extends RecipeContent> contents,
         int x,
@@ -211,6 +211,7 @@ public class RecipeContentSlotsWidget extends Widget implements OreUiTooltipProv
     ) {
         int visible = visibleSlotCount(contents.size(), limit);
         int stride = slotSize + Math.max(0, gap);
+        RenderOptions options = decorated ? RenderOptions.decorated : RenderOptions.baseOnly;
         for (int i = 0; i < visible; i++) {
             RecipeContent content = contents.get(i);
             if (content.isEmpty()) {
@@ -218,30 +219,19 @@ public class RecipeContentSlotsWidget extends Widget implements OreUiTooltipProv
             }
             int slotX = x + i * stride;
             if (content instanceof DurabilityContent) {
-                batch.add(
-                    content,
-                    ExecutionOverlayContentHelper.currentVisualIndex(content),
-                    slotX + slotBorder,
-                    y + slotBorder,
-                    contentSize,
-                    contentSize
-                );
+                batch.submitRecipeContent(content, slotX + slotBorder, y + slotBorder, contentSize, contentSize, options);
                 continue;
             }
             RecipeContentVisual visual = visualCache.visual(content);
             if (visual.isEmpty()) {
                 continue;
             }
-            if (decorated) {
-                batch.addVisual(visual, slotX + slotBorder, y + slotBorder, contentSize, contentSize);
-            } else {
-                batch.addBaseVisual(visual, slotX + slotBorder, y + slotBorder, contentSize, contentSize);
-            }
+            batch.submitVisual(visual, slotX + slotBorder, y + slotBorder, contentSize, contentSize, options);
         }
     }
 
     public static void submitVisuals(
-        BatchableRecipeContentRenderer.Batch batch,
+        ContentRenderBatch batch,
         List<RecipeContentVisual> visuals,
         int x,
         int y,
@@ -253,14 +243,21 @@ public class RecipeContentSlotsWidget extends Widget implements OreUiTooltipProv
         for (int i = 0; i < visible; i++) {
             RecipeContentVisual visual = visuals.get(i);
             if (visual.notEmpty()) {
-                batch.addVisual(visual, x + i * stride + slotBorder, y + slotBorder, contentSize, contentSize);
+                batch.submitVisual(
+                    visual,
+                    x + i * stride + slotBorder,
+                    y + slotBorder,
+                    contentSize,
+                    contentSize,
+                    RenderOptions.decorated
+                );
             }
         }
     }
 
     public static void renderStrip(
         SceneCanvas canvas,
-        BatchableRecipeContentRenderer.Batch batch,
+        ContentRenderBatch batch,
         List<? extends RecipeContent> contents,
         int x,
         int y,

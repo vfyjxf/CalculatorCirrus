@@ -74,10 +74,10 @@ public final class MachineCapabilityGroups {
             }
             sorted.add(m);
         }
-        sorted.sort(
-            Comparator.<MachineEntry>comparingInt(m -> machineOrderRank(m, ownerMod))
-                    .thenComparing(MachineEntry.comparator)
-        );
+        // Stable sort by owner-mod rank ONLY so upstream conventionMachine() and JEI catalyst
+        // registration order (e.g. crafting_table before crafter, base machines before tiered factories)
+        // are preserved rather than overwritten by alphabetical ID order.
+        sorted.sort(Comparator.comparingInt(m -> machineOrderRank(m, ownerMod)));
         return List.copyOf(sorted);
     }
 

@@ -2,8 +2,10 @@ package dev.vfyjxf.cirrus.ui.workbench.flow;
 
 import dev.vfyjxf.cirrus.api.planning.plan.CraftStep;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
+import dev.vfyjxf.cirrus.ui.workbench.layout.DagEdgeRoute;
 import dev.vfyjxf.cirrus.ui.workbench.layout.DagNodeBox;
 import dev.vfyjxf.cirrus.ui.workbench.layout.PlanDagLayoutResult;
+import dev.vfyjxf.cirrus.ui.workbench.paint.WorkbenchPaint;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagLayoutMode;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagLodLevel;
 import org.jetbrains.annotations.Nullable;
@@ -88,6 +90,71 @@ class SpatialDagLodTest {
         assertTrue(node.height() >= 48.0f && node.height() <= 116.0f, "adaptive craft height within bounds");
         assertFalse(node.expandedLoop());
         assertTrue(node.innerLoopNodes().isEmpty());
+    }
+
+    @Test
+    void lodTransitionsAnimateSmoothlyAcrossAllThreeTiersAndRespectReducedMotion() {
+        SpatialDagCanvasWidget canvas = SpatialDagCanvasWidget.create().reducedMotion(false);
+        canvas.camera().setZoom(1.0f);
+        canvas.advanceCameraAnimation(0L);
+        assertEquals(1.0f, canvas.lodBlend().detail(), 0.001f);
+        assertEquals(0.0f, canvas.lodBlend().micro(), 0.001f);
+        assertFalse(canvas.lodBlend().isTransitioning());
+
+        // Zoom out across macro threshold (0.50f) -> detail glides smoothly from 1.0 toward 0.0
+        canvas.camera().setZoom(0.35f);
+        canvas.advanceCameraAnimation(50L);
+        DagLodLevel.Blend midToMacro = canvas.lodBlend();
+        assertSame(DagLodLevel.macro, midToMacro.target());
+        assertTrue(midToMacro.isTransitioning(), "macro transition must animate instead of snapping");
+        assertTrue(midToMacro.detail() > 0.05f && midToMacro.detail() < 0.95f);
+
+        for (int step = 0; step < 12; step++) {
+            canvas.advanceCameraAnimation(50L);
+        }
+        assertEquals(0.0f, canvas.lodBlend().detail(), 0.01f);
+        assertFalse(canvas.lodBlend().isTransitioning());
+
+        // Zoom in across microRecipe threshold (1.20f) -> both detail and micro animate smoothly
+        canvas.camera().setZoom(1.60f);
+        canvas.advanceCameraAnimation(50L);
+        DagLodLevel.Blend midToMicro = canvas.lodBlend();
+        assertSame(DagLodLevel.microRecipe, midToMicro.target());
+        assertTrue(midToMicro.isTransitioning());
+        assertTrue(midToMicro.detail() > 0.05f && midToMicro.detail() < 0.95f);
+        assertTrue(midToMicro.micro() > 0.05f && midToMicro.micro() < 0.95f);
+
+        // Reduced motion snaps immediately with zero intermediate transition
+        canvas.reducedMotion(true);
+        canvas.camera().setZoom(0.30f);
+        canvas.advanceCameraAnimation(16L);
+        assertEquals(0.0f, canvas.lodBlend().detail(), 0.001f);
+        assertEquals(0.0f, canvas.lodBlend().micro(), 0.001f);
+        assertFalse(canvas.lodBlend().isTransitioning());
+    }
+
+    @Test
+    void multiScaleGridRemainsVisibleAtMacroAndMinZoomWithContinuousFade() {
+        float[] zooms = {DagViewport.minZoom, 0.30f, 0.35f, 0.48f, 0.55f, 0.85f, 1.0f, 1.40f, DagViewport.maxZoom};
+        for (float zoom : zooms) {
+            float peak = WorkbenchPaint.gridPeakAlpha(zoom);
+            assertTrue(peak >= 0.90f, "background grid must remain clearly visible at zoom=" + zoom + ", got " + peak);
+        }
+        float low = WorkbenchPaint.gridTierAlpha(12.0f, 10.0f, 20.0f);
+        float mid = WorkbenchPaint.gridTierAlpha(15.0f, 10.0f, 20.0f);
+        float high = WorkbenchPaint.gridTierAlpha(18.0f, 10.0f, 20.0f);
+        assertTrue(low > 0.0f && low < mid && mid < high && high < 1.0f, "grid octave alpha must fade smoothly");
+    }
+
+    @Test
+    void edgeThicknessInterpolatesSmoothlyBetweenMacroAndBlueprintLod() {
+        PlanDagLayoutResult layout = SpatialDagFixtures
+                .layout(SpatialDagFixtures.chainPlan(), DagLayoutMode.horizontalLr);
+        DagEdgeRoute edge = layout.edges().get(0);
+        float macroT = DagEdgeRenderer.thicknessOf(edge, 0.0f, DagEdgeRenderer.EdgeState.idle);
+        float midT = DagEdgeRenderer.thicknessOf(edge, 0.5f, DagEdgeRenderer.EdgeState.idle);
+        float detailT = DagEdgeRenderer.thicknessOf(edge, 1.0f, DagEdgeRenderer.EdgeState.idle);
+        assertEquals((macroT + detailT) * 0.5f, midT, 0.001f);
     }
 
     private static @Nullable DagNodeBox nodeOf(PlanDagLayoutResult layout, String stepId) {

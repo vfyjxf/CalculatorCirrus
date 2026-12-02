@@ -317,6 +317,7 @@ cirrus:
         recenter_desc: Center the view on the selected step.
         recenter_title: Center Selected Step
         tab_flow: Flow
+        tip_machine_footer: Hold [Shift] to pin · Click to set system default · Alt+Click for this step only
         tip_stage_footer: Click stage to focus · Click an item to jump to its step
         tip_step_footer: Click to inspect · Drag to move · Right-click for actions
         track_badge: NAV
@@ -522,5 +523,28 @@ cirrus.ui.workbench.theme.light_short: Light
 cirrus.ui.workbench.timeline.recipes_evaluated: Recipes Evaluated
 cirrus.ui.workbench.timeline.solve_time: Solve Time
 cirrus.ui.workbench.timeline.subgraph_nodes: Items Checked
+cirrus.ui.workbench.assistant.apply: Apply
+cirrus.ui.workbench.assistant.apply_next: Apply & Next
+cirrus.ui.workbench.assistant.skip_continue: Skip & Continue
+cirrus.ui.workbench.flow.sub.role_input: INPUT
+cirrus.ui.workbench.flow.sub.role_output: OUTPUT
+cirrus.ui.workbench.flow.sub.role_catalyst: CATALYST
+cirrus.ui.workbench.flow.sub.role_seed: LOOP SEED
+cirrus.ui.workbench.flow.sub.role_feed: NET FEED
+cirrus.ui.workbench.flow.sub.role_acquire: ACQUIRE
+cirrus.ui.workbench.flow.sub.role_pull: LINE PULL
+cirrus.ui.workbench.flow.sub.amount: Total Amount
+cirrus.ui.workbench.flow.sub.per_batch: Per Batch
+cirrus.ui.workbench.flow.sub.batches: Batches
+cirrus.ui.workbench.flow.sub.flow_title: Recipe Flow
+cirrus.ui.workbench.flow.sub.convert_title: Conversion Flow
+cirrus.ui.workbench.flow.sub.cycle_title: Cycle Mass Balance
+cirrus.ui.workbench.flow.sub.catalysts: Catalysts
+cirrus.ui.workbench.flow.sub.time_title: Step Duration
+cirrus.ui.workbench.flow.sub.time_total: Total Time
+cirrus.ui.workbench.flow.sub.time_active: Active Work
+cirrus.ui.workbench.flow.sub.time_wait: Machine Wait
+cirrus.ui.workbench.flow.sub.advisory_title: Recipe Advisory
+cirrus.ui.workbench.flow.sub.context_title: Process Context
 cirrus.ui.workbench.topbar.demands: Targets
 cirrus.ui.workbench.topbar.zen_short: Focus

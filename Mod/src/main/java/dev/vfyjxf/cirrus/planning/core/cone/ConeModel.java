@@ -90,6 +90,8 @@ public final class ConeModel {
 
     public final int[] prodStart;
     public final int[] prodRecipe;
+    private volatile int @Nullable [] lpProdStartCache;
+    private volatile int @Nullable [] lpProdRecipeCache;
 
     public final List<CompiledCycleMacro> activeMacros;
     public final Map<Integer, List<CompiledCycleMacro>> macrosByLocalOut;
@@ -263,6 +265,53 @@ public final class ConeModel {
             arr[i - cs] = new EquivalenceClass(resKeys[classRep[i]], List.of(mems), tag);
         }
         return List.of(arr);
+    }
+
+    @SuppressWarnings("PMD.MethodReturnsInternalArray") // frozen CSR index shared read-only with LP/scheduler
+    public int[] lpProdStart() {
+        int[] s = lpProdStartCache;
+        if (s == null) {
+            buildLpProdIndex();
+            s = lpProdStartCache;
+        }
+        return s == null ? new int[nodeCount + 1] : s;
+    }
+
+    @SuppressWarnings("PMD.MethodReturnsInternalArray") // frozen CSR index shared read-only with LP/scheduler
+    public int[] lpProdRecipe() {
+        int[] r = lpProdRecipeCache;
+        if (r == null) {
+            buildLpProdIndex();
+            r = lpProdRecipeCache;
+        }
+        return r == null ? new int[0] : r;
+    }
+
+    private void buildLpProdIndex() {
+        int[] counts = new int[nodeCount];
+        int total = 0;
+        for (int r = 0; r < recipeCount; r++) {
+            if (!lpRecActive[r]) continue;
+            for (int oi = outStart[r]; oi < outStart[r + 1]; oi++) {
+                counts[outRes[oi]]++;
+                total++;
+            }
+        }
+        int[] starts = new int[nodeCount + 1];
+        for (int u = 0; u < nodeCount; u++) {
+            starts[u + 1] = starts[u] + counts[u];
+        }
+        int[] recipes = new int[total];
+        int[] cursor = starts.clone();
+        for (int r = 0; r < recipeCount; r++) {
+            if (!lpRecActive[r]) continue;
+            for (int oi = outStart[r]; oi < outStart[r + 1]; oi++) {
+                int u = outRes[oi];
+                recipes[cursor[u]++] = r;
+            }
+        }
+        lpProdRecipeCache = recipes;
+        lpProdStartCache = starts;
     }
 
     public QuerySubgraph toQuerySubgraph() {

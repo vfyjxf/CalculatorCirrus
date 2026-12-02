@@ -300,6 +300,26 @@ cirrus:
           reversible_pack: 可打包拆包
           setup_line: 搭建自动化产线
           working_seed: 工作种子
+          cycle_self_amp: 自增殖
+          cycle_regen: 再生闭环
+          cycle_coupled: 耦合多环
+          cycle_recycle: 回用循环
+          cycle_steps_rounds: '×%s 轮 · %s 步'
+          cycle_per_round: '%s/轮'
+          cycle_seed_growth: '种子×%s → +%s/轮'
+          cycle_seed_conserved: '×%s 闭环回收'
+          cycle_expand_hint: '点击 [+] 或双击展开循环子图'
+          cycle_collapse_hint: '点击 [-] 或双击收起循环子图'
+          cycle_focus_hint: '缩放并居中聚焦此循环子图'
+          cycle_feed_heading: '持续进料（净消耗）'
+          cycle_seed_heading: '工作种子 / 闭环载体'
+          cycle_output_heading: '净产出与副产'
+          cycle_pipeline_heading: '单轮内部流程（%s 步）'
+          cycle_return_arc: '回流载体'
+          cycle_port_seed: 种子
+          cycle_port_feed: 进料
+          cycle_port_out: 净出
+          cycle_port_byp: 副产
         selection:
           summary: '%s 步 · 人工 %s · 等待 %s · 建机 %s · 原料 %s · 复杂度 %s'
         time:

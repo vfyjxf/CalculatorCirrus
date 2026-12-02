@@ -16,9 +16,7 @@ import net.minecraft.world.item.PotionItem;
 public interface VariantType<T, S> {
 
     static <T, S> VariantType<T, S> fallback(StackType<T, S> stackType) {
-        Namespace stackTypeId = stackType.typeId();
-        Namespace typeId = Namespace.of(stackTypeId.root(), "fallback_" + stackTypeId.path());
-        return new FallbackVariantType<>(typeId, stackType);
+        return FallbackVariantType.of(stackType);
     }
 
     Namespace typeId();

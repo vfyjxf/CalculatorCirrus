@@ -252,10 +252,12 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
                 int midX = cardWidth() / 2;
                 setPersistToWorld(lx >= midX);
                 CirrusUiSound.playClickSound();
+                context.consume();
                 return EventDispatch.consumed;
             }
             if (handleInteractiveBodyClick(lx, ly)) {
                 CirrusUiSound.playClickSound();
+                context.consume();
                 return EventDispatch.consumed;
             }
             tagSearchFocused = false;
@@ -265,6 +267,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
             }
             choose(index);
             CirrusUiSound.playClickSound();
+            context.consume();
             return EventDispatch.consumed;
         });
         onMouseScrolled((mouseX, mouseY, scrollX, scrollYDelta, ctx) -> {
@@ -585,7 +588,8 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
     public long declaredStockAmount() {
         if (declaredStockAmount < 0L) {
             long gather = gatherTotal();
-            declaredStockAmount = gather > 0L ? gather : 16L;
+            boolean fluid = WorkbenchFormatters.isFluid(prompt.primaryResource());
+            declaredStockAmount = gather > 0L ? gather : (fluid ? 1_000L : 16L);
         }
         return declaredStockAmount;
     }
@@ -1198,7 +1202,8 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
             case baseOrSupplyBoundary, reusableCatalystCheck, fieldTripConfirm -> {
                 long gather = gatherTotal();
                 Component summary = gather > 0L
-                        ? CirrusLangs.Workbench.Copilot.needGatherLine.get(WorkbenchFormatters.formatAmount(gather))
+                        ? CirrusLangs.Workbench.Copilot.needGatherLine
+                                .get(WorkbenchFormatters.formatResourceAmount(prompt.primaryResource(), gather))
                         : subjectDisplayName();
                 CoPilotPaint.text(
                     canvas,
@@ -1364,7 +1369,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
             tagScrollY = maxScroll;
         }
         tagGridViewportRect = new Rect(x, y, maxWidth, viewportH);
-        int barReserve = maxScroll > 0 ? 5 : 0;
+        int barReserve = maxScroll > 0 ? 7 : 0;
         canvas.withClip(x, y, Math.max(12, maxWidth - barReserve), viewportH, () -> {
             if (candidates.isEmpty()) {
                 CoPilotPaint.text(
@@ -1405,12 +1410,21 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
             }
         });
         if (maxScroll > 0 && viewportH > 12) {
-            int trackX = x + maxWidth - 3;
-            canvas.fill(trackX, y, 3, viewportH, OreUiPaint.cardDivider(palette));
-            int totalH = viewportH + maxScroll;
-            int thumbH = Math.max(10, Math.round(viewportH * (viewportH / (float) totalH)));
-            int thumbY = y + Math.round(((viewportH - thumbH) * tagScrollY) / (float) maxScroll);
-            canvas.fill(trackX, thumbY, 3, thumbH, palette.focusRing());
+            int barW = 5;
+            int trackX = x + maxWidth - barW;
+            OreUiPaint.scrollbarVertical(
+                canvas,
+                trackX,
+                y,
+                barW,
+                viewportH,
+                tagScrollY,
+                maxScroll,
+                viewportH,
+                viewportH + maxScroll,
+                palette,
+                1.0f
+            );
         }
     }
 
@@ -1464,7 +1478,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
             applyLabel.getString(),
             palette,
             controls[2].contains(mouseX, mouseY),
-            true
+            false
         );
     }
 
@@ -1489,8 +1503,9 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         int mouseY
     ) {
         Rect[] controls = stockOverrideRects(x, y, width);
+        boolean fluid = WorkbenchFormatters.isFluid(prompt.primaryResource());
         Component value = CirrusLangs.Workbench.Copilot.declareStockShort
-                .get(WorkbenchFormatters.formatAmount(declaredStockAmount()));
+                .get(WorkbenchFormatters.formatResourceAmount(prompt.primaryResource(), declaredStockAmount()));
         CoPilotPaint.text(
             canvas,
             CoPilotPaint.fit(canvas, value, Math.max(24, controls[0].x() - x - 4)),
@@ -1498,15 +1513,15 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
             ChromeText.centeredY(y, inlineControlHeight, canvas),
             palette.textPrimary()
         );
-        drawMiniButton(canvas, controls[0], "+16", palette, controls[0].contains(mouseX, mouseY), false);
-        drawMiniButton(canvas, controls[1], "+64", palette, controls[1].contains(mouseX, mouseY), false);
+        drawMiniButton(canvas, controls[0], fluid ? "+1B" : "+16", palette, controls[0].contains(mouseX, mouseY), false);
+        drawMiniButton(canvas, controls[1], fluid ? "+10B" : "+64", palette, controls[1].contains(mouseX, mouseY), false);
         drawMiniButton(
             canvas,
             controls[2],
             CirrusLangs.Workbench.Copilot.declareStockApply.get().getString(),
             palette,
             controls[2].contains(mouseX, mouseY),
-            true
+            false
         );
     }
 
@@ -1645,12 +1660,13 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
             }
             case baseOrSupplyBoundary, reusableCatalystCheck, fieldTripConfirm -> {
                 Rect[] controls = stockOverrideRects(left, stockBarY(), width);
+                boolean fluid = WorkbenchFormatters.isFluid(prompt.primaryResource());
                 if (controls[0].contains(lx, ly)) {
-                    declaredStockAmount = declaredStockAmount() + 16L;
+                    declaredStockAmount = declaredStockAmount() + (fluid ? 1_000L : 16L);
                     yield true;
                 }
                 if (controls[1].contains(lx, ly)) {
-                    declaredStockAmount = declaredStockAmount() + 64L;
+                    declaredStockAmount = declaredStockAmount() + (fluid ? 10_000L : 64L);
                     yield true;
                 }
                 if (controls[2].contains(lx, ly) && prompt.primaryResource() != null) {

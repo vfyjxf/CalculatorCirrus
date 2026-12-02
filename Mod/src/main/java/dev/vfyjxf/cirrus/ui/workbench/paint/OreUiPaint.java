@@ -307,6 +307,78 @@ public final class OreUiPaint {
         }
     }
 
+    public static void scrollbarVertical(
+        SceneCanvas canvas,
+        int x,
+        int y,
+        int width,
+        int height,
+        float scrollOffset,
+        float maxScroll,
+        float viewportSpan,
+        float contentSpan,
+        CirrusPalette palette,
+        float alpha
+    ) {
+        if (canvas == null || width <= 0 || height <= 0 || maxScroll <= 0.0f) {
+            return;
+        }
+        CirrusThemeTextures textures = CirrusThemeTextures.declared(themeOf(palette));
+        boolean tint = alpha < 0.99f;
+        if (tint) {
+            canvas.color(withAlpha(0xFFFFFFFF, alpha));
+        }
+        canvas.texture(textures.scrollTrack(), x, y, width, height);
+        int innerH = Math.max(2, height - 2);
+        int minThumb = Math.min(innerH, Math.max(10, Math.min(14, innerH)));
+        int thumbH = Math.max(minThumb, Math.round(innerH * (viewportSpan / Math.max(1.0f, contentSpan))));
+        thumbH = Math.min(innerH, thumbH);
+        int travel = Math.max(0, innerH - thumbH);
+        float ratio = Math.max(0.0f, Math.min(1.0f, scrollOffset / Math.max(1.0f, maxScroll)));
+        int thumbY = y + 1 + Math.round(travel * ratio);
+        int thumbW = Math.max(2, width - 2);
+        canvas.texture(textures.scrollThumb(), x + 1, thumbY, thumbW, thumbH);
+        if (tint) {
+            canvas.resetColor();
+        }
+    }
+
+    public static void scrollbarHorizontal(
+        SceneCanvas canvas,
+        int x,
+        int y,
+        int width,
+        int height,
+        float scrollOffset,
+        float maxScroll,
+        float viewportSpan,
+        float contentSpan,
+        CirrusPalette palette,
+        float alpha
+    ) {
+        if (canvas == null || width <= 0 || height <= 0 || maxScroll <= 0.0f) {
+            return;
+        }
+        CirrusThemeTextures textures = CirrusThemeTextures.declared(themeOf(palette));
+        boolean tint = alpha < 0.99f;
+        if (tint) {
+            canvas.color(withAlpha(0xFFFFFFFF, alpha));
+        }
+        canvas.texture(textures.scrollTrack(), x, y, width, height);
+        int innerW = Math.max(2, width - 2);
+        int minThumb = Math.min(innerW, Math.max(12, Math.min(16, innerW)));
+        int thumbW = Math.max(minThumb, Math.round(innerW * (viewportSpan / Math.max(1.0f, contentSpan))));
+        thumbW = Math.min(innerW, thumbW);
+        int travel = Math.max(0, innerW - thumbW);
+        float ratio = Math.max(0.0f, Math.min(1.0f, scrollOffset / Math.max(1.0f, maxScroll)));
+        int thumbX = x + 1 + Math.round(travel * ratio);
+        int thumbH = Math.max(2, height - 2);
+        canvas.texture(textures.scrollThumbHorizontal(), thumbX, y + 1, thumbW, thumbH);
+        if (tint) {
+            canvas.resetColor();
+        }
+    }
+
     public static int withAlpha(int argb, float alpha) {
         float clamped = Float.isFinite(alpha) ? Math.max(0f, Math.min(1f, alpha)) : 1f;
         int base = (argb >>> 24) & 0xFF;

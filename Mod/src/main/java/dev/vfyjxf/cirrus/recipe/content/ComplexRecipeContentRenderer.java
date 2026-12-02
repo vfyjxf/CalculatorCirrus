@@ -1,7 +1,8 @@
 package dev.vfyjxf.cirrus.recipe.content;
 
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
+import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
-import dev.vfyjxf.cirrus.api.recipe.content.BatchableRecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.content.ComplexContent;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
@@ -12,11 +13,10 @@ import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.TooltipContext;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.TooltipStack;
-import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
-public final class ComplexRecipeContentRenderer implements BatchableRecipeContentRenderer<ComplexContent> {
+public final class ComplexRecipeContentRenderer implements RecipeContentRenderer<ComplexContent> {
 
     public static final ComplexRecipeContentRenderer instance = new ComplexRecipeContentRenderer();
 
@@ -34,139 +34,51 @@ public final class ComplexRecipeContentRenderer implements BatchableRecipeConten
     }
 
     @Override
-    public void render(
-        GuiGraphics graphics,
-        ComplexContent content,
-        int visualIndex,
-        int width,
-        int height,
-        float delta
-    ) {
-        renderAt(graphics, content, visualIndex, 0, 0, width, height, delta);
-    }
-
-    @Override
-    public void renderAt(
-        GuiGraphics graphics,
+    public void submit(
+        ContentRenderBatch batch,
         ComplexContent content,
         int visualIndex,
         int x,
         int y,
         int width,
         int height,
-        float delta
+        RenderOptions options
     ) {
         if (content instanceof DurabilityContent durability) {
-            renderDurabilityAt(graphics, durability, visualIndex, x, y, width, height, delta);
+            if (options.drawBase()) {
+                DurabilityContentVisual.submitUnderlay(batch, durability, x, y, width, height, options.tintColor());
+                ingredientRenderer(durability).submit(
+                    batch,
+                    durability.ingredient(),
+                    visualIndex,
+                    x,
+                    y,
+                    width,
+                    height,
+                    options.withoutDecorations()
+                );
+            }
+            if (options.drawBase() || options.drawOverlay()) {
+                DurabilityContentVisual.submitOverlay(batch, durability, x, y, width, height, options.tintColor());
+            }
             return;
         }
         if (content instanceof FluidContainerContent fluidContainer) {
-            RecipeContentRenderSupport
-                    .renderBaseStackAt(graphics, fluidContainer.sampleContainer(), x, y, width, height, delta);
-            return;
-        }
-        ContentStack<?, ?> stack = RecipeContentRenderSupport.visualStack(
-            RecipeContentRenderSupport.visualAt(RecipeContentRenderSupport.enumeratedVisuals(content), visualIndex)
-        );
-        if (stack.notEmpty()) {
-            RecipeContentRenderSupport.renderBaseStackAt(graphics, stack, x, y, width, height, delta);
-        }
-    }
-
-    @Override
-    public void renderDecorated(
-        GuiGraphics graphics,
-        ComplexContent content,
-        int visualIndex,
-        int width,
-        int height,
-        float delta
-    ) {
-        renderDecoratedAt(graphics, content, visualIndex, 0, 0, width, height, delta);
-    }
-
-    @Override
-    public void renderDecoratedAt(
-        GuiGraphics graphics,
-        ComplexContent content,
-        int visualIndex,
-        int x,
-        int y,
-        int width,
-        int height,
-        float delta
-    ) {
-        if (content instanceof DurabilityContent durability) {
-            renderDurabilityAt(graphics, durability, visualIndex, x, y, width, height, delta);
-            return;
-        }
-        if (content instanceof FluidContainerContent fluidContainer) {
-            RecipeContentRenderSupport.renderStackAt(
-                graphics,
-                fluidContainer.sampleContainer().copyWithAmount(content.amount()),
+            RecipeContentRenderSupport.submitContentStack(
+                batch,
+                content,
+                fluidContainer.sampleContainer(),
                 x,
                 y,
                 width,
                 height,
-                delta
+                options
             );
             return;
         }
-        ContentStack<?, ?> stack = RecipeContentRenderSupport.stackForTooltipDisplay(
-            content,
-            RecipeContentRenderSupport.visualAt(RecipeContentRenderSupport.enumeratedVisuals(content), visualIndex)
-        );
-        RecipeContentRenderSupport.renderStackAt(graphics, stack, x, y, width, height, delta);
-    }
-
-    @Override
-    public void submit(Batch batch, ComplexContent content, int visualIndex, int x, int y, int width, int height) {
-        if (content instanceof DurabilityContent) {
-            batch.renderImmediate(this, content, visualIndex, x, y, width, height);
-            return;
-        }
-        if (content instanceof FluidContainerContent fluidContainer) {
-            RecipeContentRenderSupport.submitBaseStack(batch, fluidContainer.sampleContainer(), x, y, width, height);
-            return;
-        }
-        ContentStack<?, ?> stack = RecipeContentRenderSupport.visualStack(
-            RecipeContentRenderSupport.visualAt(RecipeContentRenderSupport.enumeratedVisuals(content), visualIndex)
-        );
-        if (stack.notEmpty()) {
-            RecipeContentRenderSupport.submitBaseStack(batch, stack, x, y, width, height);
-        }
-    }
-
-    @Override
-    public void submitDecorated(
-        Batch batch,
-        ComplexContent content,
-        int visualIndex,
-        int x,
-        int y,
-        int width,
-        int height
-    ) {
-        if (content instanceof DurabilityContent) {
-            batch.renderDecoratedImmediate(this, content, visualIndex, x, y, width, height);
-            return;
-        }
-        if (content instanceof FluidContainerContent fluidContainer) {
-            RecipeContentRenderSupport.submitStack(
-                batch,
-                fluidContainer.sampleContainer().copyWithAmount(content.amount()),
-                x,
-                y,
-                width,
-                height
-            );
-            return;
-        }
-        ContentStack<?, ?> stack = RecipeContentRenderSupport.stackForTooltipDisplay(
-            content,
-            RecipeContentRenderSupport.visualAt(RecipeContentRenderSupport.enumeratedVisuals(content), visualIndex)
-        );
-        RecipeContentRenderSupport.submitStack(batch, stack, x, y, width, height);
+        ContentStack<?, ?> candidate = RecipeContentRenderSupport
+                .visualAt(RecipeContentRenderSupport.enumeratedVisuals(content), visualIndex);
+        RecipeContentRenderSupport.submitContentStack(batch, content, candidate, x, y, width, height, options);
     }
 
     @Override
@@ -237,22 +149,6 @@ public final class ComplexRecipeContentRenderer implements BatchableRecipeConten
             return CirrusLangs.Content.fluidContainer.component();
         }
         return Component.literal(RecipeContentRenderSupport.labelForEnumeratedInput(content));
-    }
-
-    private static void renderDurabilityAt(
-        GuiGraphics graphics,
-        DurabilityContent durability,
-        int visualIndex,
-        int x,
-        int y,
-        int width,
-        int height,
-        float delta
-    ) {
-        DurabilityContentVisual.renderUnderlay(graphics, durability, x, y, width, height);
-        ingredientRenderer(durability)
-                .renderAt(graphics, durability.ingredient(), visualIndex, x, y, width, height, delta);
-        DurabilityContentVisual.renderOverlay(graphics, durability, x, y, width, height);
     }
 
     @SuppressWarnings("unchecked")

@@ -1,5 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.copilot;
 
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
 import dev.vfyjxf.cirrus.api.content.render.StackRenderer;
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
@@ -158,10 +159,8 @@ public final class CoPilotPaint {
         renderStack(canvas, stack, x, y, size);
     }
 
-    @SuppressWarnings({"rawtypes", "unchecked"})
     public static void renderStack(SceneCanvas canvas, ContentStack<?, ?> stack, int x, int y, int size) {
-        StackRenderer renderer = StackRenderer.getStackRenderer(stack.type());
-        canvas.translated(x, y, () -> renderer.render(canvas.layeredGraphics(), stack, size, size, 0f));
+        ContentRenderBatch.render(canvas, 0.0f, batch -> batch.submitStack(stack, x, y, size, size));
     }
 
     public static void renderSlotItem(

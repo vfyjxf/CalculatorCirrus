@@ -13,6 +13,7 @@ import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 
@@ -155,6 +156,16 @@ public final class ValueTypeGaugeRenderer {
         return 4 + 9 + 3 + Math.max(12, font.width(text)) + 5;
     }
 
+    @FunctionalInterface
+    public interface TextSink {
+        void draw(String text, int x, int y, int color, boolean dropShadow);
+    }
+
+    @FunctionalInterface
+    public interface IconSink {
+        void draw(ImageTexture texture, int x, int y, int size, int tintColor);
+    }
+
     public static void drawDagPill(
         SceneCanvas canvas,
         ValueEntry entry,
@@ -165,6 +176,62 @@ public final class ValueTypeGaugeRenderer {
         CirrusPalette palette,
         WorkbenchThemeMode theme,
         float fade
+    ) {
+        drawDagPill(canvas, entry, x, y, width, height, palette, theme, fade, null, null);
+    }
+
+    public static void drawDagPill(
+        SceneCanvas canvas,
+        ValueEntry entry,
+        int x,
+        int y,
+        int width,
+        int height,
+        CirrusPalette palette,
+        WorkbenchThemeMode theme,
+        float fade,
+        @Nullable TextSink textSink
+    ) {
+        drawDagPill(canvas, entry, x, y, width, height, palette, theme, fade, textSink, null);
+    }
+
+    public static void drawDagPill(
+        SceneCanvas canvas,
+        ValueEntry entry,
+        int x,
+        int y,
+        int width,
+        int height,
+        CirrusPalette palette,
+        WorkbenchThemeMode theme,
+        float fade,
+        @Nullable TextSink textSink,
+        @Nullable IconSink iconSink
+    ) {
+        if (width <= 10 || height <= 6 || fade <= 0.01f) {
+            return;
+        }
+        drawDagPillChrome(canvas, entry, x, y, width, height, palette, theme, fade, iconSink == null);
+        emitDagPillDeferred(canvas, entry, x, y, width, height, palette, theme, fade, textSink, iconSink);
+    }
+
+    /**
+     * Emits only the 2D colored chrome of a DAG pill (plus its procedural fallback glyph if the
+     * visual has no sprite icon, or its sprite icon directly when {@code drawSpriteImmediately} is
+     * {@code true}). Split from {@link #emitDagPillDeferred} so clipped value strips can defer
+     * colored chrome while still batching sprite icons and text cleanly.
+     */
+    public static void drawDagPillChrome(
+        SceneCanvas canvas,
+        ValueEntry entry,
+        int x,
+        int y,
+        int width,
+        int height,
+        CirrusPalette palette,
+        WorkbenchThemeMode theme,
+        float fade,
+        boolean drawSpriteImmediately
     ) {
         if (width <= 10 || height <= 6 || fade <= 0.01f) {
             return;
@@ -179,19 +246,67 @@ public final class ValueTypeGaugeRenderer {
         canvas.strokeRect(x, y, width, height, border, 1);
 
         int iconY = y + Math.max(1, (height - 9) / 2);
-        drawIcon(canvas, visual, x + 3, iconY, 9, accent, theme, fade);
+        if (drawSpriteImmediately || visual.icon() == null) {
+            drawIcon(canvas, visual, x + 3, iconY, 9, accent, theme, fade, null);
+        }
+    }
+
+    /**
+     * Emits the batched sprite icon (when {@code iconSink != null}) and text label of a DAG pill.
+     */
+    public static void emitDagPillDeferred(
+        SceneCanvas canvas,
+        ValueEntry entry,
+        int x,
+        int y,
+        int width,
+        int height,
+        CirrusPalette palette,
+        WorkbenchThemeMode theme,
+        float fade,
+        @Nullable TextSink textSink,
+        @Nullable IconSink iconSink
+    ) {
+        if (width <= 10 || height <= 6 || fade <= 0.01f) {
+            return;
+        }
+        ValueTypeVisual visual = entry.visual();
+        int accent = visual.accentColor(palette);
+        boolean dark = OreUiPaint.isDark(palette);
+
+        if (iconSink != null && visual.icon() != null) {
+            int iconY = y + Math.max(1, (height - 9) / 2);
+            ImageTexture themed = CirrusThemeIcons.resolve(visual.icon(), theme);
+            int tintColor = fade < 0.99f ? OreUiPaint.withAlpha(0xFFFFFFFF, fade) : 0xFFFFFFFF;
+            iconSink.draw(themed, x + 3, iconY, 9, tintColor);
+        }
 
         int textX = x + 14;
         int textMaxW = Math.max(6, x + width - 3 - textX);
         String text = visual.formatCompact(entry.amount());
         int ink = dark ? OreUiPaint.lighten(accent, 0.28f) : darken(accent, 0.18f);
-        ChromeText.draw(
-            canvas,
-            ChromeText.fit(canvas, Component.literal(text), textMaxW),
-            textX,
-            ChromeText.centeredY(y, height, canvas),
-            OreUiPaint.withAlpha(ink, fade)
-        );
+        int finalColor = OreUiPaint.withAlpha(ink, fade);
+        int textY = ChromeText.centeredY(y, height, canvas);
+        if (textSink != null) {
+            String fitted = fitCompact(canvas.font(), text, textMaxW);
+            textSink.draw(fitted, textX, textY, finalColor, false);
+        } else {
+            ChromeText.draw(canvas, ChromeText.fit(canvas, Component.literal(text), textMaxW), textX, textY, finalColor);
+        }
+    }
+
+    private static String fitCompact(Font font, String text, int maxWidth) {
+        if (text.isEmpty() || maxWidth <= 0) {
+            return "";
+        }
+        if (font.width(text) <= maxWidth) {
+            return text;
+        }
+        int ellW = font.width("...");
+        if (maxWidth <= ellW) {
+            return "";
+        }
+        return font.plainSubstrByWidth(text, maxWidth - ellW).stripTrailing() + "...";
     }
 
     /**
@@ -206,6 +321,20 @@ public final class ValueTypeGaugeRenderer {
         CirrusPalette palette,
         WorkbenchThemeMode theme,
         float fade
+    ) {
+        drawMiniEmblem(canvas, typeId, x, y, size, palette, theme, fade, null);
+    }
+
+    public static void drawMiniEmblem(
+        SceneCanvas canvas,
+        String typeId,
+        int x,
+        int y,
+        int size,
+        CirrusPalette palette,
+        WorkbenchThemeMode theme,
+        float fade,
+        @Nullable IconSink iconSink
     ) {
         if (size <= 4 || fade <= 0.01f) {
             return;
@@ -233,7 +362,8 @@ public final class ValueTypeGaugeRenderer {
             iconSize,
             accent,
             theme,
-            fade
+            fade,
+            iconSink
         );
 
         int barW = Math.max(2, size - 2);
@@ -284,9 +414,28 @@ public final class ValueTypeGaugeRenderer {
         WorkbenchThemeMode theme,
         float fade
     ) {
+        drawIcon(canvas, visual, x, y, size, accent, theme, fade, null);
+    }
+
+    public static void drawIcon(
+        SceneCanvas canvas,
+        ValueTypeVisual visual,
+        int x,
+        int y,
+        int size,
+        int accent,
+        WorkbenchThemeMode theme,
+        float fade,
+        @Nullable IconSink iconSink
+    ) {
         ImageTexture sprite = visual.icon();
         if (sprite != null) {
             ImageTexture themed = CirrusThemeIcons.resolve(sprite, theme);
+            if (iconSink != null) {
+                int tintColor = fade < 0.99f ? OreUiPaint.withAlpha(0xFFFFFFFF, fade) : 0xFFFFFFFF;
+                iconSink.draw(themed, x, y, size, tintColor);
+                return;
+            }
             if (fade < 0.99f) {
                 canvas.color(OreUiPaint.withAlpha(0xFFFFFFFF, fade));
             }

@@ -109,6 +109,38 @@ public final class OreUiRichTooltip {
         }
     }
 
+    public record RecipeRow(
+        @Nullable Component prefix,
+        List<ItemBadge> inputs,
+        @Nullable ContentStack<?, ?> machine,
+        List<ItemBadge> outputs,
+        @Nullable Component trailing,
+        Tone trailingTone,
+        @Nullable Integer explicitColor
+    ) {
+
+        public RecipeRow {
+            inputs = inputs == null ? List.of() : List.copyOf(inputs);
+            outputs = outputs == null ? List.of() : List.copyOf(outputs);
+            trailingTone = trailingTone == null ? Tone.secondary : trailingTone;
+        }
+
+        public static RecipeRow of(
+            @Nullable Component prefix,
+            List<ItemBadge> inputs,
+            @Nullable ContentStack<?, ?> machine,
+            List<ItemBadge> outputs,
+            @Nullable Component trailing,
+            Tone trailingTone
+        ) {
+            return new RecipeRow(prefix, inputs, machine, outputs, trailing, trailingTone, null);
+        }
+
+        public int trailingColor(CirrusPalette palette) {
+            return explicitColor != null ? explicitColor : trailingTone.resolve(palette);
+        }
+    }
+
     public sealed interface Block {
 
         record Divider() implements Block {}
@@ -156,6 +188,14 @@ public final class OreUiRichTooltip {
 
             public ItemList {
                 entries = entries == null ? List.of() : List.copyOf(entries);
+                maxVisible = Math.max(1, maxVisible);
+            }
+        }
+
+        record RecipeFlowRows(@Nullable Component heading, List<RecipeRow> rows, int maxVisible) implements Block {
+
+            public RecipeFlowRows {
+                rows = rows == null ? List.of() : List.copyOf(rows);
                 maxVisible = Math.max(1, maxVisible);
             }
         }
@@ -425,6 +465,13 @@ public final class OreUiRichTooltip {
         public Builder itemList(@Nullable Component heading, List<ItemEntry> entries, int maxVisible) {
             if (entries != null && !entries.isEmpty()) {
                 blocks.add(new Block.ItemList(heading, entries, maxVisible));
+            }
+            return this;
+        }
+
+        public Builder recipeFlowRows(@Nullable Component heading, List<RecipeRow> rows, int maxVisible) {
+            if (rows != null && !rows.isEmpty()) {
+                blocks.add(new Block.RecipeFlowRows(heading, rows, maxVisible));
             }
             return this;
         }

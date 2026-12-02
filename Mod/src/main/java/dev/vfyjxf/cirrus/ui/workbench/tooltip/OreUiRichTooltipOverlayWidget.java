@@ -494,7 +494,7 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
             anchorX = mouseX;
             anchorY = mouseY;
             DagLocatorRulerWidget locator = hoveredLocatorAt(scenePos.x, scenePos.y);
-            if (locator != null) {
+            if (locator != null && locator.isCursorPreviewActive()) {
                 Rect locBounds = locator.absoluteBounds();
                 FloatPos locOrigin = sceneToLocal(locBounds.x(), locBounds.y());
                 if (locator.isVertical()) {

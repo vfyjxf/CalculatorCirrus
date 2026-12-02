@@ -23,6 +23,7 @@ import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeSemanticKey;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import net.minecraft.tags.TagKey;
 import org.jspecify.annotations.Nullable;
 
@@ -95,7 +96,7 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
     private List<CompiledCycleMacro> allMacros = List.of();
     private Map<CompiledCycleMacroKey, CompiledCycleMacro> macroByKey = Map.of();
     private Map<Integer, List<CompiledCycleMacro>> macrosByOutputRes = Map.of();
-    private Map<Integer, Map<ComponentStackKey, Long>> selfAmpSeedsByRecipe = Map.of();
+    private Int2ObjectOpenHashMap<Map<ComponentStackKey, Long>> selfAmpSeedsByRecipe = new Int2ObjectOpenHashMap<>(0);
 
     IndexedRecipeGraph(
         long catalogVersion,
@@ -227,10 +228,10 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
 
     void attachSelfAmplifyingSeeds(Map<Integer, Map<Integer, Long>> rawSeedsByRecipe) {
         if (rawSeedsByRecipe == null || rawSeedsByRecipe.isEmpty()) {
-            this.selfAmpSeedsByRecipe = Map.of();
+            this.selfAmpSeedsByRecipe = new Int2ObjectOpenHashMap<>(0);
             return;
         }
-        Map<Integer, Map<ComponentStackKey, Long>> mapped = new HashMap<>(rawSeedsByRecipe.size() * 2);
+        Int2ObjectOpenHashMap<Map<ComponentStackKey, Long>> mapped = new Int2ObjectOpenHashMap<>(rawSeedsByRecipe.size() * 2);
         for (var entry : rawSeedsByRecipe.entrySet()) {
             Map<Integer, Long> raw = entry.getValue();
             if (raw == null || raw.isEmpty()) continue;
@@ -241,14 +242,18 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
                 }
             }
             if (!perRec.isEmpty()) {
-                mapped.put(entry.getKey(), Collections.unmodifiableMap(perRec));
+                mapped.put(entry.getKey().intValue(), Collections.unmodifiableMap(perRec));
             }
         }
-        this.selfAmpSeedsByRecipe = mapped.isEmpty() ? Map.of() : Collections.unmodifiableMap(mapped);
+        this.selfAmpSeedsByRecipe = mapped;
     }
 
     public Map<ComponentStackKey, Long> selfAmplifyingSeedsOf(int compactId) {
-        return selfAmpSeedsByRecipe.getOrDefault(compactId, Map.of());
+        if (selfAmpSeedsByRecipe.isEmpty()) {
+            return Map.of();
+        }
+        Map<ComponentStackKey, Long> res = selfAmpSeedsByRecipe.get(compactId);
+        return res != null ? res : Map.of();
     }
 
     IndexedRecipeGraph withUpdatedStats(GraphCompilationStats updatedStats) {

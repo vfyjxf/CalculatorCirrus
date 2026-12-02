@@ -62,7 +62,7 @@ public final class SessionTabState {
     private String leftDockMode = "cards";
     private String rightDockTab = "prompts";
     private boolean minimapVisible = true;
-    private boolean locatorRulerVisible = true;
+    private boolean locatorRulerVisible = defaultLocatorRulerVisible();
     private boolean guidedPauseEnabled = false;
     private boolean guidedPauseDismissed;
     private float locatorScrollOffset;
@@ -118,6 +118,14 @@ public final class SessionTabState {
             return configured == null ? DagEdgeStyle.orthogonal : configured;
         } catch (RuntimeException | LinkageError ignored) {
             return DagEdgeStyle.orthogonal;
+        }
+    }
+
+    private static boolean defaultLocatorRulerVisible() {
+        try {
+            return ExecutionOverlayClientConfig.workbenchLocatorRulerVisible();
+        } catch (RuntimeException | LinkageError ignored) {
+            return ExecutionOverlayClientConfig.workbenchLocatorRulerVisibleDefault;
         }
     }
 

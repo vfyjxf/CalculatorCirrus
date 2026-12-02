@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.internal.integration.jei;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
-import dev.vfyjxf.cirrus.api.content.render.StackRenderer;
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
@@ -573,8 +573,7 @@ final class PlanFlowRenderHelper {
         ContentStack<?, ?> stack = JeiPlanBookmarkBridge.resolveDisplayContent(resource);
         if (stack != null && !stack.isEmpty()) {
             try {
-                StackRenderer renderer = StackRenderer.getStackRenderer(stack.type());
-                renderer.renderAt(g, stack, x, y, size, size, 0f);
+                ContentRenderBatch.render(g, 0.0f, batch -> batch.submitStack(stack, x, y, size, size));
                 return;
             } catch (RuntimeException | LinkageError ignored) {
                 // Fall back to direct item or emblem rendering below.

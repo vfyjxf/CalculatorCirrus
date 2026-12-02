@@ -1,15 +1,22 @@
 package dev.vfyjxf.cirrus.api.recipe.content;
 
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
+import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
 import dev.vfyjxf.cirrus.api.recipe.RecipeContentType;
 import dev.vfyjxf.cirrus.recipe.content.RecipeContentRendererApi;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.TooltipContext;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.TooltipStack;
 import dev.vfyjxf.cloudlib.util.Checks;
-import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
+/**
+ * Unified, batch-first renderer contract for {@link RecipeContent} types.
+ *
+ * <p>All rendering goes through {@link ContentRenderBatch} ({@link #submit},
+ * {@link ContentRenderBatch#submitRecipeContent}, or {@link ContentRenderBatch#render}).
+ */
 public interface RecipeContentRenderer<C extends RecipeContent> {
 
     static <C extends RecipeContent> RecipeContentRenderer<C> getRenderer(RecipeContentType<C> type) {
@@ -29,46 +36,30 @@ public interface RecipeContentRenderer<C extends RecipeContent> {
         return 0;
     }
 
-    void render(GuiGraphics graphics, C content, int visualIndex, int width, int height, float delta);
-
-    default void render(GuiGraphics graphics, C content, int width, int height, float delta) {
-        render(graphics, content, 0, width, height, delta);
-    }
-
-    default void renderAt(
-        GuiGraphics graphics,
+    /**
+     * Submits the visual at {@code visualIndex} into {@code batch}, honoring {@link RenderOptions}.
+     */
+    void submit(
+        ContentRenderBatch batch,
         C content,
         int visualIndex,
         int x,
         int y,
         int width,
         int height,
-        float delta
-    ) {
-        graphics.pose().pushPose();
-        graphics.pose().translate(x, y, 0);
-        render(graphics, content, visualIndex, width, height, delta);
-        graphics.pose().popPose();
-    }
+        RenderOptions options
+    );
 
-    default void renderDecorated(GuiGraphics graphics, C content, int visualIndex, int width, int height, float delta) {
-        render(graphics, content, visualIndex, width, height, delta);
-    }
-
-    default void renderDecoratedAt(
-        GuiGraphics graphics,
+    default void submit(
+        ContentRenderBatch batch,
         C content,
         int visualIndex,
         int x,
         int y,
         int width,
-        int height,
-        float delta
+        int height
     ) {
-        graphics.pose().pushPose();
-        graphics.pose().translate(x, y, 0);
-        renderDecorated(graphics, content, visualIndex, width, height, delta);
-        graphics.pose().popPose();
+        submit(batch, content, visualIndex, x, y, width, height, RenderOptions.baseOnly);
     }
 
     default @Nullable Tooltip tooltip(C content, int visualIndex, TooltipContext context) {

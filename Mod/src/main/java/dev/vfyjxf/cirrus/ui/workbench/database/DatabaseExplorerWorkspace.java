@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.database;
 
-import dev.vfyjxf.cirrus.api.content.render.StackRenderer;
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.recipe.RecipeApi;
@@ -39,7 +39,6 @@ import dev.vfyjxf.cloudlib.api.ui.effect.UIEffects;
 import dev.vfyjxf.cloudlib.api.ui.scroll.ScrollState;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
@@ -1156,7 +1155,6 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
             }
         }
 
-        @SuppressWarnings({"rawtypes", "unchecked"})
         private static void renderPendingMachineIcons(
             SceneCanvas canvas,
             List<MachineIconDraw> draws,
@@ -1165,22 +1163,15 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
             if (draws.isEmpty()) {
                 return;
             }
-            GuiGraphics graphics = canvas.layeredGraphics();
-            for (MachineIconDraw draw : draws) {
-                try {
-                    StackRenderer renderer = StackRenderer.getStackRenderer(draw.stack().type());
-                    renderer.renderBaseAt(
-                        graphics,
-                        draw.stack(),
-                        draw.x(),
-                        draw.y(),
-                        draw.size(),
-                        draw.size(),
-                        partialTicks
-                    );
-                } catch (RuntimeException ignored) {
-                    // Skip icon rendering in headless unit tests.
-                }
+            try {
+                ContentRenderBatch.render(canvas, partialTicks, batch -> {
+                    for (int i = 0; i < draws.size(); i++) {
+                        MachineIconDraw draw = draws.get(i);
+                        batch.submitStackBase(draw.stack(), draw.x(), draw.y(), draw.size(), draw.size());
+                    }
+                });
+            } catch (RuntimeException ignored) {
+                // Skip icon rendering in headless unit tests.
             }
         }
 

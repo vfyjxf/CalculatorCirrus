@@ -300,6 +300,26 @@ cirrus:
           reversible_pack: Pack / Unpack
           setup_line: Build Automated Line
           working_seed: Seed
+          cycle_self_amp: Self-Amp
+          cycle_regen: Regen Loop
+          cycle_coupled: Coupled Loops
+          cycle_recycle: Recycle Loop
+          cycle_steps_rounds: '×%s · %s steps'
+          cycle_per_round: '%s/round'
+          cycle_seed_growth: '×%s → +%s/r'
+          cycle_seed_conserved: '×%s recycled'
+          cycle_expand_hint: 'Click [+] or double-click to open cycle subgraph'
+          cycle_collapse_hint: 'Click [-] or double-click to collapse subgraph'
+          cycle_focus_hint: 'Zoom & fit this cycle subgraph'
+          cycle_feed_heading: 'Feed In (Net Consumed)'
+          cycle_seed_heading: 'Working Seed / Circulating Carriers'
+          cycle_output_heading: 'Net Output'
+          cycle_pipeline_heading: 'Single-Iteration Flow (%s steps)'
+          cycle_return_arc: 'Return Carrier'
+          cycle_port_seed: SEED
+          cycle_port_feed: IN
+          cycle_port_out: OUT
+          cycle_port_byp: BYP
         selection:
           summary: '%s steps · H %s · P %s · K %s · S %s · C %s'
         time:

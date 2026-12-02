@@ -53,6 +53,11 @@ public final class DagLayoutTraceEnricher {
             criticalIds
         );
         Map<DagEdgeRoute, Float> channelRatios = DagHitTester.orthogonalChannelRatios(layout.edges(), mode);
+        Map<DagEdgeRoute, float[]> routedPolylines = DagHitTester.computeOrthogonalPolylines(
+            layout.edges(),
+            layout.nodes(),
+            mode
+        );
 
         Map<String, DagNodeBox> nodeById = new HashMap<>(layout.nodes().size() * 2);
         TreeMap<Integer, Integer> layerCounts = new TreeMap<>();
@@ -84,7 +89,7 @@ public final class DagLayoutTraceEnricher {
         for (int i = 0; i < edgeCount; i++) {
             DagEdgeRoute edge = layout.edges().get(i);
             float ratio = channelRatios.getOrDefault(edge, 0.5f);
-            float[] pts = DagHitTester.orthogonalPoints(edge, ratio, mode, 0f, 0f);
+            float[] pts = routedPolylines.getOrDefault(edge, DagHitTester.orthogonalPoints(edge, ratio, mode, 0f, 0f));
             polylines[i] = pts;
 
             DagNodeBox fromNode = nodeById.get(edge.fromStepId());

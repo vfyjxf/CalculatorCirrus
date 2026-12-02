@@ -66,6 +66,7 @@ public final class ExecutionOverlayClientConfig {
     }
     public static final boolean workbenchLeftDockCollapsedDefault = true;
     public static final RightDockPreference workbenchRightDockPreferenceDefault = RightDockPreference.auto;
+    public static final boolean workbenchLocatorRulerVisibleDefault = true;
 
     private static final ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
 
@@ -99,6 +100,7 @@ public final class ExecutionOverlayClientConfig {
     private static final ModConfigSpec.BooleanValue executionAutoPeekEnabledValue;
     private static final ModConfigSpec.BooleanValue workbenchLeftDockCollapsedValue;
     private static final ModConfigSpec.EnumValue<RightDockPreference> workbenchRightDockPreferenceValue;
+    private static final ModConfigSpec.BooleanValue workbenchLocatorRulerVisibleValue;
     public static final ModConfigSpec spec;
 
     private static volatile int overlayRate = overlayRateDefault;
@@ -132,6 +134,7 @@ public final class ExecutionOverlayClientConfig {
     private static volatile boolean executionAutoPeekEnabled = executionAutoPeekEnabledDefault;
     private static volatile boolean workbenchLeftDockCollapsed = workbenchLeftDockCollapsedDefault;
     private static volatile RightDockPreference workbenchRightDockPreference = workbenchRightDockPreferenceDefault;
+    private static volatile boolean workbenchLocatorRulerVisible = workbenchLocatorRulerVisibleDefault;
 
     static {
         builder.push("execution");
@@ -249,6 +252,9 @@ public final class ExecutionOverlayClientConfig {
         workbenchRightDockPreferenceValue = builder
                 .comment("Right Co-Pilot assistant dock state preference: auto (collapsed until a recipe/target is chosen), open, or collapsed.")
                 .defineEnum("workbench_right_dock_preference", workbenchRightDockPreferenceDefault);
+        workbenchLocatorRulerVisibleValue = builder
+                .comment("Whether the DAG stage locator ruler starts expanded (remembered across sessions).")
+                .define("workbench_locator_ruler_visible", workbenchLocatorRulerVisibleDefault);
         builder.pop();
         builder.pop();
         builder.pop();
@@ -587,6 +593,20 @@ public final class ExecutionOverlayClientConfig {
         }
     }
 
+    public static boolean workbenchLocatorRulerVisible() {
+        return workbenchLocatorRulerVisible;
+    }
+
+    public static void setWorkbenchLocatorRulerVisible(boolean visible) {
+        workbenchLocatorRulerVisible = visible;
+        try {
+            workbenchLocatorRulerVisibleValue.set(visible);
+            workbenchLocatorRulerVisibleValue.save();
+        } catch (RuntimeException | LinkageError ignored) {
+            // Headless unit tests run without a loaded NeoForge ModConfigSpec.
+        }
+    }
+
     public static void setHoldToPlanEnabled(boolean enabled) {
         holdToPlanEnabled = enabled;
         holdToPlanEnabledValue.set(enabled);
@@ -642,6 +662,7 @@ public final class ExecutionOverlayClientConfig {
         executionAutoPeekEnabled = executionAutoPeekEnabledValue.get();
         workbenchLeftDockCollapsed = workbenchLeftDockCollapsedValue.get();
         workbenchRightDockPreference = workbenchRightDockPreferenceValue.get();
+        workbenchLocatorRulerVisible = workbenchLocatorRulerVisibleValue.get();
     }
 
     private static int clamp(int value) {

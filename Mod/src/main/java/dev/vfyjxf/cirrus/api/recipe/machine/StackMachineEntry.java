@@ -39,7 +39,13 @@ public record StackMachineEntry(ContentStack<?, ?> machineStack, MachineConstrai
 
     @Override
     public Optional<ComponentStackKey> contentKey() {
-        return machineStack.isEmpty() ? Optional.empty() : Optional.of(machineStack.normalize().componentKey());
+        if (machineStack.isEmpty()) {
+            return Optional.empty();
+        }
+        ContentStack<?, ?> normalized = machineStack.amount() == machineStack.type().quantity()
+                ? machineStack
+                : machineStack.normalize();
+        return Optional.of(normalized.componentKey());
     }
 
     @Override
@@ -52,6 +58,6 @@ public record StackMachineEntry(ContentStack<?, ?> machineStack, MachineConstrai
 
     @Override
     public int hashCode() {
-        return Objects.hash(machineStack.componentKey(), constraint);
+        return 31 * machineStack.componentKey().hashCode() + Objects.hashCode(constraint);
     }
 }

@@ -267,6 +267,14 @@ public final class JeiRecipeNormalizer {
                 finalTags.add(CanonicalRecipeTag.recycling);
             }
 
+            // JEI display categories that embed operator placeholders (e.g. minecraft:barrier or
+            // structure_void as mode-skip icons in Industrial Foregoing stonework factory) are not
+            // valid survival stoichiometries; mark as junkOrDuplicate when alternatives exist.
+            if (isJei && hasOperatorPlaceholderSlot(cur)) {
+                finalTags.remove(CanonicalRecipeTag.normalProduction);
+                finalTags.add(CanonicalRecipeTag.junkOrDuplicate);
+            }
+
             boolean colonyMirror = false;
             if (isColonyViewSystem(cur.systemId()) && !cur.outputs().isEmpty()) {
                 ComponentStackKey primaryOut = cur.outputs().get(0).resource();
@@ -358,6 +366,29 @@ public final class JeiRecipeNormalizer {
             }
         }
         return flags;
+    }
+
+    private static boolean hasOperatorPlaceholderSlot(RawRecipeRecord rec) {
+        for (RawIngredientSlot in : rec.inputs()) {
+            if (in.candidates().isEmpty()) {
+                continue;
+            }
+            boolean allPlaceholders = true;
+            for (ComponentStackKey cand : in.candidates()) {
+                var loc = cand.location();
+                boolean isPlaceholder = loc != null
+                        && "minecraft".equals(loc.getNamespace())
+                        && ("barrier".equals(loc.getPath()) || "structure_void".equals(loc.getPath()));
+                if (!isPlaceholder) {
+                    allPlaceholders = false;
+                    break;
+                }
+            }
+            if (allPlaceholders) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean isColonyViewSystem(Namespace systemId) {

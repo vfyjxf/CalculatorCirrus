@@ -3,6 +3,7 @@ package dev.vfyjxf.cirrus.ui.workbench.tooltip;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusThemeIcons;
+import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.CoPilotPaint;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
@@ -40,6 +41,11 @@ public final class OreUiRichTooltipRenderer {
     public static final int gridScrollbarGap = 2;
     public static final int gridScrollbarWidth = 6;
     public static final int listRowHeight = 16;
+    public static final int recipeRowHeight = 20;
+    public static final int recipeSlotDim = 16;
+    public static final int recipeSlotPitch = 17;
+    public static final int recipeMaxInputs = 3;
+    public static final int recipeMaxOutputs = 2;
     public static final int footerPadY = 4;
     public static final int cursorOffset = 12;
     public static final int viewportMargin = 6;
@@ -202,6 +208,7 @@ public final class OreUiRichTooltipRenderer {
                     }
                     yield maxRow;
                 }
+                case OreUiRichTooltip.Block.RecipeFlowRows rows -> measureRecipeFlowRows(rows, font).totalWidth();
                 case OreUiRichTooltip.Block.ItemGrid grid -> {
                     GridMetrics gm = measureItemGrid(grid, maxContentW);
                     int headingW = grid.heading() == null ? 0 : textWidth(font, grid.heading());
@@ -253,6 +260,12 @@ public final class OreUiRichTooltipRenderer {
                     boolean overflow = list.entries().size() > visible;
                     int headingH = list.heading() != null && !list.heading().getString().isEmpty() ? 11 : 0;
                     yield headingH + visible * listRowHeight + (overflow ? 10 : 0);
+                }
+                case OreUiRichTooltip.Block.RecipeFlowRows rows -> {
+                    int visible = Math.min(rows.maxVisible(), rows.rows().size());
+                    boolean overflow = rows.rows().size() > visible;
+                    int headingH = rows.heading() != null && !rows.heading().getString().isEmpty() ? 11 : 0;
+                    yield headingH + visible * recipeRowHeight + 2 + (overflow ? 10 : 0);
                 }
                 case OreUiRichTooltip.Block.ItemGrid grid -> {
                     GridMetrics gm = measureItemGrid(grid, innerContentW);
@@ -565,6 +578,7 @@ public final class OreUiRichTooltipRenderer {
             }
             case OreUiRichTooltip.Block.ItemFlow flow -> drawItemFlow(canvas, flow, x, y, width, palette);
             case OreUiRichTooltip.Block.ItemList list -> drawItemList(canvas, list, x, y, width, palette);
+            case OreUiRichTooltip.Block.RecipeFlowRows rows -> drawRecipeFlowRows(canvas, rows, x, y, width, palette);
             case OreUiRichTooltip.Block.ItemGrid ignored -> {}
             case OreUiRichTooltip.Block.FooterHint ignored -> {}
         }
@@ -684,18 +698,23 @@ public final class OreUiRichTooltipRenderer {
         if (gm.maxRowOffset() > 0) {
             int sbX = gridX + gridW + gridScrollbarGap;
             scrollbarRect = new Rect(sbX, gridY, gridScrollbarWidth, gridH);
-            canvas.fill(sbX, gridY, gridScrollbarWidth, gridH, OreUiPaint.withAlpha(OreUiPaint.outerInk(palette), 0.35f));
-            canvas.strokeRect(sbX, gridY, gridScrollbarWidth, gridH, OreUiPaint.cardDivider(palette), 1);
-            int innerH = Math.max(4, gridH - 2);
-            int thumbH = Math.max(12, Math.round(innerH * (gm.visibleRows() / (float) Math.max(1, gm.totalRows()))));
-            int travel = Math.max(0, innerH - thumbH);
-            float ratio = maxScrollPx > 0f ? (clampedPx / maxScrollPx) : 0f;
-            int thumbY = gridY + 1 + Math.round(travel * ratio);
+            OreUiPaint.scrollbarVertical(
+                canvas,
+                sbX,
+                gridY,
+                gridScrollbarWidth,
+                gridH,
+                clampedPx,
+                maxScrollPx,
+                gm.visibleRows(),
+                gm.totalRows(),
+                palette,
+                1.0f
+            );
             boolean thumbActive = pinned && (state.scrollbarDragging() || state.scrollbarHovered());
-            int thumbColor = thumbActive
-                    ? palette.focusRing()
-                    : OreUiPaint.withAlpha(palette.textMuted(), 0.85f);
-            canvas.fill(sbX + 1, thumbY, Math.max(2, gridScrollbarWidth - 2), thumbH, thumbColor);
+            if (thumbActive) {
+                canvas.strokeRect(sbX, gridY, gridScrollbarWidth, gridH, palette.focusRing(), 1);
+            }
         }
 
         return new GridGeometry(
@@ -798,6 +817,171 @@ public final class OreUiRichTooltipRenderer {
         if (list.entries().size() > visible) {
             Component more = Component.literal("+" + (list.entries().size() - visible) + " more");
             ChromeText.draw(canvas, more, x + 18, cursorY + 1, palette.textMuted());
+        }
+    }
+
+    private record RecipeRowsMetrics(
+        int visible,
+        int prefixColW,
+        int inputsColW,
+        int bridgeColW,
+        int outputsColW,
+        int trailingColW,
+        boolean hasMachine,
+        int totalWidth
+    ) {}
+
+    private static RecipeRowsMetrics measureRecipeFlowRows(
+        OreUiRichTooltip.Block.RecipeFlowRows block,
+        @Nullable Font font
+    ) {
+        int visible = Math.min(block.maxVisible(), block.rows().size());
+        int prefixW = 0;
+        int inputsW = 0;
+        int outputsW = 0;
+        int trailingW = 0;
+        boolean hasMachine = false;
+        for (int i = 0; i < visible; i++) {
+            OreUiRichTooltip.RecipeRow row = block.rows().get(i);
+            if (row.prefix() != null && !row.prefix().getString().isEmpty()) {
+                prefixW = Math.max(prefixW, textWidth(font, row.prefix()) + 5);
+            }
+            inputsW = Math.max(inputsW, measureRecipeBadgeStrip(row.inputs().size(), recipeMaxInputs, font));
+            outputsW = Math.max(outputsW, measureRecipeBadgeStrip(row.outputs().size(), recipeMaxOutputs, font));
+            if (row.machine() != null && !row.machine().isEmpty()) {
+                hasMachine = true;
+            }
+            if (row.trailing() != null && !row.trailing().getString().isEmpty()) {
+                trailingW = Math.max(trailingW, textWidth(font, row.trailing()));
+            }
+        }
+        int bridgeW = hasMachine ? 32 : 16;
+        int rowTotalW = 8
+                + prefixW
+                + inputsW
+                + bridgeW
+                + outputsW
+                + (trailingW > 0 ? 6 + trailingW : 0);
+        int headingW = block.heading() == null ? 0 : textWidth(font, block.heading());
+        return new RecipeRowsMetrics(
+            visible,
+            prefixW,
+            inputsW,
+            bridgeW,
+            outputsW,
+            trailingW,
+            hasMachine,
+            Math.max(rowTotalW, headingW)
+        );
+    }
+
+    private static int measureRecipeBadgeStrip(int total, int cap, @Nullable Font font) {
+        if (total <= 0) {
+            return recipeSlotDim;
+        }
+        int shown = Math.min(total, cap);
+        int overflow = Math.max(0, total - shown);
+        int w = shown * recipeSlotDim + Math.max(0, shown - 1) * (recipeSlotPitch - recipeSlotDim);
+        if (overflow > 0) {
+            w += 2 + textWidth(font, Component.literal("+" + overflow));
+        }
+        return w;
+    }
+
+    private static void drawRecipeFlowRows(
+        SceneCanvas canvas,
+        OreUiRichTooltip.Block.RecipeFlowRows block,
+        int x,
+        int y,
+        int width,
+        CirrusPalette palette
+    ) {
+        int cursorY = y;
+        if (block.heading() != null && !block.heading().getString().isEmpty()) {
+            ChromeText.draw(canvas, block.heading(), x, cursorY, palette.textMuted());
+            cursorY += 11;
+        }
+        RecipeRowsMetrics m = measureRecipeFlowRows(block, ChromeText.font(canvas));
+        int boxH = m.visible() * recipeRowHeight + 2;
+        canvas.fill(x, cursorY, width, boxH, palette.recessedSurface());
+        canvas.strokeRect(x, cursorY, width, boxH, OreUiPaint.cardDivider(palette), 1);
+
+        int innerX = x + 4;
+        int inputsX = innerX + m.prefixColW();
+        int bridgeX = inputsX + m.inputsColW();
+        int outputsX = bridgeX + m.bridgeColW();
+        int rightEdge = x + width - 4;
+        int divider = OreUiPaint.withAlpha(OreUiPaint.cardDivider(palette), 0.55f);
+        int zebra = OreUiPaint.withAlpha(palette.cardSurface(), 0.42f);
+
+        int rowY = cursorY + 1;
+        for (int i = 0; i < m.visible(); i++) {
+            OreUiRichTooltip.RecipeRow row = block.rows().get(i);
+            if (i > 0) {
+                canvas.fill(x + 1, rowY, Math.max(0, width - 2), 1, divider);
+            }
+            if (i % 2 == 1) {
+                canvas.fill(x + 1, rowY, Math.max(0, width - 2), recipeRowHeight, zebra);
+            }
+
+            int ty = ChromeText.centeredY(rowY, recipeRowHeight, canvas);
+            if (row.prefix() != null && !row.prefix().getString().isEmpty()) {
+                ChromeText.draw(canvas, row.prefix(), innerX, ty, palette.cycleLoopStep().accent());
+            }
+
+            int slotY = rowY + (recipeRowHeight - recipeSlotDim) / 2;
+            drawRecipeBadgeStrip(canvas, row.inputs(), recipeMaxInputs, inputsX, slotY, ty, palette);
+
+            // Center bridge: compact 12x12 machine icon (when present) + crisp OreUI recipe arrow
+            int midY = rowY + recipeRowHeight / 2;
+            if (m.hasMachine()) {
+                if (row.machine() != null && !row.machine().isEmpty()) {
+                    CoPilotPaint.renderStack(canvas, row.machine(), bridgeX + 3, rowY + (recipeRowHeight - 12) / 2, 12);
+                }
+                OreUiRecipeGrid.drawRecipeArrow(canvas, bridgeX + 18, bridgeX + m.bridgeColW() - 3, midY, palette, false);
+            } else {
+                OreUiRecipeGrid.drawRecipeArrow(canvas, bridgeX + 3, bridgeX + m.bridgeColW() - 3, midY, palette, false);
+            }
+
+            drawRecipeBadgeStrip(canvas, row.outputs(), recipeMaxOutputs, outputsX, slotY, ty, palette);
+
+            if (row.trailing() != null && !row.trailing().getString().isEmpty()) {
+                ChromeText.drawRight(canvas, row.trailing(), rightEdge, ty, row.trailingColor(palette));
+            }
+            rowY += recipeRowHeight;
+        }
+        if (block.rows().size() > m.visible()) {
+            Component more = Component.literal("+" + (block.rows().size() - m.visible()) + " more");
+            ChromeText.draw(canvas, more, x + 4, cursorY + boxH + 1, palette.textMuted());
+        }
+    }
+
+    private static void drawRecipeBadgeStrip(
+        SceneCanvas canvas,
+        List<OreUiRichTooltip.ItemBadge> badges,
+        int cap,
+        int x,
+        int slotY,
+        int textY,
+        CirrusPalette palette
+    ) {
+        int shown = Math.min(badges.size(), cap);
+        int cursorX = x;
+        for (int i = 0; i < shown; i++) {
+            OreUiRichTooltip.ItemBadge badge = badges.get(i);
+            ContentStack<?, ?> stack = badge.stack();
+            if (stack != null && !stack.isEmpty()) {
+                CoPilotPaint.renderStack(canvas, stack, cursorX + 1, slotY + 1, recipeSlotDim - 2);
+                long count = badge.countLabel() == null ? 1L : OreUiSlotAmount.parseCount(badge.countLabel().getString());
+                if (count > 1L || WorkbenchFormatters.isFluid(stack)) {
+                    OreUiSlotAmount.drawInSlot(canvas, stack, cursorX, slotY, recipeSlotDim, Math.max(1L, count), palette);
+                }
+            }
+            cursorX += recipeSlotPitch;
+        }
+        int overflow = Math.max(0, badges.size() - shown);
+        if (overflow > 0) {
+            ChromeText.draw(canvas, Component.literal("+" + overflow), cursorX + 1, textY, palette.textMuted());
         }
     }
 

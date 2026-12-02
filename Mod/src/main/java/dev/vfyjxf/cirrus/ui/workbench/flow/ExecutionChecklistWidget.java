@@ -28,6 +28,7 @@ import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeButtons;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.CoPilotPaint;
+import dev.vfyjxf.cirrus.ui.workbench.layout.CycleTopologyModel;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiTooltipProvider;
@@ -1144,15 +1145,15 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
                 }
                 yield convert.slotBindings().values().stream().findFirst().map(b -> b.chosenResource()).orElse(null);
             }
-            case CycleLoopStep loop -> loop.netDeltaPerIteration().keySet().stream().findFirst().orElse(null);
+            case CycleLoopStep loop -> CycleTopologyModel.analyze(loop, resolvedGraph()).primaryOutput();
         };
     }
 
     private String humanTitleOf(PlanStep step) {
         return switch (step) {
             case AcquireStep acquire -> CirrusLangs.Workbench.Checklist.stepAcquire.get(
-                CoPilotPaint.resourceName(acquire.resource()).getString() + " ×"
-                        + WorkbenchFormatters.formatAmount(acquire.amount())
+                CoPilotPaint.resourceName(acquire.resource()).getString() + " "
+                        + WorkbenchFormatters.formatResourceFlow(acquire.resource(), acquire.amount())
             ).getString();
             case CraftStep craft -> {
                 StepNodeCardRenderer.StepVisuals visuals = StepNodeCardRenderer
@@ -1162,7 +1163,7 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
                         : CoPilotPaint.humanizeId(craft.recipeKey().shortString());
                 long outQty = visuals.outputAmount() > 0L ? visuals.outputAmount() : craft.batches();
                 yield CirrusLangs.Workbench.Checklist.stepCraft
-                        .get(name + " ×" + WorkbenchFormatters.formatAmount(outQty)).getString();
+                        .get(name + " " + WorkbenchFormatters.formatResourceFlow(visuals.primaryOutput(), outQty)).getString();
             }
             case ConvertStep convert -> {
                 StepNodeCardRenderer.StepVisuals visuals = StepNodeCardRenderer
@@ -1172,7 +1173,7 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
                         : CoPilotPaint.humanizeId(convert.conversionRecipeKey().shortString());
                 long outQty = visuals.outputAmount() > 0L ? visuals.outputAmount() : convert.batches();
                 yield CirrusLangs.Workbench.Checklist.stepConvert
-                        .get(name + " ×" + WorkbenchFormatters.formatAmount(outQty)).getString();
+                        .get(name + " " + WorkbenchFormatters.formatResourceFlow(visuals.primaryOutput(), outQty)).getString();
             }
             case ProvisionMachineStep provision -> CirrusLangs.Workbench.Checklist.stepProvision.get(
                 StepNodeCardRenderer.machineNameOf(provision.machine(), null).getString() + " ×"
@@ -1181,13 +1182,22 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
             case SetupLineStep setup -> CirrusLangs.Workbench.Checklist.stepSetupLine
                     .get(CoPilotPaint.resourceName(setup.targetOutput()).getString()).getString();
             case LinePullStep pull -> CirrusLangs.Workbench.Checklist.stepLinePull.get(
-                CoPilotPaint.resourceName(pull.resource()).getString() + " ×"
-                        + WorkbenchFormatters.formatAmount(pull.amount())
+                CoPilotPaint.resourceName(pull.resource()).getString() + " "
+                        + WorkbenchFormatters.formatResourceFlow(pull.resource(), pull.amount())
             ).getString();
-            case CycleLoopStep loop -> CirrusLangs.Workbench.Checklist.stepCycle.get(
-                CoPilotPaint.humanizeId(loop.macroKey().macroId()) + " ×"
-                        + WorkbenchFormatters.formatAmount(loop.iterations())
-            ).getString();
+            case CycleLoopStep loop -> {
+                CycleTopologyModel.Analysis cycle = CycleTopologyModel.analyze(loop, resolvedGraph());
+                ComponentStackKey primary = cycle.primaryOutput();
+                String label = primary != null
+                        ? CoPilotPaint.resourceName(primary).getString()
+                                + (cycle.primaryNetTotal() > 0L
+                                        ? " " + WorkbenchFormatters.formatResourceFlow(primary, cycle.primaryNetTotal())
+                                        : "")
+                        : CoPilotPaint.humanizeId(loop.macroKey().macroId());
+                yield CirrusLangs.Workbench.Checklist.stepCycle.get(
+                    label + " (\u00d7" + WorkbenchFormatters.formatAmount(loop.iterations()) + ")"
+                ).getString();
+            }
         };
     }
 
@@ -1201,6 +1211,16 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
                         + CirrusLangs.Workbench.Flow.timeWait.get(WorkbenchFormatters.formatSeconds(wait)).getString();
             }
             return machine;
+        }
+        if (step instanceof CycleLoopStep loop) {
+            CycleTopologyModel.Analysis cycle = CycleTopologyModel.analyze(loop, resolvedGraph());
+            return StepNodeCardRenderer.cycleArchetypeLabel(cycle.archetype()).getString()
+                    + " \u00b7 "
+                    + Component.translatable(
+                        "cirrus.ui.workbench.flow.node.cycle_steps_rounds",
+                        WorkbenchFormatters.formatAmount(cycle.iterations()),
+                        cycle.steps().size()
+                    ).getString();
         }
         return "";
     }
