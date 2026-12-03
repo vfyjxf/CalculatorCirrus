@@ -316,6 +316,10 @@ cirrus:
           cycle_output_heading: 'Net Output'
           cycle_pipeline_heading: 'Single-Iteration Flow (%s steps)'
           cycle_return_arc: 'Return Carrier'
+          cycle_bay_feed_desc: 'Consumed external inputs imported into this cycle subgraph'
+          cycle_bay_catalyst_desc: 'Non-consumed catalysts and working seeds retained inside the loop'
+          cycle_bay_output_desc: 'Net products and byproducts exported from this cycle subgraph'
+          cycle_return_bus_desc: 'Internal carriers looped back to earlier steps each round'
           cycle_port_seed: SEED
           cycle_port_feed: IN
           cycle_port_out: OUT

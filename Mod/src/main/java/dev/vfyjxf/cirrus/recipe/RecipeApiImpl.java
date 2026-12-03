@@ -1,6 +1,7 @@
 package dev.vfyjxf.cirrus.recipe;
 
 import dev.vfyjxf.cirrus.api.recipe.RecipeApi;
+import dev.vfyjxf.cirrus.api.recipe.content.constraint.RecipeConstraint;
 import dev.vfyjxf.cirrus.api.recipe.content.resolver.IngredientResolver;
 import dev.vfyjxf.cirrus.api.recipe.content.resolver.IngredientResolverType;
 import dev.vfyjxf.cirrus.api.recipe.filter.RecipeFilter;
@@ -8,12 +9,14 @@ import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionPlugin;
 import dev.vfyjxf.cirrus.api.recipe.projection.context.ProjectionContextOption;
 import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionEffect;
+import dev.vfyjxf.cirrus.api.recipe.screening.RecipeScreeningHints;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystem;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveContext;
-import dev.vfyjxf.cirrus.api.recipe.system.ResolveError;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveResult;
+import dev.vfyjxf.cirrus.api.recipe.system.RoutingRecipeView;
 import dev.vfyjxf.cirrus.api.recipe.system.VanillaRecipeSystem;
-import dev.vfyjxf.cirrus.api.recipe.system.extension.RecipeResolverChain;
+import dev.vfyjxf.cirrus.api.recipe.system.extension.RecipeConstraintDescriptor;
+import dev.vfyjxf.cirrus.api.recipe.system.extension.RecipeSystemExtension;
 import dev.vfyjxf.cirrus.recipe.lookup.RecipeLookupIndex;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import dev.vfyjxf.cloudlib.util.Checks;
@@ -24,22 +27,19 @@ import org.eclipse.collections.api.factory.Lists;
 import org.eclipse.collections.api.factory.Maps;
 import org.eclipse.collections.api.factory.Sets;
 import org.eclipse.collections.api.map.ImmutableMap;
+import org.eclipse.collections.api.multimap.list.ImmutableListMultimap;
+import org.eclipse.collections.api.multimap.list.MutableListMultimap;
 import org.eclipse.collections.api.set.ImmutableSet;
 import org.eclipse.collections.api.set.MutableSet;
 import org.eclipse.collections.impl.collector.Collectors2;
-import org.eclipse.collections.impl.map.mutable.MapAdapter;
+import org.eclipse.collections.impl.factory.Multimaps;
 import org.jetbrains.annotations.UnmodifiableView;
 import org.jspecify.annotations.Nullable;
 
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.PriorityQueue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -180,10 +180,11 @@ public class RecipeApiImpl implements RecipeApi {
     private final ImmutableMap<RecipeApiRegistryBuilder.FilterEntryType, ImmutableSet<RecipeFilter<?>>> recipeFilters;
     private final ImmutableMap<Namespace, ImmutableSet<RecipeSystem<?>>> recipeSystemTags;
     private final ImmutableMap<Namespace, ImmutableSet<Namespace>> tagsByRecipeSystem;
-    private final ImmutableMap<net.minecraft.world.item.crafting.RecipeType<?>, VanillaRecipeSystem<?>> vanillaRecipeSystemByType;
+    private final ImmutableListMultimap<net.minecraft.world.item.crafting.RecipeType<?>, VanillaRecipeSystem<?>> vanillaRecipeSystemsByType;
     private final ImmutableMap<Namespace, ProjectionPlugin> projectionPlugins;
     private final ImmutableMap<Namespace, ProjectionContextOption<?>> projectionContextOptions;
-    private final Map<Namespace, List<RecipeApiRegistryBuilder.SubsystemEntry<?>>> recipeSubsystems;
+    private final List<RecipeApiRegistryBuilder.ExtensionBinding> extensionBindings;
+    private final Map<Namespace, CompiledExtensionPlan<?>> extensionPlans;
     private static final int maxPerSystemResolveCache = 131_072;
     private final ConcurrentHashMap<IdentityKey<RecipeSystem<?>>, ConcurrentHashMap<IdentityKey<Object>, ResolveResult>> contextFreeResolveCache = new ConcurrentHashMap<>();
 
@@ -204,7 +205,6 @@ public class RecipeApiImpl implements RecipeApi {
         );
         this.projectionPlugins = Maps.immutable.ofMap(builder.projectionPlugins);
         this.projectionContextOptions = Maps.immutable.ofMap(builder.projectionContextOptions);
-        this.recipeSubsystems = sortSubsystems(builder);
         this.recipeSystemTags = builder.recipeSystemTags.entrySet().stream()
                 .collect(Collectors2.toImmutableMap(Map.Entry::getKey, entry -> {
                     MutableSet<RecipeSystem<?>> tagValues = Sets.mutable.empty();
@@ -225,9 +225,19 @@ public class RecipeApiImpl implements RecipeApi {
         });
         this.tagsByRecipeSystem = reverseTags.entrySet().stream()
                 .collect(Collectors2.toImmutableMap(Map.Entry::getKey, entry -> entry.getValue().toImmutable()));
-        this.vanillaRecipeSystemByType = MapAdapter.adapt(builder.recipeSystems)
-                .select((k, v) -> v instanceof VanillaRecipeSystem)
-                .toImmutableMap(v -> ((VanillaRecipeSystem<?>) v).recipeType(), v -> (VanillaRecipeSystem<?>) v);
+        this.extensionBindings = List.copyOf(builder.recipeExtensions.values());
+        this.extensionPlans = CompiledExtensionPlan.compileAll(
+            builder.recipeSystems,
+            toJavaTagMap(this.tagsByRecipeSystem),
+            this.extensionBindings
+        );
+        MutableListMultimap<net.minecraft.world.item.crafting.RecipeType<?>, VanillaRecipeSystem<?>> byType = Multimaps.mutable.list.empty();
+        for (RecipeSystem<?> system : builder.recipeSystems.values()) {
+            if (system instanceof VanillaRecipeSystem<?> vanillaSystem) {
+                byType.put(vanillaSystem.recipeType(), vanillaSystem);
+            }
+        }
+        this.vanillaRecipeSystemsByType = byType.toImmutable();
     }
 
     private RecipeApiImpl(
@@ -245,115 +255,31 @@ public class RecipeApiImpl implements RecipeApi {
         this.recipeFilters = base.recipeFilters;
         this.projectionPlugins = base.projectionPlugins;
         this.projectionContextOptions = base.projectionContextOptions;
-        this.recipeSubsystems = base.recipeSubsystems;
         this.recipeSystemTags = recipeSystemTags;
         this.tagsByRecipeSystem = tagsByRecipeSystem;
-        this.vanillaRecipeSystemByType = base.vanillaRecipeSystemByType;
-    }
-
-    private static Map<Namespace, List<RecipeApiRegistryBuilder.SubsystemEntry<?>>> sortSubsystems(
-        RecipeApiRegistryBuilder builder
-    ) {
-        Map<Namespace, List<RecipeApiRegistryBuilder.SubsystemEntry<?>>> grouped = new LinkedHashMap<>();
-        for (RecipeApiRegistryBuilder.SubsystemEntry<?> entry : builder.recipeSubsystems.values()) {
-            if (!builder.recipeSystems.containsKey(entry.systemId())) {
-                throw new IllegalArgumentException(
-                    "Recipe subsystem " + entry.subsystemId() + " targets missing system: " + entry.systemId()
-                );
-            }
-            grouped.computeIfAbsent(entry.systemId(), ignored -> new ArrayList<>()).add(entry);
-        }
-        Map<Namespace, List<RecipeApiRegistryBuilder.SubsystemEntry<?>>> sorted = new LinkedHashMap<>();
-        grouped.forEach(
-            (systemId, entries) -> sorted.put(systemId, List.copyOf(sortSubsystemGroup(systemId, entries)))
+        this.extensionBindings = base.extensionBindings;
+        Map<Namespace, RecipeSystem<?>> sysMap = new LinkedHashMap<>();
+        systems.forEachKeyValue(sysMap::put);
+        this.extensionPlans = CompiledExtensionPlan.compileAll(
+            sysMap,
+            toJavaTagMap(tagsByRecipeSystem),
+            this.extensionBindings
         );
-        return Map.copyOf(sorted);
+        this.vanillaRecipeSystemsByType = base.vanillaRecipeSystemsByType;
     }
 
-    private static List<RecipeApiRegistryBuilder.SubsystemEntry<?>> sortSubsystemGroup(
-        Namespace systemId,
-        List<RecipeApiRegistryBuilder.SubsystemEntry<?>> entries
+    private static Map<Namespace, Set<Namespace>> toJavaTagMap(
+        ImmutableMap<Namespace, ImmutableSet<Namespace>> tagsBySys
     ) {
-        Map<Namespace, RecipeApiRegistryBuilder.SubsystemEntry<?>> byId = new LinkedHashMap<>();
-        for (RecipeApiRegistryBuilder.SubsystemEntry<?> entry : entries) {
-            RecipeApiRegistryBuilder.SubsystemEntry<?> previous = byId.putIfAbsent(entry.subsystemId(), entry);
-            if (previous != null) {
-                throw new IllegalArgumentException(
-                    "Duplicate recipe subsystem id " + entry.subsystemId() + " for system " + systemId
-                );
-            }
-        }
-
-        Map<Namespace, Set<Namespace>> edges = new HashMap<>();
-        Map<Namespace, Integer> indegree = new HashMap<>();
-        for (Namespace id : byId.keySet()) {
-            edges.put(id, new HashSet<>());
-            indegree.put(id, 0);
-        }
-
-        for (RecipeApiRegistryBuilder.SubsystemEntry<?> entry : entries) {
-            Namespace id = entry.subsystemId();
-            for (Namespace dependency : entry.order().after()) {
-                requireSubsystemDependency(systemId, id, dependency, byId);
-                addSubsystemEdge(dependency, id, edges, indegree);
-            }
-            for (Namespace dependent : entry.order().before()) {
-                requireSubsystemDependency(systemId, id, dependent, byId);
-                addSubsystemEdge(id, dependent, edges, indegree);
-            }
-        }
-
-        Comparator<RecipeApiRegistryBuilder.SubsystemEntry<?>> comparator = Comparator
-                .comparingInt((RecipeApiRegistryBuilder.SubsystemEntry<?> entry) -> entry.order().order())
-                .thenComparing(RecipeApiRegistryBuilder.SubsystemEntry::subsystemId);
-        PriorityQueue<RecipeApiRegistryBuilder.SubsystemEntry<?>> queue = new PriorityQueue<>(comparator);
-        for (RecipeApiRegistryBuilder.SubsystemEntry<?> entry : entries) {
-            if (indegree.getOrDefault(entry.subsystemId(), 0) == 0) {
-                queue.add(entry);
-            }
-        }
-
-        List<RecipeApiRegistryBuilder.SubsystemEntry<?>> out = new ArrayList<>(entries.size());
-        while (!queue.isEmpty()) {
-            RecipeApiRegistryBuilder.SubsystemEntry<?> current = queue.remove();
-            out.add(current);
-            for (Namespace target : edges.getOrDefault(current.subsystemId(), Set.of())) {
-                int next = indegree.computeIfPresent(target, (ignored, value) -> value - 1);
-                if (next == 0) {
-                    queue.add(byId.get(target));
-                }
-            }
-        }
-
-        if (out.size() != entries.size()) {
-            throw new IllegalArgumentException("Recipe subsystem dependency cycle for system: " + systemId);
-        }
+        Map<Namespace, Set<Namespace>> out = new LinkedHashMap<>();
+        tagsBySys.forEachKeyValue((sysId, tags) -> out.put(sysId, tags.castToSet()));
         return out;
     }
 
-    private static void requireSubsystemDependency(
-        Namespace systemId,
-        Namespace subsystemId,
-        Namespace dependency,
-        Map<Namespace, RecipeApiRegistryBuilder.SubsystemEntry<?>> byId
-    ) {
-        if (!byId.containsKey(dependency)) {
-            throw new IllegalArgumentException(
-                "Recipe subsystem " + subsystemId + " for system " + systemId + " references missing subsystem: "
-                        + dependency
-            );
-        }
-    }
-
-    private static void addSubsystemEdge(
-        Namespace from,
-        Namespace to,
-        Map<Namespace, Set<Namespace>> edges,
-        Map<Namespace, Integer> indegree
-    ) {
-        if (edges.computeIfAbsent(from, ignored -> new HashSet<>()).add(to)) {
-            indegree.computeIfPresent(to, (ignored, value) -> value + 1);
-        }
+    @SuppressWarnings("unchecked")
+    private <R> CompiledExtensionPlan<R> planFor(RecipeSystem<R> system) {
+        CompiledExtensionPlan<?> plan = extensionPlans.get(system.systemId());
+        return plan == null ? CompiledExtensionPlan.empty() : (CompiledExtensionPlan<R>) plan;
     }
 
     @Override
@@ -446,32 +372,75 @@ public class RecipeApiImpl implements RecipeApi {
     }
 
     private <R> ResolveResult resolveRecipe(ResolveContext context, RecipeSystem<R> system, R recipe) {
-        if (!system.claim(recipe).claimed()) {
-            return ResolveResult.failed(ResolveError.unsupported);
-        }
-        List<RecipeApiRegistryBuilder.SubsystemEntry<?>> chain = recipeSubsystems.get(system.systemId());
-        if (chain == null || chain.isEmpty()) {
-            return system.resolveFallback(context, recipe);
-        }
-        return new SubsystemChain<>(system, chain, 0).next(context, recipe);
+        return planFor(system).resolve(context, system, recipe);
     }
 
-    private record SubsystemChain<R>(
-        RecipeSystem<R> system,
-        List<RecipeApiRegistryBuilder.SubsystemEntry<?>> entries,
-        int index
-    ) implements RecipeResolverChain<R> {
+    @Override
+    public <R> @Nullable RoutingRecipeView routingView(ResolveContext context, RecipeSystem<R> system, R recipe) {
+        Checks.checkNotNull(context, "context");
+        Checks.checkNotNull(system, "system");
+        Checks.checkNotNull(recipe, "recipe");
+        return planFor(system).routingView(context, system, recipe);
+    }
 
-        @SuppressWarnings("unchecked")
-        @Override
-        public ResolveResult next(ResolveContext context, R recipe) {
-            if (index >= entries.size()) {
-                return system.resolveFallback(context, recipe);
-            }
-            RecipeApiRegistryBuilder.SubsystemEntry<R> entry = (RecipeApiRegistryBuilder.SubsystemEntry<R>) entries
-                    .get(index);
-            return entry.subsystem().resolve(context, recipe, new SubsystemChain<>(system, entries, index + 1));
+    @Override
+    public <R> RecipeConstraint<R> recipeConstraint(RecipeSystem<R> system, R recipe) {
+        Checks.checkNotNull(system, "system");
+        Checks.checkNotNull(recipe, "recipe");
+        return planFor(system).recipeConstraint(system, recipe);
+    }
+
+    @Override
+    public <R> List<RecipeConstraintDescriptor> constraintDescriptors(RecipeSystem<R> system, R recipe) {
+        Checks.checkNotNull(system, "system");
+        Checks.checkNotNull(recipe, "recipe");
+        return planFor(system).constraintDescriptors(system, recipe);
+    }
+
+    @Override
+    public <R> RecipeScreeningHints routingHints(RecipeSystem<R> system, R recipe) {
+        Checks.checkNotNull(system, "system");
+        Checks.checkNotNull(recipe, "recipe");
+        return planFor(system).routingHints(system, recipe);
+    }
+
+    @Override
+    public <R> List<MachineEntry> machines(RecipeSystem<R> system, R recipe, boolean withJeiFallback) {
+        Checks.checkNotNull(system, "system");
+        Checks.checkNotNull(recipe, "recipe");
+        LinkedHashSet<MachineEntry> base = new LinkedHashSet<>();
+        MachineEntry convention = system.conventionMachine();
+        if (convention != null && !convention.isEmpty()) {
+            base.add(convention);
         }
+        getMachines(system.systemId(), withJeiFallback).forEach(entry -> {
+            if (entry != null && !entry.isEmpty()) {
+                base.add(entry);
+            }
+        });
+        List<MachineEntry> baseList = base.isEmpty() ? List.of() : List.copyOf(base);
+        return planFor(system).machines(system, recipe, baseList);
+    }
+
+    @Override
+    public <R> List<MachineEntry> machines(RecipeSystem<R> system, R recipe, List<MachineEntry> baseMachines) {
+        Checks.checkNotNull(system, "system");
+        Checks.checkNotNull(recipe, "recipe");
+        Checks.checkNotNull(baseMachines, "baseMachines");
+        return planFor(system).machines(system, recipe, baseMachines);
+    }
+
+    @Override
+    public <R> RichIterable<R> allRecipes(RecipeSystem<R> system) {
+        Checks.checkNotNull(system, "system");
+        return planFor(system).allRecipes(system);
+    }
+
+    @Override
+    public <R> List<RecipeSystemExtension<R>> matchingExtensions(RecipeSystem<R> system, R recipe) {
+        Checks.checkNotNull(system, "system");
+        Checks.checkNotNull(recipe, "recipe");
+        return planFor(system).matchingExtensions(system, recipe);
     }
 
     @SuppressWarnings("unchecked")
@@ -479,7 +448,16 @@ public class RecipeApiImpl implements RecipeApi {
     public @Nullable <T extends Recipe<?>> VanillaRecipeSystem<T> findVanillaSystem(
         net.minecraft.world.item.crafting.RecipeType<T> recipeType
     ) {
-        return (VanillaRecipeSystem<T>) vanillaRecipeSystemByType.get(recipeType);
+        var matching = vanillaRecipeSystemsByType.get(recipeType);
+        return matching.isEmpty() ? null : (VanillaRecipeSystem<T>) matching.getFirst();
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    @Override
+    public <T extends Recipe<?>> RichIterable<VanillaRecipeSystem<T>> findVanillaSystems(
+        net.minecraft.world.item.crafting.RecipeType<T> recipeType
+    ) {
+        return (RichIterable) vanillaRecipeSystemsByType.get(recipeType);
     }
 
     @Override

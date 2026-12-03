@@ -7,6 +7,8 @@ import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.content.ValueContent;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
+import dev.vfyjxf.cirrus.api.recipe.content.complex.EnergyToolContent;
+import dev.vfyjxf.cirrus.api.recipe.content.complex.ToolUsageContent;
 import dev.vfyjxf.cirrus.api.recipe.projection.RecipeProjection;
 import dev.vfyjxf.cirrus.api.recipe.projection.SlotAddress;
 import dev.vfyjxf.cirrus.api.recipe.projection.SlotChannel;
@@ -161,7 +163,31 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
             OreUiRecipeGrid.drawRecipeArrow(canvas, ax0, ax1, midY, palette, false);
         }
         renderContent(canvas, baseX, baseY, partialTicks, palette);
+        renderHoveredSlotHighlight(canvas, baseX, baseY, mouseX, mouseY, palette);
         renderValueMeters(canvas, baseX, baseY, mouseX, mouseY, palette, theme);
+    }
+
+    private void renderHoveredSlotHighlight(
+        SceneCanvas canvas,
+        int baseX,
+        int baseY,
+        int mouseX,
+        int mouseY,
+        CirrusPalette palette
+    ) {
+        if (!hovered()) {
+            return;
+        }
+        for (Slot slot : layout.slots()) {
+            int sx = baseX + slot.x();
+            int sy = baseY + slot.y();
+            if (mouseX >= sx && mouseX < sx + slotSize && mouseY >= sy && mouseY < sy + slotSize) {
+                int accent = slot.status().isChanged() ? statusColor(slot.status(), palette) : palette.focusRing();
+                canvas.fill(sx + 1, sy + 1, slotSize - 2, slotSize - 2, OreUiPaint.withAlpha(accent, 0.18f));
+                canvas.strokeRect(sx, sy, slotSize, slotSize, accent, 1);
+                return;
+            }
+        }
     }
 
     private void renderValueMeters(
@@ -320,7 +346,7 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
     }
 
     private void renderAmount(Font font, GuiGraphics graphics, int baseX, int baseY, Slot slot) {
-        if (slot.displayContent() instanceof DurabilityContent) {
+        if (slot.displayContent() instanceof ToolUsageContent) {
             return;
         }
         long amount = slot.displayContent().amount();
@@ -466,6 +492,20 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
                     OreUiRichTooltip.Tone.secondary
                 );
             }
+        } else if (slot.after() instanceof EnergyToolContent powered) {
+            builder.keyValue(
+                Component.translatable("cirrus.ui.projection.kv_energy_tool_cost"),
+                Component.literal("-" + powered.energyCost() + " FE"),
+                powered.consumesWholeTool() ? OreUiRichTooltip.Tone.danger : OreUiRichTooltip.Tone.accent
+            );
+            long maxCap = powered.maxCapacity();
+            if (maxCap > 0L) {
+                builder.keyValue(
+                    Component.translatable("cirrus.ui.projection.kv_tool_life"),
+                    Component.translatable("cirrus.ui.projection.tool_life_value", powered.usesPerTool(), maxCap),
+                    OreUiRichTooltip.Tone.secondary
+                );
+            }
         }
         if (slot.movedFrom() != null) {
             builder.keyValue(Component.translatable("cirrus.ui.projection.kv_moved_from"), Component.literal(slot.movedFrom().shortLabel()), OreUiRichTooltip.Tone.costP);
@@ -496,6 +536,11 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
             String tool = contentDisplayName(durability.ingredient()).getString();
             String tail = durability.amount() > 1L ? " \u00d7" + durability.amount() : "";
             return tool + " (-" + durability.durabilityCost() + " " + Component.translatable("cirrus.ui.projection.dur_unit").getString() + ")" + tail;
+        }
+        if (content instanceof EnergyToolContent powered) {
+            String tool = contentDisplayName(powered.ingredient()).getString();
+            String tail = powered.amount() > 1L ? " \u00d7" + powered.amount() : "";
+            return tool + " (-" + powered.energyCost() + " FE)" + tail;
         }
         String name = contentDisplayName(content).getString();
         long amount = content.amount();

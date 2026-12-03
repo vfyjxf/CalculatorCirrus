@@ -334,17 +334,22 @@ public final class ExecutionDiagnosticsDrawerWidget extends Widget implements Or
         } else {
             ledColor = p.costS();
         }
-        canvas.fill(btnX + 6, btnY + btnH / 2 - 3, 5, 5, ledColor);
+        boolean invertedHdrHover = !expanded && OreUiPaint.isInvertedHover(p, hHov);
+        int hdrFaceH = expanded ? btnH : Math.max(1, btnH - 2);
+        canvas.fill(btnX + 6, btnY + (hdrFaceH - 5) / 2 + (expanded ? 1 : 0), 5, 5, ledColor);
 
         Component chev = Component.literal(expanded ? "\u25be" : "\u25b4");
         int chevW = ChromeText.width(canvas, chev);
         int chevX = btnX + btnW - 6 - chevW;
+        int hdrTextY = expanded
+                ? ChromeText.centeredY(btnY + 1, btnH - 1, canvas)
+                : ChromeText.centeredButtonY(btnY, btnH, canvas);
         ChromeText.draw(
             canvas,
             chev,
             chevX,
-            ChromeText.centeredY(btnY, btnH, canvas),
-            expanded ? p.focusRing() : (hHov ? p.textPrimary() : p.textSecondary())
+            hdrTextY,
+            expanded ? OreUiPaint.selectedSoftTextColor(p) : OreUiPaint.buttonTextColor(p, hHov)
         );
 
         int rightLimit = chevX - 5;
@@ -353,7 +358,16 @@ public final class ExecutionDiagnosticsDrawerWidget extends Widget implements Or
             Component tComp = Component.literal(teleSummary);
             int tw = ChromeText.width(canvas, tComp) + 8;
             if (rightLimit - tw > btnX + 82) {
-                OreUiPaint.tagPill(canvas, rightLimit - tw, btnY + 3, 13, tComp, p.focusRing(), p);
+                int pillY = btnY + Math.max(1, (hdrFaceH - 13) / 2);
+                OreUiPaint.tagPill(
+                    canvas,
+                    rightLimit - tw,
+                    pillY,
+                    13,
+                    tComp,
+                    invertedHdrHover ? p.textOnAccent() : p.focusRing(),
+                    p
+                );
                 rightLimit -= tw + 5;
             }
         }
@@ -374,9 +388,9 @@ public final class ExecutionDiagnosticsDrawerWidget extends Widget implements Or
             canvas,
             statusText,
             btnX + 15,
-            ChromeText.centeredY(btnY, btnH, canvas),
+            hdrTextY,
             Math.max(24, rightLimit - btnX - 16),
-            statusColor
+            invertedHdrHover ? p.textOnAccent() : statusColor
         );
 
         if (h <= collapsedHeight + 4) {
@@ -697,12 +711,13 @@ public final class ExecutionDiagnosticsDrawerWidget extends Widget implements Or
                     false,
                     false
                 );
+                int cltw = ChromeText.width(canvas, clearComp);
                 ChromeText.draw(
                     canvas,
                     clearComp,
-                    clearRect.x() + 4,
-                    ChromeText.centeredY(clearRect.y(), clearRect.height(), canvas),
-                    cHov ? p.textPrimary() : p.textMuted()
+                    clearRect.x() + Math.max(2, (clearRect.width() - cltw) / 2),
+                    ChromeText.centeredButtonY(clearRect.y(), clearRect.height(), canvas),
+                    OreUiPaint.isInvertedHover(p, cHov) ? p.textOnAccent() : (cHov ? p.textPrimary() : p.textMuted())
                 );
             }
         }
@@ -906,12 +921,19 @@ public final class ExecutionDiagnosticsDrawerWidget extends Widget implements Or
         } else {
             OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), p, false, hov, false, false);
         }
+        int tw = ChromeText.width(canvas, label);
+        int ty = active
+                ? ChromeText.centeredY(r.y() + 1, r.height() - 1, canvas)
+                : ChromeText.centeredButtonY(r.y(), r.height(), canvas);
+        int ink = active
+                ? accent
+                : OreUiPaint.isInvertedHover(p, hov) ? p.textOnAccent() : (hov ? p.textPrimary() : p.textMuted());
         ChromeText.draw(
             canvas,
             label,
-            r.x() + 4,
-            ChromeText.centeredY(r.y(), r.height(), canvas),
-            active ? accent : (hov ? p.textPrimary() : p.textMuted())
+            r.x() + Math.max(2, (r.width() - tw) / 2),
+            ty,
+            ink
         );
         return r;
     }
@@ -927,22 +949,23 @@ public final class ExecutionDiagnosticsDrawerWidget extends Widget implements Or
         int mouseY
     ) {
         boolean hov = r.contains(mouseX, mouseY);
-        int accent = alert ? p.ruleHardBan() : p.focusRing();
         if (active) {
-            OreUiPaint.selectedToggle(canvas, r.x(), r.y(), r.width(), r.height(), p, hov);
-            canvas.fill(r.x() + 1, r.bottom() - 2, Math.max(1, r.width() - 2), 2, accent);
+            OreUiPaint.selectedSolid(canvas, r.x(), r.y(), r.width(), r.height(), p, hov);
         } else {
-            canvas.fill(r.x(), r.y(), r.width(), r.height(), hov ? p.dockSurface() : p.recessedSurface());
-            canvas.strokeRect(r.x(), r.y(), r.width(), r.height(), OreUiPaint.cardDivider(p), 1);
+            OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), p, false, hov, false, false);
         }
-        int textColor = alert ? p.ruleHardBan() : (active ? p.textPrimary() : (hov ? p.textPrimary() : p.textMuted()));
+        int textColor = active
+                ? OreUiPaint.selectedSolidTextColor(p)
+                : OreUiPaint.isInvertedHover(p, hov)
+                        ? p.textOnAccent()
+                        : (alert ? p.ruleHardBan() : (hov ? p.textPrimary() : p.textMuted()));
         Component fitted = CoPilotPaint.fit(canvas, label, Math.max(8, r.width() - 8));
         int tw = ChromeText.width(canvas, fitted);
         ChromeText.draw(
             canvas,
             fitted,
             r.x() + Math.max(4, (r.width() - tw) / 2),
-            ChromeText.centeredY(r.y(), r.height(), canvas),
+            ChromeText.centeredButtonY(r.y(), r.height(), canvas),
             textColor
         );
     }
@@ -958,12 +981,13 @@ public final class ExecutionDiagnosticsDrawerWidget extends Widget implements Or
     ) {
         boolean hov = r.contains(mouseX, mouseY);
         OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), p, false, hov, primary, false);
+        int tw = ChromeText.width(canvas, label);
         ChromeText.draw(
             canvas,
             label,
-            r.x() + 5,
-            ChromeText.centeredY(r.y(), r.height(), canvas),
-            primary ? p.textOnAccent() : (hov ? p.textPrimary() : p.textSecondary())
+            r.x() + Math.max(3, (r.width() - tw) / 2),
+            ChromeText.centeredButtonY(r.y(), r.height(), canvas),
+            primary ? p.textOnAccent() : OreUiPaint.buttonTextColor(p, hov)
         );
     }
 }

@@ -257,9 +257,9 @@ public final class ExecutionMaterialsOptionsPopoverWidget extends Widget impleme
                     r,
                     mode,
                     p,
-                    sel ? CirrusTextures.Icon.databaseSelect : CirrusTextures.Icon.databaseUnselect,
-                    11,
-                    11,
+                    CirrusTextures.Icon.databaseUnselect,
+                    12,
+                    12,
                     sel,
                     false,
                     true,
@@ -268,10 +268,16 @@ public final class ExecutionMaterialsOptionsPopoverWidget extends Widget impleme
                 );
             } else if (filters[i] == ExecutionMaterialsPanelWidget.FilterMode.missing) {
                 boolean hov = r.contains(mouseX, mouseY);
-                OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), p, sel, hov, false, false);
+                if (sel) {
+                    OreUiPaint.selectedToggle(canvas, r.x(), r.y(), r.width(), r.height(), p, hov);
+                } else {
+                    OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), p, false, hov, false, false);
+                }
                 int cx = r.x() + r.width() / 2;
-                int cy = r.y() + (r.height() - 2) / 2;
-                int ink = sel ? p.ruleHardBan() : (hov ? p.ruleHardBan() : p.textSecondary());
+                int cy = r.y() + (r.height() - (sel ? 0 : 2)) / 2;
+                int ink = sel
+                        ? p.ruleHardBan()
+                        : OreUiPaint.isInvertedHover(p, hov) ? p.textOnAccent() : (hov ? p.ruleHardBan() : p.textSecondary());
                 canvas.strokeRect(cx - 4, cy - 4, 9, 9, ink, 1);
                 canvas.fill(cx, cy - 2, 1, 3, ink);
                 canvas.fill(cx, cy + 2, 1, 1, ink);
@@ -282,8 +288,8 @@ public final class ExecutionMaterialsOptionsPopoverWidget extends Widget impleme
                     mode,
                     p,
                     CirrusTextures.Icon.finished,
-                    11,
-                    11,
+                    12,
+                    12,
                     sel,
                     false,
                     true,

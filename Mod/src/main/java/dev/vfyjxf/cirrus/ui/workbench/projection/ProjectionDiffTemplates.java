@@ -8,7 +8,9 @@ import dev.vfyjxf.cirrus.api.recipe.content.TagStackContent;
 import dev.vfyjxf.cirrus.api.recipe.content.TypedStackListContent;
 import dev.vfyjxf.cirrus.api.recipe.content.ValueContent;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
+import dev.vfyjxf.cirrus.api.recipe.content.complex.EnergyToolContent;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.FluidContainerContent;
+import dev.vfyjxf.cirrus.api.recipe.content.complex.ToolUsageContent;
 import dev.vfyjxf.cirrus.api.recipe.projection.SlotAddress;
 import dev.vfyjxf.cirrus.api.recipe.projection.SlotChannel;
 import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.SlotDiff;
@@ -23,15 +25,25 @@ import dev.vfyjxf.cirrus.ui.workbench.value.ValueTypeVisual;
 import dev.vfyjxf.cirrus.ui.workbench.value.ValueTypeVisualRegistry;
 import dev.vfyjxf.cirrus.util.NumberUtils;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
+import net.minecraft.core.component.DataComponentPatch;
+import net.minecraft.core.component.DataComponentType;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
@@ -130,7 +142,7 @@ public final class ProjectionDiffTemplates {
         if (content instanceof ValueContent<?> val) {
             return valueMeter.describeSingle(val);
         }
-        if (content instanceof DurabilityContent) {
+        if (content instanceof ToolUsageContent) {
             return durability.describeSingle(content);
         }
         if (isFluidOrContainer(content)) {
@@ -153,8 +165,8 @@ public final class ProjectionDiffTemplates {
         if (content instanceof ValueContent<?> val) {
             return ValueTypeVisualRegistry.resolve(val.type()).displayName();
         }
-        if (content instanceof DurabilityContent dc) {
-            return contentTitle(dc.ingredient());
+        if (content instanceof ToolUsageContent tc) {
+            return contentTitle(tc.ingredient());
         }
         if (content instanceof FluidContainerContent fc) {
             return Component.literal(fluidContainerName(fc));
@@ -306,8 +318,8 @@ public final class ProjectionDiffTemplates {
             return;
         }
         OreUiPaint.slot(canvas, x, y, size, palette);
-        if (content instanceof DurabilityContent dc) {
-            int durAccent = dc.consumesWholeTool() ? palette.diffRemoved() : palette.costH();
+        if (content instanceof ToolUsageContent tc) {
+            int durAccent = tc.consumesWholeTool() ? palette.diffRemoved() : palette.costH();
             canvas.strokeRect(x, y, size, size, OreUiPaint.withAlpha(durAccent, 0.78f), 1);
         } else if (fluidTankChrome) {
             int tankAccent = palette.costP();
@@ -482,7 +494,7 @@ public final class ProjectionDiffTemplates {
     }
 
     private static boolean hasDurabilityContent(@Nullable RecipeContent before, @Nullable RecipeContent after) {
-        return before instanceof DurabilityContent || after instanceof DurabilityContent;
+        return before instanceof ToolUsageContent || after instanceof ToolUsageContent;
     }
 
     //endregion
@@ -847,26 +859,36 @@ public final class ProjectionDiffTemplates {
             return hasDurabilityContent(input.before(), input.after());
         }
 
-        private static @Nullable DurabilityContent activeDurability(DiffInput input) {
-            if (input.after() instanceof DurabilityContent dc) {
-                return dc;
+        private static @Nullable ToolUsageContent activeToolUsage(DiffInput input) {
+            if (input.after() instanceof ToolUsageContent tc) {
+                return tc;
             }
-            if (input.before() instanceof DurabilityContent dc) {
-                return dc;
+            if (input.before() instanceof ToolUsageContent tc) {
+                return tc;
             }
             return null;
         }
 
+        private static String unitFor(ToolUsageContent tool) {
+            return tool instanceof EnergyToolContent
+                    ? "FE"
+                    : tr("cirrus.ui.projection.dur_unit", "dur");
+        }
+
         @Override
         public int accentColor(DiffInput input, CirrusPalette palette) {
-            DurabilityContent dc = activeDurability(input);
-            return dc != null && dc.consumesWholeTool() ? palette.diffRemoved() : palette.costH();
+            ToolUsageContent tc = activeToolUsage(input);
+            return tc != null && tc.consumesWholeTool() ? palette.diffRemoved() : palette.costH();
         }
 
         @Override
         public String formatHeader(DiffInput input) {
+            ToolUsageContent tc = activeToolUsage(input);
+            String label = tc instanceof EnergyToolContent
+                    ? tr("cirrus.ui.projection.kv_energy_tool_cost", "Powered Tool Energy")
+                    : tr("cirrus.ui.projection.durability_label", "Durability");
             return sideTag(input.address()) + " " + input.address().shortLabel()
-                    + " \u00b7 " + tr("cirrus.ui.projection.durability_label", "Durability")
+                    + " \u00b7 " + label
                     + " \u00b7 " + statusVerb(input.status(), input.movedFrom());
         }
 
@@ -874,46 +896,47 @@ public final class ProjectionDiffTemplates {
         public String formatDetail(DiffInput input) {
             RecipeContent before = input.before();
             RecipeContent after = input.after();
-            String durUnit = tr("cirrus.ui.projection.dur_unit", "dur");
-            if (before instanceof DurabilityContent bdc && after instanceof DurabilityContent adc) {
-                String toolName = contentTitle(adc.ingredient()).getString();
-                String life = adc.maxDurability() > 0
-                        ? " \u00b7 " + tr("cirrus.ui.projection.uses_per_tool", "%s uses/tool", adc.usesPerTool())
+            if (before instanceof ToolUsageContent btc && after instanceof ToolUsageContent atc) {
+                String toolName = contentTitle(atc.ingredient()).getString();
+                String unit = unitFor(atc);
+                String life = atc.maxCapacity() > 0L
+                        ? " \u00b7 " + tr("cirrus.ui.projection.uses_per_tool", "%s uses/tool", atc.usesPerTool())
                         : "";
-                return toolName + " (-" + bdc.durabilityCost() + " " + durUnit + " \u2192 -" + adc.durabilityCost() + " " + durUnit + life + ")";
+                return toolName + " (-" + btc.usageCost() + " " + unitFor(btc) + " \u2192 -" + atc.usageCost() + " " + unit + life + ")";
             }
-            if (after instanceof DurabilityContent adc) {
-                String toolName = contentTitle(adc.ingredient()).getString();
-                String life = adc.maxDurability() > 0
-                        ? " \u00b7 " + tr("cirrus.ui.projection.uses_per_tool", "%s uses/tool", adc.usesPerTool())
+            if (after instanceof ToolUsageContent atc) {
+                String toolName = contentTitle(atc.ingredient()).getString();
+                String unit = unitFor(atc);
+                String life = atc.maxCapacity() > 0L
+                        ? " \u00b7 " + tr("cirrus.ui.projection.uses_per_tool", "%s uses/tool", atc.usesPerTool())
                         : "";
                 if (before != null) {
-                    return toolName + " \u2192 " + toolName + " (-" + adc.durabilityCost() + " " + durUnit + life + ")";
+                    return toolName + " \u2192 " + toolName + " (-" + atc.usageCost() + " " + unit + life + ")";
                 }
-                return toolName + " (-" + adc.durabilityCost() + " " + durUnit + life + ")";
+                return toolName + " (-" + atc.usageCost() + " " + unit + life + ")";
             }
-            if (before instanceof DurabilityContent bdc) {
-                String toolName = contentTitle(bdc.ingredient()).getString();
-                return toolName + " (-" + bdc.durabilityCost() + " " + durUnit + ")";
+            if (before instanceof ToolUsageContent btc) {
+                String toolName = contentTitle(btc.ingredient()).getString();
+                return toolName + " (-" + btc.usageCost() + " " + unitFor(btc) + ")";
             }
             return stackSlot.formatDetail(input);
         }
 
         @Override
         public String formatBadge(DiffInput input) {
-            DurabilityContent dc = activeDurability(input);
-            if (dc != null) {
-                return "-" + dc.durabilityCost() + " " + tr("cirrus.ui.projection.dur_unit", "dur");
+            ToolUsageContent tc = activeToolUsage(input);
+            if (tc != null) {
+                return "-" + tc.usageCost() + " " + unitFor(tc);
             }
             return input.defaultBadge();
         }
 
         @Override
         public String describeSingle(RecipeContent content) {
-            if (content instanceof DurabilityContent dc) {
-                String toolName = contentTitle(dc.ingredient()).getString();
-                String countTail = dc.amount() > 1L ? " \u00d7" + dc.amount() : "";
-                return toolName + " (-" + dc.durabilityCost() + " " + tr("cirrus.ui.projection.dur_unit", "dur") + ")" + countTail;
+            if (content instanceof ToolUsageContent tc) {
+                String toolName = contentTitle(tc.ingredient()).getString();
+                String countTail = tc.amount() > 1L ? " \u00d7" + tc.amount() : "";
+                return toolName + " (-" + tc.usageCost() + " " + unitFor(tc) + ")" + countTail;
             }
             return stackSlot.describeSingle(content);
         }
@@ -925,8 +948,8 @@ public final class ProjectionDiffTemplates {
 
         @Override
         public int extraBodyHeight(DiffInput input) {
-            DurabilityContent dc = activeDurability(input);
-            return dc != null && dc.maxDurability() > 0 ? 10 : 0;
+            ToolUsageContent tc = activeToolUsage(input);
+            return tc != null && tc.maxCapacity() > 0L ? 10 : 0;
         }
 
         @Override
@@ -955,16 +978,16 @@ public final class ProjectionDiffTemplates {
             CirrusPalette palette,
             WorkbenchThemeMode theme
         ) {
-            DurabilityContent dc = activeDurability(input);
-            if (dc == null || width < 28 || height < 8) {
+            ToolUsageContent tc = activeToolUsage(input);
+            if (tc == null || width < 28 || height < 8) {
                 return;
             }
-            int max = dc.maxDurability();
-            if (max <= 0) {
+            long max = tc.maxCapacity();
+            if (max <= 0L) {
                 return;
             }
-            int cost = dc.durabilityCost();
-            float costFrac = Math.max(0.0f, Math.min(1.0f, (float) cost / (float) max));
+            long cost = tc.usageCost();
+            float costFrac = Math.max(0.0f, Math.min(1.0f, (float) ((double) cost / (double) max)));
             float remainingFrac = Math.max(0.0f, 1.0f - costFrac);
             int barW = Math.min(width, 200);
             int topY = y + 2;
@@ -972,11 +995,11 @@ public final class ProjectionDiffTemplates {
             // Top track: full tool capacity with highlighted per-craft cost slice at the right end.
             canvas.fill(x, topY, barW, 2, OreUiPaint.meterTrack(palette));
             int costPx = Math.min(barW, Math.max(3, Math.round(barW * costFrac)));
-            int costAccent = dc.consumesWholeTool() ? palette.diffRemoved() : palette.costH();
+            int costAccent = tc.consumesWholeTool() ? palette.diffRemoved() : palette.costH();
             canvas.fill(x + barW - costPx, topY, costPx, 2, costAccent);
 
             // Bottom segmented bar: remaining life after 1 craft.
-            int barColor = dc.consumesWholeTool()
+            int barColor = tc.consumesWholeTool()
                     ? palette.diffRemoved()
                     : remainingFrac > 0.5f ? palette.diffAdded() : palette.costH();
             ValueTypeGaugeRenderer
@@ -1242,6 +1265,10 @@ public final class ProjectionDiffTemplates {
                 if (input.status() == SlotDiff.DiffStatus.adjusted) {
                     return contentTitle(after).getString() + " " + before.amount() + " \u2192 " + after.amount();
                 }
+                String dataDiff = describeItemComponentDiff(before, after);
+                if (dataDiff != null) {
+                    return describeSingle(after) + " (" + dataDiff + ")";
+                }
                 return describeSingle(before) + " \u2192 " + describeSingle(after);
             }
             return "";
@@ -1256,6 +1283,55 @@ public final class ProjectionDiffTemplates {
         public String describeSingle(RecipeContent content) {
             String name = contentTitle(content).getString();
             return name + " \u00d7" + content.amount() + formatChanceSuffix(content.chance());
+        }
+
+        private static @Nullable String describeItemComponentDiff(RecipeContent before, RecipeContent after) {
+            if (!(before instanceof StackContent<?, ?> bsc)
+                    || !bsc.isItem()
+                    || !(after instanceof StackContent<?, ?> asc)
+                    || !asc.isItem()) {
+                return null;
+            }
+            if (before.amount() != after.amount() || Math.abs(before.chance() - after.chance()) > 0.0001f) {
+                return null;
+            }
+            ItemStack bStack = bsc.<Item, ItemStack>cast().content().value();
+            ItemStack aStack = asc.<Item, ItemStack>cast().content().value();
+            if (!ItemStack.isSameItem(bStack, aStack)) {
+                return null;
+            }
+            DataComponentPatch bPatch = bStack.getComponentsPatch();
+            DataComponentPatch aPatch = aStack.getComponentsPatch();
+            if (Objects.equals(bPatch, aPatch)) {
+                return null;
+            }
+            Set<String> changed = new LinkedHashSet<>();
+            for (Map.Entry<DataComponentType<?>, Optional<?>> entry : aPatch.entrySet()) {
+                if (!Objects.equals(bPatch.get(entry.getKey()), entry.getValue())) {
+                    changed.add(componentShortName(entry.getKey()));
+                }
+            }
+            for (Map.Entry<DataComponentType<?>, Optional<?>> entry : bPatch.entrySet()) {
+                if (aPatch.get(entry.getKey()) == null) {
+                    changed.add(componentShortName(entry.getKey()));
+                }
+            }
+            if (changed.isEmpty()) {
+                return tr("cirrus.ui.projection.data_updated_generic", "data updated");
+            }
+            String joined = String.join(", ", changed.stream().limit(3).toList());
+            if (changed.size() > 3) {
+                joined += " (+" + (changed.size() - 3) + ")";
+            }
+            return tr("cirrus.ui.projection.data_updated", "data updated: %s", joined);
+        }
+
+        private static String componentShortName(DataComponentType<?> type) {
+            ResourceLocation key = BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(type);
+            if (key == null) {
+                return "data";
+            }
+            return key.getPath().replace('_', ' ');
         }
 
         @Override

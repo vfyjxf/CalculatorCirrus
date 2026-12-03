@@ -11,7 +11,7 @@ import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.StackContent;
 import dev.vfyjxf.cirrus.api.recipe.content.StackListContent;
 import dev.vfyjxf.cirrus.api.recipe.content.TypedStackListContent;
-import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
+import dev.vfyjxf.cirrus.api.recipe.content.complex.ToolUsageContent;
 import dev.vfyjxf.cirrus.api.recipe.render.RecipeDisplaySlot;
 import dev.vfyjxf.cirrus.internal.integration.jei.JeiPlanBookmarkBridge;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
@@ -125,8 +125,8 @@ public final class RecipeDisplayRenderer {
         if (content == null || content.isEmpty()) {
             return List.of();
         }
-        if (content instanceof DurabilityContent durability) {
-            return expandCandidateStacks(durability.ingredient());
+        if (content instanceof ToolUsageContent tool) {
+            return expandCandidateStacks(tool.ingredient());
         }
         if (content instanceof StackContent<?, ?> stackContent) {
             ContentStack<?, ?> stack = stackContent.content();

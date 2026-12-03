@@ -1337,10 +1337,23 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
             lastClickTimeMs = nowMs;
             Set<String> nextSelection = selectionFor(node.stepId(), isShiftDownSafe(input));
             applySelection(nextSelection);
-            draggingStepIds = Set.of(node.stepId());
-            drag.press(DagDragState.Mode.nodeDrag, local.x, local.y);
-            captureDragOffsets(draggingStepIds);
-            drag.anchor(node.stepId());
+            boolean isInnerLoopCard = cycleParentOf(node.stepId()) != null;
+            boolean expandedInteriorClick = false;
+            if (node.expandedLoop()) {
+                float[] world = viewport.screenToWorld((float) local.x, (float) local.y);
+                expandedInteriorClick = !StepNodeCardRenderer.expandedCycleHeaderBounds(node)
+                        .contains(world[0], world[1]);
+            }
+            if (isInnerLoopCard || expandedInteriorClick) {
+                draggingStepIds = Set.of();
+                cancelCameraAnimation();
+                drag.press(DagDragState.Mode.panning, local.x, local.y);
+            } else {
+                draggingStepIds = Set.of(node.stepId());
+                drag.press(DagDragState.Mode.nodeDrag, local.x, local.y);
+                captureDragOffsets(draggingStepIds);
+                drag.anchor(node.stepId());
+            }
             context.consume();
             return EventDispatch.consumed;
         }
@@ -3211,13 +3224,17 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                         } else {
                             innerDimmed = outerDimmed && !innerHovered && !innerSelected;
                         }
+                        long batchesPerIter = innerBox.step() instanceof CraftStep cs ? Math.max(1L, cs.batches()) : 1L;
+                        if (data.cycleAnalysis() != null && innerIdx < data.cycleAnalysis().steps().size()) {
+                            batchesPerIter = data.cycleAnalysis().steps().get(innerIdx).batchesPerIter();
+                        }
                         StepNodeCardRenderer.CardState innerState = new StepNodeCardRenderer.CardState(
                             innerHovered,
                             innerSelected,
                             innerDimmed,
                             innerUpstream,
                             innerDownstream
-                        );
+                        ).withCycleStep(innerIdx, batchesPerIter);
                         StepNodeCardRenderer.CardScrollOffsets innerScroll = resolveCardScrollOffsets(innerBox.stepId());
                         StepNodeCardRenderer.drawWithoutHotspots(
                             canvas,
@@ -3231,20 +3248,6 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                             0.96f,
                             innerScroll
                         );
-                        if (lodBlend.detail() > 0.02f) {
-                            long batchesPerIter = innerBox.step() instanceof CraftStep cs ? Math.max(1L, cs.batches()) : 1L;
-                            if (data.cycleAnalysis() != null && innerIdx < data.cycleAnalysis().steps().size()) {
-                                batchesPerIter = data.cycleAnalysis().steps().get(innerIdx).batchesPerIter();
-                            }
-                            StepNodeCardRenderer.drawInnerCycleStepBadge(
-                                canvas,
-                                innerBox,
-                                innerIdx,
-                                batchesPerIter,
-                                palette,
-                                (innerDimmed ? 0.35f : 0.96f) * lodBlend.detail()
-                            );
-                        }
                     }
                 }
             }
@@ -4362,72 +4365,98 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
             float wy = (float) viewport.screenToWorldY(localY);
             FloatPos delta = visualDragDelta(node.stepId());
             DagNodeBox box = delta == null ? node : shifted(node, delta);
-            if (node.step() instanceof CycleLoopStep) {
-                if (node.expandedLoop() && StepNodeCardRenderer.focusLoopButton(box).contains(wx, wy)) {
+            if (node.step() instanceof CycleLoopStep && node.expandedLoop()) {
+                StepNodeCardRenderer.StepVisuals loopData = visuals
+                        .getOrDefault(node.stepId(), StepNodeCardRenderer.StepVisuals.empty());
+                float zoom = viewport.zoom();
+                boolean allowSubRegions = DagLodLevel.forZoom(zoom) != DagLodLevel.macro
+                        && zoom >= subRegionTooltipMinZoom;
+                if (StepNodeCardRenderer.focusLoopButton(box).contains(wx, wy)) {
                     return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.node.cycle_focus_hint"))
                             .badge(Component.literal("FOCUS"), OreUiRichTooltip.Tone.accent)
                             .build();
                 }
                 if (StepNodeCardRenderer.expandButton(box).contains(wx, wy)) {
                     return OreUiRichTooltip.builder(
-                        Component.translatable(
-                            node.expandedLoop()
-                                    ? "cirrus.ui.workbench.flow.node.cycle_collapse_hint"
-                                    : "cirrus.ui.workbench.flow.node.cycle_expand_hint"
-                        )
-                    ).badge(Component.literal(node.expandedLoop() ? "COLLAPSE" : "EXPAND"), OreUiRichTooltip.Tone.accent)
+                        Component.translatable("cirrus.ui.workbench.flow.node.cycle_collapse_hint")
+                    ).badge(Component.literal("COLLAPSE"), OreUiRichTooltip.Tone.accent)
                             .build();
                 }
-                if (node.expandedLoop()) {
-                    DagEdgeRoute loopEdge = activeSpatialIndex(result)
-                            .edgeAt(localX, localY, viewport, DagHitTester.edgeTolerancePx);
-                    if (loopEdge != null && loopEdge.kind().isCycleInternal()) {
-                        return DagEdgeRenderer.edgeTooltip(loopEdge, resolver, palette);
-                    }
+                DagEdgeRoute loopEdge = activeSpatialIndex(result)
+                        .edgeAt(localX, localY, viewport, DagHitTester.edgeTolerancePx);
+                if (loopEdge != null && loopEdge.kind().isCycleInternal()) {
+                    return DagEdgeRenderer.edgeTooltip(loopEdge, resolver, palette);
                 }
-            }
-            StepNodeCardRenderer.StepVisuals data = visuals
-                    .getOrDefault(node.stepId(), StepNodeCardRenderer.StepVisuals.empty());
-            float zoom = viewport.zoom();
-            boolean allowSubRegions = DagLodLevel.forZoom(zoom) != DagLodLevel.macro
-                    && zoom >= subRegionTooltipMinZoom;
-            if (allowSubRegions) {
-                StepNodeCardRenderer.CardSubRegion subRegion = StepNodeCardRenderer.hitTestSubRegion(
+                StepNodeCardRenderer.CardSubRegion baySlot = StepNodeCardRenderer.hitTestSubRegion(
                     box,
-                    data,
+                    loopData,
                     peekCardScrollOffsets(node.stepId()),
                     safeMinecraftFont(),
                     wx,
                     wy
                 );
-                if (subRegion != null) {
-                    DagSpatialIndex spatialIdx = activeSpatialIndex(result);
-                    int up = spatialIdx.upstreamCount(node.stepId());
-                    int down = spatialIdx.downstreamCount(node.stepId());
-                    return switch (subRegion) {
-                        case StepNodeCardRenderer.CardSubRegion.MachineAnchor anchor -> DagRichTooltips.machineSelector(
-                            node,
-                            data.machine() == null ? data.withActiveMachine(anchor.machine()) : data,
-                            resolver,
-                            palette,
-                            picked -> handleMachineTooltipPick(node, picked)
-                        );
-                        case StepNodeCardRenderer.CardSubRegion.ResourceSlot slot ->
-                            DagRichTooltips.cardSlotTooltip(node, data, slot, resolver, palette);
-                        case StepNodeCardRenderer.CardSubRegion.FlowBridge ignored ->
-                            DagRichTooltips.cardFlowTooltip(node, data, resolver, palette, up, down);
-                        case StepNodeCardRenderer.CardSubRegion.ValuePill pill ->
-                            DagRichTooltips.cardValueTooltip(node, data, pill.telemetry(), palette);
-                        case StepNodeCardRenderer.CardSubRegion.StepTime time ->
-                            DagRichTooltips.cardStepTimeTooltip(node, time.activeSeconds(), time.waitSeconds(), palette);
-                        case StepNodeCardRenderer.CardSubRegion.AdvisoryTag adv ->
-                            DagRichTooltips.cardAdvisoryTooltip(node, adv.advisory(), palette);
-                        case StepNodeCardRenderer.CardSubRegion.ContextTag ctx ->
-                            DagRichTooltips.cardContextTooltip(node, ctx.entry(), palette);
-                    };
+                if (baySlot instanceof StepNodeCardRenderer.CardSubRegion.ResourceSlot slot) {
+                    return DagRichTooltips.cardSlotTooltip(node, loopData, slot, resolver, palette);
                 }
+                StepNodeCardRenderer.ExpandedCycleChromeRegion chrome = StepNodeCardRenderer
+                        .hitTestExpandedCycleChrome(box, loopData, wx, wy);
+                if (chrome == StepNodeCardRenderer.ExpandedCycleChromeRegion.header) {
+                    return stepRichTooltip(result, node, palette, allowSubRegions);
+                }
+                if (chrome != null) {
+                    return DagRichTooltips.expandedCycleChromeTooltip(node, chrome, loopData, resolver, palette);
+                }
+                // Blank interior inside expanded loop subgraph: fall through to routed edges, or return null.
+            } else {
+                if (node.step() instanceof CycleLoopStep && StepNodeCardRenderer.expandButton(box).contains(wx, wy)) {
+                    return OreUiRichTooltip.builder(
+                        Component.translatable("cirrus.ui.workbench.flow.node.cycle_expand_hint")
+                    ).badge(Component.literal("EXPAND"), OreUiRichTooltip.Tone.accent)
+                            .build();
+                }
+                StepNodeCardRenderer.StepVisuals data = visuals
+                        .getOrDefault(node.stepId(), StepNodeCardRenderer.StepVisuals.empty());
+                float zoom = viewport.zoom();
+                boolean allowSubRegions = DagLodLevel.forZoom(zoom) != DagLodLevel.macro
+                        && zoom >= subRegionTooltipMinZoom;
+                if (allowSubRegions) {
+                    StepNodeCardRenderer.CardSubRegion subRegion = StepNodeCardRenderer.hitTestSubRegion(
+                        box,
+                        data,
+                        peekCardScrollOffsets(node.stepId()),
+                        safeMinecraftFont(),
+                        wx,
+                        wy
+                    );
+                    if (subRegion != null) {
+                        DagSpatialIndex spatialIdx = activeSpatialIndex(result);
+                        int up = spatialIdx.upstreamCount(node.stepId());
+                        int down = spatialIdx.downstreamCount(node.stepId());
+                        return switch (subRegion) {
+                            case StepNodeCardRenderer.CardSubRegion.MachineAnchor anchor -> DagRichTooltips.machineSelector(
+                                node,
+                                data.machine() == null ? data.withActiveMachine(anchor.machine()) : data,
+                                resolver,
+                                palette,
+                                picked -> handleMachineTooltipPick(node, picked)
+                            );
+                            case StepNodeCardRenderer.CardSubRegion.ResourceSlot slot ->
+                                DagRichTooltips.cardSlotTooltip(node, data, slot, resolver, palette);
+                            case StepNodeCardRenderer.CardSubRegion.FlowBridge ignored ->
+                                DagRichTooltips.cardFlowTooltip(node, data, resolver, palette, up, down);
+                            case StepNodeCardRenderer.CardSubRegion.ValuePill pill ->
+                                DagRichTooltips.cardValueTooltip(node, data, pill.telemetry(), palette);
+                            case StepNodeCardRenderer.CardSubRegion.StepTime time ->
+                                DagRichTooltips.cardStepTimeTooltip(node, time.activeSeconds(), time.waitSeconds(), palette);
+                            case StepNodeCardRenderer.CardSubRegion.AdvisoryTag adv ->
+                                DagRichTooltips.cardAdvisoryTooltip(node, adv.advisory(), palette);
+                            case StepNodeCardRenderer.CardSubRegion.ContextTag ctx ->
+                                DagRichTooltips.cardContextTooltip(node, ctx.entry(), palette);
+                        };
+                    }
+                }
+                return stepRichTooltip(result, node, palette, allowSubRegions);
             }
-            return stepRichTooltip(result, node, palette, allowSubRegions);
         }
 
         // 4. Hovered DAG edge.

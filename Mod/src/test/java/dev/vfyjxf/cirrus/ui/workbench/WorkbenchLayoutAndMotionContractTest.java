@@ -263,8 +263,8 @@ class WorkbenchLayoutAndMotionContractTest {
         Scene scene = mount(shell, 1280, 720);
         try {
             TopCommandDockWidget topDock = chrome(shell, TopCommandDockWidget.class);
-            assertEquals(20, topDock.liveStockToggle().width());
-            assertEquals(13, topDock.liveStockToggle().height());
+            assertEquals(TopCommandDockWidget.liveStockToggleWidth, topDock.liveStockToggle().width());
+            assertEquals(TopCommandDockWidget.liveStockToggleHeight, topDock.liveStockToggle().height());
             assertFalse(topDock.searchField().visible());
             topDock.toggleSearchExpanded();
             relayout(scene);

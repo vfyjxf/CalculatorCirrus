@@ -16,7 +16,7 @@ import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentVisual;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentVisualCache;
 import dev.vfyjxf.cirrus.api.recipe.content.StackContent;
 import dev.vfyjxf.cirrus.api.recipe.content.ValueContent;
-import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
+import dev.vfyjxf.cirrus.api.recipe.content.complex.ToolUsageContent;
 import dev.vfyjxf.cirrus.api.recipe.database.CustomRecipeDatabase;
 import dev.vfyjxf.cirrus.api.recipe.database.DatabaseCategoryTree;
 import dev.vfyjxf.cirrus.api.recipe.database.DatabaseDefinition;
@@ -29,12 +29,16 @@ import dev.vfyjxf.cirrus.api.recipe.database.RecipeDatabaseIndex;
 import dev.vfyjxf.cirrus.api.recipe.database.RecipeDatabaseRecord;
 import dev.vfyjxf.cirrus.api.recipe.database.RecipeDatabaseResult;
 import dev.vfyjxf.cirrus.api.recipe.database.RecipeDatabaseWorkspace;
+import dev.vfyjxf.cirrus.api.recipe.projection.ChanceNormalizationMode;
 import dev.vfyjxf.cirrus.api.recipe.projection.ExecutionContext;
 import dev.vfyjxf.cirrus.api.recipe.projection.ExecutionContextKey;
 import dev.vfyjxf.cirrus.api.recipe.projection.GridSpec;
+import dev.vfyjxf.cirrus.api.recipe.projection.HeuristicCandidate;
 import dev.vfyjxf.cirrus.api.recipe.projection.ProjectedRecipe;
 import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionKeys;
+import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionOverrideSnapshot;
 import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionPlugin;
+import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionRuleOverride;
 import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionSlot;
 import dev.vfyjxf.cirrus.api.recipe.projection.RecipeProjection;
 import dev.vfyjxf.cirrus.api.recipe.projection.SlotAddress;
@@ -67,6 +71,7 @@ import dev.vfyjxf.cirrus.api.search.SearchTerm;
 import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusContentBridge;
 import dev.vfyjxf.cirrus.recipe.execution.ExecutionTargetRecipeState;
+import dev.vfyjxf.cirrus.recipe.projection.BuiltinProjectionOptions;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusScroll;
@@ -76,6 +81,7 @@ import dev.vfyjxf.cirrus.ui.CirrusThemeTextures;
 import dev.vfyjxf.cirrus.ui.CirrusUiAsync;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
+import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.execution.overlay.ExecutionOverlayOpenState;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayUi;
@@ -146,10 +152,12 @@ import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.inventory.tooltip.TooltipComponent;
+import net.minecraft.world.item.ItemStack;
 import net.neoforged.fml.loading.FMLPaths;
 import org.eclipse.collections.api.factory.Lists;
 import org.jspecify.annotations.Nullable;
@@ -358,6 +366,11 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
     private final ProjectionProfileStore projectionProfileStore = ProjectionProfileStore.instance();
     private String activeProjectionProfileId = ProjectionProfile.defaultId;
     private boolean projectionProfileDirty;
+    private String manualOverrideSlotKey = "";
+    private ProjectionRuleOverride.Action manualOverrideAction = ProjectionRuleOverride.Action.durabilityTool;
+    private long manualOverrideValue = 1L;
+    private @Nullable ScrollState projectionControlScrollState;
+    private @Nullable String projectionControlScrollRecipeKey;
     private Map<String, List<RecipeEntry<?>>> explicitEntries;
     private final boolean databaseScopedIndex;
     private String activeDatabaseId;
@@ -2824,35 +2837,66 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         List<ProjectionPlugin> detailPlugins,
         @Nullable ProjectionPlugin selected
     ) {
-        WidgetGroup<Widget> viewport = detailSubPanel(CirrusLangs.Calculator.Database.effectSettings.component());
-        viewport.useStyle(overflow(Overflow.HIDDEN), paddingRight(detailProjectionControlScrollbarWidth + 2));
+        WidgetGroup<Widget> panel = detailSubPanel(CirrusLangs.Calculator.Database.effectSettings.component());
+        panel.useStyle(overflow(Overflow.HIDDEN));
+
+        WidgetGroup<Widget> scrollBody = new WidgetGroup<>();
+        scrollBody.setInteractive(true);
+        scrollBody.useStyle(
+            flexColumn(),
+            gap(4),
+            flexGrow(1),
+            flexShrink(1),
+            flexBasisPx(0f),
+            minWidth(0),
+            minHeight(0),
+            paddingRight(detailProjectionControlScrollbarWidth + 3)
+        );
+
+        String recipeKey = selectedRecipeDetail == null ? null : String.valueOf(selectedRecipeDetail.recipe().id());
+        float savedScrollY = 0f;
+        if (projectionControlScrollState != null && Objects.equals(recipeKey, projectionControlScrollRecipeKey)) {
+            savedScrollY = projectionControlScrollState.targetScrollY();
+        }
+        projectionControlScrollRecipeKey = recipeKey;
 
         CirrusThemeTextures initialTextures = CirrusUiTheme.textures(this);
-        ScrollState scrollState = CirrusScroll.longVerticalState(10).smooth(true).smoothSpeed(0.35f)
+        ScrollState scrollState = CirrusScroll.longVerticalState(12).smooth(true).smoothSpeed(0.22f)
                 .trackTexture(initialTextures.scrollTrack()).thumbTexture(initialTextures.scrollThumb())
-                .scrollbarWidth(detailProjectionControlScrollbarWidth).minThumbSize(14).viewportInset(2, 1, 2, 0);
-        scrollState.showScrollbar(
-            detailPlugins.size() > 3 || (selected != null && optionsForPlugin(selected, projection).size() > 3)
-        );
-        viewport.useEffect(UIEffects.scrollable(scrollState));
-        viewport.onMount((scene, context, handle) -> CirrusUiTheme.bindThemeListener(viewport, handle, () -> {
+                .scrollbarWidth(detailProjectionControlScrollbarWidth).minThumbSize(14).viewportInset(0, 0, 0, 0);
+        scrollState.showScrollbar(true);
+        float[] pendingRestoreY = {savedScrollY > 0f ? savedScrollY : -1f};
+        projectionControlScrollState = scrollState;
+        scrollBody.useEffect(UIEffects.scrollable(scrollState));
+        panel.onRender((canvas, mx, my, pt, self, ctx) -> {
+            if (pendingRestoreY[0] > 0f && scrollState.maxScrollY() > 0) {
+                scrollState.jumpTo(0f, pendingRestoreY[0]);
+                pendingRestoreY[0] = -1f;
+            }
+        });
+        scrollBody.onMount((scene, context, handle) -> CirrusUiTheme.bindThemeListener(scrollBody, handle, () -> {
             CirrusThemeTextures textures = CirrusUiTheme.textures(this);
             scrollState.trackTexture(textures.scrollTrack()).thumbTexture(textures.scrollThumb());
         }));
+        panel.addWidget(scrollBody);
 
         if (detailPlugins.isEmpty()) {
-            viewport.addWidget(
+            scrollBody.addWidget(
                 CirrusWrappedTextWidget.muted(CirrusLangs.Calculator.Database.pluginsNone).padding(2).maxLines(2)
             ).useStyle(heightOf(22), minWidth(0));
-            return viewport;
+            return panel;
         }
 
-        viewport.addWidget(projectionProfilePanel(selectedRecipeDetail));
-        viewport.addWidget(projectionPluginPanel(result, detailPlugins));
+        scrollBody.addWidget(projectionProfilePanel(selectedRecipeDetail));
+        scrollBody.addWidget(projectionPluginPanel(result, detailPlugins));
         if (selected != null) {
-            viewport.addWidget(projectionConfigurationPanel(selected, detailPlugins, projection));
+            scrollBody.addWidget(projectionConfigurationPanel(selected, detailPlugins, projection));
         }
-        return viewport;
+        Widget discoveryPanel = projectionDiscoveryAndOverridesPanel(selectedRecipeDetail, projection, result);
+        if (discoveryPanel != null) {
+            scrollBody.addWidget(discoveryPanel);
+        }
+        return panel;
     }
 
     private Widget projectionEffectMergeRow() {
@@ -2912,23 +2956,39 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         profileChoice.useStyle(flexGrow(1), heightOf(16), minWidth(40));
         selectRow.addWidget(profileChoice);
 
-        CirrusButtonWidget saveBtn = new CirrusButtonWidget(34, 16)
-                .label(Component.translatable(projectionProfileDirty ? "cirrus.ui.projection.profile_save_dirty" : "cirrus.ui.projection.profile_save"))
+        CirrusButtonWidget saveBtn = new CirrusButtonWidget(18, 16)
+                .icon(CirrusTextures.Icon.Projection.save)
+                .activeDot(() -> projectionProfileDirty)
                 .clickSound(true).onPress(this::saveCurrentProjectionProfile);
         saveBtn.useStyle(flexShrink(0));
-        saveBtn.onHoverTooltip((mx, my) -> Tooltip.create().add(Component.translatable("cirrus.ui.projection.profile_save_tip")));
+        saveBtn.onHoverTooltip(
+            (mx, my) -> Tooltip.create()
+                    .add(
+                        Component.translatable(
+                            projectionProfileDirty
+                                    ? "cirrus.ui.projection.profile_save_dirty"
+                                    : "cirrus.ui.projection.profile_save"
+                        ),
+                        Tooltip.title
+                    )
+                    .add(Component.translatable("cirrus.ui.projection.profile_save_tip"))
+        );
         selectRow.addWidget(saveBtn);
 
-        CirrusButtonWidget saveAsBtn = new CirrusButtonWidget(44, 16)
-                .label(Component.translatable("cirrus.ui.projection.profile_save_as"))
+        CirrusButtonWidget saveAsBtn = new CirrusButtonWidget(18, 16)
+                .icon(CirrusTextures.Icon.Projection.saveAs)
                 .clickSound(true).onPress(this::saveAsNewProjectionProfile);
         saveAsBtn.useStyle(flexShrink(0));
-        saveAsBtn.onHoverTooltip((mx, my) -> Tooltip.create().add(Component.translatable("cirrus.ui.projection.profile_save_as_tip")));
+        saveAsBtn.onHoverTooltip(
+            (mx, my) -> Tooltip.create()
+                    .add(Component.translatable("cirrus.ui.projection.profile_save_as"), Tooltip.title)
+                    .add(Component.translatable("cirrus.ui.projection.profile_save_as_tip"))
+        );
         selectRow.addWidget(saveAsBtn);
 
         if (!current.isDefault()) {
-            CirrusButtonWidget delBtn = new CirrusButtonWidget(16, 16)
-                    .label(Component.literal("×"))
+            CirrusButtonWidget delBtn = new CirrusButtonWidget(18, 16)
+                    .icon(CirrusTextures.Icon.delete)
                     .clickSound(true).onPress(() -> deleteProjectionProfile(current.id()));
             delBtn.useStyle(flexShrink(0));
             delBtn.onHoverTooltip((mx, my) -> Tooltip.create().add(Component.translatable("cirrus.ui.projection.profile_delete_tip")));
@@ -2936,9 +2996,9 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         }
         panel.addWidget(selectRow);
 
-        // Scope binding row: [Recipe Default] [System Default] [Global Default]
+        // Scope binding row: pressed OreUI toggle buttons with pixel-art OreUI icons
         WidgetGroup<Widget> bindRow = new WidgetGroup<>();
-        bindRow.useStyle(flexRow(), alignItemsCenter(), gap(3), minWidth(0));
+        bindRow.useStyle(flexRow(), alignItemsCenter(), gap(3), heightOf(16), minWidth(0), flexShrink(0));
 
         Namespace recSysId = record == null ? null : record.recipe().systemId();
         ResourceLocation recId = record == null ? null : record.recipe().id();
@@ -2956,54 +3016,840 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         boolean isGlobalActive = Objects.equals(projectionProfileStore.activeProfileId(), current.id());
 
         if (recSysId != null && recId != null) {
-            CirrusButtonWidget recipeDefaultBtn = new CirrusButtonWidget(48, 15)
-                    .label(
-                        Component.translatable(
-                            isRecipeBound
-                                    ? "cirrus.ui.projection.bind_recipe_active"
-                                    : "cirrus.ui.projection.bind_recipe"
-                        )
-                    )
+            CirrusButtonWidget recipeDefaultBtn = new CirrusButtonWidget(44, 16)
+                    .icon(CirrusTextures.Icon.Projection.scopeRecipe)
+                    .label(Component.translatable("cirrus.ui.projection.scope_recipe"))
+                    .compressLabelToBaseWidth(true)
+                    .selected(() -> isRecipeBound)
                     .clickSound(true).onPress(() -> toggleRecipeDefaultProjectionProfile(recSysId, recId));
             recipeDefaultBtn.useStyle(flexGrow(1), minWidth(0));
             recipeDefaultBtn.onHoverTooltip(
-                (mx, my) -> Tooltip.create().add(Component.translatable("cirrus.ui.projection.bind_recipe_tip"))
+                (mx, my) -> Tooltip.create()
+                        .add(Component.translatable("cirrus.ui.projection.bind_recipe"), Tooltip.title)
+                        .add(Component.translatable("cirrus.ui.projection.bind_recipe_tip"))
             );
             bindRow.addWidget(recipeDefaultBtn);
         }
         if (recSysId != null) {
-            CirrusButtonWidget systemDefaultBtn = new CirrusButtonWidget(48, 15)
-                    .label(
-                        Component.translatable(
-                            isSystemBound
-                                    ? "cirrus.ui.projection.bind_system_active"
-                                    : "cirrus.ui.projection.bind_system"
-                        )
-                    )
+            CirrusButtonWidget systemDefaultBtn = new CirrusButtonWidget(44, 16)
+                    .icon(CirrusTextures.Icon.Projection.scopeSystem)
+                    .label(Component.translatable("cirrus.ui.projection.scope_system"))
+                    .compressLabelToBaseWidth(true)
+                    .selected(() -> isSystemBound)
                     .clickSound(true).onPress(() -> toggleSystemDefaultProjectionProfile(recSysId));
             systemDefaultBtn.useStyle(flexGrow(1), minWidth(0));
             systemDefaultBtn.onHoverTooltip(
-                (mx, my) -> Tooltip.create().add(Component.translatable("cirrus.ui.projection.bind_system_tip"))
+                (mx, my) -> Tooltip.create()
+                        .add(Component.translatable("cirrus.ui.projection.bind_system"), Tooltip.title)
+                        .add(Component.translatable("cirrus.ui.projection.bind_system_tip"))
             );
             bindRow.addWidget(systemDefaultBtn);
         }
-        CirrusButtonWidget globalDefaultBtn = new CirrusButtonWidget(48, 15)
-                .label(
-                    Component.translatable(
-                        isGlobalActive
-                                ? "cirrus.ui.projection.bind_global_active"
-                                : "cirrus.ui.projection.bind_global"
-                    )
-                )
+        CirrusButtonWidget globalDefaultBtn = new CirrusButtonWidget(44, 16)
+                .icon(CirrusTextures.Icon.Projection.scopeGlobal)
+                .label(Component.translatable("cirrus.ui.projection.scope_global"))
+                .compressLabelToBaseWidth(true)
+                .selected(() -> isGlobalActive)
                 .clickSound(true).onPress(this::setGlobalDefaultProjectionProfile);
         globalDefaultBtn.useStyle(flexGrow(1), minWidth(0));
         globalDefaultBtn.onHoverTooltip(
-            (mx, my) -> Tooltip.create().add(Component.translatable("cirrus.ui.projection.bind_global_tip"))
+            (mx, my) -> Tooltip.create()
+                    .add(Component.translatable("cirrus.ui.projection.bind_global"), Tooltip.title)
+                    .add(Component.translatable("cirrus.ui.projection.bind_global_tip"))
         );
         bindRow.addWidget(globalDefaultBtn);
         panel.addWidget(bindRow);
 
         return panel;
+    }
+
+    private @Nullable Widget projectionDiscoveryAndOverridesPanel(
+        @Nullable RecipeDatabaseRecord record,
+        @Nullable RecipeProjection projection,
+        @Nullable ProjectionResult result
+    ) {
+        if (record == null || projection == null) {
+            return null;
+        }
+        Namespace systemId = record.recipe().systemId();
+        ResourceLocation recipeId = record.recipe().id();
+        if (recipeId == null) {
+            return null;
+        }
+        RecipeProjection finalProj = result == null ? projection : result.projected();
+        List<HeuristicCandidate> candidates = finalProj.attribute(ProjectionKeys.heuristicCandidates);
+        if (candidates == null) {
+            candidates = List.of();
+        }
+        ProjectionOverrideSnapshot snapshot = projectionProfileStore.overrideSnapshot();
+        Map<String, ProjectionRuleOverride> recipeSlotRules = snapshot.recipeSlotMap(systemId, recipeId);
+
+        Map<String, ResourceLocation> slotItemIds = new LinkedHashMap<>();
+        Map<String, RecipeContent> slotContents = new LinkedHashMap<>();
+        Map<String, String> slotLabels = new LinkedHashMap<>();
+        for (ProjectionSlot<InputContent> slot : projection.inputSlots()) {
+            String key = slot.address().key();
+            slotContents.put(key, slot.content());
+            ResourceLocation itemId = extractSlotItemId(slot.content());
+            if (itemId != null) {
+                slotItemIds.put(key, itemId);
+            }
+            slotLabels.put(key, formatSlotLabel(slot.address(), itemId));
+        }
+        Map<ResourceLocation, ProjectionRuleOverride> matchingItemRules = new LinkedHashMap<>();
+        for (ResourceLocation itemId : slotItemIds.values()) {
+            ProjectionRuleOverride rule = snapshot.findItem(itemId);
+            if (rule != null) {
+                matchingItemRules.putIfAbsent(itemId, rule);
+            }
+        }
+
+        WidgetGroup<Widget> panel = detailSubPanel(Component.translatable("cirrus.ui.projection.discovery_title"));
+        panel.useStyle(flexShrink(0), minWidth(0));
+
+        boolean hasAboveCustom = addActiveOverrideRows(
+            panel,
+            systemId,
+            recipeId,
+            recipeSlotRules,
+            matchingItemRules,
+            slotContents,
+            slotLabels
+        );
+        for (HeuristicCandidate candidate : candidates) {
+            panel.addWidget(heuristicCandidateRow(systemId, recipeId, candidate, slotContents, slotLabels));
+            hasAboveCustom = true;
+        }
+        if (hasAboveCustom) {
+            panel.addWidget(thinDividerWidget());
+            panel.addWidget(sectionCaption(Component.translatable("cirrus.ui.projection.override.custom_title")));
+        }
+        addManualOverrideEditor(panel, systemId, recipeId, projection, slotItemIds, slotContents, slotLabels);
+        return panel;
+    }
+
+    private boolean addActiveOverrideRows(
+        WidgetGroup<Widget> panel,
+        Namespace systemId,
+        ResourceLocation recipeId,
+        Map<String, ProjectionRuleOverride> recipeSlotRules,
+        Map<ResourceLocation, ProjectionRuleOverride> matchingItemRules,
+        Map<String, RecipeContent> slotContents,
+        Map<String, String> slotLabels
+    ) {
+        boolean any = false;
+        for (Map.Entry<String, ProjectionRuleOverride> entry : recipeSlotRules.entrySet()) {
+            String slotKey = entry.getKey();
+            ProjectionRuleOverride rule = entry.getValue();
+            if (rule.action() == ProjectionRuleOverride.Action.dismiss) {
+                continue;
+            }
+            if (!any) {
+                panel.addWidget(sectionCaption(Component.translatable("cirrus.ui.projection.override.active_title")));
+                any = true;
+            }
+            boolean isRecipe = ProjectionOverrideSnapshot.recipeWideKey.equals(slotKey);
+            String target = isRecipe
+                    ? Component.translatable("cirrus.ui.projection.recipe_target").getString()
+                    : slotLabels.getOrDefault(slotKey, slotKey);
+            String scopeLabel = isRecipe
+                    ? Component.translatable("cirrus.ui.projection.scope_recipe").getString()
+                    : Component.translatable("cirrus.ui.projection.override.save_slot").getString();
+            panel.addWidget(
+                activeOverrideRow(
+                    slotContents.get(slotKey),
+                    overrideSummary(rule),
+                    scopeLabel,
+                    target,
+                    () -> {
+                        projectionProfileStore.setRecipeSlotOverride(systemId, recipeId, slotKey, null);
+                        preserveScrollOnNextApply = true;
+                        requestApplyQuery();
+                    }
+                )
+            );
+        }
+        for (Map.Entry<ResourceLocation, ProjectionRuleOverride> entry : matchingItemRules.entrySet()) {
+            ResourceLocation itemId = entry.getKey();
+            ProjectionRuleOverride rule = entry.getValue();
+            if (rule.action() == ProjectionRuleOverride.Action.dismiss) {
+                continue;
+            }
+            if (!any) {
+                panel.addWidget(sectionCaption(Component.translatable("cirrus.ui.projection.override.active_title")));
+                any = true;
+            }
+            RecipeContent itemPreview = InputContent.fromItemStack(new ItemStack(BuiltInRegistries.ITEM.get(itemId)));
+            panel.addWidget(
+                activeOverrideRow(
+                    itemPreview,
+                    overrideSummary(rule),
+                    Component.translatable("cirrus.ui.projection.override.save_item").getString(),
+                    displayItemName(itemId),
+                    () -> {
+                        projectionProfileStore.setItemOverride(itemId, null);
+                        preserveScrollOnNextApply = true;
+                        requestApplyQuery();
+                    }
+                )
+            );
+        }
+        return any;
+    }
+
+    private Widget activeOverrideRow(
+        @Nullable RecipeContent content,
+        String ruleSummary,
+        String scopeTag,
+        String fullTarget,
+        Runnable onRemove
+    ) {
+        WidgetGroup<Widget> row = new WidgetGroup<>();
+        row.useStyle(flexRow(), alignItemsCenter(), gap(4), heightOf(18), minWidth(0), flexShrink(0));
+        Supplier<Tooltip> tip = () -> Tooltip.create()
+                .add(Component.literal(fullTarget), Tooltip.title)
+                .add(Component.literal(ruleSummary + " (" + scopeTag + ")"))
+                .add(Component.translatable("cirrus.ui.projection.override.remove_tip"));
+        row.onHoverTooltip((mx, my) -> tip.get());
+
+        MiniContentSlotWidget icon = new MiniContentSlotWidget(content, 16, tip);
+        row.addWidget(icon);
+
+        CirrusFittedTextWidget text = CirrusFittedTextWidget.primary(Component.literal(ruleSummary + " \u00b7 " + scopeTag));
+        text.textPadding(1, 1);
+        text.useStyle(flexGrow(1), heightOf(14), minWidth(0));
+        text.onHoverTooltip((mx, my) -> tip.get());
+        row.addWidget(text);
+
+        CirrusButtonWidget clearBtn = new CirrusButtonWidget(16, 16)
+                .icon(CirrusTextures.Icon.Projection.close)
+                .clickSound(true).onPress(onRemove);
+        clearBtn.useStyle(flexShrink(0));
+        clearBtn.onHoverTooltip((mx, my) -> Tooltip.create().add(Component.translatable("cirrus.ui.projection.override.remove_tip")));
+        row.addWidget(clearBtn);
+        return row;
+    }
+
+    private Widget heuristicCandidateRow(
+        Namespace systemId,
+        ResourceLocation recipeId,
+        HeuristicCandidate candidate,
+        Map<String, RecipeContent> slotContents,
+        Map<String, String> slotLabels
+    ) {
+        boolean highConf = candidate.confidence() == HeuristicCandidate.Confidence.high;
+        SlotAddress slotAddr = candidate.slotAddress();
+        ResourceLocation itemId = candidate.targetItemId();
+        String slotKey = slotAddr == null ? ProjectionOverrideSnapshot.recipeWideKey : slotAddr.key();
+        RecipeContent targetContent = slotContents.get(slotKey);
+
+        Component kindName = Component.translatable("cirrus.ui.projection.heuristic.kind_short." + candidate.kind().name());
+        String fullTarget = itemId != null
+                ? (slotAddr != null ? formatSlotShort(slotAddr) + " \u00b7 " + displayItemName(itemId) : displayItemName(itemId))
+                : (slotAddr != null ? slotLabels.getOrDefault(slotKey, formatSlotShort(slotAddr)) : Component.translatable("cirrus.ui.projection.recipe_target").getString());
+        Supplier<Tooltip> cardTip = () -> Tooltip.create()
+                .add(kindName, Tooltip.title)
+                .add(
+                    Component.translatable(
+                        highConf
+                                ? "cirrus.ui.projection.heuristic.conf_high_long"
+                                : "cirrus.ui.projection.heuristic.conf_medium_long"
+                    )
+                )
+                .add(Component.literal(fullTarget))
+                .add(Component.translatable(candidate.reasonKey()));
+
+        WidgetGroup<Widget> card = new WidgetGroup<>();
+        card.useStyle(flexColumn(), gap(3), padding(4), minWidth(0), flexShrink(0));
+        bindThemedSurface(card, "cirrus-page", CirrusThemeTextures::inset);
+        card.onHoverTooltip((mx, my) -> cardTip.get());
+
+        // Row 1: confidence pip + restrained kind label + dismiss button
+        WidgetGroup<Widget> headerRow = new WidgetGroup<>();
+        headerRow.useStyle(flexRow(), alignItemsCenter(), gap(4), heightOf(14), minWidth(0), flexShrink(0));
+        headerRow.addWidget(new ConfidencePipWidget(highConf));
+
+        CirrusFittedTextWidget titleWidget = CirrusFittedTextWidget.primary(kindName);
+        titleWidget.textPadding(0, 1);
+        titleWidget.useStyle(flexGrow(1), heightOf(13), minWidth(0));
+        titleWidget.onHoverTooltip((mx, my) -> cardTip.get());
+        headerRow.addWidget(titleWidget);
+
+        CirrusButtonWidget dismissBtn = new CirrusButtonWidget(15, 15)
+                .icon(CirrusTextures.Icon.Projection.close)
+                .clickSound(true).onPress(() -> {
+                    projectionProfileStore.setRecipeSlotOverride(systemId, recipeId, slotKey, ProjectionRuleOverride.dismiss());
+                    preserveScrollOnNextApply = true;
+                    requestApplyQuery();
+                });
+        dismissBtn.useStyle(flexShrink(0));
+        dismissBtn.onHoverTooltip((mx, my) -> Tooltip.create().add(Component.translatable("cirrus.ui.projection.heuristic.dismiss_tip")));
+        headerRow.addWidget(dismissBtn);
+        card.addWidget(headerRow);
+
+        // Row 2: visual target item icon + concise item name (+ inline numeric value & unit if applicable)
+        long initialVal = Math.max(1L, candidate.suggestedValue());
+        long[] valBox = {initialVal};
+        WidgetGroup<Widget> targetRow = new WidgetGroup<>();
+        targetRow.useStyle(flexRow(), alignItemsCenter(), gap(4), heightOf(18), minWidth(0), flexShrink(0));
+        targetRow.addWidget(new MiniContentSlotWidget(targetContent, 16, cardTip));
+
+        String shortTarget = itemId != null ? displayItemName(itemId) : fullTarget;
+        CirrusFittedTextWidget subWidget = CirrusFittedTextWidget.muted(Component.literal(shortTarget));
+        subWidget.textPadding(0, 1);
+        subWidget.useStyle(flexGrow(1), heightOf(13), minWidth(0));
+        subWidget.onHoverTooltip((mx, my) -> cardTip.get());
+        targetRow.addWidget(subWidget);
+
+        if (candidateUsesValue(candidate.kind())) {
+            long maxVal = candidate.kind() == HeuristicCandidate.Kind.toolRepair ? 100L : 100_000_000L;
+            NumberInputWidget numInput = NumberInputWidget.create(initialVal)
+                    .setRange(1L, maxVal).setScrollStep(1L)
+                    .onValueChanged(v -> valBox[0] = v);
+            numInput.useStyle(sizeOf(38, 15), flexShrink(0));
+            String unitKey = candidateUnitKey(candidate.kind());
+            numInput.onHoverTooltip((mx, my) -> Tooltip.create().add(Component.translatable(unitKey + "_tip")));
+            targetRow.addWidget(numInput);
+
+            CirrusFittedTextWidget unitLabel = CirrusFittedTextWidget.muted(Component.translatable(unitKey));
+            unitLabel.textPadding(1, 0);
+            unitLabel.useStyle(heightOf(13), flexShrink(0));
+            unitLabel.onHoverTooltip((mx, my) -> Tooltip.create().add(Component.translatable(unitKey + "_tip")));
+            targetRow.addWidget(unitLabel);
+        }
+        card.addWidget(targetRow);
+
+        // Row 3: clear scoped action buttons with vector icons & descriptive tooltips
+        WidgetGroup<Widget> actions = new WidgetGroup<>();
+        actions.useStyle(flexRow(), alignItemsCenter(), gap(3), heightOf(16), minWidth(0), flexShrink(0));
+
+        if (candidate.kind() == HeuristicCandidate.Kind.chanceNormalization) {
+            CirrusButtonWidget avgBtn = new CirrusButtonWidget(54, 15)
+                    .label(Component.translatable("cirrus.ui.projection.opt.chance_mode.average"))
+                    .compressLabelToBaseWidth(true)
+                    .clickSound(true).onPress(
+                        () -> setProjectionContextValue(
+                            BuiltinProjectionOptions.chanceNormalizationMode,
+                            ChanceNormalizationMode.average
+                        )
+                    );
+            avgBtn.useStyle(flexGrow(1), minWidth(0));
+            avgBtn.onHoverTooltip((mx, my) -> Tooltip.create().add(Component.translatable("cirrus.ui.projection.opt.chance_mode.desc")));
+            actions.addWidget(avgBtn);
+
+            CirrusButtonWidget stripBtn = new CirrusButtonWidget(44, 15)
+                    .label(Component.translatable("cirrus.ui.projection.opt.chance_mode.strip"))
+                    .compressLabelToBaseWidth(true)
+                    .clickSound(true).onPress(
+                        () -> setProjectionContextValue(
+                            BuiltinProjectionOptions.chanceNormalizationMode,
+                            ChanceNormalizationMode.strip
+                        )
+                    );
+            stripBtn.useStyle(flexGrow(1), minWidth(0));
+            stripBtn.onHoverTooltip((mx, my) -> Tooltip.create().add(Component.translatable("cirrus.ui.projection.opt.chance_mode.desc")));
+            actions.addWidget(stripBtn);
+        } else {
+            if (itemId != null && candidate.recommendedScope() == HeuristicCandidate.Scope.content) {
+                String itemName = displayItemName(itemId);
+                CirrusButtonWidget itemBtn = new CirrusButtonWidget(46, 16)
+                        .icon(CirrusTextures.Icon.Projection.ruleItem)
+                        .label(Component.translatable("cirrus.ui.projection.override.save_item"))
+                        .compressLabelToBaseWidth(true)
+                        .clickSound(true).onPress(() -> {
+                            projectionProfileStore.setItemOverride(itemId, buildRuleForCandidate(candidate, valBox[0]));
+                            preserveScrollOnNextApply = true;
+                            requestApplyQuery();
+                        });
+                itemBtn.useStyle(flexGrow(1), minWidth(0));
+                itemBtn.onHoverTooltip(
+                    (mx, my) -> Tooltip.create().add(Component.translatable("cirrus.ui.projection.override.save_item_tip", itemName))
+                );
+                actions.addWidget(itemBtn);
+            }
+            if (candidate.kind() == HeuristicCandidate.Kind.durabilityTool && itemId != null) {
+                CirrusButtonWidget feBtn = new CirrusButtonWidget(34, 16)
+                        .icon(CirrusTextures.Icon.Projection.ruleFe)
+                        .label(Component.literal("FE"))
+                        .compressLabelToBaseWidth(true)
+                        .clickSound(true).onPress(() -> {
+                            long feRate = defaultFePerDurability();
+                            projectionProfileStore.setItemOverride(
+                                itemId,
+                                ProjectionRuleOverride.durabilityToEnergy((int) Math.min(Integer.MAX_VALUE, valBox[0]), feRate)
+                            );
+                            preserveScrollOnNextApply = true;
+                            requestApplyQuery();
+                        });
+                feBtn.useStyle(flexShrink(0));
+                feBtn.onHoverTooltip((mx, my) -> Tooltip.create().add(Component.translatable("cirrus.ui.projection.override.to_fe_tip")));
+                actions.addWidget(feBtn);
+            }
+            CirrusButtonWidget slotBtn = new CirrusButtonWidget(46, 16)
+                    .icon(slotAddr == null ? CirrusTextures.Icon.Projection.scopeRecipe : CirrusTextures.Icon.Projection.ruleSlot)
+                    .label(
+                        Component.translatable(
+                            slotAddr == null
+                                    ? "cirrus.ui.projection.override.apply_recipe"
+                                    : "cirrus.ui.projection.override.save_slot"
+                        )
+                    )
+                    .compressLabelToBaseWidth(true)
+                    .clickSound(true).onPress(() -> {
+                        projectionProfileStore.setRecipeSlotOverride(
+                            systemId,
+                            recipeId,
+                            slotKey,
+                            buildRuleForCandidate(candidate, valBox[0])
+                        );
+                        preserveScrollOnNextApply = true;
+                        requestApplyQuery();
+                    });
+            slotBtn.useStyle(flexGrow(1), minWidth(0));
+            slotBtn.onHoverTooltip(
+                (mx, my) -> Tooltip.create().add(
+                    slotAddr == null
+                            ? Component.translatable("cirrus.ui.projection.override.apply_recipe_tip")
+                            : Component.translatable("cirrus.ui.projection.override.save_slot_tip", fullTarget)
+                )
+            );
+            actions.addWidget(slotBtn);
+        }
+
+        card.addWidget(actions);
+        return card;
+    }
+
+    private void addManualOverrideEditor(
+        WidgetGroup<Widget> panel,
+        Namespace systemId,
+        ResourceLocation recipeId,
+        RecipeProjection projection,
+        Map<String, ResourceLocation> slotItemIds,
+        Map<String, RecipeContent> slotContents,
+        Map<String, String> slotLabels
+    ) {
+        List<String> slotKeys = new ArrayList<>();
+        for (ProjectionSlot<InputContent> slot : projection.inputSlots()) {
+            slotKeys.add(slot.address().key());
+        }
+        slotKeys.add(ProjectionOverrideSnapshot.recipeWideKey);
+        if (manualOverrideSlotKey.isEmpty() || !slotKeys.contains(manualOverrideSlotKey)) {
+            manualOverrideSlotKey = slotKeys.get(0);
+        }
+
+        // Row 1: Visual clickable target strip (real 18x18 input slot icons + Recipe icon)
+        WidgetGroup<Widget> targetStrip = new WidgetGroup<>();
+        targetStrip.useStyle(flexRow(), UIStyles.flexWrap(), alignItemsCenter(), gap(3), minWidth(0), flexShrink(0));
+        for (ProjectionSlot<InputContent> slot : projection.inputSlots()) {
+            String key = slot.address().key();
+            String shortSlot = formatSlotShort(slot.address());
+            ResourceLocation itemId = slotItemIds.get(key);
+            String itemName = itemId != null ? displayItemName(itemId) : ProjectionDiffTemplates.contentTitle(slot.content()).getString();
+            boolean selected = key.equals(manualOverrideSlotKey);
+            RuleTargetTileWidget tile = new RuleTargetTileWidget(
+                slot.content(),
+                selected,
+                () -> {
+                    manualOverrideSlotKey = key;
+                    preserveScrollOnNextApply = true;
+                    requestApplyQuery();
+                },
+                () -> Tooltip.create()
+                        .add(Component.literal(itemName), Tooltip.title)
+                        .add(Component.translatable("cirrus.ui.projection.override.target_slot_tip", shortSlot, itemName))
+            );
+            targetStrip.addWidget(tile);
+        }
+        boolean recipeSelected = ProjectionOverrideSnapshot.recipeWideKey.equals(manualOverrideSlotKey);
+        CirrusButtonWidget recipeTargetBtn = new CirrusButtonWidget(20, 20)
+                .icon(CirrusTextures.Icon.Projection.scopeRecipe)
+                .selected(() -> recipeSelected)
+                .clickSound(true).onPress(() -> {
+                    manualOverrideSlotKey = ProjectionOverrideSnapshot.recipeWideKey;
+                    preserveScrollOnNextApply = true;
+                    requestApplyQuery();
+                });
+        recipeTargetBtn.useStyle(flexShrink(0));
+        recipeTargetBtn.onHoverTooltip(
+            (mx, my) -> Tooltip.create()
+                    .add(Component.translatable("cirrus.ui.projection.recipe_target"), Tooltip.title)
+                    .add(Component.translatable("cirrus.ui.projection.override.target_recipe_tip"))
+        );
+        targetStrip.addWidget(recipeTargetBtn);
+        panel.addWidget(targetStrip);
+
+        // Row 2: Rule action dropdown (with scrollbar & per-option tooltips) + optional numeric value & unit
+        WidgetGroup<Widget> ruleRow = new WidgetGroup<>();
+        ruleRow.useStyle(flexRow(), alignItemsCenter(), gap(3), heightOf(16), minWidth(0), flexShrink(0));
+
+        CirrusChoiceBoxWidget<ProjectionRuleOverride.Action> actionChoice = new CirrusChoiceBoxWidget<>(72);
+        for (ProjectionRuleOverride.Action action : ProjectionRuleOverride.Action.values()) {
+            if (action == ProjectionRuleOverride.Action.dismiss) {
+                continue;
+            }
+            actionChoice.option(
+                action,
+                Component.translatable("cirrus.ui.projection.override.action." + action.name()),
+                Component.translatable("cirrus.ui.projection.override.action." + action.name() + ".desc")
+            );
+        }
+        actionChoice.value(manualOverrideAction);
+        actionChoice.tooltip(
+            () -> Tooltip.create()
+                    .add(Component.translatable("cirrus.ui.projection.override.action." + manualOverrideAction.name()), Tooltip.title)
+                    .add(Component.translatable("cirrus.ui.projection.override.action." + manualOverrideAction.name() + ".desc"))
+        );
+        actionChoice.onChanged(next -> {
+            manualOverrideAction = next;
+            manualOverrideValue = defaultValueForAction(next);
+            preserveScrollOnNextApply = true;
+            requestApplyQuery();
+        });
+        actionChoice.useStyle(flexGrow(1), heightOf(16), minWidth(52));
+        ruleRow.addWidget(actionChoice);
+
+        if (actionUsesValue(manualOverrideAction)) {
+            long maxVal = manualOverrideAction == ProjectionRuleOverride.Action.toolRepair ? 100L : 100_000_000L;
+            long clamped = Math.max(1L, Math.min(maxVal, manualOverrideValue));
+            manualOverrideValue = clamped;
+            String unitKey = actionUnitKey(manualOverrideAction);
+            NumberInputWidget numInput = NumberInputWidget.create(clamped)
+                    .setRange(1L, maxVal).setScrollStep(1L)
+                    .onValueChanged(v -> manualOverrideValue = v);
+            numInput.useStyle(sizeOf(42, 16), flexShrink(0));
+            numInput.onHoverTooltip((mx, my) -> Tooltip.create().add(Component.translatable(unitKey + "_tip")));
+            ruleRow.addWidget(numInput);
+
+            CirrusFittedTextWidget unitLabel = CirrusFittedTextWidget.muted(Component.translatable(unitKey));
+            unitLabel.textPadding(1, 0);
+            unitLabel.useStyle(heightOf(14), flexShrink(0));
+            unitLabel.onHoverTooltip((mx, my) -> Tooltip.create().add(Component.translatable(unitKey + "_tip")));
+            ruleRow.addWidget(unitLabel);
+        }
+        panel.addWidget(ruleRow);
+
+        // Row 3: Clear scoped apply buttons with vector icons & descriptive tooltips
+        WidgetGroup<Widget> applyRow = new WidgetGroup<>();
+        applyRow.useStyle(flexRow(), alignItemsCenter(), gap(3), heightOf(16), minWidth(0), flexShrink(0));
+
+        ResourceLocation selectedItemId = slotItemIds.get(manualOverrideSlotKey);
+        boolean isRecipeTarget = recipeSelected || manualOverrideAction == ProjectionRuleOverride.Action.guaranteedOutput;
+        if (!isRecipeTarget && selectedItemId != null) {
+            String itemName = displayItemName(selectedItemId);
+            CirrusButtonWidget itemSaveBtn = new CirrusButtonWidget(48, 16)
+                    .icon(CirrusTextures.Icon.Projection.ruleItem)
+                    .label(Component.translatable("cirrus.ui.projection.override.save_item"))
+                    .compressLabelToBaseWidth(true)
+                    .clickSound(true).onPress(() -> {
+                        projectionProfileStore.setItemOverride(
+                            selectedItemId,
+                            buildManualOverride(manualOverrideAction, manualOverrideValue)
+                        );
+                        preserveScrollOnNextApply = true;
+                        requestApplyQuery();
+                    });
+            itemSaveBtn.useStyle(flexGrow(1), minWidth(0));
+            itemSaveBtn.onHoverTooltip(
+                (mx, my) -> Tooltip.create().add(Component.translatable("cirrus.ui.projection.override.save_item_tip", itemName))
+            );
+            applyRow.addWidget(itemSaveBtn);
+        }
+
+        String targetDesc = isRecipeTarget
+                ? Component.translatable("cirrus.ui.projection.recipe_target").getString()
+                : slotLabels.getOrDefault(manualOverrideSlotKey, manualOverrideSlotKey);
+        CirrusButtonWidget slotSaveBtn = new CirrusButtonWidget(48, 16)
+                .icon(isRecipeTarget ? CirrusTextures.Icon.Projection.scopeRecipe : CirrusTextures.Icon.Projection.ruleSlot)
+                .label(
+                    Component.translatable(
+                        isRecipeTarget
+                                ? "cirrus.ui.projection.override.apply_recipe"
+                                : "cirrus.ui.projection.override.save_slot"
+                    )
+                )
+                .compressLabelToBaseWidth(true)
+                .clickSound(true).onPress(() -> {
+                    String targetKey = isRecipeTarget
+                            ? ProjectionOverrideSnapshot.recipeWideKey
+                            : manualOverrideSlotKey;
+                    projectionProfileStore.setRecipeSlotOverride(
+                        systemId,
+                        recipeId,
+                        targetKey,
+                        buildManualOverride(manualOverrideAction, manualOverrideValue)
+                    );
+                    preserveScrollOnNextApply = true;
+                    requestApplyQuery();
+                });
+        slotSaveBtn.useStyle(flexGrow(1), minWidth(0));
+        slotSaveBtn.onHoverTooltip(
+            (mx, my) -> Tooltip.create().add(
+                isRecipeTarget
+                        ? Component.translatable("cirrus.ui.projection.override.apply_recipe_tip")
+                        : Component.translatable("cirrus.ui.projection.override.save_slot_tip", targetDesc)
+            )
+        );
+        applyRow.addWidget(slotSaveBtn);
+        panel.addWidget(applyRow);
+    }
+
+    private static Widget thinDividerWidget() {
+        Widget divider = new Widget() {
+            @Override
+            protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
+                canvas.fill(0, 0, Math.max(0, width()), 1, OreUiPaint.cardDivider(CirrusUiTheme.palette(this)));
+            }
+        };
+        divider.useStyle(heightOf(1), widthOf(TaffyDimension.percent(1f)), flexShrink(0));
+        return divider;
+    }
+
+    private static String candidateUnitKey(HeuristicCandidate.Kind kind) {
+        return switch (kind) {
+            case poweredTool -> "cirrus.ui.projection.override.unit_fe";
+            case toolRepair -> "cirrus.ui.projection.override.unit_pct";
+            default -> "cirrus.ui.projection.override.unit_dur";
+        };
+    }
+
+    private static String actionUnitKey(ProjectionRuleOverride.Action action) {
+        return switch (action) {
+            case poweredTool -> "cirrus.ui.projection.override.unit_fe";
+            case toolRepair -> "cirrus.ui.projection.override.unit_pct";
+            default -> "cirrus.ui.projection.override.unit_dur";
+        };
+    }
+
+    private static final class ConfidencePipWidget extends Widget {
+        private final boolean high;
+
+        private ConfidencePipWidget(boolean high) {
+            this.high = high;
+            useStyle(sizeOf(6, 6), flexShrink(0));
+        }
+
+        @Override
+        protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
+            CirrusPalette p = CirrusUiTheme.palette(this);
+            int color = high ? p.diffAdded() : p.costH();
+            canvas.fill(0, 0, 6, 6, OreUiPaint.withAlpha(color, 0.30f));
+            canvas.fill(1, 1, 4, 4, color);
+        }
+    }
+
+    private static final class MiniContentSlotWidget extends Widget {
+        private final @Nullable RecipeContent content;
+        private final int slotDim;
+
+        private MiniContentSlotWidget(@Nullable RecipeContent content, int slotDim, @Nullable Supplier<Tooltip> tip) {
+            this.content = content;
+            this.slotDim = slotDim;
+            useStyle(sizeOf(slotDim, slotDim), flexShrink(0));
+            if (tip != null) {
+                onHoverTooltip((mx, my) -> tip.get());
+            }
+        }
+
+        @Override
+        protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
+            CirrusPalette p = CirrusUiTheme.palette(this);
+            OreUiPaint.slot(canvas, 0, 0, slotDim, p);
+            if (content != null && ExecutionOverlayContentHelper.hasRenderableVisual(content)) {
+                int inner = Math.max(10, slotDim - 2);
+                int pad = Math.max(1, (slotDim - inner) / 2);
+                try {
+                    ContentRenderBatch.render(
+                        canvas, partialTicks, batch -> batch.submitRecipeContent(
+                            content,
+                            pad,
+                            pad,
+                            inner,
+                            inner,
+                            RenderOptions.baseOnly
+                        )
+                    );
+                } catch (RuntimeException ignored) {
+                    // Headless test fallback
+                }
+            } else {
+                var fallbackIcon = CirrusThemeIcons.resolve(CirrusTextures.Icon.Projection.scopeRecipe, this);
+                canvas.texture(
+                    fallbackIcon,
+                    Math.max(1, (slotDim - fallbackIcon.width()) / 2),
+                    Math.max(1, (slotDim - fallbackIcon.height()) / 2),
+                    fallbackIcon.width(),
+                    fallbackIcon.height()
+                );
+            }
+            if (hovered()) {
+                canvas.fill(1, 1, Math.max(0, slotDim - 2), Math.max(0, slotDim - 2), OreUiPaint.withAlpha(p.focusRing(), 0.16f));
+                canvas.strokeRect(0, 0, slotDim, slotDim, p.focusRing(), 1);
+            }
+        }
+    }
+
+    private static final class RuleTargetTileWidget extends Widget {
+        private static final int tileSize = 20;
+        private final RecipeContent content;
+        private final boolean selected;
+
+        private RuleTargetTileWidget(
+            RecipeContent content,
+            boolean selected,
+            Runnable onSelect,
+            Supplier<Tooltip> tip
+        ) {
+            this.content = content;
+            this.selected = selected;
+            useStyle(sizeOf(tileSize, tileSize), flexShrink(0));
+            onHoverTooltip((mx, my) -> tip.get());
+            onMouseClick((input, clickCount, context) -> {
+                if (!input.isLeftClick()) {
+                    return EventDispatch.pass;
+                }
+                CirrusUiSound.playClickSound();
+                onSelect.run();
+                context.consume();
+                return EventDispatch.consumed;
+            });
+        }
+
+        @Override
+        protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
+            CirrusPalette p = CirrusUiTheme.palette(this);
+            if (selected) {
+                OreUiPaint.selectedToggle(canvas, 0, 0, tileSize, tileSize, p, hovered());
+            } else {
+                CirrusControlChrome.renderButtonBackground(canvas, this, 0, 0, tileSize, tileSize, false, hovered(), true);
+            }
+            if (ExecutionOverlayContentHelper.hasRenderableVisual(content)) {
+                int yOff = selected ? 3 : 2;
+                try {
+                    ContentRenderBatch.render(
+                        canvas, partialTicks, batch -> batch.submitRecipeContent(
+                            content,
+                            2,
+                            yOff,
+                            16,
+                            16,
+                            RenderOptions.baseOnly
+                        )
+                    );
+                } catch (RuntimeException ignored) {
+                    // Headless test fallback
+                }
+            }
+        }
+    }
+
+    private long defaultFePerDurability() {
+        Object raw = projectionContextValues.get(BuiltinProjectionOptions.fePerDurability.id());
+        if (raw instanceof Number number && number.longValue() > 0L) {
+            return number.longValue();
+        }
+        return ProjectionKeys.fePerDurability.defaultValue();
+    }
+
+    private ProjectionRuleOverride buildRuleForCandidate(HeuristicCandidate candidate, long value) {
+        return switch (candidate.kind()) {
+            case durabilityTool -> ProjectionRuleOverride.durabilityTool((int) Math.min(Integer.MAX_VALUE, Math.max(1L, value)));
+            case poweredTool -> ProjectionRuleOverride.poweredTool(
+                Math.max(1L, value),
+                candidate.suggestedSecondaryValue()
+            );
+            case catalyst -> ProjectionRuleOverride.catalyst();
+            case fluidContainer -> ProjectionRuleOverride.fluidContainer();
+            case toolRepair -> ProjectionRuleOverride.toolRepair((int) Math.min(100L, Math.max(1L, value)));
+            case componentInheritance -> ProjectionRuleOverride.componentInheritance();
+            case chanceNormalization -> ProjectionRuleOverride.guaranteedOutput();
+        };
+    }
+
+    private ProjectionRuleOverride buildManualOverride(ProjectionRuleOverride.Action action, long value) {
+        return switch (action) {
+            case durabilityTool -> ProjectionRuleOverride.durabilityTool((int) Math.min(Integer.MAX_VALUE, Math.max(1L, value)));
+            case poweredTool -> ProjectionRuleOverride.poweredTool(Math.max(1L, value));
+            case durabilityToEnergy -> ProjectionRuleOverride.durabilityToEnergy(
+                (int) Math.min(Integer.MAX_VALUE, Math.max(1L, value)),
+                defaultFePerDurability()
+            );
+            case catalyst -> ProjectionRuleOverride.catalyst();
+            case fluidContainer -> ProjectionRuleOverride.fluidContainer();
+            case componentInheritance -> ProjectionRuleOverride.componentInheritance();
+            case toolRepair -> ProjectionRuleOverride.toolRepair((int) Math.min(100L, Math.max(1L, value)));
+            case guaranteedOutput -> ProjectionRuleOverride.guaranteedOutput();
+            case dismiss -> ProjectionRuleOverride.dismiss();
+        };
+    }
+
+    private static boolean candidateUsesValue(HeuristicCandidate.Kind kind) {
+        return kind == HeuristicCandidate.Kind.durabilityTool
+                || kind == HeuristicCandidate.Kind.poweredTool
+                || kind == HeuristicCandidate.Kind.toolRepair;
+    }
+
+    private static boolean actionUsesValue(ProjectionRuleOverride.Action action) {
+        return action == ProjectionRuleOverride.Action.durabilityTool
+                || action == ProjectionRuleOverride.Action.poweredTool
+                || action == ProjectionRuleOverride.Action.durabilityToEnergy
+                || action == ProjectionRuleOverride.Action.toolRepair;
+    }
+
+    private static long defaultValueForAction(ProjectionRuleOverride.Action action) {
+        return switch (action) {
+            case durabilityTool, durabilityToEnergy -> 1L;
+            case poweredTool -> 100L;
+            case toolRepair -> 25L;
+            default -> 0L;
+        };
+    }
+
+    private static String overrideSummary(ProjectionRuleOverride rule) {
+        return switch (rule.action()) {
+            case durabilityTool -> "-" + rule.value() + " dur";
+            case poweredTool -> "-" + rule.value() + " FE";
+            case durabilityToEnergy -> "-" + rule.value() + " dur→" + rule.secondaryValue() + " FE";
+            case toolRepair -> Component.translatable("cirrus.ui.projection.override.action.toolRepair").getString()
+                    + " " + rule.value() + "%";
+            default -> Component.translatable("cirrus.ui.projection.override.action." + rule.action().name()).getString();
+        };
+    }
+
+    private static String formatSlotShort(SlotAddress address) {
+        String side = address.channel() == SlotChannel.input
+                ? Component.translatable("cirrus.ui.projection.side_in").getString()
+                : Component.translatable("cirrus.ui.projection.side_out").getString();
+        return side + " " + address.shortLabel();
+    }
+
+    private static String formatSlotLabel(SlotAddress address, @Nullable ResourceLocation itemId) {
+        String base = formatSlotShort(address);
+        if (itemId == null) {
+            return base;
+        }
+        return base + " · " + displayItemName(itemId);
+    }
+
+    private static String displayItemName(ResourceLocation itemId) {
+        try {
+            return BuiltInRegistries.ITEM.get(itemId).getDescription().getString();
+        } catch (RuntimeException ignored) {
+            return itemId.getPath();
+        }
+    }
+
+    private static @Nullable ResourceLocation extractSlotItemId(InputContent content) {
+        if (content instanceof ToolUsageContent toolUsage) {
+            return extractSlotItemId(toolUsage.ingredient());
+        }
+        if (content instanceof StackContent<?, ?> stackContent
+                && stackContent.isItem()
+                && stackContent.content().value() instanceof ItemStack stack
+                && !stack.isEmpty()) {
+            return BuiltInRegistries.ITEM.getKey(stack.getItem());
+        }
+        return null;
     }
 
     private void loadProjectionProfileIntoEditor(ProjectionProfile profile) {
@@ -3268,7 +4114,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             boolean sel = selected.getAsBoolean();
             boolean hover = hovered();
             if (sel) {
-                OreUiPaint.raisedCard(canvas, 0, 0, w, h, p, hover, true);
+                OreUiPaint.selectedToggle(canvas, 0, 0, w, h, p, hover);
             } else {
                 OreUiPaint.raisedButton(canvas, 0, 0, w, h, p, false, hover, false, false);
             }
@@ -3343,7 +4189,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         );
         Supplier<Tooltip> tooltip = tooltipSupplier == null ? () -> Tooltip.create() : tooltipSupplier;
         CirrusWrappedTextWidget rowLabel = CirrusWrappedTextWidget.primary(label).padding(1).maxLines(2);
-        rowLabel.useStyle(flexGrow(1), minWidth(0), minHeight(18));
+        rowLabel.useStyle(flexGrow(1), minWidth(0), heightOf(22));
         rowLabel.onHoverTooltip((mouseX, mouseY) -> tooltip.get());
         row.addWidget(rowLabel);
 
@@ -3450,7 +4296,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         row.onHoverTooltip((mouseX, mouseY) -> projectionContextOptionTooltip(option));
         CirrusWrappedTextWidget label = CirrusWrappedTextWidget.primary(Component.translatable(option.labelKey()))
                 .padding(1).maxLines(2);
-        label.useStyle(flexGrow(1), minHeight(18), minWidth(0));
+        label.useStyle(flexGrow(1), heightOf(22), minWidth(0));
         row.addWidget(label);
         return row;
     }
@@ -5527,7 +6373,6 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
 
         private void renderActions(SceneCanvas canvas, RenderPlan plan, int mouseX, int mouseY) {
             CirrusPalette palette = CirrusUiTheme.palette(this);
-            boolean dark = OreUiPaint.isDark(palette);
             for (int categoryIndex = plan.firstCategory(); categoryIndex <= plan.lastCategory(); categoryIndex++) {
                 VirtualResultCategory category = categories.get(categoryIndex);
                 if (intersects(plan.clip(), category.headerY(), resultCategoryHeaderHeight)) {
@@ -5551,27 +6396,20 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                         primaryHover,
                         false
                     );
-                    if (!primaryHover) {
-                        int rimColor = action == ResultCardAction.setCalculatorTarget
-                                ? palette.focusRing()
-                                : palette.costS();
-                        float alpha = state.hovered() ? 0.90f : (dark ? 0.34f : 0.42f);
-                        canvas.strokeRect(
-                            state.x() + 1,
-                            card.actionY() + 1,
-                            resultCardActionButtonSize - 2,
-                            resultCardActionButtonSize - 2,
-                            OreUiPaint.withAlpha(rimColor, alpha),
-                            1
-                        );
-                    }
                 }
             }
             for (ResultCardAction action : ResultCardAction.buttons()) {
-                SizedTexture icon = CirrusThemeIcons.resolveSized(action.icon(), this);
+                SizedTexture normalIcon = CirrusThemeIcons.resolveSized(action.icon(), this);
+                SizedTexture invertedIcon = CirrusThemeIcons.resolveSized(
+                    action.icon(),
+                    WorkbenchThemeMode.obsidianBlueprint
+                );
                 for (int i = 0; i < plan.cardCount(); i++) {
                     PlannedCard card = plan.card(i);
                     ActionRenderState state = actionRenderState(card, action, mouseX, mouseY);
+                    boolean whiteIcon = state.hovered()
+                            && (!state.down() || action == ResultCardAction.setExecutionTarget);
+                    SizedTexture icon = whiteIcon ? invertedIcon : normalIcon;
                     int iconX = state.x() + CirrusControlChrome.centeredIconX(resultCardActionButtonSize, icon.width());
                     int iconY = card.actionY()
                             + CirrusControlChrome
@@ -5651,7 +6489,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                     int inCount = Math.min(ins.size(), card.formulaInShown());
                     for (int k = 0; k < inCount; k++) {
                         RecipeContent inContent = ins.get(k);
-                        if (inContent instanceof DurabilityContent) {
+                        if (inContent instanceof ToolUsageContent) {
                             continue;
                         }
                         long amt = inContent.amount();
@@ -7009,9 +7847,11 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                 this.hasDurability = proj != null
                         && proj.inputs()
                                 .anySatisfy(
-                                    s -> s.content() instanceof DurabilityContent
+                                    s -> s.content() instanceof ToolUsageContent
                                             || s.attributes().has(ProjectionKeys.durabilityCost)
                                             || s.tags().has(ProjectionKeys.Tags.durabilityTool)
+                                            || s.attributes().has(ProjectionKeys.toolEnergyCost)
+                                            || s.tags().has(ProjectionKeys.Tags.poweredTool)
                                 );
             }
 
@@ -7184,9 +8024,9 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                 List<RecipeContent> inList = inputs();
                 int inVis = Math.min(formulaInCount, Math.max(0, inShown));
                 for (int i = 0; i < inVis; i++) {
-                    if (i < inList.size() && inList.get(i) instanceof DurabilityContent durability) {
+                    if (i < inList.size() && inList.get(i) instanceof ToolUsageContent toolUsage) {
                         batch.submitRecipeContent(
-                            durability,
+                            toolUsage,
                             inX + i * stride + RecipeContentSlotsWidget.slotBorder,
                             y + RecipeContentSlotsWidget.slotBorder,
                             RecipeContentSlotsWidget.contentSize,
@@ -7404,18 +8244,25 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
     private EffectRowData toEffectRowData(ProjectionDisplayModel.ChangeRow row) {
         if (row.isMeta() || row.address() == null) {
             String target = row.address() == null
-                    ? ExecutionOverlayUi.tr(CirrusLangs.Calculator.Database.projection)
-                    : row.address().shortLabel();
-            String summary = row.metaSummary() == null ? row.badge() : row.metaSummary();
+                    ? Component.translatable("cirrus.ui.projection.recipe_target").getString()
+                    : formatSlotShort(row.address());
+            String summary = row.metaSummary() == null || row.metaSummary().isEmpty() ? row.badge() : row.metaSummary();
+            String badge = row.badge() == null || row.badge().isEmpty() || row.badge().length() > 10 ? "META" : row.badge();
+            ToIntFunction<CirrusPalette> badgeColor = switch (badge) {
+                case "+TAG" -> CirrusPalette::costC;
+                case "-TAG" -> CirrusPalette::diffRemoved;
+                case "HINT" -> CirrusPalette::costH;
+                default -> CirrusPalette::focusRing;
+            };
             return new EffectRowData(
                 SlotDiff.DiffStatus.unchanged,
                 null,
                 null,
                 CirrusTextures.Icon.setting,
-                Component.literal(target),
+                Component.literal(target + " \u00b7 " + summary),
                 Component.literal(formatShortEffectIds(row.effectIds())),
-                Component.literal(summary),
-                CirrusPalette::textMuted,
+                Component.literal(badge),
+                badgeColor,
                 changeRowTooltip(row),
                 changeRowRichTooltip(row)
             );
@@ -7491,6 +8338,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             widthOf(TaffyDimension.percent(1f)),
             minHeight(detailEffectRowHeight),
             minWidth(0),
+            overflow(Overflow.HIDDEN),
             flexShrink(0)
         );
         bindThemedSurface(row, "cirrus-card", CirrusThemeTextures::cardSurface);
@@ -7500,7 +8348,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         CirrusFittedTextWidget deltaBadge = new CirrusFittedTextWidget(data.summary(), data.color())
                 .align(CirrusFittedTextWidget.Align.center);
         deltaBadge.textPadding(6, 1);
-        deltaBadge.useStyle(minWidth(detailEffectAmountWidth), heightOf(16), flexShrink(0));
+        deltaBadge.useStyle(minWidth(44), maxWidth(88), heightOf(16), flexShrink(0));
         bindThemedSurface(deltaBadge, "cirrus-page", CirrusThemeTextures::inset);
         row.addWidget(deltaBadge);
 
@@ -9211,6 +10059,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                 overrides.getOrDefault(option.id(), projectionContextValues.get(option.id()))
             );
         }
+        databaseContext.set(ProjectionKeys.ruleOverrides, projectionProfileStore.overrideSnapshot());
         if (calculatorProjectionContext != null) {
             return ProjectionContexts.calculator(databaseContext, calculatorProjectionContext);
         }

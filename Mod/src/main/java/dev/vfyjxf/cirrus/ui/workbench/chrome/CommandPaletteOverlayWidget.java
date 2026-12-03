@@ -13,6 +13,7 @@ import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
+import dev.vfyjxf.cirrus.ui.CirrusThemeIcons;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
@@ -38,6 +39,7 @@ import dev.vfyjxf.cloudlib.api.math.Rect;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
+import dev.vfyjxf.cloudlib.api.ui.texture.ImageTexture;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
@@ -57,20 +59,22 @@ import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.sizeOf;
  */
 public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipProvider {
     public static final int queryLimit = 20;
-    public static final int headerHeight = 20;
-    public static final int rowHeight = 16;
-    public static final int categoryRowHeight = 11;
-    public static final int footerHeight = 16;
+    public static final int headerHeight = 28;
+    public static final int rowHeight = 20;
+    public static final int categoryRowHeight = 14;
+    public static final int footerHeight = 18;
     public static final int iconSize = 12;
-    public static final int pad = 6;
+    public static final int pad = 10;
     public static final int scrimAlpha = 0x66;
     public static final int minPaletteHeight = headerHeight + rowHeight + footerHeight + pad;
     public static final long outsideClickGraceMillis = 120L;
+    private static final int hubPreferredHeight = 276;
 
     public record Row(int itemIndex, @Nullable PaletteItem item, @Nullable String categoryKey) {}
 
     private final WorkbenchShellContext shellContext;
     private boolean open;
+    private boolean listModeOverride;
     private String query = "";
     private List<PaletteItem> items = List.of();
     private int selected;
@@ -155,6 +159,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
             }
             for (ModeChipHit chip : modeChipHits) {
                 if (chip.rect().contains(local.x(), local.y())) {
+                    listModeOverride = true;
                     setQueryText(chip.prefix());
                     CirrusUiSound.playClickSound();
                     context1.consume();
@@ -168,6 +173,9 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
                     context1.consume();
                     return EventDispatch.consumed;
                 }
+            }
+            if (isQuickHubMode()) {
+                return EventDispatch.consumed;
             }
             int itemIndex = itemIndexAt(local.x(), local.y());
             if (itemIndex < 0) {
@@ -187,6 +195,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
             return;
         }
         open = true;
+        listModeOverride = false;
         openedAtMillis = clock();
         setVisible(true);
         query = "";
@@ -233,20 +242,32 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
 
     public void setQueryText(String text) {
         query = text == null ? "" : text;
+        if (!query.isEmpty()) {
+            listModeOverride = true;
+        }
         selected = 0;
         scrollOffset = 0;
         refresh();
     }
 
     public void appendQueryChar(char codePoint) {
+        listModeOverride = true;
         setQueryText(query + codePoint);
     }
 
     public void deleteLastChar() {
         if (query.isEmpty()) {
+            if (listModeOverride) {
+                listModeOverride = false;
+                refresh();
+            }
             return;
         }
-        setQueryText(query.substring(0, query.length() - 1));
+        String next = query.substring(0, query.length() - 1);
+        if (next.isEmpty()) {
+            listModeOverride = false;
+        }
+        setQueryText(next);
     }
 
     public void refresh() {
@@ -306,6 +327,12 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
 
     private void updateDynamicHeight() {
         int maxHeight = Math.max(minPaletteHeight, maxRegionHeight());
+        if (query.isEmpty() && !listModeOverride) {
+            int hubH = Math.max(minPaletteHeight, Math.min(maxHeight, hubPreferredHeight));
+            preferredHeight = hubH;
+            useStyle(heightOf(hubH));
+            return;
+        }
         int contentHeight;
         if (items.isEmpty()) {
             contentHeight = rowHeight + pad;
@@ -328,7 +355,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
             }
             contentHeight = Math.max(rowHeight, sum);
         }
-        int computed = Math.max(minPaletteHeight, Math.min(maxHeight, headerHeight + contentHeight + footerHeight + 4));
+        int computed = Math.max(minPaletteHeight, Math.min(maxHeight, headerHeight + contentHeight + footerHeight + 6));
         preferredHeight = computed;
         useStyle(heightOf(computed));
     }
@@ -369,6 +396,10 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
     public void moveSelection(int delta) {
         if (items.isEmpty()) {
             return;
+        }
+        if (query.isEmpty() && !listModeOverride) {
+            listModeOverride = true;
+            updateDynamicHeight();
         }
         int size = items.size();
         select(((selected + delta) % size + size) % size);
@@ -690,7 +721,31 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
 
     public int listPaneWidth() {
         int w = width();
-        return w >= 480 ? Math.round(w * 0.56f) : w;
+        if (highlightedResource() == null) {
+            return w;
+        }
+        return w >= 460 ? Math.round(w * 0.55f) : w;
+    }
+
+    private boolean isQuickHubMode() {
+        return query.isEmpty() && !listModeOverride && width() >= 360;
+    }
+
+    private @Nullable ComponentStackKey highlightedResource() {
+        PaletteItem item = highlightedItem();
+        if (item == null) {
+            return null;
+        }
+        if (item.iconResource() != null) {
+            return item.iconResource();
+        }
+        if (item.primaryAction() instanceof PaletteAction.SetTarget setTarget) {
+            return setTarget.resource();
+        }
+        if (item.primaryAction() instanceof PaletteAction.AddToBasket addBasket) {
+            return addBasket.resource();
+        }
+        return null;
     }
 
     public int itemIndexAt(double localX, double localY) {
@@ -801,98 +856,14 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
         canvas.translate(0f, slideY);
         try {
             OreUiPaint.popover(canvas, 0, 0, width, height, palette);
-            renderHeader(canvas, palette, width, mouseX, mouseY);
-            int listW = listPaneWidth();
-            boolean showPreview = width >= 480 && height >= headerHeight + footerHeight + 60;
-            List<Row> rows = rows();
-            int y = headerHeight;
-            int hoveredIndex = itemIndexAt(mouseX, mouseY);
-            int maxBodyBottom = Math.max(headerHeight, height - footerHeight);
-            for (Row row : rows) {
-                if (row.item() == null) {
-                    if (y + categoryRowHeight > maxBodyBottom) {
-                        break;
-                    }
-                    ChromeText.draw(
-                        canvas,
-                        categoryLabel(row.categoryKey()),
-                        pad,
-                        ChromeText.centeredY(y, categoryRowHeight, canvas),
-                        palette.textMuted()
-                    );
-                    y += categoryRowHeight;
-                    continue;
-                }
-                if (y + rowHeight > maxBodyBottom) {
-                    break;
-                }
-                PaletteItem item = row.item();
-                boolean highlighted = row.itemIndex() == selected;
-                boolean hovered = row.itemIndex() == hoveredIndex;
-                if (highlighted || hovered) {
-                    OreUiPaint.raisedCard(canvas, 3, y, listW - 6, rowHeight - 1, palette, hovered, highlighted);
-                }
-                int tint = categoryTint(palette, item.categoryKey());
-                int textX = pad + 2;
-                ComponentStackKey iconRes = item.iconResource();
-                if (iconRes != null) {
-                    ChromeButtons.drawMiniItem(canvas, iconRes, palette, textX, y + 2, 11);
-                    textX += 15;
-                }
-                int rowTextY = ChromeText.centeredY(y, rowHeight, canvas);
-                Component category = categoryLabel(item.categoryKey());
-                int badgeW = canvas.font().width(category) + 8;
-                int badgeX = listW - pad - badgeW;
-                OreUiPaint.tagPill(canvas, badgeX, y + Math.max(1, (rowHeight - 11) / 2), 11, category, tint, palette);
-                int shortcutW = item.shortcutHint() == null
-                        ? 0
-                        : ChromeText.width(canvas, Component.literal(item.shortcutHint())) + 8;
-                int rightReserve = badgeW + pad * 2 + shortcutW + 6;
-                Component itemLabel = iconRes != null
-                        ? CoPilotPaint.resourceName(iconRes)
-                        : CommandPaletteEngine.categoryPrompt.equals(item.categoryKey())
-                                ? Component.translatable(item.displayText())
-                                : Component.literal(item.displayText());
-                ChromeText.drawFitted(
-                    canvas,
-                    itemLabel,
-                    textX,
-                    rowTextY,
-                    Math.max(0, listW - textX - rightReserve),
-                    highlighted ? palette.textPrimary() : palette.textSecondary()
-                );
-                if (item.shortcutHint() != null) {
-                    ChromeText.drawRight(
-                        canvas,
-                        Component.literal(item.shortcutHint()),
-                        badgeX - 6,
-                        rowTextY,
-                        palette.textMuted()
-                    );
-                }
-                y += rowHeight;
-            }
-            if (items.isEmpty()) {
-                ChromeText.draw(
-                    canvas,
-                    CirrusLangs.Workbench.Palette.noResults.get(),
-                    pad,
-                    ChromeText.centeredY(headerHeight, Math.max(rowHeight, maxBodyBottom - headerHeight), canvas),
-                    palette.textDisabled()
-                );
-            }
             previewActionHits.clear();
-            if (showPreview) {
-                renderPreviewPane(
-                    canvas,
-                    palette,
-                    listW,
-                    headerHeight,
-                    width - listW - 1,
-                    maxBodyBottom - headerHeight,
-                    mouseX,
-                    mouseY
-                );
+            modeChipHits.clear();
+            renderHeader(canvas, palette, width, mouseX, mouseY);
+            int maxBodyBottom = Math.max(headerHeight, height - footerHeight);
+            if (isQuickHubMode()) {
+                renderQuickHub(canvas, palette, width, headerHeight, maxBodyBottom - headerHeight, mouseX, mouseY);
+            } else {
+                renderSpotlightBody(canvas, palette, width, height, maxBodyBottom, mouseX, mouseY);
             }
             renderFooter(canvas, palette, height, width);
         } finally {
@@ -900,98 +871,411 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
         }
     }
 
-    private void renderPreviewPane(
+    private void renderSpotlightBody(
         SceneCanvas canvas,
         CirrusPalette palette,
-        int x,
-        int y,
-        int w,
-        int h,
+        int width,
+        int height,
+        int maxBodyBottom,
         int mouseX,
         int mouseY
     ) {
-        if (w < 120 || h < 60) {
-            return;
-        }
-        canvas.fill(x, y, 1, h, OreUiPaint.cardDivider(palette));
-        canvas.fill(x + 1, y, w - 1, h, OreUiPaint.cardFooter(palette));
-
-        PaletteItem item = highlightedItem();
-        if (item == null) {
+        ComponentStackKey previewRes = highlightedResource();
+        boolean showPreview = previewRes != null && width >= 460 && height >= headerHeight + footerHeight + 70;
+        int listW = showPreview ? listPaneWidth() : width;
+        List<Row> rows = rows();
+        int y = headerHeight + 2;
+        int hoveredIndex = itemIndexAt(mouseX, mouseY);
+        for (Row row : rows) {
+            if (row.item() == null) {
+                if (y + categoryRowHeight > maxBodyBottom) {
+                    break;
+                }
+                ChromeText.draw(
+                    canvas,
+                    categoryLabel(row.categoryKey()),
+                    pad,
+                    ChromeText.centeredY(y, categoryRowHeight, canvas),
+                    palette.textMuted()
+                );
+                y += categoryRowHeight;
+                continue;
+            }
+            if (y + rowHeight > maxBodyBottom) {
+                break;
+            }
+            PaletteItem item = row.item();
+            boolean highlighted = row.itemIndex() == selected;
+            boolean hovered = row.itemIndex() == hoveredIndex;
+            int rowX = pad - 4;
+            int rowW = Math.max(12, listW - (pad - 4) * 2);
+            int rowH = rowHeight - 2;
+            if (highlighted) {
+                OreUiPaint.selectedSolid(canvas, rowX, y, rowW, rowH, palette, hovered);
+            } else if (hovered) {
+                OreUiPaint.raisedButton(canvas, rowX, y, rowW, rowH, palette, false, true, false, false);
+            }
+            boolean cobaltRow = highlighted || OreUiPaint.isInvertedHover(palette, hovered);
+            int tint = categoryTint(palette, item.categoryKey());
+            int textX = pad + 4;
+            ComponentStackKey iconRes = item.iconResource();
+            if (iconRes != null) {
+                ChromeButtons.drawMiniItem(canvas, iconRes, palette, textX, y + Math.max(1, (rowH - 12) / 2), 12);
+                textX += 16;
+            } else {
+                canvas.fill(
+                    textX,
+                    y + Math.max(2, (rowH - 8) / 2),
+                    3,
+                    8,
+                    cobaltRow ? palette.textOnAccent() : tint
+                );
+                textX += 8;
+            }
+            int rowTextY = (highlighted || hovered)
+                    ? ChromeText.centeredButtonY(y, rowH, canvas)
+                    : ChromeText.centeredY(y, rowH, canvas);
+            int rightReserve = pad + 6;
+            if (item.shortcutHint() != null && !item.shortcutHint().isEmpty()) {
+                int capW = drawKeycap(
+                    canvas,
+                    palette,
+                    rowX + rowW - 6,
+                    y + Math.max(1, (rowH - 12) / 2),
+                    item.shortcutHint(),
+                    true,
+                    cobaltRow
+                );
+                rightReserve += capW + 8;
+            }
+            Component itemLabel = iconRes != null
+                    ? CoPilotPaint.resourceName(iconRes)
+                    : CommandPaletteEngine.categoryPrompt.equals(item.categoryKey())
+                            ? Component.translatable(item.displayText())
+                            : Component.literal(item.displayText());
+            int titleInk = highlighted
+                    ? OreUiPaint.selectedSolidTextColor(palette)
+                    : OreUiPaint.buttonPrimaryTextColor(palette, hovered);
             ChromeText.drawFitted(
                 canvas,
-                Component.translatable("cirrus.ui.workbench.palette.select_preview"),
-                x + 10,
-                y + 14,
-                w - 20,
-                palette.textMuted()
+                itemLabel,
+                textX,
+                rowTextY,
+                Math.max(0, listW - textX - rightReserve),
+                titleInk
             );
+            y += rowHeight;
+        }
+        if (items.isEmpty()) {
+            ChromeText.draw(
+                canvas,
+                CirrusLangs.Workbench.Palette.noResults.get(),
+                pad,
+                ChromeText.centeredY(headerHeight, Math.max(rowHeight, maxBodyBottom - headerHeight), canvas),
+                palette.textDisabled()
+            );
+        }
+        if (showPreview && previewRes != null) {
+            canvas.fill(listW, headerHeight, 1, maxBodyBottom - headerHeight, OreUiPaint.cardDivider(palette));
+            canvas.fill(
+                listW + 1,
+                headerHeight,
+                Math.max(0, width - listW - 2),
+                maxBodyBottom - headerHeight,
+                OreUiPaint.cardFooter(palette)
+            );
+            renderResourcePreview(
+                canvas,
+                palette,
+                previewRes,
+                listW + 8,
+                headerHeight + 7,
+                Math.max(40, width - listW - 17),
+                Math.max(40, maxBodyBottom - headerHeight - 14),
+                mouseX,
+                mouseY
+            );
+        }
+    }
+
+    private void renderQuickHub(
+        SceneCanvas canvas,
+        CirrusPalette palette,
+        int width,
+        int topY,
+        int bodyHeight,
+        int mouseX,
+        int mouseY
+    ) {
+        if (bodyHeight < 60) {
             return;
         }
+        WorkbenchUiSnapshot snapshot = shellContext.activeSnapshot();
+        int innerX = pad;
+        int innerW = Math.max(80, width - pad * 2);
+        int y = topY + 6;
+        int bottomLimit = topY + bodyHeight - 4;
 
-        int px = x + 8;
-        int pw = w - 16;
-        int py = y + 7;
-        ComponentStackKey res = item.iconResource();
-        if (res == null && item.primaryAction() instanceof PaletteAction.SetTarget setTarget) {
-            res = setTarget.resource();
-        } else if (res == null && item.primaryAction() instanceof PaletteAction.AddToBasket addBasket) {
-            res = addBasket.resource();
+        // 1. View & Layout segmented controls
+        ChromeText.draw(canvas, Component.literal("VIEW & LAYOUT"), innerX, y, palette.textMuted());
+        y += 11;
+        int row1H = 18;
+        if (y + row1H <= bottomLimit) {
+            FlowViewMode currentView = snapshot.flowViewMode();
+            DagLayoutMode currentLayout = snapshot.dagLayoutMode();
+            int gap = 4;
+            int groupGap = 12;
+            int viewCount = 3;
+            int layoutCount = 3;
+            int layoutTotalW = Math.min(138, Math.max(96, innerW / 3));
+            int viewTotalW = Math.max(120, innerW - layoutTotalW - groupGap);
+            int viewBtnW = Math.max(36, (viewTotalW - gap * (viewCount - 1)) / viewCount);
+            int layoutBtnW = Math.max(28, (layoutTotalW - gap * (layoutCount - 1)) / layoutCount);
+
+            record ToggleDef(String label, String cmdId, boolean active) {}
+            ToggleDef[] views = {
+                    new ToggleDef("Flowchart", "view.dag", currentView == FlowViewMode.spatialDag),
+                    new ToggleDef("Materials", "view.ledger", currentView == FlowViewMode.preparationLedger),
+                    new ToggleDef("Checklist", "view.checklist", currentView == FlowViewMode.executionChecklist)
+            };
+            int vx = innerX;
+            for (ToggleDef def : views) {
+                Rect r = new Rect(vx, y, viewBtnW, row1H);
+                renderHubToggleTile(canvas, palette, r, def.label(), def.active(), mouseX, mouseY, () -> {
+                    executeCommand(def.cmdId());
+                    close();
+                });
+                vx += viewBtnW + gap;
+            }
+            ToggleDef[] layouts = {
+                    new ToggleDef("LR", "layout.lr", currentLayout == DagLayoutMode.horizontalLr),
+                    new ToggleDef("TB", "layout.tb", currentLayout == DagLayoutMode.verticalTb),
+                    new ToggleDef("Lane", "layout.swimlane", currentLayout == DagLayoutMode.systemSwimlane)
+            };
+            int lx = innerX + innerW - (layoutBtnW * layoutCount + gap * (layoutCount - 1));
+            for (ToggleDef def : layouts) {
+                Rect r = new Rect(lx, y, layoutBtnW, row1H);
+                renderHubToggleTile(canvas, palette, r, def.label(), def.active(), mouseX, mouseY, () -> {
+                    executeCommand(def.cmdId());
+                    close();
+                });
+                lx += layoutBtnW + gap;
+            }
+            y += row1H + 8;
         }
 
-        if (res != null) {
-            renderResourcePreview(canvas, palette, res, px, py, pw, h - 14, mouseX, mouseY);
-            return;
+        // 2. Solver Presets (5 visual tiles with colored semantic dot)
+        if (y + 30 <= bottomLimit) {
+            ChromeText.draw(canvas, Component.literal("SOLVER PRESET"), innerX, y, palette.textMuted());
+            y += 11;
+            int presetH = 19;
+            ObjectivePreset activePreset = snapshot.profile().preset();
+            record PresetDef(String label, String cmdId, ObjectivePreset preset, int dotColor) {}
+            PresetDef[] presets = {
+                    new PresetDef("Balanced", "preset.auto_smart", ObjectivePreset.autoSmart, palette.focusRing()),
+                    new PresetDef("Min Time", "preset.quick_handcraft", ObjectivePreset.quickHandcraft, palette.costH()),
+                    new PresetDef("No Mach", "preset.stay_at_base", ObjectivePreset.stayAtBase, palette.costK()),
+                    new PresetDef("Automate", "preset.factory_scale", ObjectivePreset.factoryScale, palette.costC()),
+                    new PresetDef("Min Raw", "preset.frugal_materials", ObjectivePreset.frugalMaterials, palette.costS())
+            };
+            int gap = 4;
+            int tileW = Math.max(40, (innerW - gap * (presets.length - 1)) / presets.length);
+            int px = innerX;
+            for (int i = 0; i < presets.length; i++) {
+                PresetDef def = presets[i];
+                int w = (i == presets.length - 1) ? Math.max(tileW, innerX + innerW - px) : tileW;
+                Rect r = new Rect(px, y, w, presetH);
+                boolean active = def.preset() == activePreset;
+                boolean hover = r.contains(mouseX, mouseY);
+                if (active) {
+                    OreUiPaint.selectedSolid(canvas, r.x(), r.y(), r.width(), r.height(), palette, hover);
+                } else {
+                    OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), palette, false, hover, false, false);
+                }
+                boolean cobalt = active || OreUiPaint.isInvertedHover(palette, hover);
+                int dotY = r.y() + Math.max(2, (r.height() - 2 - 4) / 2);
+                canvas.fill(r.x() + 5, dotY, 4, 4, cobalt ? palette.textOnAccent() : def.dotColor());
+                ChromeText.drawFitted(
+                    canvas,
+                    Component.literal(def.label()),
+                    r.x() + 12,
+                    ChromeText.centeredButtonY(r.y(), r.height(), canvas),
+                    Math.max(12, r.width() - 15),
+                    active ? OreUiPaint.selectedSolidTextColor(palette) : OreUiPaint.buttonTextColor(palette, hover)
+                );
+                previewActionHits.add(new PreviewActionHit(r, () -> {
+                    executeCommand(def.cmdId());
+                    close();
+                }));
+                px += w + gap;
+            }
+            y += presetH + 8;
         }
 
-        Component title = CommandPaletteEngine.categoryPrompt.equals(item.categoryKey())
-                ? Component.translatable(item.displayText())
-                : Component.literal(item.displayText());
-        OreUiPaint.tagPill(
-            canvas,
-            px,
-            py,
-            OreUiPaint.minPillHeight,
-            categoryLabel(item.categoryKey()),
-            categoryTint(palette, item.categoryKey()),
-            palette
-        );
-        ChromeText.drawFitted(canvas, title, px, py + 18, pw, palette.textPrimary());
-        ChromeText.drawFitted(canvas, footerHint(), px, py + 34, pw, palette.textSecondary());
+        // 3. Planner Quick Actions (2x3 spacious cards with title + subtitle + keycap)
+        if (y + 42 <= bottomLimit) {
+            ChromeText.draw(canvas, Component.literal("PLANNER ACTIONS"), innerX, y, palette.textMuted());
+            y += 11;
+            record ActionTile(String title, String sub, String key, String cmdId) {}
+            ActionTile[] actions = {
+                    new ActionTile("Deepen Plan", "Relax search budget", "R", "action.deepen"),
+                    new ActionTile("Export Plan JSON", "Copy to clipboard", "Ctrl+E", "action.export_json"),
+                    new ActionTile("Recompile Graph", "Reload recipe index", "F5", "action.recompile"),
+                    new ActionTile("Undo Decision", "Step back history", "Ctrl+Z", "history.undo"),
+                    new ActionTile(
+                        OreUiPaint.isDark(palette) ? "Switch to Light" : "Switch to Dark",
+                        "Toggle OreUI theme",
+                        "T",
+                        "theme.toggle"
+                    ),
+                    new ActionTile("Focus Mode", "Hide side docks", "Tab", "zen.toggle")
+            };
+            int colGap = 6;
+            int rowGap = 4;
+            int colW = (innerW - colGap) / 2;
+            int cardH = Math.min(28, Math.max(22, (bottomLimit - y - 24 - rowGap * 2) / 3));
+            for (int i = 0; i < actions.length; i++) {
+                int col = i % 2;
+                int row = i / 2;
+                int ax = innerX + col * (colW + colGap);
+                int ay = y + row * (cardH + rowGap);
+                if (ay + cardH > bottomLimit - 20) {
+                    break;
+                }
+                ActionTile act = actions[i];
+                Rect r = new Rect(ax, ay, col == 1 ? innerX + innerW - ax : colW, cardH);
+                boolean hover = r.contains(mouseX, mouseY);
+                OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), palette, false, hover, false, false);
+                boolean inverted = OreUiPaint.isInvertedHover(palette, hover);
+                int capW = drawKeycap(
+                    canvas,
+                    palette,
+                    r.right() - 6,
+                    r.y() + Math.max(2, (r.height() - 2 - 12) / 2),
+                    act.key(),
+                    true,
+                    inverted
+                );
+                int textW = Math.max(20, r.width() - capW - 18);
+                int titleInk = OreUiPaint.buttonPrimaryTextColor(palette, hover);
+                int subInk = inverted ? OreUiPaint.withAlpha(palette.textOnAccent(), 0.82f) : palette.textMuted();
+                if (cardH >= 26) {
+                    ChromeText.drawFitted(canvas, Component.literal(act.title()), r.x() + 7, r.y() + 4, textW, titleInk);
+                    ChromeText.drawFitted(canvas, Component.literal(act.sub()), r.x() + 7, r.y() + 14, textW, subInk);
+                } else {
+                    ChromeText.drawFitted(
+                        canvas,
+                        Component.literal(act.title()),
+                        r.x() + 7,
+                        ChromeText.centeredButtonY(r.y(), r.height(), canvas),
+                        textW,
+                        titleInk
+                    );
+                }
+                previewActionHits.add(new PreviewActionHit(r, () -> {
+                    executeCommand(act.cmdId());
+                    close();
+                }));
+            }
+            y += 3 * (cardH + rowGap) + 2;
+        }
 
-        int btnY = y + h - 24;
-        Rect runBtn = new Rect(px, btnY, Math.min(116, pw), 17);
-        boolean hover = runBtn.contains(mouseX, mouseY);
-        OreUiPaint.raisedButton(
-            canvas,
-            runBtn.x(),
-            runBtn.y(),
-            runBtn.width(),
-            runBtn.height(),
-            palette,
-            false,
-            hover,
-            true,
-            false
-        );
-        Component runLabel = Component.translatable("cirrus.ui.workbench.palette.execute");
-        int runTextW = ChromeText.width(canvas, runLabel);
-        int runGroupW = runTextW + 5 + 8;
-        int runStartX = runBtn.x() + Math.max(4, (runBtn.width() - runGroupW) / 2);
+        // 4. Bottom Quick-Search Filter Strip (jumps directly into Spotlight Search Mode!)
+        int chipH = 16;
+        int chipY = Math.min(bottomLimit - chipH, y + 2);
+        if (chipY >= topY + 6 && chipY + chipH <= bottomLimit + 2) {
+            String[][] quickScopes = {
+                    {"Search Targets", ""},
+                    {"#Steps", "#"},
+                    {"@Mods", "@"},
+                    {">All Commands", ">"},
+                    {"!Rules", "!"}
+            };
+            int cx = innerX;
+            for (String[] sc : quickScopes) {
+                int cw = ChromeText.width(canvas, Component.literal(sc[0])) + 12;
+                if (cx + cw > innerX + innerW) {
+                    break;
+                }
+                Rect r = new Rect(cx, chipY, cw, chipH);
+                boolean hover = r.contains(mouseX, mouseY);
+                OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), palette, false, hover, false, false);
+                ChromeText.draw(
+                    canvas,
+                    Component.literal(sc[0]),
+                    r.x() + 6,
+                    ChromeText.centeredButtonY(r.y(), r.height(), canvas),
+                    OreUiPaint.buttonTextColor(palette, hover)
+                );
+                modeChipHits.add(new ModeChipHit(r, sc[1]));
+                cx += cw + 5;
+            }
+        }
+    }
+
+    private void renderHubToggleTile(
+        SceneCanvas canvas,
+        CirrusPalette palette,
+        Rect rect,
+        String label,
+        boolean active,
+        int mouseX,
+        int mouseY,
+        Runnable onClick
+    ) {
+        boolean hover = rect.contains(mouseX, mouseY);
+        if (active) {
+            OreUiPaint.selectedSolid(canvas, rect.x(), rect.y(), rect.width(), rect.height(), palette, hover);
+        } else {
+            OreUiPaint.raisedButton(
+                canvas,
+                rect.x(),
+                rect.y(),
+                rect.width(),
+                rect.height(),
+                palette,
+                false,
+                hover,
+                false,
+                false
+            );
+        }
+        Component fitted = ChromeText.fit(canvas, Component.literal(label), Math.max(8, rect.width() - 8));
+        int tw = ChromeText.width(canvas, fitted);
         ChromeText.draw(
             canvas,
-            runLabel,
-            runStartX,
-            ChromeText.centeredButtonY(runBtn.y(), runBtn.height(), canvas),
-            palette.textOnAccent()
+            fitted,
+            rect.x() + Math.max(4, (rect.width() - tw) / 2),
+            ChromeText.centeredButtonY(rect.y(), rect.height(), canvas),
+            active ? OreUiPaint.selectedSolidTextColor(palette) : OreUiPaint.buttonTextColor(palette, hover)
         );
-        ChromeButtons.returnArrow(
-            canvas,
-            runStartX + runTextW + 5,
-            runBtn.y() + Math.max(2, (runBtn.height() - 2 - 6) / 2),
-            palette.textOnAccent()
-        );
-        previewActionHits.add(new PreviewActionHit(runBtn, () -> activateSelected(false)));
+        previewActionHits.add(new PreviewActionHit(rect, onClick));
+    }
+
+    private int drawKeycap(
+        SceneCanvas canvas,
+        CirrusPalette palette,
+        int anchorX,
+        int y,
+        String text,
+        boolean rightAligned,
+        boolean onCobaltSurface
+    ) {
+        Component comp = Component.literal(text);
+        int tw = ChromeText.width(canvas, comp);
+        int capW = tw + 8;
+        int capH = 12;
+        int x = rightAligned ? anchorX - capW : anchorX;
+        if (onCobaltSurface) {
+            canvas.fill(x, y, capW, capH, OreUiPaint.withAlpha(0xFFFFFFFF, 0.18f));
+            canvas.strokeRect(x, y, capW, capH, OreUiPaint.withAlpha(0xFFFFFFFF, 0.55f), 1);
+            ChromeText.draw(canvas, comp, x + 4, ChromeText.centeredY(y, capH, canvas), palette.textOnAccent());
+        } else {
+            canvas.fill(x, y, capW, capH, palette.recessedSurface());
+            canvas.strokeRect(x, y, capW, capH, palette.hairlineBorder(), 1);
+            ChromeText.draw(canvas, comp, x + 4, ChromeText.centeredY(y, capH, canvas), palette.textSecondary());
+        }
+        return capW;
     }
 
     private void renderResourcePreview(
@@ -1057,7 +1341,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
                 cmp,
                 cmpBtn.x() + 4,
                 ChromeText.centeredButtonY(cmpBtn.y(), cmpBtn.height(), canvas),
-                cmpHover ? palette.focusRing() : palette.textPrimary()
+                OreUiPaint.buttonPrimaryTextColor(palette, cmpHover)
             );
             previewActionHits.add(new PreviewActionHit(cmpBtn, () -> {
                 close();
@@ -1201,7 +1485,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
         int addTextW = ChromeText.width(canvas, addLbl);
         int addGroupW = 5 + 4 + addTextW;
         int addStartX = addBtn.x() + Math.max(3, (addBtn.width() - addGroupW) / 2);
-        int addInk = addHover ? palette.focusRing() : palette.textPrimary();
+        int addInk = OreUiPaint.buttonPrimaryTextColor(palette, addHover);
         ChromeButtons.plus(canvas, addStartX, addBtn.y() + Math.max(2, (addBtn.height() - 2 - 5) / 2), 5, addInk);
         ChromeText.drawFitted(
             canvas,
@@ -1226,24 +1510,56 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
     }
 
     private void renderHeader(SceneCanvas canvas, CirrusPalette palette, int width, int mouseX, int mouseY) {
-        modeChipHits.clear();
-        int headerBg = CirrusUiTheme.isDark(this) ? palette.recessedSurface() : palette.canvasVoid();
+        int headerBg = CirrusUiTheme.isDark(this) ? palette.recessedSurface() : palette.popoverSurface();
         canvas.fill(1, 1, width - 2, headerHeight - 1, headerBg);
-        canvas.fill(1, headerHeight - 1, width - 2, 1, palette.hairlineBorder());
+        canvas.fill(1, headerHeight - 1, width - 2, 1, OreUiPaint.cardDivider(palette));
 
-        // Right-aligned clickable quick-filter mode chips when wide enough.
-        int chipsReserve = 0;
-        if (width >= 380) {
+        ImageTexture searchIcon = CirrusThemeIcons.resolve(CirrusTextures.Icon.search, shellContext.theme());
+        int iconY = Math.max(2, (headerHeight - searchIcon.height()) / 2);
+        canvas.texture(searchIcon, pad, iconY, searchIcon.width(), searchIcon.height());
+        int inputX = pad + searchIcon.width() + 7;
+
+        int rightReserve = pad + 4;
+        if (isQuickHubMode()) {
+            // Clean clickable ESC keycap on right
+            int escW = ChromeText.width(canvas, Component.literal("ESC")) + 10;
+            Rect escRect = new Rect(width - pad - escW, (headerHeight - 14) / 2, escW, 14);
+            boolean escHover = escRect.contains(mouseX, mouseY);
+            OreUiPaint.raisedButton(
+                canvas,
+                escRect.x(),
+                escRect.y(),
+                escRect.width(),
+                escRect.height(),
+                palette,
+                false,
+                escHover,
+                false,
+                false
+            );
+            ChromeText.draw(
+                canvas,
+                Component.literal("ESC"),
+                escRect.x() + 5,
+                ChromeText.centeredButtonY(escRect.y(), escRect.height(), canvas),
+                OreUiPaint.buttonTextColor(palette, escHover)
+            );
+            previewActionHits.add(new PreviewActionHit(escRect, this::close));
+            rightReserve += escW + 6;
+        } else if (width >= 400) {
+            // Spacious quick-filter chips in Spotlight Search Mode
             String[][] modes = {{"All", ""}, {"#Step", "#"}, {"@Mod", "@"}, {">Cmd", ">"}, {"!Rule", "!"}};
             int rx = width - pad;
             Rect[] rects = new Rect[modes.length];
+            int chipH = 16;
+            int chipY = (headerHeight - chipH) / 2;
             for (int i = modes.length - 1; i >= 0; i--) {
-                int cw = ChromeText.width(canvas, Component.literal(modes[i][0])) + 8;
+                int cw = ChromeText.width(canvas, Component.literal(modes[i][0])) + 10;
                 rx -= cw;
-                rects[i] = new Rect(rx, 3, cw, 13);
-                rx -= 3;
+                rects[i] = new Rect(rx, chipY, cw, chipH);
+                rx -= 4;
             }
-            chipsReserve = width - rx + 4;
+            rightReserve = width - rx + 6;
             for (int i = 0; i < modes.length; i++) {
                 Rect r = rects[i];
                 String prefix = modes[i][1];
@@ -1252,7 +1568,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
                         : query.startsWith(prefix);
                 boolean hover = r.contains(mouseX, mouseY);
                 if (active) {
-                    OreUiPaint.raisedCard(canvas, r.x(), r.y(), r.width(), r.height(), palette, hover, true);
+                    OreUiPaint.selectedSolid(canvas, r.x(), r.y(), r.width(), r.height(), palette, hover);
                 } else {
                     OreUiPaint.raisedButton(
                         canvas,
@@ -1270,22 +1586,20 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
                 ChromeText.draw(
                     canvas,
                     Component.literal(modes[i][0]),
-                    r.x() + 4,
-                    active
-                            ? ChromeText.centeredY(r.y() + 2, r.height() - 4, canvas)
-                            : ChromeText.centeredButtonY(r.y(), r.height(), canvas),
-                    active ? palette.focusRing() : palette.textSecondary()
+                    r.x() + 5,
+                    ChromeText.centeredButtonY(r.y(), r.height(), canvas),
+                    active ? OreUiPaint.selectedSolidTextColor(palette) : OreUiPaint.buttonTextColor(palette, hover)
                 );
                 modeChipHits.add(new ModeChipHit(r, prefix));
             }
         }
 
-        int inputAvail = Math.max(40, width - pad * 2 - chipsReserve);
+        int inputAvail = Math.max(40, width - inputX - rightReserve);
         if (query.isEmpty()) {
             ChromeText.drawFitted(
                 canvas,
                 CirrusLangs.Workbench.Palette.placeholder.get(),
-                pad,
+                inputX,
                 ChromeText.centeredY(0, headerHeight, canvas),
                 inputAvail,
                 palette.textMuted()
@@ -1294,15 +1608,15 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
             ChromeText.drawFitted(
                 canvas,
                 Component.literal(query),
-                pad,
+                inputX,
                 ChromeText.centeredY(0, headerHeight, canvas),
                 inputAvail,
                 palette.textPrimary()
             );
         }
         if (focused()) {
-            int caretX = Math.min(pad + inputAvail, pad + ChromeText.width(canvas, Component.literal(query)));
-            canvas.fill(caretX, 5, 1, headerHeight - 9, palette.focusRing());
+            int caretX = Math.min(inputX + inputAvail, inputX + ChromeText.width(canvas, Component.literal(query)));
+            canvas.fill(caretX, 7, 1, headerHeight - 14, palette.focusRing());
         }
     }
 
@@ -1311,9 +1625,12 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
             return;
         }
         int y = height - footerHeight;
-        canvas.fill(1, y, width - 2, 1, palette.hairlineBorder());
+        canvas.fill(1, y, width - 2, footerHeight - 1, OreUiPaint.cardFooter(palette));
+        canvas.fill(1, y, width - 2, 1, OreUiPaint.cardDivider(palette));
         int textY = ChromeText.centeredY(y, footerHeight, canvas);
-        Component leftHint = footerHint();
+        Component leftHint = isQuickHubMode()
+                ? Component.literal("Click controls above or type to search items, steps, and commands")
+                : footerHint();
         Component rightHint = footerRightHint();
         int rightWidth = ChromeText.width(canvas, rightHint);
         int leftMaxWidth = Math.max(0, width - pad * 2 - (rightWidth > 0 ? rightWidth + 8 : 0));

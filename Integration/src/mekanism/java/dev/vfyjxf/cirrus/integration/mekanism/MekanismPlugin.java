@@ -1,52 +1,45 @@
 package dev.vfyjxf.cirrus.integration.mekanism;
 
-import dev.vfyjxf.cirrus.api.plugin.CirrusPlugin;
-import dev.vfyjxf.cirrus.api.register.ContentTypeRegister;
-import dev.vfyjxf.cirrus.api.register.JeiTypeBridgeRegister;
+import dev.vfyjxf.cirrus.integration.common.IntegrationFeature;
+import dev.vfyjxf.cirrus.integration.common.IntegrationPlugin;
+import dev.vfyjxf.cirrus.integration.common.meta.IntegrationMetadata;
 import dev.vfyjxf.cirrus.util.CirrusNamespaces;
-import dev.vfyjxf.cloudlib.api.plugin.ModPlugin;
-import dev.vfyjxf.cloudlib.api.plugin.PluginDependency;
 import dev.vfyjxf.cloudlib.api.plugin.PluginMarker;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
-import net.neoforged.fml.ModList;
-
-import java.util.Set;
 
 /**
- * Optional Mekanism integration plugin for CalculatorCirrus.
- * Guards all Mekanism/JEI class loading behind {@link ModList#isLoaded(String)} so
- * CalculatorCirrus runs cleanly when Mekanism or JEI is absent.
+ * Mekanism & Mekanism Generators integration plugin.
+ * Keeps target mod references strictly inside {@link MekanismCoreRegistrar} and
+ * {@link MekanismGeneratorsRegistrar}, activated via non-annotation {@link IntegrationMetadata}.
  */
 @PluginMarker
-public final class MekanismPlugin implements CirrusPlugin, ModPlugin {
+public final class MekanismPlugin extends IntegrationPlugin {
 
     public static final Namespace id = CirrusNamespaces.ofMod("integration/mekanism");
+    public static final Namespace generatorsId = CirrusNamespaces.ofMod("integration/mekanismgenerators");
+
     private static final String mekanismModId = "mekanism";
-    private static final String jeiModId = "jei";
+    private static final String mekanismGeneratorsModId = "mekanismgenerators";
 
-    @Override
-    public Namespace pluginId() {
-        return id;
-    }
-
-    @Override
-    public Set<PluginDependency> dependencies() {
-        return Set.of(afterBuiltin);
-    }
-
-    @Override
-    public void registerContentType(ContentTypeRegister register) {
-        if (!ModList.get().isLoaded(mekanismModId)) {
-            return;
-        }
-        MekanismContentRegistration.registerContentType(register);
-    }
-
-    @Override
-    public void registerJeiTypeBridge(JeiTypeBridgeRegister register) {
-        if (!ModList.get().isLoaded(mekanismModId) || !ModList.get().isLoaded(jeiModId)) {
-            return;
-        }
-        MekanismJeiRegistration.registerJeiTypeBridge(register);
+    public MekanismPlugin() {
+        super(
+            IntegrationMetadata.builder(id)
+                    .whenModLoaded(mekanismModId)
+                    .optionalMod(mekanismGeneratorsModId)
+                    .build(),
+            IntegrationFeature.of(
+                IntegrationMetadata.builder(id)
+                        .whenModLoaded(mekanismModId)
+                        .build(),
+                MekanismCoreRegistrar::new
+            ),
+            IntegrationFeature.of(
+                IntegrationMetadata.builder(generatorsId)
+                        .whenModLoaded(mekanismModId)
+                        .whenModLoaded(mekanismGeneratorsModId)
+                        .build(),
+                MekanismGeneratorsRegistrar::new
+            )
+        );
     }
 }

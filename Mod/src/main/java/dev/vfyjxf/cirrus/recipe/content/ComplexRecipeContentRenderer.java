@@ -8,7 +8,9 @@ import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
+import dev.vfyjxf.cirrus.api.recipe.content.complex.EnergyToolContent;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.FluidContainerContent;
+import dev.vfyjxf.cirrus.api.recipe.content.complex.ToolUsageContent;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.TooltipContext;
@@ -24,8 +26,8 @@ public final class ComplexRecipeContentRenderer implements RecipeContentRenderer
 
     @Override
     public int visualCount(ComplexContent content) {
-        if (content instanceof DurabilityContent durability) {
-            return ingredientRenderer(durability).visualCount(durability.ingredient());
+        if (content instanceof ToolUsageContent tool) {
+            return ingredientRenderer(tool).visualCount(tool.ingredient());
         }
         if (content instanceof FluidContainerContent fluidContainer && fluidContainer.sampleContainer().notEmpty()) {
             return 1;
@@ -63,6 +65,25 @@ public final class ComplexRecipeContentRenderer implements RecipeContentRenderer
             }
             return;
         }
+        if (content instanceof EnergyToolContent powered) {
+            if (options.drawBase()) {
+                EnergyToolContentVisual.submitUnderlay(batch, powered, x, y, width, height, options.tintColor());
+                ingredientRenderer(powered).submit(
+                    batch,
+                    powered.ingredient(),
+                    visualIndex,
+                    x,
+                    y,
+                    width,
+                    height,
+                    options.withoutDecorations()
+                );
+            }
+            if (options.drawBase() || options.drawOverlay()) {
+                EnergyToolContentVisual.submitOverlay(batch, powered, x, y, width, height, options.tintColor());
+            }
+            return;
+        }
         if (content instanceof FluidContainerContent fluidContainer) {
             RecipeContentRenderSupport.submitContentStack(
                 batch,
@@ -96,6 +117,19 @@ public final class ComplexRecipeContentRenderer implements RecipeContentRenderer
             }
             return tooltip;
         }
+        if (content instanceof EnergyToolContent powered) {
+            Tooltip tooltip = ingredientRenderer(powered).tooltip(powered.ingredient(), visualIndex, context);
+            if (tooltip == null) {
+                tooltip = Tooltip.create();
+            }
+            tooltip.add(CirrusLangs.Content.energyToolCost.component(), Tooltip.title);
+            tooltip.add(CirrusLangs.Content.energyToolCostDesc.component(powered.energyCost()));
+            long maxCap = powered.maxCapacity();
+            if (maxCap > 0L) {
+                tooltip.add(CirrusLangs.Content.energyToolCostUses.component(powered.usesPerTool(), maxCap));
+            }
+            return tooltip;
+        }
         if (content instanceof FluidContainerContent fluidContainer) {
             Tooltip tooltip = RecipeContentRenderSupport
                     .tooltipForStack(fluidContainer.sampleContainer().copyWithAmount(content.amount()), context);
@@ -122,8 +156,8 @@ public final class ComplexRecipeContentRenderer implements RecipeContentRenderer
 
     @Override
     public @Nullable TooltipStack<?> tooltipStack(ComplexContent content, int visualIndex) {
-        if (content instanceof DurabilityContent durability) {
-            return ingredientRenderer(durability).tooltipStack(durability.ingredient(), visualIndex);
+        if (content instanceof ToolUsageContent tool) {
+            return ingredientRenderer(tool).tooltipStack(tool.ingredient(), visualIndex);
         }
         if (content instanceof FluidContainerContent fluidContainer) {
             return RecipeContentRenderSupport
@@ -145,6 +179,10 @@ public final class ComplexRecipeContentRenderer implements RecipeContentRenderer
             Component baseName = ingredientRenderer(durability).getName(durability.ingredient());
             return CirrusLangs.Content.durabilityCostName.component(baseName, durability.durabilityCost());
         }
+        if (content instanceof EnergyToolContent powered) {
+            Component baseName = ingredientRenderer(powered).getName(powered.ingredient());
+            return CirrusLangs.Content.energyToolCostName.component(baseName, powered.energyCost());
+        }
         if (content instanceof FluidContainerContent) {
             return CirrusLangs.Content.fluidContainer.component();
         }
@@ -152,8 +190,8 @@ public final class ComplexRecipeContentRenderer implements RecipeContentRenderer
     }
 
     @SuppressWarnings("unchecked")
-    private static RecipeContentRenderer<InputContent> ingredientRenderer(DurabilityContent durability) {
+    private static RecipeContentRenderer<InputContent> ingredientRenderer(ToolUsageContent tool) {
         return (RecipeContentRenderer<InputContent>) (RecipeContentRenderer<?>) RecipeContentRenderer
-                .getRenderer((RecipeContent) durability.ingredient());
+                .getRenderer((RecipeContent) tool.ingredient());
     }
 }

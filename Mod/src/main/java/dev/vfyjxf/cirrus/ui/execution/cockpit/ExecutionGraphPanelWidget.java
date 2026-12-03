@@ -615,11 +615,12 @@ public final class ExecutionGraphPanelWidget extends Widget implements OreUiTool
             true,
             false
         );
+        int ptw = ChromeText.width(canvas, primaryLabel);
         ChromeText.draw(
             canvas,
             primaryLabel,
-            bannerPrimaryRect.x() + 5,
-            ChromeText.centeredY(btnY, btnH, canvas),
+            bannerPrimaryRect.x() + Math.max(3, (bannerPrimaryRect.width() - ptw) / 2),
+            ChromeText.centeredButtonY(btnY, btnH, canvas),
             p.textOnAccent()
         );
 
@@ -636,12 +637,13 @@ public final class ExecutionGraphPanelWidget extends Widget implements OreUiTool
             false,
             false
         );
+        int stw = ChromeText.width(canvas, secondaryLabel);
         ChromeText.draw(
             canvas,
             secondaryLabel,
-            bannerSecondaryRect.x() + 5,
-            ChromeText.centeredY(btnY, btnH, canvas),
-            sHov ? p.textPrimary() : p.textSecondary()
+            bannerSecondaryRect.x() + Math.max(3, (bannerSecondaryRect.width() - stw) / 2),
+            ChromeText.centeredButtonY(btnY, btnH, canvas),
+            OreUiPaint.buttonTextColor(p, sHov)
         );
     }
 
@@ -986,11 +988,12 @@ public final class ExecutionGraphPanelWidget extends Widget implements OreUiTool
                 true,
                 false
             );
+            int rtw = ChromeText.width(canvas, retryComp);
             ChromeText.draw(
                 canvas,
                 retryComp,
-                retryRect.x() + 4,
-                ChromeText.centeredY(retryRect.y(), retryRect.height(), canvas),
+                retryRect.x() + Math.max(2, (retryRect.width() - rtw) / 2),
+                ChromeText.centeredButtonY(retryRect.y(), retryRect.height(), canvas),
                 p.textOnAccent()
             );
 
@@ -1108,15 +1111,22 @@ public final class ExecutionGraphPanelWidget extends Widget implements OreUiTool
         int mouseY
     ) {
         boolean hov = r.contains(mouseX, mouseY);
-        OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), p, active, hov, false, false);
+        if (active) {
+            OreUiPaint.selectedToggle(canvas, r.x(), r.y(), r.width(), r.height(), p, hov);
+        } else {
+            OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), p, false, hov, false, false);
+        }
         Component comp = Component.literal(glyph);
         int cw = ChromeText.width(canvas, comp);
+        int ty = active
+                ? ChromeText.centeredY(r.y() + 1, r.height() - 1, canvas)
+                : ChromeText.centeredButtonY(r.y(), r.height(), canvas);
         ChromeText.draw(
             canvas,
             comp,
             r.x() + Math.max(1, (r.width() - cw) / 2),
-            ChromeText.centeredY(r.y(), r.height(), canvas),
-            active ? p.focusRing() : (hov ? p.textPrimary() : p.textSecondary())
+            ty,
+            active ? OreUiPaint.selectedSoftTextColor(p) : OreUiPaint.buttonTextColor(p, hov)
         );
     }
 
@@ -1162,9 +1172,9 @@ public final class ExecutionGraphPanelWidget extends Widget implements OreUiTool
                 canvas,
                 clrText,
                 historyClearRect.x() + Math.max(2, (historyClearRect.width() - tw) / 2),
-                ChromeText.centeredY(historyClearRect.y(), historyClearRect.height(), canvas),
+                ChromeText.centeredButtonY(historyClearRect.y(), historyClearRect.height(), canvas),
                 Math.max(8, historyClearRect.width() - 4),
-                clrHov ? p.ruleHardBan() : p.textSecondary()
+                OreUiPaint.isInvertedHover(p, clrHov) ? p.textOnAccent() : (clrHov ? p.ruleHardBan() : p.textSecondary())
             );
         }
 
@@ -1255,9 +1265,9 @@ public final class ExecutionGraphPanelWidget extends Widget implements OreUiTool
                         canvas,
                         actionText,
                         loadRect.x() + Math.max(2, (loadRect.width() - aw) / 2),
-                        ChromeText.centeredY(loadRect.y(), loadRect.height(), canvas),
+                        ChromeText.centeredButtonY(loadRect.y(), loadRect.height(), canvas),
                         Math.max(8, loadRect.width() - 4),
-                        entry.resumable() ? p.textOnAccent() : (loadHov ? p.textPrimary() : p.textSecondary())
+                        entry.resumable() ? p.textOnAccent() : OreUiPaint.buttonTextColor(p, loadHov)
                     );
                     drawMicroAction(canvas, p, removeRect, "\u00d7", false, mouseX, mouseY);
                 }

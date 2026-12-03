@@ -504,6 +504,40 @@ public final class CirrusTextures {
             }
         }
 
+        public static final class Projection {
+            public static final ImageTexture save = ImageTexture.sprite(ofMod("icon/projection/save"), 10, 10);
+            public static final ImageTexture saveAs = ImageTexture.sprite(ofMod("icon/projection/save_as"), 10, 10);
+            public static final ImageTexture scopeRecipe = ImageTexture
+                    .sprite(ofMod("icon/projection/scope_recipe"), 10, 10);
+            public static final ImageTexture scopeSystem = ImageTexture
+                    .sprite(ofMod("icon/projection/scope_system"), 10, 10);
+            public static final ImageTexture scopeGlobal = ImageTexture
+                    .sprite(ofMod("icon/projection/scope_global"), 10, 10);
+            public static final ImageTexture ruleItem = ImageTexture.sprite(ofMod("icon/projection/rule_item"), 10, 10);
+            public static final ImageTexture ruleSlot = ImageTexture.sprite(ofMod("icon/projection/rule_slot"), 10, 10);
+            public static final ImageTexture ruleFe = ImageTexture.sprite(ofMod("icon/projection/rule_fe"), 10, 10);
+            public static final ImageTexture close = ImageTexture.sprite(ofMod("icon/projection/close"), 8, 8);
+            public static final ImageTexture hintSpark = ImageTexture
+                    .sprite(ofMod("icon/projection/hint_spark"), 10, 10);
+        }
+
+        public static final class Workbench {
+            public static final ImageTexture liveStockOn = ImageTexture
+                    .sprite(ofMod("icon/workbench/live_stock_on"), 50, 22);
+            public static final ImageTexture liveStockOnHover = ImageTexture
+                    .sprite(ofMod("icon/workbench/live_stock_on_hover"), 50, 22);
+            public static final ImageTexture liveStockOff = ImageTexture
+                    .sprite(ofMod("icon/workbench/live_stock_off"), 50, 22);
+            public static final ImageTexture liveStockOffHover = ImageTexture
+                    .sprite(ofMod("icon/workbench/live_stock_off_hover"), 50, 22);
+            public static final ImageTexture loopExpand = ImageTexture
+                    .sprite(ofMod("icon/workbench/loop_expand"), 8, 8);
+            public static final ImageTexture loopCollapse = ImageTexture
+                    .sprite(ofMod("icon/workbench/loop_collapse"), 8, 8);
+            public static final ImageTexture loopFocus = ImageTexture
+                    .sprite(ofMod("icon/workbench/loop_focus"), 8, 8);
+        }
+
         public static final NineSliceTexture scrollBarVertical = NineSliceTexture
                 .sprite(ofMod("icon/scrollbar"), 7, 8, 2, 4, 3, 3);
     }

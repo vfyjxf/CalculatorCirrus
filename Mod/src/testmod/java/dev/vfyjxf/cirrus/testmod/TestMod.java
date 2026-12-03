@@ -45,6 +45,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 
 /**
  * Dummy content mod for watching the calculator's screening in a live game. Two kinds of content:
@@ -157,12 +158,14 @@ public final class TestMod {
     public TestMod(ModContainer container, IEventBus modBus) {
         MegaDagShowcase.registerItems();
         LpKernelShowcase.registerItems();
+        ProjectionShowcase.registerItems();
         items.register(modBus);
         fluidTypes.register(modBus);
         fluids.register(modBus);
         tabs.register(modBus);
+        modBus.addListener(ProjectionShowcase::registerCapabilities);
         if (!testEnabled()) {
-            log.info("cirrus_test mimic replay disabled (clean client); MegaDagShowcase & LpKernelShowcase items & recipes active");
+            log.info("cirrus_test mimic replay disabled (clean client); MegaDagShowcase, LpKernelShowcase & ProjectionShowcase items & recipes active");
             return;
         }
         NeoForge.EVENT_BUS.addListener((ServerStartedEvent event) -> diagnoseCatalog());
@@ -179,6 +182,11 @@ public final class TestMod {
 
     static DeferredItem<Item> registerShowcaseItem(String name) {
         return item(name);
+    }
+
+    static DeferredItem<Item> registerShowcaseItem(String name, Supplier<Item> factory) {
+        showcaseItems.add(name);
+        return items.register(name, factory);
     }
 
     private volatile boolean catalogDiagnosed;

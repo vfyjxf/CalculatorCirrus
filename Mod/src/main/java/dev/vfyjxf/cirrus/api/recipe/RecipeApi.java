@@ -1,5 +1,6 @@
 package dev.vfyjxf.cirrus.api.recipe;
 
+import dev.vfyjxf.cirrus.api.recipe.content.constraint.RecipeConstraint;
 import dev.vfyjxf.cirrus.api.recipe.content.resolver.IngredientResolver;
 import dev.vfyjxf.cirrus.api.recipe.content.resolver.IngredientResolverType;
 import dev.vfyjxf.cirrus.api.recipe.filter.RecipeFilter;
@@ -8,18 +9,25 @@ import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionPlugin;
 import dev.vfyjxf.cirrus.api.recipe.projection.context.ProjectionContextOption;
 import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionEffect;
 import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionPipeline;
+import dev.vfyjxf.cirrus.api.recipe.screening.RecipeScreeningHints;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystem;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveContext;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveResult;
+import dev.vfyjxf.cirrus.api.recipe.system.RoutingRecipeView;
 import dev.vfyjxf.cirrus.api.recipe.system.VanillaRecipeSystem;
+import dev.vfyjxf.cirrus.api.recipe.system.extension.RecipeConstraintDescriptor;
+import dev.vfyjxf.cirrus.api.recipe.system.extension.RecipeSystemExtension;
 import dev.vfyjxf.cirrus.recipe.RecipeApiImpl;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import mezz.jei.api.recipe.RecipeType;
 import net.minecraft.world.item.crafting.Recipe;
 import org.eclipse.collections.api.RichIterable;
+import org.eclipse.collections.api.factory.Lists;
 import org.jetbrains.annotations.ApiStatus;
 import org.jetbrains.annotations.UnmodifiableView;
 import org.jspecify.annotations.Nullable;
+
+import java.util.List;
 
 @ApiStatus.NonExtendable
 public interface RecipeApi {
@@ -79,6 +87,17 @@ public interface RecipeApi {
     );
 
     /**
+     * Find all vanilla / {@code RecipeManager}-backed recipe systems registered for the given recipe type.
+     * Multiple systems may share a single {@code RecipeType} when partitioned by recipe predicate (e.g. rotary modes or crafting table tiers).
+     */
+    default <T extends Recipe<?>> RichIterable<VanillaRecipeSystem<T>> findVanillaSystems(
+        net.minecraft.world.item.crafting.RecipeType<T> recipeType
+    ) {
+        VanillaRecipeSystem<T> single = findVanillaSystem(recipeType);
+        return single == null ? Lists.immutable.empty() : Lists.immutable.of(single);
+    }
+
+    /**
      * Get all recipe systems tagged with the given tag
      *
      * @param tag the tag of the system
@@ -95,9 +114,54 @@ public interface RecipeApi {
     RichIterable<Namespace> getSystemTags(Namespace systemId);
 
     /**
-     * Resolves a recipe through the system's registered subsystems and finally its fallback parser.
+     * Resolves a recipe through the 3-phase {@link RecipeSystemExtension} pipeline and system fallback.
      */
     <R> ResolveResult resolve(ResolveContext context, RecipeSystem<R> system, R recipe);
+
+    /**
+     * Extension-aware fast-path routing view: delegates directly to {@link RecipeSystem#routingView}
+     * when no parse-override or augmentation extension matches {@code recipe}; otherwise uses a
+     * matching extension's {@code routingViewOverride} or returns {@code null} to trigger full {@link #resolve}.
+     */
+    <R> @Nullable RoutingRecipeView routingView(ResolveContext context, RecipeSystem<R> system, R recipe);
+
+    /**
+     * Returns the effective composed {@link RecipeConstraint} for {@code recipe}, combining the base
+     * system constraint with all matching {@code recipeConstraint} extensions.
+     */
+    <R> RecipeConstraint<R> recipeConstraint(RecipeSystem<R> system, R recipe);
+
+    /**
+     * Returns structured human-readable constraint descriptors contributed by matching extensions for {@code recipe}.
+     */
+    <R> List<RecipeConstraintDescriptor> constraintDescriptors(RecipeSystem<R> system, R recipe);
+
+    /**
+     * Returns merged {@link RecipeScreeningHints} from {@code system} and all matching {@code screeningHints} extensions.
+     */
+    <R> RecipeScreeningHints routingHints(RecipeSystem<R> system, R recipe);
+
+    /**
+     * Returns effective compatible machines for a specific {@code recipe}, applying matching
+     * {@code machinePolicy} extensions onto the system's machine list.
+     */
+    <R> List<MachineEntry> machines(RecipeSystem<R> system, R recipe, boolean withJeiFallback);
+
+    /**
+     * Fast overload applying matching {@code machinePolicy} extensions onto a precomputed system machine list
+     * (zero allocation when no machine-policy extension matches {@code recipe}).
+     */
+    <R> List<MachineEntry> machines(RecipeSystem<R> system, R recipe, List<MachineEntry> baseMachines);
+
+    /**
+     * Enumerates all recipes of {@code system} including any recipes contributed by {@code recipeProvider} extensions.
+     */
+    <R> RichIterable<R> allRecipes(RecipeSystem<R> system);
+
+    /**
+     * Diagnostic inspection returning the ordered list of extensions matching {@code recipe} on {@code system}.
+     */
+    <R> List<RecipeSystemExtension<R>> matchingExtensions(RecipeSystem<R> system, R recipe);
 
     /**
      * @return an unmodifiable view of all registered recipe systems

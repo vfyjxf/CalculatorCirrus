@@ -298,44 +298,73 @@ public final class ExecutionHeaderWidget extends Widget implements OreUiTooltipP
         if (historyRect != null) {
             boolean histHov = historyRect.contains(mouseX, mouseY);
             boolean histActive = cockpit.showingHistory();
-            OreUiPaint.raisedButton(
-                canvas,
-                historyRect.x(),
-                historyRect.y(),
-                historyRect.width(),
-                historyRect.height(),
-                p,
-                histActive,
-                histHov,
-                false,
-                false
-            );
+            if (histActive) {
+                OreUiPaint.selectedToggle(
+                    canvas,
+                    historyRect.x(),
+                    historyRect.y(),
+                    historyRect.width(),
+                    historyRect.height(),
+                    p,
+                    histHov
+                );
+            } else {
+                OreUiPaint.raisedButton(
+                    canvas,
+                    historyRect.x(),
+                    historyRect.y(),
+                    historyRect.width(),
+                    historyRect.height(),
+                    p,
+                    false,
+                    histHov,
+                    false,
+                    false
+                );
+            }
             int cx = historyRect.x() + historyRect.width() / 2;
-            int cy = historyRect.y() + historyRect.height() / 2;
+            int cy = historyRect.y() + (historyRect.height() - (histActive ? 0 : 2)) / 2;
             int ink = histActive
-                    ? p.focusRing()
-                    : (ExecutionHistoryStore.size() > 0 ? (histHov ? p.textPrimary() : p.costP()) : p.textMuted());
+                    ? OreUiPaint.selectedSoftTextColor(p)
+                    : OreUiPaint.isInvertedHover(p, histHov)
+                            ? p.textOnAccent()
+                            : (ExecutionHistoryStore.size() > 0 ? (histHov ? p.textPrimary() : p.costP()) : p.textMuted());
             canvas.strokeRect(cx - 4, cy - 4, 8, 8, ink, 1);
             canvas.fill(cx, cy - 2, 1, 3, ink);
             canvas.fill(cx, cy, 3, 1, ink);
         }
         if (traceRect != null) {
             boolean traceHov = traceRect.contains(mouseX, mouseY);
-            OreUiPaint.raisedButton(
-                canvas,
-                traceRect.x(),
-                traceRect.y(),
-                traceRect.width(),
-                traceRect.height(),
-                p,
-                cockpit.traceEnabled(),
-                traceHov,
-                false,
-                false
-            );
+            boolean traceActive = cockpit.traceEnabled();
+            if (traceActive) {
+                OreUiPaint.selectedToggle(
+                    canvas,
+                    traceRect.x(),
+                    traceRect.y(),
+                    traceRect.width(),
+                    traceRect.height(),
+                    p,
+                    traceHov
+                );
+            } else {
+                OreUiPaint.raisedButton(
+                    canvas,
+                    traceRect.x(),
+                    traceRect.y(),
+                    traceRect.width(),
+                    traceRect.height(),
+                    p,
+                    false,
+                    traceHov,
+                    false,
+                    false
+                );
+            }
             int cx = traceRect.x() + traceRect.width() / 2;
-            int cy = traceRect.y() + traceRect.height() / 2;
-            int ink = cockpit.traceEnabled() ? p.focusRing() : (traceHov ? p.textPrimary() : p.textSecondary());
+            int cy = traceRect.y() + (traceRect.height() - (traceActive ? 0 : 2)) / 2;
+            int ink = traceActive
+                    ? OreUiPaint.selectedSoftTextColor(p)
+                    : OreUiPaint.buttonTextColor(p, traceHov);
             canvas.strokeRect(cx - 4, cy - 3, 8, 6, ink, 1);
             canvas.fill(cx - 1, cy - 1, 2, 2, ink);
         }
@@ -457,15 +486,24 @@ public final class ExecutionHeaderWidget extends Widget implements OreUiTooltipP
         boolean enabled
     ) {
         boolean hov = enabled && r.contains(mouseX, mouseY);
-        OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), p, active, hov, false, false);
+        if (active) {
+            OreUiPaint.selectedToggle(canvas, r.x(), r.y(), r.width(), r.height(), p, hov);
+        } else {
+            OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), p, false, hov, false, false);
+        }
         Component comp = Component.literal(text);
         int tw = ChromeText.width(canvas, comp);
-        int ink = !enabled ? p.textDisabled() : (active ? p.focusRing() : (hov ? p.textPrimary() : p.textSecondary()));
+        int ink = !enabled
+                ? p.textDisabled()
+                : (active ? OreUiPaint.selectedSoftTextColor(p) : OreUiPaint.buttonTextColor(p, hov));
+        int ty = active
+                ? ChromeText.centeredY(r.y() + 1, r.height() - 1, canvas)
+                : ChromeText.centeredButtonY(r.y(), r.height(), canvas);
         ChromeText.draw(
             canvas,
             comp,
             r.x() + Math.max(1, (r.width() - tw) / 2),
-            ChromeText.centeredY(r.y(), r.height(), canvas),
+            ty,
             ink
         );
     }

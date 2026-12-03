@@ -316,6 +316,10 @@ cirrus:
           cycle_output_heading: '净产出与副产'
           cycle_pipeline_heading: '单轮内部流程（%s 步）'
           cycle_return_arc: '回流载体'
+          cycle_bay_feed_desc: '从外部导入并在此循环子图中消耗的原料'
+          cycle_bay_catalyst_desc: '循环内部保留的不消耗催化剂与工作种子'
+          cycle_bay_output_desc: '从循环子图对外导出的净产物与副产物'
+          cycle_return_bus_desc: '每轮循环中回流至前置步骤的内部载体'
           cycle_port_seed: 种子
           cycle_port_feed: 进料
           cycle_port_out: 净出

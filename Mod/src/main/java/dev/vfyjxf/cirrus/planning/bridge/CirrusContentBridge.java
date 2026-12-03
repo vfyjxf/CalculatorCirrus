@@ -22,6 +22,7 @@ import dev.vfyjxf.cirrus.api.recipe.content.TagStackContent;
 import dev.vfyjxf.cirrus.api.recipe.content.TypedStackListContent;
 import dev.vfyjxf.cirrus.api.recipe.content.ValueContent;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
+import dev.vfyjxf.cirrus.api.recipe.content.complex.EnergyToolContent;
 import dev.vfyjxf.cirrus.planning.adapter.DropReason;
 import dev.vfyjxf.cloudlib.api.util.Games;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -157,6 +158,43 @@ public final class CirrusContentBridge {
                 new RawIngredientSlot(baseSlot.tagKey(), baseSlot.candidates(), amount, baseSlot.matchMode()),
                 null
             );
+        }
+
+        if (input instanceof EnergyToolContent energyTool) {
+            InputMapping base = mapInput(energyTool.ingredient(), 0);
+            if (base.dropReason() != null) {
+                return base;
+            }
+            RawIngredientSlot baseSlot = base.slot();
+            if (baseSlot == null) {
+                return InputMapping.dropped(DropReason.complexSlot);
+            }
+            long maxCap = energyTool.maxCapacity();
+            long rawCost = energyTool.energyCost();
+            if (maxCap > 0L && rawCost > 0L) {
+                int scaledCap;
+                int scaledCost;
+                if (maxCap <= Integer.MAX_VALUE && rawCost <= Integer.MAX_VALUE) {
+                    scaledCap = (int) maxCap;
+                    scaledCost = (int) rawCost;
+                } else {
+                    long divisor = Math.max(1L, (maxCap + Integer.MAX_VALUE - 1L) / Integer.MAX_VALUE);
+                    scaledCap = (int) Math.max(1L, Math.min(Integer.MAX_VALUE, maxCap / divisor));
+                    scaledCost = (int) Math.max(1L, Math.min(Integer.MAX_VALUE, (rawCost + divisor - 1L) / divisor));
+                }
+                return InputMapping.slot(
+                    new RawIngredientSlot(
+                        baseSlot.tagKey(),
+                        baseSlot.candidates(),
+                        amount,
+                        baseSlot.matchMode(),
+                        scaledCost,
+                        scaledCap
+                    ),
+                    null
+                );
+            }
+            return buildListInput(baseSlot.tagKey(), baseSlot.candidates(), amount, true);
         }
 
         if (input instanceof StackContent<?, ?> stackContent) {

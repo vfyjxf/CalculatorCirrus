@@ -257,7 +257,9 @@ public final class JeiRecipePreviewWidget extends Widget implements OreUiTooltip
                 toggleLbl,
                 modeToggleRect.x() + (modeToggleRect.width() - ChromeText.width(canvas, toggleLbl)) / 2,
                 ChromeText.centeredButtonY(modeToggleRect.y(), modeToggleRect.height(), canvas),
-                hov ? palette.focusRing() : palette.textSecondary()
+                OreUiPaint.isInvertedHover(palette, hov)
+                        ? palette.textOnAccent()
+                        : (hov ? palette.focusRing() : palette.textSecondary())
             );
             rightX = modeToggleRect.x() - 4;
         }

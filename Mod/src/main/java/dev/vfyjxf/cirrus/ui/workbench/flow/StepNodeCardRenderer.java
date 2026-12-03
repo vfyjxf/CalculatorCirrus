@@ -25,6 +25,8 @@ import dev.vfyjxf.cirrus.api.planning.plan.SlotBinding;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
+import dev.vfyjxf.cirrus.ui.CirrusTextures;
+import dev.vfyjxf.cirrus.ui.CirrusThemeIcons;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeButtons;
@@ -355,8 +357,22 @@ public final class StepNodeCardRenderer {
         boolean tracedUpstream,
         boolean tracedDownstream,
         boolean expandHovered,
-        boolean focusHovered
+        boolean focusHovered,
+        int cycleStepIndex,
+        long cycleBatchesPerIter
     ) {
+
+        public CardState(
+            boolean hovered,
+            boolean selected,
+            boolean dimmed,
+            boolean tracedUpstream,
+            boolean tracedDownstream,
+            boolean expandHovered,
+            boolean focusHovered
+        ) {
+            this(hovered, selected, dimmed, tracedUpstream, tracedDownstream, expandHovered, focusHovered, -1, 1L);
+        }
 
         public CardState(
             boolean hovered,
@@ -365,7 +381,21 @@ public final class StepNodeCardRenderer {
             boolean tracedUpstream,
             boolean tracedDownstream
         ) {
-            this(hovered, selected, dimmed, tracedUpstream, tracedDownstream, false, false);
+            this(hovered, selected, dimmed, tracedUpstream, tracedDownstream, false, false, -1, 1L);
+        }
+
+        public CardState withCycleStep(int stepIndex, long batchesPerIter) {
+            return new CardState(
+                hovered,
+                selected,
+                dimmed,
+                tracedUpstream,
+                tracedDownstream,
+                expandHovered,
+                focusHovered,
+                stepIndex,
+                Math.max(1L, batchesPerIter)
+            );
         }
 
         public static final CardState idle = new CardState(false, false, false, false, false, false, false);
@@ -1475,6 +1505,19 @@ public final class StepNodeCardRenderer {
         int leftX = x + (kind == StepKind.cycleLoop ? 7 : 5);
         Component kindLabel;
         int labelX = leftX;
+        if (kind != StepKind.cycleLoop && state.cycleStepIndex() >= 0) {
+            String seqText = state.cycleBatchesPerIter() > 1L
+                    ? "#" + (state.cycleStepIndex() + 1) + "\u00b7\u00d7" + WorkbenchFormatters.formatAmount(state.cycleBatchesPerIter())
+                    : "#" + (state.cycleStepIndex() + 1);
+            int seqAccent = palette.cycleLoopStep().accent();
+            int pillH = Math.max(10, bandHeight - 4);
+            int pillY = y + Math.max(1, (bandHeight - pillH) / 2);
+            int pillW = canvas.font().width(seqText) + 6;
+            canvas.fill(leftX, pillY, pillW, pillH, withAlpha(seqAccent, fade * 0.22f));
+            canvas.strokeRect(leftX, pillY, pillW, pillH, withAlpha(seqAccent, fade * 0.78f), 1);
+            emitText(canvas, seqText, leftX + 3, ChromeText.centeredY(pillY, pillH, canvas), withAlpha(seqAccent, fade));
+            labelX = leftX + pillW + 4;
+        }
         if (kind == StepKind.cycleLoop) {
             ChromeButtons.cycleLoop(canvas, leftX, y + (bandHeight - 8) / 2, withAlpha(tint.accent(), fade));
             labelX = leftX + 12;
@@ -1568,6 +1611,7 @@ public final class StepNodeCardRenderer {
                 );
             }
             case cycleLoop -> {
+                WorkbenchThemeMode themeMode = OreUiPaint.themeOf(palette);
                 DagHitTester.RectF expand = expandButton(node);
                 int bx = Math.round(expand.x());
                 int by = Math.round(expand.y());
@@ -1578,15 +1622,17 @@ public final class StepNodeCardRenderer {
                     canvas.color(withAlpha(0xFFFFFFFF, fade));
                 }
                 OreUiPaint.raisedButton(canvas, bx, by, bw, bh, palette, false, expandHovered, false, false);
+                var expandIcon = CirrusThemeIcons.resolve(
+                    node.expandedLoop()
+                            ? CirrusTextures.Icon.Workbench.loopCollapse
+                            : CirrusTextures.Icon.Workbench.loopExpand,
+                    themeMode
+                );
+                int expandIconX = bx + (bw - expandIcon.width()) / 2;
+                int expandIconY = by + Math.max(1, (bh - 2 - expandIcon.height()) / 2);
+                canvas.texture(expandIcon, expandIconX, expandIconY, expandIcon.width(), expandIcon.height());
                 if (fade < 0.99f) {
                     canvas.resetColor();
-                }
-                int expandInk = withAlpha(expandHovered ? palette.focusRing() : palette.textPrimary(), fade);
-                int faceH = bh - 2;
-                if (node.expandedLoop()) {
-                    canvas.fill(bx + (bw - 7) / 2, by + faceH / 2, 7, 1, expandInk);
-                } else {
-                    ChromeButtons.plus(canvas, bx + (bw - 7) / 2, by + (faceH - 7) / 2, 7, expandInk);
                 }
                 int textRight = bx - 6;
                 if (node.expandedLoop()) {
@@ -1600,17 +1646,13 @@ public final class StepNodeCardRenderer {
                         canvas.color(withAlpha(0xFFFFFFFF, fade));
                     }
                     OreUiPaint.raisedButton(canvas, fx, fy, fw, fh, palette, false, focusHovered, false, false);
+                    var focusIcon = CirrusThemeIcons.resolve(CirrusTextures.Icon.Workbench.loopFocus, themeMode);
+                    int focusIconX = fx + (fw - focusIcon.width()) / 2;
+                    int focusIconY = fy + Math.max(1, (fh - 2 - focusIcon.height()) / 2);
+                    canvas.texture(focusIcon, focusIconX, focusIconY, focusIcon.width(), focusIcon.height());
                     if (fade < 0.99f) {
                         canvas.resetColor();
                     }
-                    int focusInk = withAlpha(focusHovered ? palette.focusRing() : palette.textPrimary(), fade);
-                    int focusFaceH = fh - 2;
-                    ChromeButtons.focusInwardBrackets(
-                        canvas,
-                        fx + (fw - 8) / 2,
-                        fy + (focusFaceH - 8) / 2,
-                        focusInk
-                    );
                     textRight = fx - 6;
                 }
                 int innerCount = node.step() instanceof CycleLoopStep loop ? loop.singleIterationTemplate().size() : 0;
@@ -1823,6 +1865,77 @@ public final class StepNodeCardRenderer {
      * Hit-tests granular interactive/tooltip sub-regions inside a DAG card using the exact same geometry
      * and scroll offsets as rendering. Returns {@code null} when the pointer is over neutral card chrome.
      */
+    public enum ExpandedCycleChromeRegion {
+        header,
+        feedBayHeader,
+        catalystBayHeader,
+        outputBayHeader,
+        returnBusHeader
+    }
+
+    /**
+     * World-space bounds of an expanded {@link CycleLoopStep} compound chamber's top header bar.
+     */
+    public static DagHitTester.RectF expandedCycleHeaderBounds(DagNodeBox node) {
+        return new DagHitTester.RectF(
+            node.x(),
+            node.y(),
+            Math.max(24.0f, node.width()),
+            CycleChamberGeometry.topBarHeight + 1.0f
+        );
+    }
+
+    /**
+     * Hit-tests the dedicated chrome tooltip zones of an expanded {@link CycleLoopStep} subgraph
+     * (top header bar, terminal bay headers, and bottom return-carrier strip label).
+     * Returns {@code null} over blank chamber interior so hovering empty space never triggers a tooltip.
+     */
+    public static @Nullable ExpandedCycleChromeRegion hitTestExpandedCycleChrome(
+        DagNodeBox node,
+        StepVisuals visuals,
+        float worldX,
+        float worldY
+    ) {
+        if (node == null || !node.expandedLoop() || !(node.step() instanceof CycleLoopStep)) {
+            return null;
+        }
+        if (expandedCycleHeaderBounds(node).contains(worldX, worldY)) {
+            return ExpandedCycleChromeRegion.header;
+        }
+        CycleTopologyModel.Analysis cycle = visuals == null ? null : visuals.cycleAnalysis();
+        if (cycle == null) {
+            return null;
+        }
+        CycleChamberGeometry.ChamberLayout chamber = CycleChamberGeometry.compute(node, cycle);
+        if (hitBayHeader(chamber.leftBay(), worldX, worldY)) {
+            return ExpandedCycleChromeRegion.feedBayHeader;
+        }
+        if (hitBayHeader(chamber.catalystBay(), worldX, worldY)) {
+            return ExpandedCycleChromeRegion.catalystBayHeader;
+        }
+        if (hitBayHeader(chamber.rightBay(), worldX, worldY)) {
+            return ExpandedCycleChromeRegion.outputBayHeader;
+        }
+        if (chamber.busHeight() > 12 && !cycle.returnArcs().isEmpty()) {
+            float labelX = Math.round(node.x()) + 6.0f;
+            float labelY = chamber.busTop() + 1.0f;
+            if (worldX >= labelX && worldX <= labelX + 108.0f && worldY >= labelY && worldY <= labelY + 14.0f) {
+                return ExpandedCycleChromeRegion.returnBusHeader;
+            }
+        }
+        return null;
+    }
+
+    private static boolean hitBayHeader(CycleChamberGeometry.@Nullable BayRect bay, float worldX, float worldY) {
+        if (bay == null) {
+            return false;
+        }
+        return worldX >= bay.x()
+                && worldX <= bay.maxX()
+                && worldY >= bay.y()
+                && worldY <= bay.y() + CycleChamberGeometry.terminalHeaderHeight + 1;
+    }
+
     public static @Nullable CardSubRegion hitTestSubRegion(
         DagNodeBox node,
         StepVisuals visuals,

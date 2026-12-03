@@ -10,6 +10,8 @@ import dev.vfyjxf.cirrus.api.recipe.content.TagStackContent;
 import dev.vfyjxf.cirrus.api.recipe.content.TypedStackListContent;
 import dev.vfyjxf.cirrus.api.recipe.content.ValueContent;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
+import dev.vfyjxf.cirrus.api.recipe.content.complex.EnergyToolContent;
+import dev.vfyjxf.cirrus.api.recipe.content.complex.ToolUsageContent;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -43,8 +45,8 @@ final class ProjectionContentEquality {
         if (a instanceof StackContent<?, ?> sa && b instanceof StackContent<?, ?> sb) {
             return sa.content().matches(sb.content(), MatchStrategy.identity);
         }
-        if (a instanceof DurabilityContent da && b instanceof DurabilityContent db) {
-            return sameIdentity(da.ingredient(), db.ingredient());
+        if (a instanceof ToolUsageContent ta && b instanceof ToolUsageContent tb) {
+            return sameIdentity(ta.ingredient(), tb.ingredient());
         }
         return sameIdentityAndComponents(a, b);
     }
@@ -69,6 +71,11 @@ final class ProjectionContentEquality {
         if (a instanceof DurabilityContent da && b instanceof DurabilityContent db) {
             return da.durabilityCost() == db.durabilityCost()
                     && sameIdentityAndComponents(da.ingredient(), db.ingredient());
+        }
+        if (a instanceof EnergyToolContent ea && b instanceof EnergyToolContent eb) {
+            return ea.energyCost() == eb.energyCost()
+                    && ea.explicitCapacity() == eb.explicitCapacity()
+                    && sameIdentityAndComponents(ea.ingredient(), eb.ingredient());
         }
         if (a instanceof ComplexContent) {
             return a.equals(b);

@@ -3,7 +3,13 @@ package dev.vfyjxf.cirrus.api.recipe;
 import dev.vfyjxf.cirrus.api.recipe.projection.RecipeProjection;
 import dev.vfyjxf.cirrus.api.recipe.projection.SlotAddress;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveContext;
+import dev.vfyjxf.cirrus.api.recipe.system.ResolveError;
+import dev.vfyjxf.cirrus.api.recipe.system.ResolveResult;
+import dev.vfyjxf.cirrus.api.recipe.system.RoutingRecipeView;
 import dev.vfyjxf.cirrus.api.recipe.system.VanillaRecipeSystem;
+import dev.vfyjxf.cirrus.recipe.RecipeApiImpl;
+import dev.vfyjxf.cirrus.recipe.RecipeApiRegistryBuilder;
+import dev.vfyjxf.cirrus.recipe.system.BasicVanillaSystem;
 import dev.vfyjxf.cirrus.recipe.system.BrewingRecipeSystem;
 import dev.vfyjxf.cirrus.recipe.system.CookingRecipeSystem;
 import dev.vfyjxf.cirrus.recipe.system.CraftingRecipeSystem;
@@ -15,14 +21,20 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.crafting.AbstractCookingRecipe;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
+import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.item.crafting.ShapedRecipe;
+import net.minecraft.world.item.crafting.ShapelessRecipe;
 import net.minecraft.world.item.crafting.SmithingRecipe;
 import net.minecraft.world.item.crafting.StonecutterRecipe;
 import net.neoforged.testframework.junit.EphemeralTestServerProvider;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 @ExtendWith(EphemeralTestServerProvider.class)
@@ -95,6 +107,62 @@ class VanillaRecipeSystemRegistrationTest {
         assertNotNull(projection);
         assertNotNull(projection.inputGrid());
         assertTrue(projection.inputs().anySatisfy(slot -> slot.address() instanceof SlotAddress.GridCell));
+    }
+
+    @Test
+    void basicVanillaSystemSupportsLazyTypeSupplierFilterAndSharedRecipeTypes(MinecraftServer server) {
+        BasicVanillaSystem<CraftingRecipe> shapedOnly = new BasicVanillaSystem<>(
+            Namespace.of("testmod", "shaped_only"),
+            () -> RecipeType.CRAFTING,
+            holder -> holder.value() instanceof ShapedRecipe
+        ) {
+            @Override
+            public ResolveResult resolveFallback(ResolveContext context, RecipeHolder<CraftingRecipe> recipe) {
+                return ResolveResult.failed(ResolveError.unsupported);
+            }
+
+            @Override
+            public @Nullable RoutingRecipeView routingView(ResolveContext context, RecipeHolder<CraftingRecipe> recipe) {
+                return null;
+            }
+        };
+        BasicVanillaSystem<CraftingRecipe> shapelessOnly = new BasicVanillaSystem<>(
+            Namespace.of("testmod", "shapeless_only"),
+            () -> RecipeType.CRAFTING,
+            holder -> holder.value() instanceof ShapelessRecipe
+        ) {
+            @Override
+            public ResolveResult resolveFallback(ResolveContext context, RecipeHolder<CraftingRecipe> recipe) {
+                return ResolveResult.failed(ResolveError.unsupported);
+            }
+
+            @Override
+            public @Nullable RoutingRecipeView routingView(ResolveContext context, RecipeHolder<CraftingRecipe> recipe) {
+                return null;
+            }
+        };
+
+        RecipeApiRegistryBuilder builder = new RecipeApiRegistryBuilder();
+        builder.registerSystem(shapedOnly);
+        builder.registerSystem(shapelessOnly);
+        RecipeApi isolatedApi = new RecipeApiImpl(builder);
+
+        assertEquals(2, isolatedApi.findVanillaSystems(RecipeType.CRAFTING).size());
+
+        RecipeHolder<CraftingRecipe> shaped = shapedOnly.allRecipes().getFirst();
+        RecipeHolder<CraftingRecipe> shapeless = shapelessOnly.allRecipes().getFirst();
+        assertNotNull(shaped);
+        assertNotNull(shapeless);
+
+        assertTrue(shapedOnly.claim(shaped).claimed());
+        assertFalse(shapedOnly.claim(shapeless).claimed());
+        assertNotNull(shapedOnly.findRecipe(shaped.id()));
+        assertNull(shapedOnly.findRecipe(shapeless.id()));
+
+        assertTrue(shapelessOnly.claim(shapeless).claimed());
+        assertFalse(shapelessOnly.claim(shaped).claimed());
+        assertNotNull(shapelessOnly.findRecipe(shapeless.id()));
+        assertNull(shapelessOnly.findRecipe(shaped.id()));
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})

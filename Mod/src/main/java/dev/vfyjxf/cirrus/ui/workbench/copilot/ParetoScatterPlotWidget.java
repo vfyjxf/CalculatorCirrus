@@ -43,7 +43,7 @@ public class ParetoScatterPlotWidget extends Widget {
     public static final int compareRing = 10;
     public static final int gridDivisions = 4;
     public static final int headerHeight = 14;
-    public static final int footerHeight = 24;
+    public static final int footerHeight = 36;
     public static final double dragThresholdPx = 3.0;
 
     private final CoPilotHost host;
@@ -203,8 +203,8 @@ public class ParetoScatterPlotWidget extends Widget {
     public Rect axisButtonRect(boolean forX) {
         Rect frame = plotFrame();
         int btnHeight = 18;
-        int btnWidth = Math.min(72, Math.max(50, (width() - 16) / 3));
-        int y = Math.min(Math.max(0, height() - btnHeight - 4), frame.bottom() + 6);
+        int btnWidth = Math.min(76, Math.max(50, (width() - 12) / 2));
+        int y = Math.min(Math.max(0, height() - btnHeight - 16), frame.bottom() + 6);
         return new Rect(forX ? 4 : btnWidth + 8, y, btnWidth, btnHeight);
     }
 
@@ -385,13 +385,9 @@ public class ParetoScatterPlotWidget extends Widget {
         boolean yActive = popup != null && !popupForX;
         renderAxisButton(canvas, palette, xButton, "X", xAxis, xButton.contains(mouseX, mouseY), xActive);
         renderAxisButton(canvas, palette, yButton, "Y", yAxis, yButton.contains(mouseX, mouseY), yActive);
-        CoPilotPaint.textRight(
-            canvas,
-            CirrusLangs.Workbench.Pareto.betterDir.get(),
-            width() - 4,
-            ChromeText.centeredY(xButton.y(), xButton.height() - 2, canvas),
-            palette.textMuted()
-        );
+        Component betterDir = ChromeText.fit(canvas, CirrusLangs.Workbench.Pareto.betterDir.get(), Math.max(24, width() - 8));
+        int legendY = Math.min(Math.max(0, height() - 11), xButton.bottom() + 4);
+        CoPilotPaint.text(canvas, betterDir, 4, legendY, palette.textMuted());
     }
 
     private void renderAxisButton(

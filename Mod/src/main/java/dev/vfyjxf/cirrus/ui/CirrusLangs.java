@@ -172,6 +172,10 @@ public final class CirrusLangs {
         public static final LangEntry durabilityCostName = ui("content.durability_cost.name");
         public static final LangEntry durabilityCostDesc = ui("content.durability_cost.desc");
         public static final LangEntry durabilityCostUses = ui("content.durability_cost.uses");
+        public static final LangEntry energyToolCost = ui("content.energy_tool_cost");
+        public static final LangEntry energyToolCostName = ui("content.energy_tool_cost.name");
+        public static final LangEntry energyToolCostDesc = ui("content.energy_tool_cost.desc");
+        public static final LangEntry energyToolCostUses = ui("content.energy_tool_cost.uses");
 
         private Content() {}
     }
@@ -1833,6 +1837,10 @@ public final class CirrusLangs {
             Content.durabilityCostName,
             Content.durabilityCostDesc,
             Content.durabilityCostUses,
+            Content.energyToolCost,
+            Content.energyToolCostName,
+            Content.energyToolCostDesc,
+            Content.energyToolCostUses,
             Calculator.open,
             Calculator.Jei.Open.tooltip,
             Calculator.Jei.Target.tooltip,

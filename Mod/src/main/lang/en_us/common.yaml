@@ -7,6 +7,10 @@ cirrus:
       durability_cost.desc: Requires this tool and consumes %s durability per craft
       durability_cost.name: '%s (-%s Durability)'
       durability_cost.uses: '%s crafts per tool (%s max durability)'
+      energy_tool_cost: Powered Tool Requirement
+      energy_tool_cost.desc: Requires this powered tool and consumes %s FE per craft
+      energy_tool_cost.name: '%s (-%s FE)'
+      energy_tool_cost.uses: '%s crafts per charge (%s FE capacity)'
       fluid_container: Fluid container
       fluid_container.desc: Any container holding the required fluid
     launcher:

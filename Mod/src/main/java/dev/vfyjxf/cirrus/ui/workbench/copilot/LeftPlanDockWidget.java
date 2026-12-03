@@ -225,8 +225,6 @@ public class LeftPlanDockWidget extends WidgetGroup<Widget> {
         private final CoPilotHost host;
         private final Consumer<Mode> onPick;
         private final Runnable onCollapse;
-        private final OreUiMotion.SmoothValue indicatorX = new OreUiMotion.SmoothValue();
-        private final OreUiMotion.SmoothValue indicatorW = new OreUiMotion.SmoothValue();
         private Mode mode = Mode.cards;
         private boolean showCollapse;
 
@@ -327,13 +325,9 @@ public class LeftPlanDockWidget extends WidgetGroup<Widget> {
                     canvas,
                     collapse.x() + (collapse.width() - 7) / 2,
                     collapse.y() + Math.max(2, (collapse.height() - 2 - 7) / 2),
-                    hover ? palette.textPrimary() : palette.textSecondary()
+                    OreUiPaint.buttonTextColor(palette, hover)
                 );
             }
-            Rect active = mode == Mode.cards ? cardsRect : scatterRect;
-            int gx = Math.round(indicatorX.update(active.x() + 2, 22f));
-            int gw = Math.max(6, Math.round(indicatorW.update(active.width() - 4, 22f)));
-            canvas.fill(gx, active.bottom() - 2, gw, 2, host.palette().focusRing());
         }
 
         private void renderTab(
@@ -347,7 +341,7 @@ public class LeftPlanDockWidget extends WidgetGroup<Widget> {
             CirrusPalette palette = host.palette();
             boolean hover = rect.contains(mouseX, mouseY);
             if (selected) {
-                OreUiPaint.raisedCard(canvas, rect.x(), rect.y(), rect.width(), rect.height(), palette, hover, true);
+                OreUiPaint.selectedSolid(canvas, rect.x(), rect.y(), rect.width(), rect.height(), palette, hover);
             } else {
                 OreUiPaint.raisedButton(
                     canvas,
@@ -364,11 +358,15 @@ public class LeftPlanDockWidget extends WidgetGroup<Widget> {
             }
             Component fitted = ChromeText.fit(canvas, label, Math.max(0, rect.width() - 6));
             int textWidth = ChromeText.width(canvas, fitted);
+            int textY = ChromeText.centeredButtonY(rect.y(), rect.height(), canvas);
+            int ink = selected
+                    ? OreUiPaint.selectedSolidTextColor(palette)
+                    : OreUiPaint.buttonTextColor(palette, hover);
             canvas.drawString(
                 fitted,
                 rect.x() + Math.max(3, (rect.width() - textWidth) / 2),
-                ChromeText.centeredY(rect.y(), rect.height() - 1, canvas),
-                selected ? palette.textPrimary() : palette.textSecondary(),
+                textY,
+                ink,
                 false
             );
         }

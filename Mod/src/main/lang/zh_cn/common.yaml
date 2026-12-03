@@ -7,6 +7,10 @@ cirrus:
       durability_cost.desc: 需要此工具，每次合成消耗 %s 点耐久
       durability_cost.name: '%s（消耗 %s 耐久）'
       durability_cost.uses: 每个工具可合成 %s 次（最大耐久 %s）
+      energy_tool_cost: 电力工具消耗要求
+      energy_tool_cost.desc: 需要此电力工具，每次合成消耗 %s FE
+      energy_tool_cost.name: '%s（消耗 %s FE）'
+      energy_tool_cost.uses: 每次满电可合成 %s 次（容量 %s FE）
       fluid_container: 流体容器
       fluid_container.desc: 任意装有所需流体的容器
     launcher:

@@ -82,7 +82,7 @@ class ChromeCommandPaletteTest {
         CommandPaletteOverlayWidget palette = new CommandPaletteOverlayWidget(ctx);
 
         try (ChromeTestContext.Mounted mounted = ChromeTestContext.mount(palette).layout()) {
-            assertEquals(13, palette.itemCapacity());
+            assertEquals(12, palette.itemCapacity());
             palette.open();
             palette.setQueryText(">");
             assertEquals(CommandPaletteOverlayWidget.queryLimit, palette.results().size());
@@ -99,7 +99,7 @@ class ChromeCommandPaletteTest {
             assertEquals(0, palette.selectedIndex());
 
             List<CommandPaletteOverlayWidget.Row> rows = palette.rows();
-            assertEquals(13, rows.size());
+            assertEquals(12, rows.size());
             assertNull(rows.get(0).item());
             assertEquals(CommandPaletteEngine.categoryCommand, rows.get(0).categoryKey());
             assertEquals(0, rows.get(1).itemIndex());

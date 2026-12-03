@@ -10,6 +10,7 @@ import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.execution.MainPanel;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
 import dev.vfyjxf.cirrus.ui.widget.calculator.calc.RecipeContentSlotWidget;
+import dev.vfyjxf.cirrus.ui.widget.common.CirrusControlChrome;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiMotion;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
@@ -758,10 +759,14 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
                 false,
                 false
             );
+            WorkbenchThemeMode iconMode = OreUiPaint.buttonIconTheme(p, sHover);
             canvas.texture(
-                CirrusThemeIcons.resolve(sHover ? CirrusTextures.Icon.searchSelected : CirrusTextures.Icon.search, mode),
-                searchRect.x() + 2,
-                searchRect.y() + 2,
+                CirrusThemeIcons.resolve(
+                    sHover && OreUiPaint.isDark(p) ? CirrusTextures.Icon.searchSelected : CirrusTextures.Icon.search,
+                    iconMode
+                ),
+                searchRect.x() + CirrusControlChrome.centeredIconX(searchRect.width(), 10),
+                searchRect.y() + CirrusControlChrome.centeredIconY(searchRect.height(), 10, false),
                 10,
                 10
             );
@@ -776,9 +781,12 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
                 searchOpen
             );
             canvas.texture(
-                CirrusThemeIcons.resolve(CirrusTextures.Icon.searchSelected, mode),
+                CirrusThemeIcons.resolve(
+                    OreUiPaint.isDark(p) ? CirrusTextures.Icon.searchSelected : CirrusTextures.Icon.search,
+                    mode
+                ),
                 searchRect.x() + 2,
-                searchRect.y() + 2,
+                searchRect.y() + Math.max(1, (searchRect.height() - 10) / 2),
                 10,
                 10
             );

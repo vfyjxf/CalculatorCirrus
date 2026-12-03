@@ -21,9 +21,23 @@ cirrus:
       calculator_cirrus:
         input:
           durability_cost: 工具耐久消耗
+          durability_to_energy: 电动工具耐久转电量
+          fluid_container_return_fold: 流体容器返还折叠
           fluid_container_unpack: 流体容器拆包
+          non_consumed_catalyst: 不消耗催化剂规范化
+          powered_tool_cost: 电力工具能耗
+          powered_tool_to_energy: 电力工具转能量输入
+          unbreakable_tool_reduction: 无法破坏与耐久附魔减耗
         output:
+          component_inheritance: 组件继承与升级变更
           guaranteed: 保底产物过滤
+        recipe:
+          chance_normalization: 批量概率规范化
+          heuristic_discovery: 启发式候选发掘
+          machine_overclock: 机器超频与能耗倍率
+          parallel_batch_scaling: 并行批量缩放
+          tool_repair: 工具修补
+          user_rule_overrides: 用户物品与槽位覆写
   system:
     calculator_cirrus:
       debug_projection: 调试投影
@@ -49,6 +63,16 @@ cirrus:
         water_conversion: 汲水与制泥
   ui:
     projection:
+      attr:
+        chance_scale_factor: 批量缩放倍率
+        component_inheritance: 组件继承规则
+        durability_cost: 耐久消耗
+        fe_per_durability: 耐久折算 FE
+        heuristic_candidates: 启发式候选
+        tool_energy_capacity: 工具电量上限
+        tool_energy_cost: 工具电量消耗
+        tool_repair: 工具修补规则
+        upgrade_source_slot: 升级来源槽位
       badge_active: 生效
       badge_active_changes: 生效 +%s
       badge_all_changes: 全部 +%s
@@ -68,6 +92,9 @@ cirrus:
       bind_system_tip: 为当前配方系统的全部配方指定此投影变体作为默认（再点一次清除）
       catalyst_suffix: （不消耗）
       changes_plus: '+%s 处改动'
+      data_updated: '数据更新：%s'
+      data_updated_generic: 组件数据已更新
+      discovery_title: 启发式发掘与槽位规则
       dur_unit: 耐久
       durability_label: 耐久
       durability_per_craft: '每次 -%s 耐久'
@@ -76,21 +103,134 @@ cirrus:
       empty_value: （空）
       fluid_container: 流体容器
       guard_failed: 条件未满足
+      heuristic:
+        conf_high: 高置信
+        conf_high_long: 高置信度候选
+        conf_medium: 待确认
+        conf_medium_long: 需手动确认
+        dismiss_tip: 忽略此槽位的启发式提示
+        kind:
+          catalyst: 疑似催化剂
+          chanceNormalization: 疑似批量概率配方
+          componentInheritance: 疑似组件升级继承
+          durabilityTool: 疑似耐久工具
+          fluidContainer: 疑似流体容器
+          poweredTool: 疑似电力工具
+          toolRepair: 疑似工具修补
+        kind_short:
+          catalyst: 催化剂
+          chanceNormalization: 批量概率
+          componentInheritance: 组件升级
+          durabilityTool: 耐久工具
+          fluidContainer: 流体容器
+          poweredTool: 电力工具
+          toolRepair: 工具修补
+        pipeline_footer: 可在右侧“启发式发掘与槽位规则”面板确认或忽略
+        reason:
+          component_upgrade: 输入与产出为不同的可损毁装备物品
+          damageable_tool: 单个可损毁工具输入且未出现在产物中
+          fluid_container: 输入包含可拆包的流体容器（FluidHandler）
+          fluid_pair: 满流体容器输入与空容器返还产出成对出现
+          powered_tool: 输入物品具备 Forge 能量存储（IEnergyStorage）
+          powered_variant_tool: 耐久工具的电动变体（同时支持耐久与 FE 能量）
+          probabilistic_slots: 配方包含非 100% 概率的产物或输入槽位
+          self_remainder_tool: 该工具合成后会以剩余物品形式返还自身
+          tool_repair: 输入与产出为同一可损毁工具且包含额外材料槽位
+        scope_content: 按物品复用（全局生效）
+        scope_recipe: 仅当前配方 / 槽位
       kind_tag: 标签
       kind_variants: 候选
       kv_active_effects: 生效规则数
       kv_after: 变更后
       kv_before: 变更前
       kv_durability_cost: 耐久消耗
+      kv_energy_tool_cost: 电力工具能耗
       kv_effect: 规则 ID
       kv_effects: 涉及规则
       kv_moved_from: 移动来源
       kv_plugin: 来源插件
       kv_reason: 原因
+      kv_scope: 作用域
+      kv_target: 目标
       kv_tool_life: 工具可用次数
       kv_total_changes: 变更总数
       no_edits: 无改动
       none_value: （无）
+      opt:
+        auto_apply_heuristics: 自动采纳高置信度启发式候选
+        auto_apply_heuristics.desc: 在 prepare 阶段自动将高置信度的工具与流体容器候选转为标准规则
+        auto_fold_fluid_containers: 自动折叠流体容器返还
+        auto_fold_fluid_containers.desc: 自动将成对的满流体容器输入与空容器产出折叠为流体输入与容器催化剂
+        chance_max_scale: 概率均值化最大批量倍率
+        chance_max_scale.desc: 均值化概率槽位时允许放大配方的最大整数倍率上限
+        chance_min_batch: 概率规范化最小批量阈值
+        chance_min_batch.desc: 仅当合成批量达到该阈值时才启用批量概率删除/均值化
+        chance_min_percent: 概率保留最低阈值（%）
+        chance_min_percent.desc: 均值化模式下低于此概率的极低概率副产物将被直接删除而非放大批量
+        chance_mode: 批量概率处理模式
+        chance_mode.desc: 对大批量合成中的概率槽位进行删除或按期望均值化（关闭 / 删除 / 均值化）
+        chance_mode.average: 均值化（期望值）
+        chance_mode.off: 关闭
+        chance_mode.strip: 删除概率槽位
+        convert_powered_durability: 电动变体工具自动耐久转电量
+        convert_powered_durability.desc: 当消耗耐久的工具具备 IEnergyStorage 时，自动将耐久消耗折算为 FE 电量消耗
+        energy_multiplier: 机器能耗倍率（%）
+        energy_multiplier.desc: 按百分比缩放配方的 FE 能量消耗
+        fe_per_durability: 每点耐久折算 FE
+        fe_per_durability.desc: 电动工具作为普通耐久工具变体时，每 1 点耐久对应的 FE 消耗量
+        parallel_batch: 并行批量倍率
+        parallel_batch.desc: 模拟多槽并行处理：同步缩放输入、产出与能耗，保持单次耗时不变
+        powered_tool_mode: 电力工具建模方式
+        powered_tool_mode.desc: 保留为工具内置电量消耗，或在管线中拆解为不消耗工具催化剂 + FE 能量输入
+        powered_tool_mode.tool_charge: 工具内置电量
+        powered_tool_mode.unpack_to_energy: 拆解为催化剂 + FE
+        repair_auto_scale_material: 自动按损毁度缩放修补材料
+        repair_auto_scale_material.desc: 根据工具当前损耗耐久自动调整修补材料数量
+        speed_multiplier: 机器速度倍率（%）
+        speed_multiplier.desc: 按百分比提升处理速度（200% 即耗时减半）
+        tool_unbreaking: 假定工具耐久附魔等级
+        tool_unbreaking.desc: 按假定的耐久附魔等级降低多点工具耐久消耗
+        unbreakable_catalyst: 无法破坏工具视为催化剂
+        unbreakable_catalyst.desc: 自动将带有“无法破坏”属性的工具转为不消耗催化剂
+      override:
+        action:
+          catalyst: 催化剂
+          catalyst.desc: 将输入标记为不消耗催化剂（0% 消耗）
+          componentInheritance: 组件继承
+          componentInheritance.desc: 从此输入向产出继承数据组件（附魔、名称、耐久等）
+          durabilityToEnergy: 耐久转 FE
+          durabilityToEnergy.desc: 耐久工具的电动变体：基础耐久按换算率转为 FE 消耗
+          durabilityTool: 耐久消耗
+          durabilityTool.desc: 可复用工具，每次合成消耗 N 点耐久
+          fluidContainer: 流体容器
+          fluidContainer.desc: 将满流体容器拆解为流体输入与不消耗容器催化剂
+          guaranteedOutput: 仅保留保底
+          guaranteedOutput.desc: 剔除本配方中所有概率（<100%）产出
+          poweredTool: 纯电力消耗
+          poweredTool.desc: 纯电动工具，每次合成消耗 N FE 能量
+          toolRepair: 工具修补
+          toolRepair.desc: 视为工具修补配方，每份材料恢复 N% 耐久
+        active_title: 已生效规则
+        apply_recipe: 应用到本配方
+        apply_recipe_tip: 将此配方级规则应用到当前配方
+        custom_title: 自定义规则
+        remove_tip: 点击移除此规则
+        save_item: 按物品
+        save_item_tip: 对 %s 生效，自动复用到所有包含此物品的配方
+        save_slot: 仅此槽位
+        save_slot_tip: 仅对当前配方的 %s 生效
+        target_recipe_tip: 选择整个配方（适用于“仅保留保底”等配方级规则）
+        target_slot_tip: '选择 %1$s · %2$s（点击切换目标槽位）'
+        to_fe_tip: 将此工具标记为电动变体（先按耐久再按换算率转为 FE）
+        unit_dur: 耐久
+        unit_dur_tip: 每次合成消耗的耐久点数
+        unit_fe: FE
+        unit_fe_tip: 每次合成消耗的 Forge Energy (FE)
+        unit_pct: '%'
+        unit_pct_tip: 每份修补材料恢复的耐久百分比（1-100%）
+      scope_global: 全局
+      scope_recipe: 本配方
+      scope_system: 本系统
       profile_default_name: 默认方案
       profile_delete_tip: 删除此投影变体
       profile_new_name: 变体 #%s
@@ -121,6 +261,16 @@ cirrus:
       status_removed: 移除
       status_transformed: 转换
       status_unchanged: 未变
+      tag:
+        catalyst: 催化剂
+        component_upgrade: 组件升级
+        durability_tool: 耐久工具
+        fluid_container: 流体容器
+        guaranteed_output: 仅保底产出
+        powered_tool: 电力工具
+        tool_repair: 工具修补
+        upgrade_base: 升级底材
+        upgrade_result: 升级产物
       tool_life_value: '每件可用 %1$s 次（上限 %2$s）'
       uses_per_tool: '每件 %s 次'
       verb_added: 新增

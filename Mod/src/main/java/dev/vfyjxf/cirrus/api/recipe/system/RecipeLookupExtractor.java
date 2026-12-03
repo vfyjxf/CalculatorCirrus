@@ -31,8 +31,11 @@ public interface RecipeLookupExtractor<R> {
             if (recipe == null) {
                 return null;
             }
+            RecipeApi api = RecipeApiImpl.instance();
             try {
-                RoutingRecipeView direct = system.routingView(ResolveContext.empty(), recipe);
+                RoutingRecipeView direct = api != null
+                        ? api.routingView(ResolveContext.empty(), system, recipe)
+                        : system.routingView(ResolveContext.empty(), recipe);
                 if (direct != null) {
                     return direct;
                 }
@@ -40,7 +43,6 @@ public interface RecipeLookupExtractor<R> {
 
             ResolveResult result;
             try {
-                RecipeApi api = RecipeApiImpl.instance();
                 result = api != null
                         ? api.resolve(ResolveContext.empty(), system, recipe)
                         : system.resolveFallback(ResolveContext.empty(), recipe);

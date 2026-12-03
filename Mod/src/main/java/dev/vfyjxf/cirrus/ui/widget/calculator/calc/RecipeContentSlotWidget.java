@@ -11,9 +11,12 @@ import dev.vfyjxf.cirrus.api.recipe.content.TagStackContent;
 import dev.vfyjxf.cirrus.api.recipe.content.TypedStackListContent;
 import dev.vfyjxf.cirrus.api.recipe.content.ValueContent;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
+import dev.vfyjxf.cirrus.api.recipe.content.complex.ToolUsageContent;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
+import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
+import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiSlotAmount;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiTooltipProvider;
@@ -87,8 +90,8 @@ public class RecipeContentSlotWidget extends Widget implements OreUiTooltipProvi
         if (content == null || content.isEmpty()) {
             return null;
         }
-        if (content instanceof DurabilityContent durability) {
-            return previewStack(durability.ingredient(), visualIndex);
+        if (content instanceof ToolUsageContent tool) {
+            return previewStack(tool.ingredient(), visualIndex);
         }
         if (content instanceof StackContent<?, ?> stackContent) {
             ContentStack<?, ?> stack = stackContent.content();
@@ -272,14 +275,16 @@ public class RecipeContentSlotWidget extends Widget implements OreUiTooltipProvi
             if (decorated && val.amount() > 0L) {
                 OreUiSlotAmount.drawInSlot(canvas, 0, 0, width(), val.amount(), CirrusUiTheme.palette(this));
             }
+            renderHoverHighlight(canvas);
             return;
         }
         int count = renderer().visualCount(content);
         if (count <= 0) {
+            renderHoverHighlight(canvas);
             return;
         }
         int visualIndex = currentVisualIndex(count);
-        if (content instanceof DurabilityContent) {
+        if (content instanceof ToolUsageContent) {
             ContentRenderBatch.render(
                 canvas,
                 partialTicks,
@@ -293,6 +298,7 @@ public class RecipeContentSlotWidget extends Widget implements OreUiTooltipProvi
                     RenderOptions.decorated
                 )
             );
+            renderHoverHighlight(canvas);
             return;
         }
         if (decorated && content.amount() <= 1L) {
@@ -327,6 +333,21 @@ public class RecipeContentSlotWidget extends Widget implements OreUiTooltipProvi
                 OreUiSlotAmount.drawInSlot(canvas, 0, 0, width(), content.amount(), CirrusUiTheme.palette(this));
             }
         }
+        renderHoverHighlight(canvas);
+    }
+
+    private void renderHoverHighlight(SceneCanvas canvas) {
+        if (!hovered()) {
+            return;
+        }
+        CirrusPalette p = CirrusUiTheme.palette(this);
+        int w = width();
+        int h = height();
+        if (w <= 2 || h <= 2) {
+            return;
+        }
+        canvas.fill(1, 1, w - 2, h - 2, OreUiPaint.withAlpha(p.focusRing(), 0.16f));
+        canvas.strokeRect(0, 0, w, h, p.focusRing(), 1);
     }
 
     private void updateTooltip() {

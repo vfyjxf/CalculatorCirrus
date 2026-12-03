@@ -41,7 +41,7 @@ public final class ChromeButtons {
         if (width <= 0 || height <= 0) {
             return;
         }
-        OreUiPaint.raisedCard(canvas, x, y, width, height, palette, false, true);
+        OreUiPaint.selectedSolid(canvas, x, y, width, height, palette, false);
     }
 
     public static void icon(SceneCanvas canvas, @Nullable VisualTexture texture, int x, int y, int size, int tint) {

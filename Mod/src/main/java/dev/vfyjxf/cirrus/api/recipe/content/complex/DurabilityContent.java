@@ -5,7 +5,6 @@ import dev.vfyjxf.cirrus.api.content.value.ContentKind;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.ContentVariant;
 import dev.vfyjxf.cirrus.api.recipe.RecipeContentType;
-import dev.vfyjxf.cirrus.api.recipe.content.ComplexContent;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.StackContent;
@@ -31,7 +30,7 @@ import java.util.Objects;
  * tool ingredient undamaged for clean presentation, enforces remaining durability during
  * {@link #satisfy(ContentVariant)}, and renders with a dedicated durability-cost style.
  */
-public final class DurabilityContent implements ComplexContent {
+public final class DurabilityContent implements ToolUsageContent {
 
     public static InputContent from(InputContent ingredient, int durabilityCost) {
         if (ingredient == null || ingredient.isEmpty() || durabilityCost <= 0) {
@@ -164,8 +163,25 @@ public final class DurabilityContent implements ComplexContent {
     /**
      * The underlying tool requirement (undamaged single stack, tag, or candidate list).
      */
+    @Override
     public InputContent ingredient() {
         return ingredient;
+    }
+
+    @Override
+    public long usageCost() {
+        return durabilityCost;
+    }
+
+    @Override
+    public long maxCapacity() {
+        return maxDurability();
+    }
+
+    @Override
+    public DurabilityContent copyWithUsageCost(long newCost) {
+        int clamped = (int) Math.max(1L, Math.min(Integer.MAX_VALUE, newCost));
+        return new DurabilityContent((InputContent) ingredient.copy(), clamped, amount, chance);
     }
 
     /**
@@ -203,14 +219,16 @@ public final class DurabilityContent implements ComplexContent {
     /**
      * Number of crafts a fresh primary tool can perform before breaking, or {@code 0} if max durability is unknown.
      */
-    public int usesPerTool() {
+    @Override
+    public long usesPerTool() {
         int max = maxDurability();
-        return max > 0 ? max / durabilityCost : 0;
+        return max > 0 ? max / durabilityCost : 0L;
     }
 
     /**
      * Returns {@code true} when a single craft consumes the entire maximum durability of the primary tool.
      */
+    @Override
     public boolean consumesWholeTool() {
         int max = maxDurability();
         return max > 0 && durabilityCost >= max;

@@ -6,7 +6,12 @@ import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionAttributes;
+import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionKeys;
+import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionTags;
 import dev.vfyjxf.cirrus.api.recipe.projection.RecipeProjection;
+import dev.vfyjxf.cirrus.api.recipe.projection.SlotAddress;
+import dev.vfyjxf.cirrus.api.recipe.projection.ToolRepairSpec;
 import dev.vfyjxf.cirrus.api.recipe.screening.RecipeScreeningHints;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveContext;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveError;
@@ -99,6 +104,23 @@ public final class GrindstoneRecipeSystem extends BasicRecipeSystem<GrindstoneRe
         view.inputs().forEach(inputs::add);
         List<OutputContent> outputs = new ArrayList<>();
         view.outputs().forEach(outputs::add);
+        if (recipe.kind() == Kind.repairCombine && inputs.size() == 1 && outputs.size() == 1) {
+            SlotAddress targetAddr = SlotAddress.input(0);
+            ToolRepairSpec repairSpec = ToolRepairSpec.combineRepair(targetAddr, null, 0.05f, true);
+            RecipeProjection projection = RecipeProjection.builder(this, recipe)
+                    .tag(ProjectionKeys.Tags.toolRepair)
+                    .attribute(ProjectionKeys.toolRepair, repairSpec)
+                    .input(inputs.get(0), ProjectionAttributes.empty(), ProjectionTags.of(ProjectionKeys.Tags.repairTarget))
+                    .output(
+                        outputs.get(0),
+                        ProjectionAttributes.of(ProjectionKeys.toolRepair, repairSpec)
+                                .with(ProjectionKeys.componentInheritance, repairSpec.toInheritanceSpec())
+                                .with(ProjectionKeys.upgradeSourceSlot, targetAddr),
+                        ProjectionTags.of(ProjectionKeys.Tags.repairResult)
+                    )
+                    .build();
+            return ResolveResult.resolved(projection);
+        }
         return ResolveResult.resolved(RecipeProjection.create(this, recipe, inputs, outputs));
     }
 

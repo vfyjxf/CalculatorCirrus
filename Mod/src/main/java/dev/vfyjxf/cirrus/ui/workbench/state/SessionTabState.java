@@ -26,7 +26,7 @@ public final class SessionTabState {
     private @Nullable RecipeEntry<?> primaryRecipe;
     private PlanningProfile profile = PlanningProfile.defaultBalanced();
     private PlanningBudget budget = PlanningBudget.defaultInteractive();
-    private boolean useLiveStock = true;
+    private boolean useLiveStock = defaultUseLiveStock();
     private StockLedger reservedLedger = StockLedger.empty;
     private ProgressionState progression = ProgressionState.overworldDefault;
     private FlowViewMode flowViewMode = FlowViewMode.spatialDag;
@@ -126,6 +126,14 @@ public final class SessionTabState {
             return ExecutionOverlayClientConfig.workbenchLocatorRulerVisible();
         } catch (RuntimeException | LinkageError ignored) {
             return ExecutionOverlayClientConfig.workbenchLocatorRulerVisibleDefault;
+        }
+    }
+
+    private static boolean defaultUseLiveStock() {
+        try {
+            return ExecutionOverlayClientConfig.workbenchUseLiveStock();
+        } catch (RuntimeException | LinkageError ignored) {
+            return ExecutionOverlayClientConfig.workbenchUseLiveStockDefault;
         }
     }
 

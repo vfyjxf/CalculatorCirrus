@@ -70,6 +70,10 @@ public interface RecipeSystem<R> {
 
     Class<?> basicType();
 
+    default RecipeSystemKey<R> systemKey() {
+        return RecipeSystemKey.ofSystem(this);
+    }
+
     /**
      *
      * @return the codec of the recipe

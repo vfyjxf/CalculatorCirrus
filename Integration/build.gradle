@@ -1,6 +1,7 @@
 plugins {
     id 'java-library'
     id 'net.neoforged.moddev'
+    id 'net.minecraftforge.accesstransformers' version '5.0.3'
     id 'maven-publish'
 }
 
@@ -13,21 +14,40 @@ base {
 
 java.toolchain.languageVersion = JavaLanguageVersion.of(21)
 
+def integrationNames = [
+    'mekanism',
+    'ae2',
+    'occultism',
+    'industrialforegoing',
+    'extendedcrafting',
+    'powah',
+    'farmersdelight',
+    'apotheosis',
+    'malum',
+    'fluxnetworks',
+    'xycraft',
+]
+
 sourceSets {
-    // Legacy GTM sources under src/main/java are kept dormant until migrated to the current Cirrus API;
-    // src/main/templates provides the unified META-INF/neoforge.mods.toml for all integrations.
+    // Shared integration base classes & JEI rule utilities (dev.vfyjxf.cirrus.integration.common).
+    // Note: JavaPlugin already registers src/main/java and src/main/resources on sourceSets.main.
     main {
-        java.setSrcDirs([])
     }
-    mekanism {
-        java.srcDir 'src/mekanism/java'
-        resources.srcDir 'src/mekanism/resources'
+    test {
         compileClasspath += sourceSets.main.compileClasspath
         runtimeClasspath += sourceSets.main.runtimeClasspath
     }
+    integrationNames.each { name ->
+        create(name) {
+            java.srcDir "src/${name}/java"
+            resources.srcDir "src/${name}/resources"
+            compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+            runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
+        }
+    }
 }
 
-def integrationSourceSets = [sourceSets.mekanism]
+def integrationSourceSets = integrationNames.collect { name -> sourceSets.getByName(name) }
 
 neoForge {
     version = project.neo_version
@@ -48,17 +68,108 @@ neoForge {
 }
 
 configurations {
-    mekanismCompileOnly.extendsFrom compileOnly
-    mekanismImplementation.extendsFrom implementation
+    integrationNames.each { name ->
+        named("${name}CompileOnly") { extendsFrom compileOnly }
+        named("${name}Implementation") { extendsFrom implementation }
+    }
 }
 
 dependencies {
-    mekanismCompileOnly(project(":Mod"))
-    mekanismCompileOnly("dev.vfyjxf.cloudlib:cloudlib:${cloudlib_version}")
-    mekanismCompileOnly("mezz.jei:jei-${minecraft_version}-common-api:${jei_version}")
-    mekanismCompileOnly("mezz.jei:jei-${minecraft_version}-neoforge-api:${jei_version}")
+    // Shared compile-time APIs available to main and all mod integration sourceSets.
+    compileOnly(project(":Mod"))
+    compileOnly("dev.vfyjxf.cloudlib:cloudlib:${cloudlib_version}")
+    compileOnly("mezz.jei:jei-${minecraft_version}-common-api:${jei_version}")
+    compileOnly("mezz.jei:jei-${minecraft_version}-neoforge-api:${jei_version}")
+
+    testImplementation(project(":Mod"))
+    testImplementation("dev.vfyjxf.cloudlib:cloudlib:${cloudlib_version}")
+    testImplementation("mezz.jei:jei-${minecraft_version}-common-api:${jei_version}")
+    testImplementation("mezz.jei:jei-${minecraft_version}-neoforge-api:${jei_version}")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.7.1")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+
+    // Mod-specific API dependencies stay strictly isolated in their own sourceSet.
     mekanismCompileOnly("mekanism:Mekanism:${mekanism_version}:api")
     mekanismCompileOnly("mekanism:Mekanism:${mekanism_version}") {
+        transitive = false
+    }
+    mekanismCompileOnly("mekanism:Mekanism:${mekanism_version}:generators") {
+        transitive = false
+    }
+
+    ae2CompileOnly("org.appliedenergistics:appliedenergistics2:${ae2_version}") {
+        transitive = false
+    }
+    ae2CompileOnly("maven.modrinth:glodium:${glodium_version}") {
+        transitive = false
+    }
+    ae2CompileOnly("curse.maven:ex-pattern-provider-892005:${extendedae_curse_file}") {
+        transitive = false
+    }
+    ae2CompileOnly("maven.modrinth:advancedae:${advancedae_version}") {
+        transitive = false
+    }
+    ae2CompileOnly("io.github.pedroksl:ae2addonlib:${ae2addonlib_version}") {
+        transitive = false
+    }
+
+    occultismCompileOnly("maven.modrinth:occultism:${occultism_version}") {
+        transitive = false
+    }
+
+    industrialforegoingCompileOnly("maven.modrinth:industrial-foregoing:${industrialforegoing_version}") {
+        transitive = false
+    }
+    industrialforegoingCompileOnly("maven.modrinth:titanium:${titanium_version}") {
+        transitive = false
+    }
+
+    extendedcraftingCompileOnly("maven.modrinth:extended-crafting:${extendedcrafting_version}") {
+        transitive = false
+    }
+    extendedcraftingCompileOnly("maven.modrinth:cucumber:${cucumber_version}") {
+        transitive = false
+        accessTransformers.configure(it) {
+            config = project.file('src/main/resources/META-INF/accesstransformer.cfg')
+        }
+    }
+
+    powahCompileOnly("maven.modrinth:powah:${powah_version}") {
+        transitive = false
+    }
+
+    farmersdelightCompileOnly("maven.modrinth:farmers-delight:${farmersdelight_version}") {
+        transitive = false
+    }
+
+    apotheosisCompileOnly("maven.modrinth:apotheosis:${apotheosis_version}") {
+        transitive = false
+    }
+    apotheosisCompileOnly("maven.modrinth:apothic-enchanting:${apothic_enchanting_version}") {
+        transitive = false
+    }
+    apotheosisCompileOnly("maven.modrinth:apothic-attributes:${apothic_attributes_version}") {
+        transitive = false
+    }
+    apotheosisCompileOnly("maven.modrinth:placebo:${placebo_version}") {
+        transitive = false
+    }
+
+    malumCompileOnly("maven.modrinth:malum:${malum_version}") {
+        transitive = false
+    }
+    malumCompileOnly("curse.maven:lodestone-616457:${lodestone_curse_file}") {
+        transitive = false
+    }
+
+    fluxnetworksCompileOnly("curse.maven:flux-networks-248020:${fluxnetworks_curse_file}") {
+        transitive = false
+    }
+
+    xycraftCompileOnly("curse.maven:xycraft-machines-653791:${xycraft_machines_curse_file}") {
+        transitive = false
+    }
+    xycraftCompileOnly("curse.maven:xycraft-653786:${xycraft_core_curse_file}") {
         transitive = false
     }
 }
@@ -105,4 +216,8 @@ tasks.named("jar", Jar) {
 
 tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
+}
+
+tasks.named('test', Test) {
+    useJUnitPlatform()
 }

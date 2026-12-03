@@ -13,6 +13,13 @@ allprojects {
         mavenLocal()
         mavenCentral()
         maven { url = "https://maven.neoforged.net/releases" }
+        maven {
+            name = "MinecraftForge"
+            url = "https://maven.minecraftforge.net/"
+            content {
+                includeGroup "net.minecraftforge"
+            }
+        }
         maven { url = "https://modmaven.dev" }
         maven { url = "https://maven.blamejared.com/" }
         maven { url = "https://maven.quiltmc.org/repository/release/" }
@@ -46,9 +53,14 @@ allprojects {
                 includeModule("org.typelevel", "cats-free_3")
             }
         }
-        maven {
-            url = "https://cursemaven.com"
-            content {
+        exclusiveContent {
+            forRepository {
+                maven {
+                    name = "CurseMaven"
+                    url = "https://cursemaven.com"
+                }
+            }
+            filter {
                 includeGroup "curse.maven"
             }
         }

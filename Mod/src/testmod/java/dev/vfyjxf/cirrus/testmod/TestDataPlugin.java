@@ -86,6 +86,7 @@ public final class TestDataPlugin implements CirrusPlugin {
     public void registerRecipeSystem(RecipeSystemRegister register) {
         MegaDagShowcase.registerRecipeSystems(register);
         LpKernelShowcase.registerRecipeSystems(register);
+        ProjectionShowcase.registerRecipeSystems(register);
         if (!TestMod.testEnabled()) {
             return; // clean client: no mimic recipe systems, no bulk replay
         }

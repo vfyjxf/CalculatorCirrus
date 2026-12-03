@@ -10,6 +10,7 @@ import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.SlotDiff;
 import dev.vfyjxf.cirrus.content.ContentApiImpl;
 import dev.vfyjxf.cirrus.content.ContentRegistryBuilder;
 import dev.vfyjxf.cirrus.internal.InternalPlugin;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -153,6 +154,23 @@ class ProjectionDiffTemplatesTest {
             );
             ProjectionDiffTemplate stackTpl = ProjectionDiffTemplates.resolve(stackInput);
             assertEquals(ProjectionDiffTemplate.Kind.stackSlot, stackTpl.kind());
+
+            // 8. Same-item data component update -> shows component diff instead of identical "X -> X"
+            ItemStack beforeBlade = new ItemStack(Items.NETHERITE_SWORD);
+            ItemStack afterBlade = beforeBlade.copy();
+            afterBlade.set(DataComponents.REPAIR_COST, 1);
+            ProjectionDiffTemplate.DiffInput dataUpdateInput = new ProjectionDiffTemplate.DiffInput(
+                SlotAddress.output(0),
+                SlotDiff.DiffStatus.transformed,
+                OutputContent.fromItemStack(beforeBlade),
+                OutputContent.fromItemStack(afterBlade),
+                null,
+                "\u21c4"
+            );
+            ProjectionDiffTemplate dataTpl = ProjectionDiffTemplates.resolve(dataUpdateInput);
+            String dataDetail = dataTpl.formatDetail(dataUpdateInput);
+            assertTrue(dataDetail.contains("repair cost"), "Expected changed component name in: " + dataDetail);
+            assertFalse(dataDetail.contains("\u2192"), "Should not repeat identical before -> after item name: " + dataDetail);
         } finally {
             if (previous != null) {
                 ContentApiImpl.attach(previous);

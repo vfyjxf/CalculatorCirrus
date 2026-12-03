@@ -65,9 +65,35 @@ public final class CirrusTypes {
 
     public final static class ProjectionEffects {
 
+        public static final ProjectionEffect userRuleOverrides = BuiltinProjectionEffects.userRuleOverrides;
+
+        public static final ProjectionEffect heuristicDiscovery = BuiltinProjectionEffects.heuristicDiscovery;
+
         public static final ProjectionEffect fluidContainerUnpack = BuiltinProjectionEffects.fluidContainerUnpack;
 
+        public static final ProjectionEffect fluidContainerReturnFold = BuiltinProjectionEffects.fluidContainerReturnFold;
+
+        public static final ProjectionEffect nonConsumedCatalyst = BuiltinProjectionEffects.nonConsumedCatalyst;
+
         public static final ProjectionEffect durabilityCost = BuiltinProjectionEffects.durabilityCost;
+
+        public static final ProjectionEffect poweredToolCost = BuiltinProjectionEffects.poweredToolCost;
+
+        public static final ProjectionEffect durabilityToEnergy = BuiltinProjectionEffects.durabilityToEnergy;
+
+        public static final ProjectionEffect toolRepair = BuiltinProjectionEffects.toolRepair;
+
+        public static final ProjectionEffect poweredToolToEnergy = BuiltinProjectionEffects.poweredToolToEnergy;
+
+        public static final ProjectionEffect unbreakableToolReduction = BuiltinProjectionEffects.unbreakableToolReduction;
+
+        public static final ProjectionEffect componentInheritance = BuiltinProjectionEffects.componentInheritance;
+
+        public static final ProjectionEffect machineOverclock = BuiltinProjectionEffects.machineOverclock;
+
+        public static final ProjectionEffect parallelBatchScaling = BuiltinProjectionEffects.parallelBatchScaling;
+
+        public static final ProjectionEffect chanceNormalization = BuiltinProjectionEffects.chanceNormalization;
 
         public static final ProjectionEffect guaranteedOutput = BuiltinProjectionEffects.guaranteedOutput;
 

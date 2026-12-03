@@ -15,12 +15,14 @@ import dev.vfyjxf.cirrus.api.planning.plan.SetupLineStep;
 import dev.vfyjxf.cirrus.api.recipe.database.CustomRecipeDatabase;
 import dev.vfyjxf.cirrus.api.recipe.database.FileRecipeDatabaseRepository;
 import dev.vfyjxf.cirrus.api.recipe.database.RecipeDatabaseWorkspace;
+import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.CirrusThemeIcons;
 import dev.vfyjxf.cirrus.ui.CirrusThemeTextures;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
+import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.widget.NumberInputWidget;
 import dev.vfyjxf.cirrus.ui.widget.calculator.page.DatabasePage;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchBreakpoint;
@@ -50,6 +52,7 @@ import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
 import dev.vfyjxf.cloudlib.api.ui.texture.ColorTexture;
+import dev.vfyjxf.cloudlib.api.ui.texture.ImageTexture;
 import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
 import dev.vfyjxf.cloudlib.ui.widget.TextFieldWidget;
 import dev.vfyjxf.cloudlib.ui.widget.ToggleWidget;
@@ -172,7 +175,12 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
             }
         });
         count = NumberInputWidget.create().setMinValue(1L).setScrollStep(1L).onValueChanged(this::onCountChanged);
-        liveStock = ToggleWidget.create(true).onToggle(ignored -> toggleLiveStock());
+        liveStock = ToggleWidget.create(loadConfiguredUseLiveStock()).onToggle(ignored -> toggleLiveStock());
+        liveStock.onRender((canvas, mx, my, pt, self, ctx) -> {
+            ctx.cancel();
+            VisualTexture tex = liveStockTexture(liveStock.toggled(), liveStock.hovered());
+            canvas.texture(tex, 0, 0, Math.max(0, liveStock.width()), Math.max(0, liveStock.height()));
+        });
 
         addWidget(targetSlot);
         addWidget(databaseSlot);
@@ -439,7 +447,7 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         float dbW = showDatabase ? (dbBaseW + (dbExpandedW - dbBaseW) * anim) : 0f;
         float countW = compact || availW < 300f ? 36f : 44f;
         float presetW = showPreset ? (availW < 420f ? 54f : 68f) : 0f;
-        float liveW = showSecondary ? 20f : 0f;
+        float liveW = showSecondary ? liveStockToggleWidth : 0f;
         float undoW = showSecondary ? 18f : 0f;
         float redoW = showSecondary ? 18f : 0f;
         float elapsedW = showElapsed ? 50f : 0f;
@@ -526,7 +534,7 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         presetSlot.setVisible(showPreset);
         liveStock.useStyle(
             showSecondary ? displayFlex() : displayNone(),
-            sizeOf(20f, 13f),
+            sizeOf(liveStockToggleWidth, liveStockToggleHeight),
             flexShrink(0),
             background(VisualTexture.empty)
         );
@@ -839,11 +847,41 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         PlannerWorkbenchController controller = shellContext.activeController();
         boolean next = !shellContext.activeSnapshot().useLiveStock();
         liveStock.setToggled(next);
+        persistConfiguredUseLiveStock(next);
+        CirrusUiSound.playClickSound();
         if (controller == null) {
             return false;
         }
         controller.setUseLiveStock(next);
         return true;
+    }
+
+    public static final int liveStockToggleWidth = 50;
+    public static final int liveStockToggleHeight = 22;
+
+    private VisualTexture liveStockTexture(boolean enabled, boolean hovered) {
+        ImageTexture raw = enabled
+                ? (hovered ? CirrusTextures.Icon.Workbench.liveStockOnHover : CirrusTextures.Icon.Workbench.liveStockOn)
+                : (hovered
+                        ? CirrusTextures.Icon.Workbench.liveStockOffHover
+                        : CirrusTextures.Icon.Workbench.liveStockOff);
+        return CirrusThemeIcons.resolve(raw, shellContext.theme());
+    }
+
+    private static boolean loadConfiguredUseLiveStock() {
+        try {
+            return ExecutionOverlayClientConfig.workbenchUseLiveStock();
+        } catch (RuntimeException | LinkageError ignored) {
+            return ExecutionOverlayClientConfig.workbenchUseLiveStockDefault;
+        }
+    }
+
+    private static void persistConfiguredUseLiveStock(boolean enabled) {
+        try {
+            ExecutionOverlayClientConfig.setWorkbenchUseLiveStock(enabled);
+        } catch (RuntimeException | LinkageError ignored) {
+            // Headless unit tests run without a loaded NeoForge ModConfigSpec.
+        }
     }
 
     public boolean undo() {
@@ -1254,7 +1292,7 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         search.setBackgroundTexture(textures.recessed()).setBorderTexture(new ColorTexture(0x00000000))
                 .setTextColor(palette.textPrimary()).setPlaceholderColor(palette.textMuted());
         liveStock.useStyle(background(VisualTexture.empty));
-        liveStock.setTextures(textures.switchOff(), textures.switchOn()).setHoverTexture(null);
+        liveStock.setTextures(liveStockTexture(false, false), liveStockTexture(true, false)).setHoverTexture(null);
         syncControls();
     }
 
@@ -1393,8 +1431,8 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         }
         int faceH = rect.height() - (databasePopup != null ? 0 : 2);
         int ink = databasePopup != null
-                ? palette.focusRing()
-                : (hovered ? palette.textPrimary() : palette.textSecondary());
+                ? OreUiPaint.selectedSoftTextColor(palette)
+                : OreUiPaint.buttonTextColor(palette, hovered);
         ChromeText.drawFitted(
             canvas,
             activeDatabaseLabel(),
@@ -1433,14 +1471,17 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
                 false
             );
         }
-        int ink = searchExpanded
-                ? palette.focusRing()
-                : (hovered ? palette.textPrimary() : palette.textSecondary());
-        int cx = rect.x() + rect.width() / 2 - 1;
-        int cy = rect.y() + rect.height() / 2 - 1;
-        canvas.strokeRect(cx - 3, cy - 3, 6, 6, ink, 1);
-        canvas.fill(cx + 2, cy + 2, 2, 2, ink);
-        canvas.fill(cx + 3, cy + 3, 2, 2, ink);
+        boolean invertedHover = !searchExpanded && OreUiPaint.isInvertedHover(palette, hovered);
+        ImageTexture rawSearch = searchExpanded && OreUiPaint.isDark(palette)
+                ? CirrusTextures.Icon.searchSelected
+                : CirrusTextures.Icon.search;
+        ImageTexture searchIcon = CirrusThemeIcons.resolve(
+            rawSearch,
+            invertedHover ? WorkbenchThemeMode.obsidianBlueprint : shellContext.theme()
+        );
+        int ix = rect.x() + (rect.width() - searchIcon.width()) / 2;
+        int iy = rect.y() + Math.max(0, (rect.height() - searchIcon.height()) / 2 + (searchExpanded ? 0 : -1));
+        canvas.texture(searchIcon, ix, iy, searchIcon.width(), searchIcon.height());
     }
 
     private static final class DatabaseSwitcherPopup extends WidgetGroup<Widget> {
@@ -1504,11 +1545,11 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
                 CustomRecipeDatabase db = databases.get(i);
                 int ry = listTop + i * rowH;
                 boolean selected = db.id().equals(activeId);
+                boolean rowHover = i == hoveredRow;
                 if (selected) {
-                    canvas.fill(2, ry, w - 4, rowH - 1, OreUiPaint.withAlpha(p.focusRing(), 0.20f));
-                    canvas.fill(2, ry + 2, 2, rowH - 5, p.focusRing());
-                } else if (i == hoveredRow) {
-                    canvas.fill(2, ry, w - 4, rowH - 1, p.cardSurfaceHover());
+                    OreUiPaint.selectedSolid(canvas, 2, ry, w - 4, rowH - 1, p, rowHover);
+                } else if (rowHover) {
+                    OreUiPaint.raisedButton(canvas, 2, ry, w - 4, rowH - 1, p, false, true, false, false);
                 }
                 Component label = db.builtin()
                         ? CirrusLangs.Calculator.Database.builtin.component()
@@ -1517,9 +1558,9 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
                     canvas,
                     label,
                     8,
-                    ChromeText.centeredY(ry, rowH, canvas),
+                    ChromeText.centeredButtonY(ry, rowH - 1, canvas),
                     Math.max(12, w - 14),
-                    selected ? p.focusRing() : p.textPrimary()
+                    selected ? OreUiPaint.selectedSolidTextColor(p) : OreUiPaint.buttonPrimaryTextColor(p, rowHover)
                 );
             }
         }
@@ -1552,7 +1593,7 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
             rect.x() + 5,
             ChromeText.centeredY(rect.y() + 1, labelBandHeight, canvas),
             rect.width() - 10,
-            hovered ? palette.textPrimary() : palette.textSecondary()
+            OreUiPaint.buttonTextColor(palette, hovered)
         );
         renderWeightBar(canvas, palette, currentPreset(), rect.x() + 5, barY, rect.width() - 10, barHeight);
     }
@@ -1660,9 +1701,12 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
             false
         );
         int iconSize = 10;
+        VisualTexture resolvedIcon = (enabled && OreUiPaint.isInvertedHover(palette, hovered) && icon instanceof ImageTexture img)
+                ? CirrusThemeIcons.resolve(img, WorkbenchThemeMode.obsidianBlueprint)
+                : icon;
         ChromeButtons.icon(
             canvas,
-            icon,
+            resolvedIcon,
             rect.x() + Math.max(0, (rect.width() - iconSize) / 2),
             rect.y() + Math.max(0, (rect.height() - (enabled ? 2 : 0) - iconSize) / 2),
             iconSize,
@@ -1757,8 +1801,9 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         int lineX = rect.x() + 4;
         int lineWidth = Math.max(2, rect.width() - 8);
         int topLine = rect.y() + Math.max(2, (rect.height() - 7) / 2);
+        int moreInk = OreUiPaint.buttonTextColor(palette, hovered);
         for (int row = 0; row < 3; row++) {
-            canvas.fill(lineX, topLine + row * 3, lineWidth, 1, palette.textSecondary());
+            canvas.fill(lineX, topLine + row * 3, lineWidth, 1, moreInk);
         }
     }
 

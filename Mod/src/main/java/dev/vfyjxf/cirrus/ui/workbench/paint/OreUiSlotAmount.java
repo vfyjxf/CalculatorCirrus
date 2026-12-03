@@ -142,7 +142,7 @@ public final class OreUiSlotAmount {
         int iconSize = Math.max(8, slotSize - 2);
         int pad = Math.max(1, (slotSize - iconSize) / 2);
         if (stack != null && !stack.isEmpty()) {
-            CoPilotPaint.renderStack(canvas, stack, x + pad, y + pad, iconSize);
+            CoPilotPaint.renderStackBase(canvas, stack, x + pad, y + pad, iconSize);
         }
         drawInSlot(canvas, resource, x, y, slotSize, amount, palette);
     }
@@ -163,7 +163,7 @@ public final class OreUiSlotAmount {
         int iconSize = Math.max(8, slotSize - 2);
         int pad = Math.max(1, (slotSize - iconSize) / 2);
         if (stack != null && !stack.isEmpty()) {
-            CoPilotPaint.renderStack(canvas, stack, x + pad, y + pad, iconSize);
+            CoPilotPaint.renderStackBase(canvas, stack, x + pad, y + pad, iconSize);
         }
         drawInSlot(canvas, stack, x, y, slotSize, amount, palette);
     }

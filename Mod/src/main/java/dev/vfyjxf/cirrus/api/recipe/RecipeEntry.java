@@ -1,14 +1,21 @@
 package dev.vfyjxf.cirrus.api.recipe;
 
 import dev.vfyjxf.cirrus.api.recipe.content.constraint.RecipeConstraint;
+import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.projection.RecipeProjection;
+import dev.vfyjxf.cirrus.api.recipe.screening.RecipeScreeningHints;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystem;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveContext;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveResult;
+import dev.vfyjxf.cirrus.api.recipe.system.RoutingRecipeView;
+import dev.vfyjxf.cirrus.api.recipe.system.extension.RecipeConstraintDescriptor;
+import dev.vfyjxf.cirrus.recipe.RecipeApiImpl;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import dev.vfyjxf.cloudlib.util.Checks;
 import net.minecraft.resources.ResourceLocation;
 import org.jspecify.annotations.Nullable;
+
+import java.util.List;
 
 public record RecipeEntry<R>(RecipeSystem<R> system, R recipe) {
 
@@ -27,7 +34,32 @@ public record RecipeEntry<R>(RecipeSystem<R> system, R recipe) {
     }
 
     public RecipeConstraint<R> constraint() {
-        return system.getRecipeConstraint(recipe);
+        RecipeApi api = RecipeApiImpl.instance();
+        return api != null ? api.recipeConstraint(system, recipe) : system.getRecipeConstraint(recipe);
+    }
+
+    public List<RecipeConstraintDescriptor> constraintDescriptors() {
+        RecipeApi api = RecipeApiImpl.instance();
+        return api != null ? api.constraintDescriptors(system, recipe) : List.of();
+    }
+
+    public RecipeScreeningHints routingHints() {
+        RecipeApi api = RecipeApiImpl.instance();
+        return api != null ? api.routingHints(system, recipe) : system.routingHints(recipe);
+    }
+
+    public List<MachineEntry> machines(boolean withJeiFallback) {
+        RecipeApi api = RecipeApiImpl.instance();
+        if (api != null) {
+            return api.machines(system, recipe, withJeiFallback);
+        }
+        MachineEntry convention = system.conventionMachine();
+        return convention != null && !convention.isEmpty() ? List.of(convention) : List.of();
+    }
+
+    public @Nullable RoutingRecipeView routingView(ResolveContext context) {
+        RecipeApi api = RecipeApiImpl.instance();
+        return api != null ? api.routingView(context, system, recipe) : system.routingView(context, recipe);
     }
 
     public ResolveResult resolveResult() {
@@ -51,7 +83,7 @@ public record RecipeEntry<R>(RecipeSystem<R> system, R recipe) {
     }
 
     public boolean supportsExecution() {
-        return supportsCalculator() && !RecipeApi.instance().getMachines(systemId(), true).isEmpty();
+        return supportsCalculator() && !machines(true).isEmpty();
     }
 
     @SuppressWarnings("unchecked")

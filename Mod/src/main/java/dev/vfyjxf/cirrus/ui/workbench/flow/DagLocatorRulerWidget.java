@@ -1096,7 +1096,7 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
         // Contiguous 16x16 item slots with native in-slot quantities.
         int slotsEndX = badgeX + badgeW + 4;
         for (NodeIconHit icon : cell.iconHits()) {
-            drawNodeSlot(canvas, icon, p, mouseX, mouseY);
+            drawNodeSlot(canvas, icon, p);
             slotsEndX = Math.max(slotsEndX, icon.x() + icon.size());
         }
         int overflow = cell.nodes().size() - cell.iconHits().size();
@@ -1108,6 +1108,7 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
             drawOverflowSlot(canvas, overflow, moreX, moreY, slotSize, p);
             slotsEndX = moreX + slotSize;
         }
+        drawNodeSlotHighlights(canvas, cell.iconHits(), p, mouseX, mouseY);
 
         // Graphical stage feature cluster on right: step-kind emblem + fixed duration + split Work/Wait bar.
         int featX = slotsEndX + 5;
@@ -1202,7 +1203,7 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
 
         int slotsEndX = x + 4;
         for (NodeIconHit icon : cell.iconHits()) {
-            drawNodeSlot(canvas, icon, p, mouseX, mouseY);
+            drawNodeSlot(canvas, icon, p);
             slotsEndX = Math.max(slotsEndX, icon.x() + icon.size());
         }
         int overflow = cell.nodes().size() - cell.iconHits().size();
@@ -1210,6 +1211,7 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
             drawOverflowSlot(canvas, overflow, slotsEndX - 1, cell.iconHits().get(0).y(), slotSize, p);
             slotsEndX += slotSize - 1;
         }
+        drawNodeSlotHighlights(canvas, cell.iconHits(), p, mouseX, mouseY);
         if (x + cw - slotsEndX >= 20 && !cell.iconHits().isEmpty()) {
             String fixedCount = cell.nodes().size() > 1
                     ? "\u00d7" + cell.nodes().size()
@@ -1327,9 +1329,7 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
         rulerBatch.addText(numText, numX, ChromeText.centeredY(by, bh, canvas), badgeInk, false);
     }
 
-    private void drawNodeSlot(SceneCanvas canvas, NodeIconHit icon, CirrusPalette p, int mouseX, int mouseY) {
-        boolean iconHover = icon.contains(mouseX, mouseY);
-        boolean iconSelected = selectedStepIds.contains(icon.node().stepId());
+    private void drawNodeSlot(SceneCanvas canvas, NodeIconHit icon, CirrusPalette p) {
         StepNodeCardRenderer.StepVisuals data = visuals
                 .getOrDefault(icon.node().stepId(), StepNodeCardRenderer.StepVisuals.empty());
         ComponentStackKey resource = DagRichTooltips.primaryIconOf(icon.node().step(), data);
@@ -1338,11 +1338,6 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
         int sy = icon.y();
         int size = icon.size();
         OreUiPaint.slot(canvas, sx, sy, size, p);
-        if (iconSelected) {
-            canvas.strokeRect(sx, sy, size, size, p.focusRing(), 1);
-        } else if (iconHover) {
-            canvas.strokeRect(sx, sy, size, size, p.stepTint(icon.node().step()).accent(), 1);
-        }
         ContentStack<?, ?> stack = StepNodeCardRenderer.contentStackOf(resource, resolver);
         if (stack != null && !stack.isEmpty()) {
             int iconSize = Math.max(8, size - 2);
@@ -1350,6 +1345,41 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
             rulerBatch.addStack(stack, sx + pad, sy + pad, iconSize);
         }
         rulerBatch.addScaledSlotAmount(canvas.font(), sx, sy, size, amount, p);
+    }
+
+    /**
+     * Draws selected and hovered slot highlight borders in a top pass after all contiguous slots and
+     * overflow cells so adjacent cells never overwrite the right edge of a highlighted slot.
+     */
+    private void drawNodeSlotHighlights(
+        SceneCanvas canvas,
+        List<NodeIconHit> icons,
+        CirrusPalette p,
+        int mouseX,
+        int mouseY
+    ) {
+        NodeIconHit hoveredIcon = null;
+        for (NodeIconHit icon : icons) {
+            if (icon.contains(mouseX, mouseY)) {
+                hoveredIcon = icon;
+            }
+            if (selectedStepIds.contains(icon.node().stepId())) {
+                canvas.strokeRect(icon.x(), icon.y(), icon.size(), icon.size(), p.focusRing(), 1);
+            }
+        }
+        if (hoveredIcon != null) {
+            int color = selectedStepIds.contains(hoveredIcon.node().stepId())
+                    ? p.focusRing()
+                    : p.stepTint(hoveredIcon.node().step()).accent();
+            canvas.fill(
+                hoveredIcon.x() + 1,
+                hoveredIcon.y() + 1,
+                Math.max(0, hoveredIcon.size() - 2),
+                Math.max(0, hoveredIcon.size() - 2),
+                OreUiPaint.withAlpha(color, 0.16f)
+            );
+            canvas.strokeRect(hoveredIcon.x(), hoveredIcon.y(), hoveredIcon.size(), hoveredIcon.size(), color, 1);
+        }
     }
 
     private void drawOverflowSlot(SceneCanvas canvas, int overflow, int x, int y, int size, CirrusPalette p) {

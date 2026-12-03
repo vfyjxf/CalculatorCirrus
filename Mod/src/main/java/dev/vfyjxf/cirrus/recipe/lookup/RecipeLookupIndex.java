@@ -5,6 +5,7 @@ import dev.vfyjxf.cirrus.api.content.MatchStrategy;
 import dev.vfyjxf.cirrus.api.content.value.ContentKind;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.ContentVariant;
+import dev.vfyjxf.cirrus.api.recipe.RecipeApi;
 import dev.vfyjxf.cirrus.api.recipe.content.ComplexContent;
 import dev.vfyjxf.cirrus.api.recipe.content.EmptyRecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
@@ -91,7 +92,9 @@ public final class RecipeLookupIndex<R> {
         Set<ContentKind<?>> seenInputKinds = new HashSet<>();
         Set<ContentKind<?>> seenOutputKinds = new HashSet<>();
 
-        for (R recipe : system.allRecipes()) {
+        RecipeApi api = RecipeApiImpl.instance();
+        Iterable<R> recipes = api != null ? api.allRecipes(system) : system.allRecipes();
+        for (R recipe : recipes) {
             if (recipe == null) {
                 continue;
             }

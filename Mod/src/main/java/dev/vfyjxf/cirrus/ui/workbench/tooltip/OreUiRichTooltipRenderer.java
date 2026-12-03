@@ -971,7 +971,7 @@ public final class OreUiRichTooltipRenderer {
             OreUiRichTooltip.ItemBadge badge = badges.get(i);
             ContentStack<?, ?> stack = badge.stack();
             if (stack != null && !stack.isEmpty()) {
-                CoPilotPaint.renderStack(canvas, stack, cursorX + 1, slotY + 1, recipeSlotDim - 2);
+                CoPilotPaint.renderStackBase(canvas, stack, cursorX + 1, slotY + 1, recipeSlotDim - 2);
                 long count = badge.countLabel() == null ? 1L : OreUiSlotAmount.parseCount(badge.countLabel().getString());
                 if (count > 1L || WorkbenchFormatters.isFluid(stack)) {
                     OreUiSlotAmount.drawInSlot(canvas, stack, cursorX, slotY, recipeSlotDim, Math.max(1L, count), palette);

@@ -9,6 +9,7 @@ import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.StackContent;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.FluidContainerContent;
+import dev.vfyjxf.cirrus.api.recipe.projection.ComponentInheritanceSpec;
 import dev.vfyjxf.cirrus.api.recipe.projection.ExecutionContext;
 import dev.vfyjxf.cirrus.api.recipe.projection.ExecutionContextKey;
 import dev.vfyjxf.cirrus.api.recipe.projection.ProjectedRecipe;
@@ -37,6 +38,7 @@ import dev.vfyjxf.cirrus.recipe.projection.BuiltinProjectionEffects;
 import dev.vfyjxf.cirrus.recipe.system.BasicRecipeSystem;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.core.component.DataComponents;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.item.Item;
@@ -476,6 +478,96 @@ public class ProjectionEffectPipelineTest {
         assertTrue(applicableIgnored.stream().anyMatch(e -> e.id().equals(scaleId) && e.watchedContextKeys().contains(multKey)));
         List<ProjectionEffect> applicableActive = composed.applicableEffects(disabled, raw, false);
         assertEquals(List.of(bonusId), applicableActive.stream().map(ProjectionEffect::id).toList());
+    }
+
+    @Test
+    void nonConsumedCatalystNormalizesChanceToZero(MinecraftServer server) {
+        RecipeProjection raw = RecipeProjection.builder(testSystem, dummyRecipe)
+                .input(
+                    InputContent.fromItemStack(new ItemStack(Items.NETHER_STAR)),
+                    ProjectionAttributes.empty(),
+                    ProjectionTags.of(ProjectionKeys.Tags.catalyst)
+                )
+                .input(InputContent.fromItemStack(new ItemStack(Items.IRON_INGOT)))
+                .output(OutputContent.fromItemStack(new ItemStack(Items.GOLD_INGOT)))
+                .build();
+
+        ProjectionResult result = ProjectionPipeline.of(BuiltinProjectionEffects.nonConsumedCatalyst)
+                .trace(new ExecutionContext(), raw);
+
+        assertTrue(result.runnable());
+        var catalystSlot = result.projected().slot(SlotAddress.input(0));
+        var consumedSlot = result.projected().slot(SlotAddress.input(1));
+        assertNotNull(catalystSlot);
+        assertNotNull(consumedSlot);
+        assertTrue(((InputContent) catalystSlot.content()).notConsumed());
+        assertEquals(RecipeContent.MIN_CHANCE, catalystSlot.chance());
+        assertTrue(((InputContent) consumedSlot.content()).consumed());
+    }
+
+    @Test
+    void componentInheritancePropagatesComponentsAndRespectsDenyList(MinecraftServer server) {
+        ItemStack namedPickaxe = new ItemStack(Items.DIAMOND_PICKAXE);
+        namedPickaxe.set(DataComponents.CUSTOM_NAME, Component.literal("Miner Mk.II"));
+        namedPickaxe.setDamageValue(12);
+
+        SlotAddress baseAddr = SlotAddress.inputGrid(1, 0, 3);
+        RecipeProjection raw = RecipeProjection.builder(testSystem, dummyRecipe)
+                .inputGrid(3, 1)
+                .inputCell(0, 0, InputContent.fromItemStack(new ItemStack(Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE)))
+                .inputCell(
+                    1,
+                    0,
+                    InputContent.fromItemStack(namedPickaxe),
+                    ProjectionAttributes.empty(),
+                    ProjectionTags.of(ProjectionKeys.Tags.upgradeBase)
+                )
+                .inputCell(2, 0, InputContent.fromItemStack(new ItemStack(Items.NETHERITE_INGOT)))
+                .output(
+                    OutputContent.fromItemStack(new ItemStack(Items.NETHERITE_PICKAXE)),
+                    ProjectionAttributes.of(
+                        ProjectionKeys.componentInheritance,
+                        ComponentInheritanceSpec.inheritAll(baseAddr)
+                    ),
+                    ProjectionTags.of(ProjectionKeys.Tags.upgradeResult)
+                )
+                .build();
+
+        ProjectionResult result = ProjectionPipeline.of(BuiltinProjectionEffects.componentInheritance)
+                .trace(new ExecutionContext(), raw);
+
+        assertTrue(result.runnable());
+        assertTrue(result.projected().hasTag(ProjectionKeys.Tags.componentUpgrade));
+        var outSlot = result.projected().slot(SlotAddress.output(0));
+        assertNotNull(outSlot);
+        assertEquals(baseAddr, outSlot.attribute(ProjectionKeys.upgradeSourceSlot));
+        assertTrue(outSlot.content() instanceof StackContent<?, ?>);
+        ItemStack outStack = ((StackContent<?, ?>) outSlot.content()).<Item, ItemStack>cast().content().value();
+        assertEquals(Items.NETHERITE_PICKAXE, outStack.getItem());
+        assertEquals(Component.literal("Miner Mk.II"), outStack.get(DataComponents.CUSTOM_NAME));
+        assertEquals(12, outStack.getDamageValue());
+
+        RecipeProjection resetDamageRaw = RecipeProjection.builder(testSystem, dummyRecipe)
+                .inputGrid(3, 1)
+                .inputCell(1, 0, InputContent.fromItemStack(namedPickaxe))
+                .output(
+                    OutputContent.fromItemStack(new ItemStack(Items.NETHERITE_PICKAXE)),
+                    ProjectionAttributes.of(
+                        ProjectionKeys.componentInheritance,
+                        ComponentInheritanceSpec.inheritExcept(
+                            baseAddr,
+                            DataComponents.DAMAGE
+                        )
+                    ),
+                    ProjectionTags.empty()
+                )
+                .build();
+        ProjectionResult resetResult = ProjectionPipeline.of(BuiltinProjectionEffects.componentInheritance)
+                .trace(new ExecutionContext(), resetDamageRaw);
+        ItemStack resetOut = ((StackContent<?, ?>) Objects.requireNonNull(resetResult.projected().slot(SlotAddress.output(0))).content())
+                .<Item, ItemStack>cast().content().value();
+        assertEquals(Component.literal("Miner Mk.II"), resetOut.get(DataComponents.CUSTOM_NAME));
+        assertEquals(0, resetOut.getDamageValue());
     }
 
     private record TestRecipe(String id) {}

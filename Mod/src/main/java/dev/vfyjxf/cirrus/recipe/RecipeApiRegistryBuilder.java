@@ -8,8 +8,8 @@ import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionPlugin;
 import dev.vfyjxf.cirrus.api.recipe.projection.context.ProjectionContextOption;
 import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionEffect;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystem;
-import dev.vfyjxf.cirrus.api.recipe.system.extension.RecipeSubsystem;
-import dev.vfyjxf.cirrus.api.recipe.system.extension.SubsystemOrder;
+import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystemKey;
+import dev.vfyjxf.cirrus.api.recipe.system.extension.RecipeSystemExtension;
 import dev.vfyjxf.cirrus.api.register.IngredientResolverRegister;
 import dev.vfyjxf.cirrus.api.register.JeiRecipeTypeBridgeRegister;
 import dev.vfyjxf.cirrus.api.register.MachineEntryRegister;
@@ -50,7 +50,7 @@ public class RecipeApiRegistryBuilder
     final ConcurrentHashMap<Namespace, Set<Namespace>> recipeSystemTags = new ConcurrentHashMap<>();
     final ConcurrentHashMap<Namespace, ProjectionPlugin> projectionPlugins = new ConcurrentHashMap<>();
     final ConcurrentHashMap<Namespace, ProjectionContextOption<?>> projectionContextOptions = new ConcurrentHashMap<>();
-    final ConcurrentHashMap<SubsystemKey, SubsystemEntry<?>> recipeSubsystems = new ConcurrentHashMap<>();
+    final ConcurrentHashMap<ExtensionBindingKey, ExtensionBinding> recipeExtensions = new ConcurrentHashMap<>();
 
     @Override
     public void registerSystem(RecipeSystem<?> system) {
@@ -61,22 +61,49 @@ public class RecipeApiRegistryBuilder
     }
 
     @Override
-    public <R> void registerSubsystem(
+    public <R> void registerExtension(RecipeSystemKey<R> target, RecipeSystemExtension<R> extension) {
+        Checks.checkNotNull(target, "target");
+        Checks.checkNotNull(extension, "extension");
+        putExtensionBinding(TargetKind.requiredSystem, target.systemId(), target.recipeClass(), extension);
+    }
+
+    @Override
+    public <R> void registerOptionalExtension(
         Namespace systemId,
-        Namespace subsystemId,
-        RecipeSubsystem<R> subsystem,
-        SubsystemOrder order
+        Class<?> recipeClass,
+        RecipeSystemExtension<R> extension
     ) {
         Checks.checkNotNull(systemId, "systemId");
-        Checks.checkNotNull(subsystemId, "subsystemId");
-        Checks.checkNotNull(subsystem, "subsystem");
-        Checks.checkNotNull(order, "order");
-        SubsystemKey key = new SubsystemKey(systemId, subsystemId);
-        SubsystemEntry<R> entry = new SubsystemEntry<>(systemId, subsystemId, subsystem, order);
-        SubsystemEntry<?> existing = recipeSubsystems.putIfAbsent(key, entry);
+        Checks.checkNotNull(recipeClass, "recipeClass");
+        Checks.checkNotNull(extension, "extension");
+        putExtensionBinding(TargetKind.optionalSystem, systemId, recipeClass, extension);
+    }
+
+    @Override
+    public <R> void registerTagExtension(
+        Namespace systemTag,
+        Class<?> recipeClass,
+        RecipeSystemExtension<R> extension
+    ) {
+        Checks.checkNotNull(systemTag, "systemTag");
+        Checks.checkNotNull(recipeClass, "recipeClass");
+        Checks.checkNotNull(extension, "extension");
+        putExtensionBinding(TargetKind.systemTag, systemTag, recipeClass, extension);
+    }
+
+    private <R> void putExtensionBinding(
+        TargetKind kind,
+        Namespace targetId,
+        Class<?> recipeClass,
+        RecipeSystemExtension<R> extension
+    ) {
+        Namespace extId = Checks.checkNotNull(extension.extensionId(), "extension.extensionId()");
+        ExtensionBindingKey key = new ExtensionBindingKey(kind, targetId, extId);
+        ExtensionBinding binding = new ExtensionBinding(kind, targetId, recipeClass, extension);
+        ExtensionBinding existing = recipeExtensions.putIfAbsent(key, binding);
         if (existing != null) {
             throw new IllegalArgumentException(
-                "Recipe subsystem with id: " + subsystemId + " already registered for system: " + systemId
+                "Recipe system extension with id: " + extId + " already registered for " + kind + " " + targetId
             );
         }
     }
@@ -170,12 +197,18 @@ public class RecipeApiRegistryBuilder
 
     record FilterEntryType(Namespace filterId, Namespace systemId) {}
 
-    record SubsystemKey(Namespace systemId, Namespace subsystemId) {}
+    enum TargetKind {
+        requiredSystem,
+        optionalSystem,
+        systemTag
+    }
 
-    record SubsystemEntry<R>(
-        Namespace systemId,
-        Namespace subsystemId,
-        RecipeSubsystem<R> subsystem,
-        SubsystemOrder order
+    record ExtensionBindingKey(TargetKind targetKind, Namespace targetId, Namespace extensionId) {}
+
+    record ExtensionBinding(
+        TargetKind targetKind,
+        Namespace targetId,
+        Class<?> recipeClass,
+        RecipeSystemExtension<?> extension
     ) {}
 }

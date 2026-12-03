@@ -1,17 +1,23 @@
 package dev.vfyjxf.cirrus.ui.widget.common;
 
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
+import dev.vfyjxf.cirrus.ui.CirrusScroll;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.CirrusThemeIcons;
+import dev.vfyjxf.cirrus.ui.CirrusThemeTextures;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
+import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
+import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cloudlib.api.event.EventDispatch;
 import dev.vfyjxf.cloudlib.api.ui.base.CompositeWidget;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
+import dev.vfyjxf.cloudlib.api.ui.effect.UIEffects;
 import dev.vfyjxf.cloudlib.api.ui.floating.FloatingEffect;
 import dev.vfyjxf.cloudlib.api.ui.floating.FloatingPlacement;
+import dev.vfyjxf.cloudlib.api.ui.scroll.ScrollState;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
 import dev.vfyjxf.cloudlib.data.lang.LangEntry;
@@ -30,12 +36,13 @@ import static dev.vfyjxf.cloudlib.api.ui.floating.FloatingMiddlewares.flip;
 import static dev.vfyjxf.cloudlib.api.ui.floating.FloatingMiddlewares.offset;
 import static dev.vfyjxf.cloudlib.api.ui.floating.FloatingMiddlewares.shift;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.boxSizingBorderBox;
-import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.displayDefault;
-import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.displayNone;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexColumn;
+import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexGrow;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexShrink;
+import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.minHeight;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.minWidth;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.padding;
+import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.paddingRight;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.sizeOf;
 
 public class CirrusChoiceBoxWidget<T> extends Widget {
@@ -47,6 +54,8 @@ public class CirrusChoiceBoxWidget<T> extends Widget {
     private static final int popupScreenPadding = 4;
     private static final int popupMaxWidth = 180;
     private static final int popupMaxRows = 6;
+    private static final int popupScrollbarWidth = 5;
+    private static final int popupScrollbarGap = 2;
     private static final int popupZIndex = 2400;
 
     private final int controlWidth;
@@ -56,7 +65,6 @@ public class CirrusChoiceBoxWidget<T> extends Widget {
     private @Nullable Supplier<Tooltip> tooltipSupplier;
     private @Nullable ChoicePopup popup;
     private boolean closePopupScheduled;
-    private int popupScrollIndex;
     private boolean pressed;
 
     public CirrusChoiceBoxWidget(int width) {
@@ -113,7 +121,11 @@ public class CirrusChoiceBoxWidget<T> extends Widget {
     }
 
     public CirrusChoiceBoxWidget<T> option(T value, Component label) {
-        Option<T> option = new Option<>(value, label == null ? Component.empty() : label);
+        return option(value, label, null);
+    }
+
+    public CirrusChoiceBoxWidget<T> option(T value, Component label, @Nullable Component description) {
+        Option<T> option = new Option<>(value, label == null ? Component.empty() : label, description);
         options.add(option);
         if (this.value == null) {
             this.value = value;
@@ -127,7 +139,6 @@ public class CirrusChoiceBoxWidget<T> extends Widget {
     public CirrusChoiceBoxWidget<T> clearOptions() {
         options.clear();
         value = null;
-        popupScrollIndex = 0;
         closePopupNow();
         return this;
     }
@@ -138,9 +149,9 @@ public class CirrusChoiceBoxWidget<T> extends Widget {
 
     public CirrusChoiceBoxWidget<T> value(@Nullable T value) {
         this.value = value;
-        revealSelectedOption();
         if (popup != null) {
             popup.refresh();
+            popup.revealSelected();
         }
         return this;
     }
@@ -209,6 +220,10 @@ public class CirrusChoiceBoxWidget<T> extends Widget {
         return popup == null ? 0 : popup.rowCount;
     }
 
+    public boolean debugPopupHasScrollbar() {
+        return popup != null && popup.scrollable();
+    }
+
     public void debugMoveValue(int delta) {
         if (!options.isEmpty()) {
             moveValue(delta);
@@ -227,11 +242,11 @@ public class CirrusChoiceBoxWidget<T> extends Widget {
         if (popup != null || options.isEmpty() || !lifecycle().mounted()) {
             return;
         }
-        revealSelectedOption();
         ChoicePopup next = new ChoicePopup();
         next.setClickGroup(this);
         next.useEffect(FloatingEffect.create(this, FloatingPlacement.bottomStart, offset(1), flip(2), shift(2)));
         addRootWidget(scene().root(), next);
+        next.revealSelected();
         popup = next;
     }
 
@@ -265,9 +280,9 @@ public class CirrusChoiceBoxWidget<T> extends Widget {
             index = 0;
         }
         select(options.get(Math.floorMod(index + delta, options.size())), false);
-        revealSelectedOption();
         if (popup != null) {
             popup.refresh();
+            popup.revealSelected();
         }
     }
 
@@ -292,25 +307,6 @@ public class CirrusChoiceBoxWidget<T> extends Widget {
         return -1;
     }
 
-    private void revealSelectedOption() {
-        int selectedIndex = selectedIndex();
-        if (selectedIndex < 0) {
-            popupScrollIndex = clampPopupScroll(popupScrollIndex);
-            return;
-        }
-        int rows = visiblePopupRows(options.size());
-        if (selectedIndex < popupScrollIndex) {
-            popupScrollIndex = selectedIndex;
-        } else if (selectedIndex >= popupScrollIndex + rows) {
-            popupScrollIndex = selectedIndex - rows + 1;
-        }
-        popupScrollIndex = clampPopupScroll(popupScrollIndex);
-    }
-
-    private int clampPopupScroll(int scrollIndex) {
-        return Math.max(0, Math.min(scrollIndex, Math.max(0, options.size() - visiblePopupRows(options.size()))));
-    }
-
     private Component selectedLabel() {
         int index = selectedIndex();
         if (index >= 0) {
@@ -326,8 +322,13 @@ public class CirrusChoiceBoxWidget<T> extends Widget {
         CirrusControlChrome.renderButtonBackground(canvas, this, 0, 0, width(), height(), down, hovered(), true);
 
         boolean dark = CirrusUiTheme.isDark(this);
-        var rawArrow = dark && (down || hovered()) ? CirrusTextures.Icon.arrowDownSelected : CirrusTextures.Icon.arrowDown;
-        var arrow = CirrusThemeIcons.resolve(rawArrow, this);
+        boolean invertedHover = !down && OreUiPaint.isInvertedHover(palette, hovered());
+        var rawArrow = (dark && (down || hovered())) || invertedHover
+                ? CirrusTextures.Icon.arrowDownSelected
+                : CirrusTextures.Icon.arrowDown;
+        var arrow = invertedHover
+                ? CirrusThemeIcons.resolve(rawArrow, WorkbenchThemeMode.obsidianBlueprint)
+                : CirrusThemeIcons.resolve(rawArrow, this);
         int arrowX = Math.max(0, width() - arrow.width() - 2);
         int arrowY = CirrusControlChrome.centeredIconY(height(), arrow.height(), down);
         canvas.texture(arrow, arrowX, arrowY, arrow.width(), arrow.height());
@@ -337,7 +338,7 @@ public class CirrusChoiceBoxWidget<T> extends Widget {
         int textWidth = Math.max(0, arrowX - 5);
         Component fitted = fitLabel(font, label, textWidth);
         int textY = CirrusControlChrome.centeredTextY(0, height(), font) + (down ? 1 : 0);
-        canvas.text(fitted, 4, textY, palette.textPrimary(), false);
+        canvas.text(fitted, 4, textY, invertedHover ? palette.textOnAccent() : palette.textPrimary(), false);
     }
 
     @Override
@@ -376,15 +377,22 @@ public class CirrusChoiceBoxWidget<T> extends Widget {
         return Component.literal(prefix + "...");
     }
 
-    private record Option<T>(T value, Component label) {}
+    private record Option<T>(T value, Component label, @Nullable Component description) {}
 
     private final class ChoicePopup extends CompositeWidget<Widget> {
+        private final WidgetGroup<Widget> listViewport = new WidgetGroup<>();
+        private final ScrollState scrollState;
         private final ArrayList<OptionRow> rows = new ArrayList<>();
         private int popupWidth = -1;
         private int rowCount = -1;
-        private int renderedScrollIndex = -1;
 
         private ChoicePopup() {
+            CirrusThemeTextures textures = CirrusUiTheme.textures(CirrusChoiceBoxWidget.this);
+            this.scrollState = CirrusScroll.longVerticalState(12).smooth(true).smoothSpeed(0.24f)
+                    .trackTexture(textures.scrollTrack()).thumbTexture(textures.scrollThumb())
+                    .scrollbarWidth(popupScrollbarWidth).minThumbSize(14).viewportInset(1, 0, 1, 0);
+            this.scrollState.showScrollbar(true);
+
             useStyle(
                 flexColumn(),
                 minWidth(0),
@@ -393,45 +401,86 @@ public class CirrusChoiceBoxWidget<T> extends Widget {
                 UIStyles.zIndex(popupZIndex)
             );
             onClickOutside(context -> scheduleClosePopup());
-            onMouseScrolled((mouseX, mouseY, scrollX, scrollY, context) -> {
-                if (options.size() <= popupMaxRows || scrollY == 0) {
-                    return EventDispatch.pass;
-                }
-                popupScrollIndex = clampPopupScroll(popupScrollIndex + (scrollY > 0 ? -1 : 1));
-                refresh();
-                return EventDispatch.consumed;
-            });
-            for (int i = 0; i < popupMaxRows; i++) {
-                OptionRow row = new OptionRow();
-                rows.add(row);
-                addWidget(row);
-            }
+
+            listViewport.setInteractive(true);
+            listViewport.useStyle(flexColumn(), flexGrow(1), minWidth(0), minHeight(0));
+            listViewport.useEffect(UIEffects.scrollable(scrollState));
+            listViewport.onMount(
+                (scene, context, handle) -> CirrusUiTheme.bindThemeListener(listViewport, handle, () -> {
+                    CirrusThemeTextures updated = CirrusUiTheme.textures(CirrusChoiceBoxWidget.this);
+                    scrollState.trackTexture(updated.scrollTrack()).thumbTexture(updated.scrollThumb());
+                })
+            );
+            addWidget(listViewport);
             refresh();
+        }
+
+        private boolean scrollable() {
+            return options.size() > popupMaxRows;
+        }
+
+        private int scrollbarReserve() {
+            return scrollable() ? popupScrollbarWidth + popupScrollbarGap : 0;
+        }
+
+        private void revealSelected() {
+            int selected = selectedIndex();
+            if (selected < 0 || !scrollable()) {
+                return;
+            }
+            int visibleHeight = visiblePopupRows(options.size()) * rowHeight;
+            int totalHeight = options.size() * rowHeight;
+            int maxScroll = Math.max(0, totalHeight - visibleHeight);
+            float rowTop = selected * (float) rowHeight;
+            float rowBottom = rowTop + rowHeight;
+            float current = scrollState.targetScrollY();
+            float next = current;
+            if (rowTop < current) {
+                next = rowTop;
+            } else if (rowBottom > current + visibleHeight) {
+                next = rowBottom - visibleHeight;
+            }
+            scrollState.contentSize(Math.max(1, popupWidth - popupPadding * 2), totalHeight);
+            scrollState.jumpTo(0f, Math.max(0f, Math.min(maxScroll, next)));
         }
 
         private void refresh() {
             popupWidth = popupWidth();
             rowCount = visiblePopupRows(options.size());
-            popupScrollIndex = clampPopupScroll(popupScrollIndex);
-            renderedScrollIndex = popupScrollIndex;
+            int popupHeight = popupHeightForOptionCount(options.size());
             useStyle(
                 flexColumn(),
                 minWidth(0),
                 padding(popupPadding),
                 boxSizingBorderBox(),
-                sizeOf(popupWidth, popupHeightForOptionCount(options.size())),
+                sizeOf(popupWidth, popupHeight),
                 UIStyles.zIndex(popupZIndex)
             );
-            int rowWidth = Math.max(0, popupWidth - popupPadding * 2);
-            for (int i = 0; i < rows.size(); i++) {
-                OptionRow row = rows.get(i);
-                int optionIndex = renderedScrollIndex + i;
-                row.bind(i < rowCount && optionIndex < options.size() ? options.get(optionIndex) : null, rowWidth);
+            int innerWidth = Math.max(0, popupWidth - popupPadding * 2);
+            int innerHeight = Math.max(0, popupHeight - popupPadding * 2);
+            listViewport.useStyle(
+                flexColumn(),
+                flexGrow(1),
+                minWidth(0),
+                minHeight(0),
+                sizeOf(innerWidth, innerHeight),
+                paddingRight(scrollbarReserve())
+            );
+            listViewport.clear();
+            rows.clear();
+            int rowWidth = Math.max(0, innerWidth - scrollbarReserve());
+            for (Option<T> option : options) {
+                OptionRow row = new OptionRow();
+                row.bind(option, rowWidth);
+                rows.add(row);
+                listViewport.addWidget(row);
             }
+            scrollState.enabled(scrollable());
+            scrollState.showScrollbar(scrollable());
         }
 
         private int rowCapacity() {
-            return rows.size();
+            return Math.max(popupMaxRows, rows.size());
         }
 
         private int popupWidth() {
@@ -444,7 +493,11 @@ public class CirrusChoiceBoxWidget<T> extends Widget {
                 }
                 boundaryWidth = CirrusChoiceBoxWidget.this.scene().root().width();
             }
-            return preferredPopupWidth(CirrusChoiceBoxWidget.this.width(), widest, boundaryWidth);
+            return preferredPopupWidth(
+                CirrusChoiceBoxWidget.this.width(),
+                widest + scrollbarReserve(),
+                boundaryWidth
+            );
         }
 
         @Override
@@ -457,7 +510,6 @@ public class CirrusChoiceBoxWidget<T> extends Widget {
         private @Nullable Option<T> option;
 
         private OptionRow() {
-            bind(null, 0);
             onMouseClick((input, clickCount, context) -> {
                 if (!input.isLeftClick() || option == null) {
                     return EventDispatch.pass;
@@ -469,7 +521,7 @@ public class CirrusChoiceBoxWidget<T> extends Widget {
 
         private void bind(@Nullable Option<T> option, int width) {
             this.option = option;
-            useStyle(sizeOf(width, option == null ? 0 : rowHeight), option == null ? displayNone() : displayDefault());
+            useStyle(sizeOf(width, option == null ? 0 : rowHeight), flexShrink(0));
             setVisible(option != null).setActive(option != null).setInteractive(option != null);
         }
 
@@ -480,28 +532,32 @@ public class CirrusChoiceBoxWidget<T> extends Widget {
             }
             CirrusPalette palette = CirrusUiTheme.palette(CirrusChoiceBoxWidget.this);
             boolean selected = Objects.equals(value, option.value());
-            if (selected || hovered()) {
-                CirrusControlChrome.renderButtonBackground(
-                    canvas,
-                    CirrusChoiceBoxWidget.this,
-                    1,
-                    1,
-                    Math.max(0, width() - 2),
-                    Math.max(0, height() - 2),
-                    selected,
-                    hovered(),
-                    true
-                );
+            int rowW = Math.max(0, width() - 2);
+            int rowH = Math.max(0, height() - 2);
+            if (selected) {
+                OreUiPaint.selectedSolid(canvas, 1, 1, rowW, rowH, palette, hovered());
+            } else if (hovered()) {
+                OreUiPaint.raisedButton(canvas, 1, 1, rowW, rowH, palette, false, true, false, false);
             }
             Font font = context().font();
             Component fitted = fitLabel(font, option.label(), Math.max(0, width() - 8));
-            int y = CirrusControlChrome.centeredTextY(0, height(), font);
-            canvas.text(fitted, 4, y, selected || hovered() ? palette.textPrimary() : palette.textMuted(), false);
+            int y = CirrusControlChrome.centeredTextY(0, Math.max(1, height() - 2), font);
+            int ink = selected
+                    ? OreUiPaint.selectedSolidTextColor(palette)
+                    : OreUiPaint.buttonTextColor(palette, hovered());
+            canvas.text(fitted, 4, y, ink, false);
         }
 
         @Override
         public @Nullable Tooltip hoverTooltip(int mouseX, int mouseY) {
-            return option == null ? null : Tooltip.create().add(option.label());
+            if (option == null) {
+                return null;
+            }
+            Tooltip tip = Tooltip.create().add(option.label(), Tooltip.title);
+            if (option.description() != null) {
+                tip.add(option.description());
+            }
+            return tip;
         }
     }
 }

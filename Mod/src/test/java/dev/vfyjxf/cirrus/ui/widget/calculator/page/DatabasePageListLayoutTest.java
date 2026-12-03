@@ -767,7 +767,9 @@ class DatabasePageListLayoutTest {
             );
             assertEquals(0.0f, controls.style().layoutStyle().flexGrow, 0.001f);
             assertEquals(0.0f, controls.style().layoutStyle().flexShrink, 0.001f);
-            assertTrue(controls.children().size() >= 3);
+            assertEquals(2, controls.children().size());
+            WidgetGroup<?> controlScrollBody = (WidgetGroup<?>) controls.children().get(1);
+            assertTrue(controlScrollBody.children().size() >= 3);
             assertEquals(4, DatabasePage.detailProjectionRowPadding());
 
             // Multi-plugin recipe defaults to All changes and supports switching to single plugin & back
@@ -804,8 +806,8 @@ class DatabasePageListLayoutTest {
             assertTrue(page.debugProjectionDiffShowAll());
             assertEquals(8, DatabasePage.detailProjectionPanelGap());
             assertEquals(3, DatabasePage.detailProjectionControlMarginLeft());
-            assertTrue(controls.children().size() >= 4);
-            WidgetGroup<?> parameters = (WidgetGroup<?>) controls.children().get(3);
+            assertTrue(controlScrollBody.children().size() >= 3);
+            WidgetGroup<?> parameters = (WidgetGroup<?>) controlScrollBody.children().get(2);
             // children: 0 = caption, 1 = selected plugin banner, 2 = scale (Long), 3 = extra_output (Boolean)
             assertTrue(parameters.children().size() >= 4);
             WidgetGroup<?> booleanRow = (WidgetGroup<?>) parameters.children().get(3);

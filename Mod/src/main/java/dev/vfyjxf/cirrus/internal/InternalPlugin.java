@@ -22,6 +22,7 @@ import dev.vfyjxf.cirrus.recipe.content.resolver.item.DataComponentIngredientRes
 import dev.vfyjxf.cirrus.recipe.content.resolver.item.DifferenceIngredientResolver;
 import dev.vfyjxf.cirrus.recipe.execution.driver.slot.CraftingTableServerExecutionDriver;
 import dev.vfyjxf.cirrus.recipe.projection.BuiltinProjectionEffects;
+import dev.vfyjxf.cirrus.recipe.projection.BuiltinProjectionOptions;
 import dev.vfyjxf.cirrus.recipe.storage.source.PlayerInventorySource;
 import dev.vfyjxf.cirrus.recipe.system.AnvilRecipeSystem;
 import dev.vfyjxf.cirrus.recipe.system.BrewingRecipeSystem;
@@ -32,8 +33,9 @@ import dev.vfyjxf.cirrus.recipe.system.FuelRecipeSystem;
 import dev.vfyjxf.cirrus.recipe.system.GrindstoneRecipeSystem;
 import dev.vfyjxf.cirrus.recipe.system.SmithingRecipeSystem;
 import dev.vfyjxf.cirrus.recipe.system.StonecuttingRecipeSystem;
+import dev.vfyjxf.cirrus.recipe.system.VanillaSpecialCraftingExtension;
 import dev.vfyjxf.cirrus.recipe.system.WorldInteractionRecipeSystem;
-import dev.vfyjxf.cirrus.recipe.system.jei.JeiRecipeLayoutSubsystem;
+import dev.vfyjxf.cirrus.recipe.system.jei.JeiRecipeLayoutExtension;
 import dev.vfyjxf.cloudlib.api.plugin.ModPlugin;
 import dev.vfyjxf.cloudlib.api.plugin.PluginMarker;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -138,6 +140,7 @@ public class InternalPlugin implements CirrusPlugin, ModPlugin {
             register.registerSystem(worldSystem);
         }
 
+        register.registerExtension(CraftingRecipeSystem.key, new VanillaSpecialCraftingExtension());
         registerJeiFallback(register, crafting, RecipeTypes.CRAFTING);
         registerJeiFallback(register, smelting, RecipeTypes.SMELTING);
         registerJeiFallback(register, blasting, RecipeTypes.BLASTING);
@@ -152,10 +155,9 @@ public class InternalPlugin implements CirrusPlugin, ModPlugin {
         RecipeSystem<RecipeHolder<T>> system,
         RecipeType<RecipeHolder<T>> recipeType
     ) {
-        register.registerSubsystem(
-            system.systemId(),
-            JeiRecipeLayoutSubsystem.id,
-            new JeiRecipeLayoutSubsystem<>(system, recipeType)
+        register.registerExtension(
+            system,
+            new JeiRecipeLayoutExtension<>(system, recipeType)
         );
     }
 
@@ -234,9 +236,29 @@ public class InternalPlugin implements CirrusPlugin, ModPlugin {
 
     @Override
     public void registerProjectionEffect(ProjectionEffectRegister register) {
+        register.registerProjectionEffect(BuiltinProjectionEffects.userRuleOverrides);
+        register.registerProjectionEffect(BuiltinProjectionEffects.heuristicDiscovery);
         register.registerProjectionEffect(BuiltinProjectionEffects.fluidContainerUnpack);
+        register.registerProjectionEffect(BuiltinProjectionEffects.fluidContainerReturnFold);
+        register.registerProjectionEffect(BuiltinProjectionEffects.nonConsumedCatalyst);
         register.registerProjectionEffect(BuiltinProjectionEffects.durabilityCost);
+        register.registerProjectionEffect(BuiltinProjectionEffects.poweredToolCost);
+        register.registerProjectionEffect(BuiltinProjectionEffects.durabilityToEnergy);
+        register.registerProjectionEffect(BuiltinProjectionEffects.toolRepair);
+        register.registerProjectionEffect(BuiltinProjectionEffects.poweredToolToEnergy);
+        register.registerProjectionEffect(BuiltinProjectionEffects.unbreakableToolReduction);
+        register.registerProjectionEffect(BuiltinProjectionEffects.componentInheritance);
+        register.registerProjectionEffect(BuiltinProjectionEffects.machineOverclock);
+        register.registerProjectionEffect(BuiltinProjectionEffects.parallelBatchScaling);
+        register.registerProjectionEffect(BuiltinProjectionEffects.chanceNormalization);
         register.registerProjectionEffect(BuiltinProjectionEffects.guaranteedOutput);
+    }
+
+    @Override
+    public void registerProjectionContextOption(ProjectionContextOptionRegister register) {
+        for (var option : BuiltinProjectionOptions.all()) {
+            register.registerProjectionContextOption(option);
+        }
     }
 
     @Override

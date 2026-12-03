@@ -9,8 +9,10 @@ import dev.vfyjxf.cirrus.api.planning.human.MachineRule;
 import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningStatus;
+import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
+import dev.vfyjxf.cirrus.ui.workbench.state.SessionTabState;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -145,14 +147,50 @@ class ChromeTopDockTest {
 
         assertFalse(dock.applyTarget(null, false));
 
-        assertTrue(dock.liveStockToggle().toggled());
-        assertTrue(ctx.controller().state().useLiveStock());
-        assertTrue(dock.toggleLiveStock());
-        assertFalse(dock.liveStockToggle().toggled());
-        assertFalse(ctx.controller().state().useLiveStock());
-        assertTrue(dock.toggleLiveStock());
-        assertTrue(dock.liveStockToggle().toggled());
-        assertTrue(ctx.controller().state().useLiveStock());
+        boolean previousLiveStock = ExecutionOverlayClientConfig.workbenchUseLiveStock();
+        try {
+            assertTrue(dock.liveStockToggle().toggled());
+            assertTrue(ctx.controller().state().useLiveStock());
+            assertTrue(dock.toggleLiveStock());
+            assertFalse(dock.liveStockToggle().toggled());
+            assertFalse(ctx.controller().state().useLiveStock());
+            assertFalse(ExecutionOverlayClientConfig.workbenchUseLiveStock());
+            assertTrue(dock.toggleLiveStock());
+            assertTrue(dock.liveStockToggle().toggled());
+            assertTrue(ctx.controller().state().useLiveStock());
+            assertTrue(ExecutionOverlayClientConfig.workbenchUseLiveStock());
+        } finally {
+            ExecutionOverlayClientConfig.setWorkbenchUseLiveStock(previousLiveStock);
+        }
+    }
+
+    @Test
+    void liveStockToggleStatePersistsAcrossNewTabsAndDocks() {
+        boolean previous = ExecutionOverlayClientConfig.workbenchUseLiveStock();
+        try {
+            ExecutionOverlayClientConfig.setWorkbenchUseLiveStock(true);
+            ChromeTestContext firstCtx = new ChromeTestContext(1280f, 720f, List.of(demand(ironIngot, 1L)));
+            TopCommandDockWidget firstDock = new TopCommandDockWidget(firstCtx);
+            assertTrue(firstDock.liveStockToggle().toggled());
+
+            assertTrue(firstDock.toggleLiveStock());
+            assertFalse(ExecutionOverlayClientConfig.workbenchUseLiveStock());
+
+            SessionTabState freshTab = new SessionTabState("remember-stock-off");
+            assertFalse(freshTab.useLiveStock(), "new tab must remember stock-sensitive OFF preference");
+
+            ChromeTestContext reopenedCtx = new ChromeTestContext(1280f, 720f, List.of(demand(ironIngot, 1L)));
+            TopCommandDockWidget reopenedDock = new TopCommandDockWidget(reopenedCtx);
+            assertFalse(reopenedDock.liveStockToggle().toggled(), "reopened dock must remember stock-sensitive OFF");
+            assertFalse(reopenedCtx.controller().state().useLiveStock());
+
+            assertTrue(reopenedDock.toggleLiveStock());
+            assertTrue(ExecutionOverlayClientConfig.workbenchUseLiveStock());
+            SessionTabState restoredTab = new SessionTabState("remember-stock-on");
+            assertTrue(restoredTab.useLiveStock(), "new tab must remember stock-sensitive ON preference");
+        } finally {
+            ExecutionOverlayClientConfig.setWorkbenchUseLiveStock(previous);
+        }
     }
 
     @Test

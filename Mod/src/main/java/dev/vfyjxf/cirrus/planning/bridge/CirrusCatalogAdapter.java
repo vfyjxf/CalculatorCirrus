@@ -35,6 +35,7 @@ import dev.vfyjxf.cirrus.api.recipe.system.ResolveContext;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveResult;
 import dev.vfyjxf.cirrus.api.recipe.system.RoutingRecipeView;
 import dev.vfyjxf.cirrus.api.recipe.system.VanillaRecipeSystem;
+import dev.vfyjxf.cirrus.api.recipe.system.extension.RecipeConstraintDescriptor;
 import dev.vfyjxf.cirrus.helper.RecipeHelper;
 import dev.vfyjxf.cirrus.planning.adapter.DropReason;
 import dev.vfyjxf.cirrus.planning.core.graph.DefaultSystemAdmissionPolicy;
@@ -211,7 +212,8 @@ public final class CirrusCatalogAdapter {
 
             RichIterable<?> allRecipes;
             try {
-                allRecipes = rawSystem.allRecipes();
+                RecipeApi api = RecipeApiImpl.instance();
+                allRecipes = api != null ? allRecipesUnchecked(api, rawSystem) : rawSystem.allRecipes();
             } catch (RuntimeException | LinkageError e) {
                 systemsFailed++;
                 logger.warn("Failed enumerating recipes for system {}: {}", rawSystem.systemId(), e.toString());
@@ -222,7 +224,8 @@ public final class CirrusCatalogAdapter {
             }
 
             boolean isJeiSystem = rawSystem instanceof JeiCategoryRecipeSystem<?>;
-            boolean isVanillaSystem = rawSystem instanceof VanillaRecipeSystem<?>;
+            boolean isVanillaSystem = rawSystem instanceof VanillaRecipeSystem<?>
+                    && "minecraft".equals(rawSystem.systemId().root());
             ArrayList<Object> recipeList = new ArrayList<>();
             for (Object rawRecipe : allRecipes) {
                 if (rawRecipe != null) {
@@ -679,7 +682,7 @@ public final class CirrusCatalogAdapter {
                 }
             });
         } catch (RuntimeException | LinkageError ignored) {}
-        if (system instanceof VanillaRecipeSystem<?>) {
+        if (system instanceof VanillaRecipeSystem<?> && "minecraft".equals(system.systemId().root())) {
             tags.add(RecipeSystemTags.vanilla);
         } else if (system instanceof JeiCategoryRecipeSystem<?> || "jei".equals(system.systemId().root())) {
             tags.add(RecipeSystemTags.jeiFallback);
@@ -692,15 +695,23 @@ public final class CirrusCatalogAdapter {
     @SuppressWarnings("unchecked")
     private static <R> boolean hasOpaqueRecipeConstraint(RecipeEntry<R> entry) {
         try {
-            RecipeConstraint<R> constraint = entry.system().getRecipeConstraint(entry.recipe());
-            return constraint != null && constraint != RecipeConstraint.ingredientConstraint();
+            RecipeConstraint<R> constraint = entry.constraint();
+            if (constraint != null && constraint != RecipeConstraint.ingredientConstraint()) {
+                return true;
+            }
+            for (RecipeConstraintDescriptor desc : entry.constraintDescriptors()) {
+                if (desc.opaque()) {
+                    return true;
+                }
+            }
+            return false;
         } catch (RuntimeException | LinkageError ignored) {
             return false;
         }
     }
 
     private static String sourceKindOf(RecipeSystem<?> system) {
-        if (system instanceof VanillaRecipeSystem<?>) {
+        if (system instanceof VanillaRecipeSystem<?> && "minecraft".equals(system.systemId().root())) {
             return "vanilla";
         }
         if (system instanceof JeiCategoryRecipeSystem<?>) {
@@ -716,13 +727,29 @@ public final class CirrusCatalogAdapter {
     }
 
     @SuppressWarnings("unchecked")
-    private static <R> @Nullable RoutingRecipeView routingViewUnchecked(RecipeEntry<R> entry) {
-        return entry.system().routingView(ResolveContext.empty(), entry.recipe());
+    private static <R> RichIterable<R> allRecipesUnchecked(RecipeApi api, RecipeSystem<?> system) {
+        return api.allRecipes((RecipeSystem<R>) system);
     }
 
     @SuppressWarnings("unchecked")
+    private static <R> List<MachineEntry> resolveMachinesUnchecked(
+        RecipeEntry<R> entry,
+        List<MachineEntry> baseMachines
+    ) {
+        try {
+            RecipeApi api = RecipeApiImpl.instance();
+            return api != null ? api.machines(entry.system(), entry.recipe(), baseMachines) : baseMachines;
+        } catch (RuntimeException | LinkageError ignored) {
+            return baseMachines;
+        }
+    }
+
+    private static <R> @Nullable RoutingRecipeView routingViewUnchecked(RecipeEntry<R> entry) {
+        return entry.routingView(ResolveContext.empty());
+    }
+
     private static <R> @Nullable RecipeScreeningHints routingHintsUnchecked(RecipeEntry<R> entry) {
-        return entry.system().routingHints(entry.recipe());
+        return entry.routingHints();
     }
 
     private static <T> List<T> toList(Iterable<? extends T> iterable) {
@@ -853,11 +880,12 @@ public final class CirrusCatalogAdapter {
                     }
                     continue;
                 }
+                List<MachineEntry> effectiveMachines = resolveMachinesUnchecked(entry, task.machines);
                 AdaptOutcome adapted = adaptEntry(
                     entry,
                     task.systemId,
                     task.sourceKind,
-                    task.machines,
+                    effectiveMachines,
                     task.systemTags,
                     sourceOpt.get(),
                     0L

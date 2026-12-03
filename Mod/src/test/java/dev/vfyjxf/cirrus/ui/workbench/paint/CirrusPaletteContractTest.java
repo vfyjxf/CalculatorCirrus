@@ -29,7 +29,7 @@ class CirrusPaletteContractTest {
         assertEquals(0xF7292F3B, palette.dockSurface());
         assertEquals(0xFF343B4A, palette.cardSurface());
         assertEquals(0xFF3F485A, palette.cardSurfaceHover());
-        assertEquals(0xFF3B4659, palette.cardSurfaceSelected());
+        assertEquals(0xFF2B3E59, palette.cardSurfaceSelected());
         assertEquals(0xFF222834, palette.recessedSurface());
         assertEquals(0xFA2D3442, palette.popoverSurface());
         assertEquals(0xFF434C5E, palette.hairlineBorder());
@@ -67,23 +67,23 @@ class CirrusPaletteContractTest {
     void atelierStoneMatchesTheSpecTable() {
         CirrusPalette palette = CirrusPalette.atelierStone;
         assertEquals(0x7A181C24, palette.backdropScrim());
-        assertEquals(0xFFB2B7C0, palette.canvasVoid());
-        assertEquals(0x1A3E4552, palette.canvasGridMinor());
-        assertEquals(0x343E4552, palette.canvasGridMajor());
-        assertEquals(0xFAC2C6CE, palette.dockSurface());
-        assertEquals(0xFFCFD3DA, palette.cardSurface());
-        assertEquals(0xFFD9DDE4, palette.cardSurfaceHover());
-        assertEquals(0xFFCFDCE6, palette.cardSurfaceSelected());
-        assertEquals(0xFFA7ACB6, palette.recessedSurface());
-        assertEquals(0xFAC9CDD5, palette.popoverSurface());
-        assertEquals(0xFF7D8390, palette.hairlineBorder());
-        assertEquals(0xD8ECEFF4, palette.hairlineHighlight());
-        assertEquals(0xFF2B6584, palette.focusRing());
-        assertEquals(0x36000000, palette.dropShadow());
-        assertEquals(0xFF1A1E26, palette.textPrimary());
-        assertEquals(0xFF363D49, palette.textSecondary());
-        assertEquals(0xFF505866, palette.textMuted());
-        assertEquals(0xFF747C8A, palette.textDisabled());
+        assertEquals(0xFFC8CFD9, palette.canvasVoid());
+        assertEquals(0x20353D4B, palette.canvasGridMinor());
+        assertEquals(0x3E353D4B, palette.canvasGridMajor());
+        assertEquals(0xFAD6DBE4, palette.dockSurface());
+        assertEquals(0xFFE7EBF1, palette.cardSurface());
+        assertEquals(0xFFF2F6FC, palette.cardSurfaceHover());
+        assertEquals(0xFFC7DFFB, palette.cardSurfaceSelected());
+        assertEquals(0xFFB9C1CE, palette.recessedSurface());
+        assertEquals(0xFAF0F3F8, palette.popoverSurface());
+        assertEquals(0xFF8C95A6, palette.hairlineBorder());
+        assertEquals(0xE6FFFFFF, palette.hairlineHighlight());
+        assertEquals(0xFF1A6ED8, palette.focusRing());
+        assertEquals(0x42000000, palette.dropShadow());
+        assertEquals(0xFF141820, palette.textPrimary());
+        assertEquals(0xFF343C4A, palette.textSecondary());
+        assertEquals(0xFF525C6E, palette.textMuted());
+        assertEquals(0xFF7D8696, palette.textDisabled());
         assertEquals(0xFFFFFFFF, palette.textOnAccent());
         assertEquals(0xFFF2F5FA, palette.textOnDark());
     }
@@ -131,13 +131,13 @@ class CirrusPaletteContractTest {
             assertEquals(7, distinctTints.size(), mode + " step tints must be pairwise distinguishable");
             assertEquals(7, distinctAccents.size(), mode + " step accents must be pairwise distinguishable");
         }
-        assertEquals(0xFF196839, CirrusPalette.atelierStone.acquireStep().accent());
-        assertEquals(0xFF1F5468, CirrusPalette.atelierStone.craftStep().accent());
-        assertEquals(0xFF145E6E, CirrusPalette.atelierStone.convertStep().accent());
-        assertEquals(0xFF5C3E8A, CirrusPalette.atelierStone.cycleLoopStep().accent());
-        assertEquals(0xFFA6430D, CirrusPalette.atelierStone.provisionMachineStep().accent());
-        assertEquals(0xFF8C5300, CirrusPalette.atelierStone.setupLineStep().accent());
-        assertEquals(0xFF19685A, CirrusPalette.atelierStone.linePullStep().accent());
+        assertEquals(0xFF1F7A2E, CirrusPalette.atelierStone.acquireStep().accent());
+        assertEquals(0xFF1A6ED8, CirrusPalette.atelierStone.craftStep().accent());
+        assertEquals(0xFF0C7694, CirrusPalette.atelierStone.convertStep().accent());
+        assertEquals(0xFF6B38C4, CirrusPalette.atelierStone.cycleLoopStep().accent());
+        assertEquals(0xFFC94A0E, CirrusPalette.atelierStone.provisionMachineStep().accent());
+        assertEquals(0xFFBD6200, CirrusPalette.atelierStone.setupLineStep().accent());
+        assertEquals(0xFF0E7A6A, CirrusPalette.atelierStone.linePullStep().accent());
     }
 
     @Test

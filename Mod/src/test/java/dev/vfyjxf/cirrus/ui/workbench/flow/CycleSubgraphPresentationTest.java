@@ -46,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 final class CycleSubgraphPresentationTest {
@@ -857,5 +858,143 @@ final class CycleSubgraphPresentationTest {
         assertTrue(edgeTrace.upstream().contains(transferEdge.fromStepId()));
         assertTrue(edgeTrace.downstream().contains(transferEdge.toStepId()));
         assertTrue(edgeTrace.unrelated().size() >= 3, "hovering a single internal wire must dim non-endpoint inner cards");
+    }
+
+    @Test
+    void expandedLoopTooltipOnlyTriggersOnHeaderBaysEdgesAndNotBlankInterior() {
+        ComponentStackKey seed = OfflineContentTypes.item("minecraft:diamond");
+        ComponentStackKey water = OfflineContentTypes.item("minecraft:water_bucket");
+        MachineEntry charger = OfflineContentTypes.machine("ae2:crystal_assembler");
+
+        CompiledRecipeKey ampKey = SpatialDagFixtures.key("ae2:crystal_assembler", "certus_dup_tooltip");
+        CompiledRecipe ampRec = recipe(
+            0,
+            ampKey,
+            List.of(
+                new InputSlot(0, 1L, Optional.empty(), List.of(seed), SlotMatchMode.identity),
+                new InputSlot(1, 1L, Optional.empty(), List.of(water), SlotMatchMode.identity)
+            ),
+            List.of(new OutputSlot(seed, 2L)),
+            charger
+        );
+        CompiledRecipeGraph graph = SpatialDagFixtures.graphOf(ampRec);
+        CraftStep inner = craft(
+            "t1",
+            ampKey,
+            1L,
+            charger,
+            Map.of(0, new SlotBinding(seed, List.of()), 1, new SlotBinding(water, List.of()))
+        );
+        CycleLoopStep loop = new CycleLoopStep(
+            "loop_tip",
+            List.of(),
+            new CompiledCycleMacroKey("macro_tip"),
+            6L,
+            Map.of(seed, 1L),
+            List.of(inner),
+            Map.of(water, -1L, seed, 1L),
+            new CostVector(2.0, 10.0, 0.0, 0.0, 0.0)
+        );
+        ProductionPlan plan = SpatialDagFixtures.plan("tooltip-plan", List.of(loop), List.of());
+        Set<String> expandedIds = new TreeSet<>();
+        SpatialDagFixtures.RecordingHost host = new SpatialDagFixtures.RecordingHost(
+            SpatialDagFixtures.snapshot(plan, DagLayoutMode.horizontalLr, Set.of(), expandedIds)
+        );
+        SpatialDagCanvasWidget dag = SpatialDagCanvasWidget.create().host(host).graph(graph);
+        dag.embeddedInStageHeader(true);
+        WidgetGroup<Widget> root = new WidgetGroup<>();
+        root.useStyle(UIStyles.sizeOf(900, 650));
+        root.addWidget(dag);
+        Scene scene = new Scene(root);
+        scene.init();
+        scene.mount(SceneContext.create(new SceneHost() {
+            @Override
+            @SuppressWarnings("NullAway")
+            public Font font() {
+                return null;
+            }
+
+            @Override
+            public int width() {
+                return 900;
+            }
+
+            @Override
+            public int height() {
+                return 650;
+            }
+        }));
+        try {
+            scene.setLayoutArea(900, 650);
+            scene.stabilize();
+            scene.layout();
+            root.applyLayout();
+
+            // 1. Collapsed mode unchanged: hovering card body still triggers loop tooltip
+            DagNodeBox collapsedBox = dag.dagLayout().nodes().get(0);
+            assertFalse(collapsedBox.expandedLoop());
+            dag.camera().setZoom(1.0f);
+            dag.camera().centerOnWorld(collapsedBox.centerX(), collapsedBox.centerY(), 900, 650);
+            float[] collapsedBody = dag.camera().worldToScreen(collapsedBox.x() + 10.0f, collapsedBox.maxY() - 6.0f);
+            assertNotNull(
+                dag.richTooltipAt(collapsedBody[0], collapsedBody[1]),
+                "collapsed loop card body must keep its full loop tooltip"
+            );
+
+            // 2. Expand loop subgraph
+            expandedIds.add("loop_tip");
+            host.snapshot(SpatialDagFixtures.snapshot(plan, DagLayoutMode.horizontalLr, Set.of(), expandedIds));
+            DagNodeBox expandedBox = dag.dagLayout().nodes().get(0);
+            assertTrue(expandedBox.expandedLoop());
+            dag.camera().centerOnWorld(expandedBox.centerX(), expandedBox.centerY(), 900, 650);
+
+            StepNodeCardRenderer.StepVisuals loopVis = StepNodeCardRenderer.resolve(loop, graph, null, false);
+            CycleTopologyModel.Analysis analysis = loopVis.cycleAnalysis();
+            assertNotNull(analysis);
+            CycleChamberGeometry.ChamberLayout chamber = CycleChamberGeometry.compute(expandedBox, analysis);
+
+            // 2a. Top header bar (outside buttons) -> loop's own dedicated tooltip
+            float[] headerScreen = dag.camera().worldToScreen(expandedBox.x() + 24.0f, expandedBox.y() + 10.0f);
+            OreUiRichTooltip headerTip = dag.richTooltipAt(headerScreen[0], headerScreen[1]);
+            assertNotNull(headerTip, "expanded loop header must trigger the loop's own tooltip");
+
+            // 2b. Focus & Collapse buttons -> their dedicated button tooltips
+            DagHitTester.RectF focusBtn = StepNodeCardRenderer.focusLoopButton(expandedBox);
+            float[] focusScreen = dag.camera().worldToScreen(focusBtn.centerX(), focusBtn.centerY());
+            assertNotNull(dag.richTooltipAt(focusScreen[0], focusScreen[1]));
+            DagHitTester.RectF collapseBtn = StepNodeCardRenderer.expandButton(expandedBox);
+            float[] collapseScreen = dag.camera().worldToScreen(collapseBtn.centerX(), collapseBtn.centerY());
+            assertNotNull(dag.richTooltipAt(collapseScreen[0], collapseScreen[1]));
+
+            // 2c. Terminal bay headers & slots -> dedicated bay / slot tooltips
+            CycleChamberGeometry.BayRect leftBay = chamber.leftBay();
+            assertNotNull(leftBay);
+            float[] leftBayHdrScreen = dag.camera().worldToScreen(leftBay.x() + 10.0f, leftBay.y() + 6.0f);
+            assertNotNull(dag.richTooltipAt(leftBayHdrScreen[0], leftBayHdrScreen[1]), "left bay header must show feed bay tooltip");
+            CycleChamberGeometry.PortAnchor firstFeed = chamber.leftAnchors().get(0);
+            float[] feedSlotScreen = dag.camera().worldToScreen(firstFeed.itemX() + 9.0f, firstFeed.itemY() + 9.0f);
+            assertNotNull(dag.richTooltipAt(feedSlotScreen[0], feedSlotScreen[1]), "left bay slot must show slot tooltip");
+
+            CycleChamberGeometry.BayRect rightBay = chamber.rightBay();
+            assertNotNull(rightBay);
+            float[] rightBayHdrScreen = dag.camera().worldToScreen(rightBay.x() + 10.0f, rightBay.y() + 6.0f);
+            assertNotNull(dag.richTooltipAt(rightBayHdrScreen[0], rightBayHdrScreen[1]), "right bay header must show output bay tooltip");
+
+            // 2d. Inner step card -> its own step tooltip
+            DagNodeBox innerCard = expandedBox.innerLoopNodes().get(0);
+            float[] innerScreen = dag.camera().worldToScreen(innerCard.centerX(), innerCard.y() + 8.0f);
+            assertNotNull(dag.richTooltipAt(innerScreen[0], innerScreen[1]), "inner card must show its own tooltip");
+
+            // 2e. Blank background space inside expanded chamber (top-right corridor above inner card & bays) -> NULL!
+            float blankWx = expandedBox.maxX() - 18.0f;
+            float blankWy = expandedBox.y() + CycleChamberGeometry.topBarHeight + 8.0f;
+            float[] blankScreen = dag.camera().worldToScreen(blankWx, blankWy);
+            assertNull(
+                dag.richTooltipAt(blankScreen[0], blankScreen[1]),
+                "blank interior space inside expanded loop subgraph must NOT trigger any tooltip"
+            );
+        } finally {
+            scene.destroy();
+        }
     }
 }

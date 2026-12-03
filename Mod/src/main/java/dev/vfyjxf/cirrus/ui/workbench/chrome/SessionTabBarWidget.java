@@ -80,8 +80,6 @@ public class SessionTabBarWidget extends Widget implements OreUiTooltipProvider 
     }
 
     private final WorkbenchShellContext shellContext;
-    private final OreUiMotion.SmoothValue activeTabX = new OreUiMotion.SmoothValue();
-    private final OreUiMotion.SmoothValue activeTabW = new OreUiMotion.SmoothValue();
     private @Nullable String contextMenuTabId;
     private @Nullable TabContextMenuPopup contextMenuPopup;
     private long contextMenuOpenedAtMs;
@@ -704,7 +702,7 @@ public class SessionTabBarWidget extends Widget implements OreUiTooltipProvider 
             Rect rect = rects.get(index);
             boolean hover = ChromeText.hit(mouseX, mouseY, rect.x(), rect.y(), rect.width(), rect.height());
             if (view.active()) {
-                ChromeButtons.selectedPlate(canvas, rect.x(), rect.y(), rect.width(), rect.height(), palette);
+                OreUiPaint.selectedSolid(canvas, rect.x(), rect.y(), rect.width(), rect.height(), palette, hover);
             } else {
                 OreUiPaint.raisedButton(
                     canvas,
@@ -719,18 +717,22 @@ public class SessionTabBarWidget extends Widget implements OreUiTooltipProvider 
                     false
                 );
             }
-            int topInset = view.active() ? 3 : 2;
-            int bottomInset = view.active() ? 5 : 4;
+            boolean cobaltSurface = view.active() || OreUiPaint.isInvertedHover(palette, hover);
+            int topInset = 2;
+            int bottomInset = 4;
             int sideInset = view.active() ? 6 : 5;
             int innerH = Math.max(10, rect.height() - topInset - bottomInset);
-            int iconDim = Math.min(10, Math.max(8, innerH - 2));
+            int iconDim = Math.min(12, Math.max(10, innerH));
             int iconX = rect.x() + sideInset;
             int iconY = rect.y() + topInset + Math.max(0, (innerH - iconDim) / 2);
             int iconAdvance;
             if (view.targets().isEmpty()) {
                 ChromeButtons.icon(
                     canvas,
-                    CirrusThemeIcons.resolve(CirrusTextures.Icon.calculatorTarget, shellContext.theme()),
+                    CirrusThemeIcons.resolve(
+                        CirrusTextures.Icon.calculatorTarget,
+                        cobaltSurface ? WorkbenchThemeMode.obsidianBlueprint : shellContext.theme()
+                    ),
                     iconX,
                     iconY,
                     iconDim,
@@ -770,21 +772,22 @@ public class SessionTabBarWidget extends Widget implements OreUiTooltipProvider 
                 textX,
                 ChromeText.centeredY(rect.y() + topInset, innerH, canvas),
                 textWidth,
-                view.active() ? palette.textPrimary() : palette.textSecondary()
+                cobaltSurface ? OreUiPaint.selectedSolidTextColor(palette) : OreUiPaint.buttonTextColor(palette, hover)
             );
             int chipRight = rect.right() - sideInset - closeReserve;
             int chipY = rect.y() + topInset + Math.max(0, (innerH - 11) / 2);
             if (badge > 0) {
                 ChromeButtons.basketChip(canvas, badge, chipRight - badgeW, chipY, palette);
             } else if (view.targetCount() == 1) {
+                int chipAccent = cobaltSurface ? palette.textOnAccent() : palette.focusRing();
                 ChromeButtons.countChip(
                     canvas,
                     view.primaryAmount(),
                     chipRight - badgeW,
                     chipY,
                     palette,
-                    palette.focusRing(),
-                    palette.focusRing()
+                    chipAccent,
+                    chipAccent
                 );
             }
             if (closeRect != null) {
@@ -795,24 +798,29 @@ public class SessionTabBarWidget extends Widget implements OreUiTooltipProvider 
                         closeRect.y(),
                         closeRect.width(),
                         closeRect.height(),
-                        palette.cardSurfaceHover()
+                        cobaltSurface ? OreUiPaint.withAlpha(0xFFFFFFFF, 0.22f) : palette.cardSurfaceHover()
                     );
                     canvas.strokeRect(
                         closeRect.x(),
                         closeRect.y(),
                         closeRect.width(),
                         closeRect.height(),
-                        palette.hairlineBorder(),
+                        cobaltSurface ? OreUiPaint.withAlpha(0xFFFFFFFF, 0.55f) : palette.hairlineBorder(),
                         1
                     );
                 }
                 int crossSize = 5;
+                int crossInk = cobaltSurface
+                        ? (closeHover
+                                ? OreUiPaint.lighten(palette.ruleHardBan(), 0.45f)
+                                : OreUiPaint.withAlpha(palette.textOnAccent(), 0.85f))
+                        : (closeHover ? palette.ruleHardBan() : palette.textMuted());
                 ChromeButtons.cross(
                     canvas,
                     closeRect.x() + (closeRect.width() - crossSize) / 2,
                     closeRect.y() + (closeRect.height() - crossSize) / 2,
                     crossSize,
-                    closeHover ? palette.ruleHardBan() : palette.textMuted()
+                    crossInk
                 );
             }
             if (Objects.equals(renamingTabId, view.tabId())) {
@@ -831,18 +839,6 @@ public class SessionTabBarWidget extends Widget implements OreUiTooltipProvider 
                     OreUiPaint.withAlpha(palette.focusRing(), caretAlpha)
                 );
             }
-        }
-        Rect activeRect = null;
-        for (int index = 0; index < rects.size() && index < views.size(); index++) {
-            if (views.get(index).active()) {
-                activeRect = rects.get(index);
-                break;
-            }
-        }
-        if (activeRect != null) {
-            int gx = Math.round(activeTabX.update(activeRect.x() + 2, 22f));
-            int gw = Math.max(8, Math.round(activeTabW.update(activeRect.width() - 4, 22f)));
-            canvas.fill(gx, activeRect.bottom() - 2, gw, 2, palette.focusRing());
         }
         Rect plus = plusRect();
         boolean plusHover = ChromeText.hit(mouseX, mouseY, plus.x(), plus.y(), plus.width(), plus.height());
@@ -866,7 +862,7 @@ public class SessionTabBarWidget extends Widget implements OreUiTooltipProvider 
             plus.x() + 2 + (plusFaceW - plusGlyph) / 2,
             plus.y() + 2 + (plusFaceH - plusGlyph) / 2,
             plusGlyph,
-            plusHover ? palette.textPrimary() : palette.textSecondary()
+            OreUiPaint.buttonTextColor(palette, plusHover)
         );
         Rect theme = themeRect();
         boolean themeHover = ChromeText.hit(mouseX, mouseY, theme.x(), theme.y(), theme.width(), theme.height());
@@ -888,7 +884,9 @@ public class SessionTabBarWidget extends Widget implements OreUiTooltipProvider 
             theme.x() + 5,
             theme.y() + Math.max(2, (theme.height() - 2 - 8) / 2),
             dark,
-            dark ? palette.costH() : palette.costH()
+            OreUiPaint.isInvertedHover(palette, themeHover)
+                    ? OreUiPaint.lighten(palette.costH(), 0.48f)
+                    : palette.costH()
         );
         Component themeLabel = dark ? Component.translatable("cirrus.ui.workbench.theme.dark_short") : Component.translatable("cirrus.ui.workbench.theme.light_short");
         ChromeText.drawFitted(
@@ -897,12 +895,12 @@ public class SessionTabBarWidget extends Widget implements OreUiTooltipProvider 
             theme.x() + 16,
             ChromeText.centeredButtonY(theme.y(), theme.height(), canvas),
             Math.max(8, theme.width() - 20),
-            themeHover ? palette.textPrimary() : palette.textSecondary()
+            OreUiPaint.buttonTextColor(palette, themeHover)
         );
         Rect zen = zenRect();
         boolean zenHover = ChromeText.hit(mouseX, mouseY, zen.x(), zen.y(), zen.width(), zen.height());
         if (shellContext.zenMode()) {
-            OreUiPaint.raisedCard(canvas, zen.x(), zen.y(), zen.width(), zen.height(), palette, zenHover, true);
+            OreUiPaint.selectedToggle(canvas, zen.x(), zen.y(), zen.width(), zen.height(), palette, zenHover);
         } else {
             OreUiPaint.raisedButton(
                 canvas,
@@ -918,8 +916,8 @@ public class SessionTabBarWidget extends Widget implements OreUiTooltipProvider 
             );
         }
         int zenInk = shellContext.zenMode()
-                ? palette.focusRing()
-                : zenHover ? palette.textPrimary() : palette.textSecondary();
+                ? OreUiPaint.selectedSoftTextColor(palette)
+                : OreUiPaint.buttonTextColor(palette, zenHover);
         ChromeButtons.zenGlyph(canvas, zen.x() + 5, zen.y() + Math.max(2, (zen.height() - 2 - 8) / 2), zenInk);
         ChromeText.drawFitted(
             canvas,

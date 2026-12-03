@@ -3,6 +3,7 @@ package dev.vfyjxf.cirrus.api.recipe.database;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.ContentValue;
 import dev.vfyjxf.cirrus.api.planning.tag.CanonicalRecipeTag;
+import dev.vfyjxf.cirrus.api.recipe.RecipeApi;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
@@ -32,6 +33,7 @@ import dev.vfyjxf.cirrus.api.search.SearchSuggestionValue;
 import dev.vfyjxf.cirrus.api.search.SearchTerm;
 import dev.vfyjxf.cirrus.planning.governance.ModpackGovernanceRegistry;
 import dev.vfyjxf.cirrus.planning.normalize.JeiNormalizationPatch;
+import dev.vfyjxf.cirrus.recipe.RecipeApiImpl;
 import dev.vfyjxf.cirrus.util.CirrusNamespaces;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.resources.ResourceLocation;
@@ -259,9 +261,11 @@ public final class RecipeDatabaseIndex {
                     continue;
                 }
                 List<Namespace> tags = normalizedTags.getOrDefault(system.systemId(), List.of());
-                @SuppressWarnings("rawtypes")
+                @SuppressWarnings({"rawtypes", "unchecked"})
                 RecipeSystem raw = system;
-                for (Object recipe : raw.allRecipes()) {
+                RecipeApi activeApi = RecipeApiImpl.instance();
+                Iterable<?> recipes = activeApi != null ? activeApi.allRecipes(raw) : raw.allRecipes();
+                for (Object recipe : recipes) {
                     items.add(new WorkItem(database, RecipeEntry.of(raw, recipe), tags));
                 }
                 collectedSources++;

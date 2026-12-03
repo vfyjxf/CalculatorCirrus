@@ -6,15 +6,20 @@ import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.StackContent;
 import dev.vfyjxf.cirrus.api.recipe.content.ValueContent;
+import dev.vfyjxf.cirrus.api.recipe.content.constraint.RecipeConstraint;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.machine.WorldInteractionMachineEntry;
+import dev.vfyjxf.cirrus.api.recipe.projection.ComponentInheritanceSpec;
+import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionKeys;
 import dev.vfyjxf.cirrus.api.recipe.projection.RecipeProjection;
+import dev.vfyjxf.cirrus.api.recipe.projection.SlotAddress;
 import dev.vfyjxf.cirrus.api.recipe.screening.RecipeUsePolicy;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeLookup;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeLookupCondition;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystem;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystemTags;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveContext;
+import dev.vfyjxf.cirrus.api.recipe.system.ResolveResult;
 import dev.vfyjxf.cirrus.api.recipe.system.RoutingRecipeView;
 import dev.vfyjxf.cirrus.api.recipe.value.TimeValue;
 import dev.vfyjxf.cirrus.recipe.system.AnvilRecipeSystem;
@@ -27,18 +32,23 @@ import dev.vfyjxf.cirrus.recipe.system.GrindstoneRecipeSystem;
 import dev.vfyjxf.cirrus.recipe.system.SmithingRecipeSystem;
 import dev.vfyjxf.cirrus.recipe.system.StonecuttingRecipeSystem;
 import dev.vfyjxf.cirrus.recipe.system.VanillaBrewingRecipe;
+import dev.vfyjxf.cirrus.recipe.system.VanillaSpecialCraftingExtension;
 import dev.vfyjxf.cirrus.recipe.system.WorldInteractionRecipeSystem;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.core.Holder;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.network.Filterable;
+import net.minecraft.world.item.DyeColor;
 import net.minecraft.world.item.EnchantedBookItem;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
 import net.minecraft.world.item.alchemy.Potions;
+import net.minecraft.world.item.component.WrittenBookContent;
 import net.minecraft.world.item.crafting.AbstractCookingRecipe;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.RecipeHolder;
@@ -196,6 +206,88 @@ class VanillaSystemsAndLookupTest {
                 .findRecipe(ResourceLocation.withDefaultNamespace("firework_rocket"));
         assertNotNull(firework);
         assertTrue(api.resolve(ResolveContext.empty(), crafting, firework).resolved());
+        assertNotNull(api.routingView(ResolveContext.empty(), crafting, firework));
+        assertTrue(
+            api.matchingExtensions(crafting, firework).stream()
+                    .anyMatch(ext -> ext.extensionId().equals(VanillaSpecialCraftingExtension.id)),
+            "VanillaSpecialCraftingExtension must handle vanilla CustomRecipes"
+        );
+
+        // Decorated Pot: exact 3x3 cross grid with #decorated_pot_ingredients
+        RecipeHolder<CraftingRecipe> pot = crafting
+                .findRecipe(ResourceLocation.withDefaultNamespace("decorated_pot"));
+        assertNotNull(pot);
+        RecipeProjection potProj = api.resolve(ResolveContext.empty(), crafting, pot).projection();
+        assertNotNull(potProj);
+        assertEquals(4, potProj.inputs().size());
+        assertNotNull(potProj.attributes().find(ProjectionKeys.inputGrid));
+
+        // Tipped Arrow: 3x3 grid + POTION_CONTENTS component inheritance from center (1, 1) + targetOnly hint
+        RecipeHolder<CraftingRecipe> tippedArrow = crafting
+                .findRecipe(ResourceLocation.withDefaultNamespace("tipped_arrow"));
+        assertNotNull(tippedArrow);
+        RecipeProjection arrowProj = api.resolve(ResolveContext.empty(), crafting, tippedArrow).projection();
+        assertNotNull(arrowProj);
+        assertEquals(9, arrowProj.inputs().size());
+        assertTrue(arrowProj.tags().has(ProjectionKeys.Tags.componentUpgrade));
+        ComponentInheritanceSpec arrowInherit = arrowProj.outputs().getFirst().attribute(ProjectionKeys.componentInheritance);
+        assertNotNull(arrowInherit);
+        assertEquals(SlotAddress.inputGrid(1, 1, 3), arrowInherit.sourceSlot());
+        assertEquals(RecipeUsePolicy.targetOnly, api.routingHints(crafting, tippedArrow).usePolicy());
+        assertFalse(api.constraintDescriptors(crafting, tippedArrow).isEmpty());
+
+        // Book Cloning: enforces written book generation < 2 constraint on actual projection input slot
+        RecipeHolder<CraftingRecipe> bookCloning = crafting
+                .findRecipe(ResourceLocation.withDefaultNamespace("book_cloning"));
+        assertNotNull(bookCloning);
+        RecipeProjection bookProj = api.resolve(ResolveContext.empty(), crafting, bookCloning).projection();
+        assertNotNull(bookProj);
+        assertEquals(RecipeUsePolicy.discouraged, api.routingHints(crafting, bookCloning).usePolicy());
+        RecipeConstraint<RecipeHolder<CraftingRecipe>> bookConstraint = api.recipeConstraint(crafting, bookCloning);
+        InputContent bookExpect = bookProj.inputs().getFirst().content();
+        ItemStack gen0Book = new ItemStack(Items.WRITTEN_BOOK);
+        gen0Book.set(DataComponents.WRITTEN_BOOK_CONTENT, new WrittenBookContent(Filterable.passThrough("T"), "A", 0, List.of(), true));
+        ItemStack gen2Book = new ItemStack(Items.WRITTEN_BOOK);
+        gen2Book.set(DataComponents.WRITTEN_BOOK_CONTENT, new WrittenBookContent(Filterable.passThrough("T"), "A", 2, List.of(), true));
+        assertTrue(bookConstraint.satisfy(RecipeEntry.of(crafting, bookCloning), bookExpect, ContentStack.fromStack(gen0Book)));
+        assertFalse(bookConstraint.satisfy(RecipeEntry.of(crafting, bookCloning), bookExpect, ContentStack.fromStack(gen2Book)));
+
+        // Shield Decoration: enforces blank shield constraint on actual projection input slot
+        RecipeHolder<CraftingRecipe> shieldDeco = crafting
+                .findRecipe(ResourceLocation.withDefaultNamespace("shield_decoration"));
+        assertNotNull(shieldDeco);
+        RecipeProjection shieldProj = api.resolve(ResolveContext.empty(), crafting, shieldDeco).projection();
+        assertNotNull(shieldProj);
+        RecipeConstraint<RecipeHolder<CraftingRecipe>> shieldConstraint = api.recipeConstraint(crafting, shieldDeco);
+        InputContent shieldExpect = shieldProj.inputs().getFirst().content();
+        ItemStack blankShield = new ItemStack(Items.SHIELD);
+        ItemStack coloredShield = new ItemStack(Items.SHIELD);
+        coloredShield.set(DataComponents.BASE_COLOR, DyeColor.RED);
+        assertTrue(shieldConstraint.satisfy(RecipeEntry.of(crafting, shieldDeco), shieldExpect, ContentStack.fromStack(blankShield)));
+        assertFalse(shieldConstraint.satisfy(RecipeEntry.of(crafting, shieldDeco), shieldExpect, ContentStack.fromStack(coloredShield)));
+
+        // Additional special recipes: map_extending, banner_duplicate, shulker_box_coloring, armor_dye, firework_star, firework_star_fade
+        for (String specialId : List.of(
+            "map_cloning",
+            "map_extending",
+            "banner_duplicate",
+            "shulker_box_coloring",
+            "armor_dye",
+            "firework_star",
+            "firework_star_fade",
+            "suspicious_stew"
+        )) {
+            RecipeHolder<CraftingRecipe> special = crafting.findRecipe(ResourceLocation.withDefaultNamespace(specialId));
+            assertNotNull(special, "Expected vanilla special recipe: " + specialId);
+            assertTrue(api.resolve(ResolveContext.empty(), crafting, special).resolved(), "Failed to resolve " + specialId);
+        }
+
+        // RepairItemRecipe must be explicitly rejected as unsupported and disabledByDefault
+        RecipeHolder<CraftingRecipe> repair = crafting.findRecipe(ResourceLocation.withDefaultNamespace("repair_item"));
+        assertNotNull(repair);
+        ResolveResult repairResult = api.resolve(ResolveContext.empty(), crafting, repair);
+        assertFalse(repairResult.resolved(), "repair_item must be rejected from production resolution");
+        assertEquals(RecipeUsePolicy.disabledByDefault, api.routingHints(crafting, repair).usePolicy());
     }
 
     @Test

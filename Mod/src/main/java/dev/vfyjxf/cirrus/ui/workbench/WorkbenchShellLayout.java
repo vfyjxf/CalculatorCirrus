@@ -27,10 +27,10 @@ public record WorkbenchShellLayout(
     public static final float zenRailSize = 24f;
     public static final float zenMinStageAreaRatio = 0.92f;
     public static final float minimapInset = 10f;
-    public static final float paletteMaxWidth = 640f;
+    public static final float paletteMaxWidth = 560f;
     public static final float paletteMinTop = 36f;
     public static final float paletteTopRatio = 0.12f;
-    public static final float paletteHeight = 240f;
+    public static final float paletteHeight = 296f;
     public static final float viewportMargin = 20f;
     public static final float toastWidth = 288f;
     public static final float toastRowHeight = 52f;

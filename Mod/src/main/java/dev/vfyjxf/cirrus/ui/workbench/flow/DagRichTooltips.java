@@ -16,6 +16,7 @@ import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.CoPilotPaint;
+import dev.vfyjxf.cirrus.ui.workbench.layout.CycleChamberGeometry;
 import dev.vfyjxf.cirrus.ui.workbench.layout.CycleTopologyModel;
 import dev.vfyjxf.cirrus.ui.workbench.layout.DagNodeBox;
 import dev.vfyjxf.cirrus.ui.workbench.state.PlanVisualResolver;
@@ -27,6 +28,7 @@ import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -330,6 +332,124 @@ public final class DagRichTooltips {
                         : "cirrus.ui.workbench.flow.node.cycle_expand_hint"
             )
         );
+        return builder.build();
+    }
+
+    /**
+     * Dedicated tooltip for chrome zones inside an expanded {@link CycleLoopStep} subgraph
+     * (terminal bay headers and return-carrier bus strip).
+     */
+    public static @Nullable OreUiRichTooltip expandedCycleChromeTooltip(
+        DagNodeBox node,
+        StepNodeCardRenderer.ExpandedCycleChromeRegion region,
+        StepNodeCardRenderer.StepVisuals visuals,
+        @Nullable PlanVisualResolver resolver,
+        CirrusPalette palette
+    ) {
+        CycleTopologyModel.Analysis cycle = visuals.cycleAnalysis();
+        if (cycle == null || region == StepNodeCardRenderer.ExpandedCycleChromeRegion.header) {
+            return null;
+        }
+        return switch (region) {
+            case feedBayHeader -> cyclePortBayTooltip(
+                Component.translatable("cirrus.ui.workbench.flow.node.cycle_feed_heading"),
+                Component.translatable("cirrus.ui.workbench.flow.node.cycle_port_feed"),
+                OreUiRichTooltip.Tone.accent,
+                Component.translatable("cirrus.ui.workbench.flow.node.cycle_bay_feed_desc"),
+                CycleChamberGeometry.feedPortsOf(cycle),
+                resolver,
+                true
+            );
+            case catalystBayHeader -> cyclePortBayTooltip(
+                Component.translatable("cirrus.ui.workbench.flow.node.cycle_seed_heading"),
+                Component.translatable("cirrus.ui.workbench.flow.sub.role_catalyst"),
+                OreUiRichTooltip.Tone.warning,
+                Component.translatable("cirrus.ui.workbench.flow.node.cycle_bay_catalyst_desc"),
+                CycleChamberGeometry.catalystPortsOf(cycle),
+                resolver,
+                false
+            );
+            case outputBayHeader -> cyclePortBayTooltip(
+                Component.translatable("cirrus.ui.workbench.flow.node.cycle_output_heading"),
+                Component.translatable("cirrus.ui.workbench.flow.node.cycle_port_out"),
+                OreUiRichTooltip.Tone.positive,
+                Component.translatable("cirrus.ui.workbench.flow.node.cycle_bay_output_desc"),
+                cycle.rightPorts(),
+                resolver,
+                true
+            );
+            case returnBusHeader -> cycleReturnBusTooltip(cycle, resolver, palette);
+            case header -> null;
+        };
+    }
+
+    private static OreUiRichTooltip cyclePortBayTooltip(
+        Component title,
+        Component badge,
+        OreUiRichTooltip.Tone tone,
+        Component description,
+        List<CycleTopologyModel.BoundaryPort> ports,
+        @Nullable PlanVisualResolver resolver,
+        boolean showTotalAmount
+    ) {
+        OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(title)
+                .badge(badge, tone)
+                .text(description, OreUiRichTooltip.Tone.secondary);
+        List<OreUiRichTooltip.ItemEntry> entries = new ArrayList<>(ports.size());
+        for (CycleTopologyModel.BoundaryPort port : ports) {
+            long amount = showTotalAmount ? port.totalAmount() : port.perIterAmount();
+            Component trailing = amount > 0L
+                    ? Component.literal(WorkbenchFormatters.formatResourceFlow(port.resource(), amount))
+                    : null;
+            entries.add(
+                new OreUiRichTooltip.ItemEntry(
+                    StepNodeCardRenderer.contentStackOf(port.resource(), resolver),
+                    StepNodeCardRenderer.nameOf(port.resource(), resolver),
+                    trailing,
+                    tone,
+                    null
+                )
+            );
+        }
+        builder.itemList(null, entries, 8);
+        return builder.build();
+    }
+
+    private static OreUiRichTooltip cycleReturnBusTooltip(
+        CycleTopologyModel.Analysis cycle,
+        @Nullable PlanVisualResolver resolver,
+        CirrusPalette palette
+    ) {
+        OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(
+            Component.translatable("cirrus.ui.workbench.flow.node.cycle_return_arc")
+        )
+                .badge(Component.literal(cycle.returnTrackCount() + "×"), palette.costC())
+                .text(
+                    Component.translatable("cirrus.ui.workbench.flow.node.cycle_return_bus_desc"),
+                    OreUiRichTooltip.Tone.secondary
+                );
+        Map<ComponentStackKey, Long> carriers = new LinkedHashMap<>();
+        for (CycleTopologyModel.InternalFlowEdge arc : cycle.returnArcs()) {
+            if (arc.resource() != null) {
+                carriers.merge(arc.resource(), arc.perIterAmount(), Long::sum);
+            }
+        }
+        List<OreUiRichTooltip.ItemEntry> entries = new ArrayList<>(carriers.size());
+        for (Map.Entry<ComponentStackKey, Long> entry : carriers.entrySet()) {
+            Component trailing = Component.translatable(
+                "cirrus.ui.workbench.flow.node.cycle_per_round",
+                WorkbenchFormatters.formatResourceFlow(entry.getKey(), entry.getValue())
+            );
+            entries.add(
+                OreUiRichTooltip.ItemEntry.of(
+                    StepNodeCardRenderer.contentStackOf(entry.getKey(), resolver),
+                    StepNodeCardRenderer.nameOf(entry.getKey(), resolver),
+                    trailing,
+                    palette.costC()
+                )
+            );
+        }
+        builder.itemList(null, entries, 8);
         return builder.build();
     }
 

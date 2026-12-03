@@ -45,11 +45,10 @@ public final class JeiTargetRecipeBridge {
 
         RecipeApi recipeApi = RecipeApi.instance();
 
-        // 1. Generic O(1) resolution for any RecipeHolder<?> backed by a registered VanillaRecipeSystem
+        // 1. Generic O(1) resolution for any RecipeHolder<?> backed by registered VanillaRecipeSystems
         if (recipe instanceof RecipeHolder<?> holder) {
             Recipe<?> value = holder.value();
-            VanillaRecipeSystem<?> vanillaSystem = recipeApi.findVanillaSystem(value.getType());
-            if (vanillaSystem != null) {
+            for (VanillaRecipeSystem<?> vanillaSystem : recipeApi.findVanillaSystems(value.getType())) {
                 RecipeEntry<?> entry = wrap(vanillaSystem, holder);
                 if (entry != null) {
                     return entry;

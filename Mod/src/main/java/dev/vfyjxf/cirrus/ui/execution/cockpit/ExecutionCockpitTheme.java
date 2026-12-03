@@ -5,6 +5,7 @@ import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.CirrusThemeIcons;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
+import dev.vfyjxf.cirrus.ui.widget.common.CirrusControlChrome;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellContext;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cloudlib.api.math.Rect;
@@ -118,15 +119,16 @@ public final class ExecutionCockpitTheme {
         int btnSize = 14;
         int btnX = x + w - 5 - btnSize;
         int btnY = y + (h - btnSize) / 2;
-        OreUiPaint.raisedButton(canvas, btnX, btnY, btnSize, btnSize, p, !collapsed && hovered, hovered, false, false);
+        OreUiPaint.raisedButton(canvas, btnX, btnY, btnSize, btnSize, p, false, hovered, false, false);
+        WorkbenchThemeMode chevTheme = OreUiPaint.buttonIconTheme(p, hovered);
         ImageTexture chevIcon = collapsed
                 ? CirrusTextures.Icon.arrowRight
-                : (hovered ? CirrusTextures.Icon.arrowDownSelected : CirrusTextures.Icon.arrowDown);
+                : (hovered && OreUiPaint.isDark(p) ? CirrusTextures.Icon.arrowDownSelected : CirrusTextures.Icon.arrowDown);
         int chevSize = 10;
         canvas.texture(
-            CirrusThemeIcons.resolve(chevIcon, mode),
-            btnX + (btnSize - chevSize) / 2,
-            btnY + (btnSize - chevSize) / 2,
+            CirrusThemeIcons.resolve(chevIcon, chevTheme),
+            btnX + CirrusControlChrome.centeredIconX(btnSize, chevSize),
+            btnY + CirrusControlChrome.centeredIconY(btnSize, chevSize, false),
             chevSize,
             chevSize
         );
@@ -165,19 +167,26 @@ public final class ExecutionCockpitTheme {
     ) {
         boolean hov = r.contains(mouseX, mouseY);
         boolean dark = OreUiPaint.isDark(p);
-        OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), p, open, hov, false, false);
-        ImageTexture gear = (open || (dark && hov))
+        if (open) {
+            OreUiPaint.selectedToggle(canvas, r.x(), r.y(), r.width(), r.height(), p, hov);
+        } else {
+            OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), p, false, hov, false, false);
+        }
+        WorkbenchThemeMode iconTheme = (!open && OreUiPaint.isInvertedHover(p, hov))
+                ? WorkbenchThemeMode.obsidianBlueprint
+                : mode;
+        ImageTexture gear = (dark && (open || hov))
                 ? CirrusTextures.Icon.settingSelected
                 : CirrusTextures.Icon.setting;
         ImageTexture caret = open
-                ? CirrusTextures.Icon.arrowUpSelected
+                ? (dark ? CirrusTextures.Icon.arrowUpSelected : CirrusTextures.Icon.arrowUp)
                 : (dark && hov ? CirrusTextures.Icon.arrowDownSelected : CirrusTextures.Icon.arrowDown);
         int iconSize = 8;
-        int iy = r.y() + (r.height() - iconSize) / 2;
+        int iy = r.y() + CirrusControlChrome.centeredIconY(r.height(), iconSize, open);
         int totalW = iconSize + 1 + iconSize;
         int startX = r.x() + Math.max(2, (r.width() - totalW) / 2);
-        canvas.texture(CirrusThemeIcons.resolve(gear, mode), startX, iy, iconSize, iconSize);
-        canvas.texture(CirrusThemeIcons.resolve(caret, mode), startX + iconSize + 1, iy, iconSize, iconSize);
+        canvas.texture(CirrusThemeIcons.resolve(gear, iconTheme), startX, iy, iconSize, iconSize);
+        canvas.texture(CirrusThemeIcons.resolve(caret, iconTheme), startX + iconSize + 1, iy, iconSize, iconSize);
     }
 
     /**
@@ -198,14 +207,21 @@ public final class ExecutionCockpitTheme {
         int mouseY
     ) {
         boolean hov = enabled && r.contains(mouseX, mouseY);
-        OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), p, active, hov, primary && enabled, false);
-        VisualTexture resolved = icon instanceof ImageTexture img ? CirrusThemeIcons.resolve(img, mode) : icon;
-        int faceW = Math.max(1, r.width() - 4);
-        int faceH = Math.max(1, r.height() - 4);
-        int drawW = Math.min(iconW, faceW);
-        int drawH = Math.min(iconH, faceH);
-        int ix = r.x() + 2 + (faceW - drawW) / 2;
-        int iy = r.y() + 1 + (faceH - drawH) / 2;
+        boolean pressed = active && !primary;
+        if (pressed) {
+            OreUiPaint.selectedToggle(canvas, r.x(), r.y(), r.width(), r.height(), p, hov);
+        } else {
+            OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), p, false, hov, primary && enabled, false);
+        }
+        boolean whiteIcon = (primary && enabled) || (!pressed && OreUiPaint.isInvertedHover(p, hov));
+        WorkbenchThemeMode iconTheme = whiteIcon ? WorkbenchThemeMode.obsidianBlueprint : mode;
+        VisualTexture resolved = icon instanceof ImageTexture img ? CirrusThemeIcons.resolve(img, iconTheme) : icon;
+        int maxW = Math.max(1, r.width() - 4);
+        int maxH = Math.max(1, r.height() - 4);
+        int drawW = Math.min(iconW, maxW);
+        int drawH = Math.min(iconH, maxH);
+        int ix = r.x() + CirrusControlChrome.centeredIconX(r.width(), drawW);
+        int iy = r.y() + CirrusControlChrome.centeredIconY(r.height(), drawH, pressed);
         canvas.texture(resolved, ix, iy, drawW, drawH);
         if (!enabled) {
             canvas.fill(

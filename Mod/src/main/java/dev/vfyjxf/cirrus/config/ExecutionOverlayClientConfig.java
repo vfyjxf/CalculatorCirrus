@@ -67,6 +67,7 @@ public final class ExecutionOverlayClientConfig {
     public static final boolean workbenchLeftDockCollapsedDefault = true;
     public static final RightDockPreference workbenchRightDockPreferenceDefault = RightDockPreference.auto;
     public static final boolean workbenchLocatorRulerVisibleDefault = true;
+    public static final boolean workbenchUseLiveStockDefault = true;
 
     private static final ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
 
@@ -101,6 +102,7 @@ public final class ExecutionOverlayClientConfig {
     private static final ModConfigSpec.BooleanValue workbenchLeftDockCollapsedValue;
     private static final ModConfigSpec.EnumValue<RightDockPreference> workbenchRightDockPreferenceValue;
     private static final ModConfigSpec.BooleanValue workbenchLocatorRulerVisibleValue;
+    private static final ModConfigSpec.BooleanValue workbenchUseLiveStockValue;
     public static final ModConfigSpec spec;
 
     private static volatile int overlayRate = overlayRateDefault;
@@ -135,6 +137,7 @@ public final class ExecutionOverlayClientConfig {
     private static volatile boolean workbenchLeftDockCollapsed = workbenchLeftDockCollapsedDefault;
     private static volatile RightDockPreference workbenchRightDockPreference = workbenchRightDockPreferenceDefault;
     private static volatile boolean workbenchLocatorRulerVisible = workbenchLocatorRulerVisibleDefault;
+    private static volatile boolean workbenchUseLiveStock = workbenchUseLiveStockDefault;
 
     static {
         builder.push("execution");
@@ -255,6 +258,9 @@ public final class ExecutionOverlayClientConfig {
         workbenchLocatorRulerVisibleValue = builder
                 .comment("Whether the DAG stage locator ruler starts expanded (remembered across sessions).")
                 .define("workbench_locator_ruler_visible", workbenchLocatorRulerVisibleDefault);
+        workbenchUseLiveStockValue = builder
+                .comment("Whether the workbench DAG stock-sensitive live inventory toggle is enabled (remembered across sessions).")
+                .define("workbench_use_live_stock", workbenchUseLiveStockDefault);
         builder.pop();
         builder.pop();
         builder.pop();
@@ -339,8 +345,12 @@ public final class ExecutionOverlayClientConfig {
 
     public static void setCalculatorUseLiveStock(boolean enabled) {
         calculatorUseLiveStock = enabled;
-        calculatorUseLiveStockValue.set(enabled);
-        calculatorUseLiveStockValue.save();
+        try {
+            calculatorUseLiveStockValue.set(enabled);
+            calculatorUseLiveStockValue.save();
+        } catch (RuntimeException | LinkageError ignored) {
+            // Headless unit tests run without a loaded NeoForge ModConfigSpec.
+        }
     }
 
     public static boolean calculatorRecipeScreeningEnabled() {
@@ -607,6 +617,20 @@ public final class ExecutionOverlayClientConfig {
         }
     }
 
+    public static boolean workbenchUseLiveStock() {
+        return workbenchUseLiveStock;
+    }
+
+    public static void setWorkbenchUseLiveStock(boolean enabled) {
+        workbenchUseLiveStock = enabled;
+        try {
+            workbenchUseLiveStockValue.set(enabled);
+            workbenchUseLiveStockValue.save();
+        } catch (RuntimeException | LinkageError ignored) {
+            // Headless unit tests run without a loaded NeoForge ModConfigSpec.
+        }
+    }
+
     public static void setHoldToPlanEnabled(boolean enabled) {
         holdToPlanEnabled = enabled;
         holdToPlanEnabledValue.set(enabled);
@@ -663,6 +687,7 @@ public final class ExecutionOverlayClientConfig {
         workbenchLeftDockCollapsed = workbenchLeftDockCollapsedValue.get();
         workbenchRightDockPreference = workbenchRightDockPreferenceValue.get();
         workbenchLocatorRulerVisible = workbenchLocatorRulerVisibleValue.get();
+        workbenchUseLiveStock = workbenchUseLiveStockValue.get();
     }
 
     private static int clamp(int value) {

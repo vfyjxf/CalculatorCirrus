@@ -319,8 +319,8 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
                 mode,
                 p,
                 running ? CirrusTextures.Icon.pause : CirrusTextures.Icon.play,
-                11,
-                11,
+                12,
+                12,
                 running,
                 !running,
                 canRun,
@@ -329,17 +329,16 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
             );
         }
 
-        // 2. Step one stage (official 12x12 next sprite)
+        // 2. Step one stage (official 12x12 start sprite)
         if (stepRect != null) {
-            boolean hov = canRun && stepRect.contains(mouseX, mouseY);
             ExecutionCockpitTheme.drawIconButton(
                 canvas,
                 stepRect,
                 mode,
                 p,
-                hov ? CirrusTextures.Icon.startPressed : CirrusTextures.Icon.start,
-                11,
-                11,
+                CirrusTextures.Icon.start,
+                12,
+                12,
                 false,
                 false,
                 canRun,
@@ -348,18 +347,17 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
             );
         }
 
-        // 3. Skip current stage (official 12x12 start/fast-forward sprite)
+        // 3. Skip current stage (official 12x12 next sprite)
         if (skipRect != null) {
             boolean canSkip = cockpit.canSkipStage();
-            boolean hov = canSkip && skipRect.contains(mouseX, mouseY);
             ExecutionCockpitTheme.drawIconButton(
                 canvas,
                 skipRect,
                 mode,
                 p,
-                hov ? CirrusTextures.Icon.nextPressed : CirrusTextures.Icon.next,
-                11,
-                11,
+                CirrusTextures.Icon.next,
+                12,
+                12,
                 false,
                 false,
                 canSkip,
@@ -383,11 +381,11 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
                 false,
                 false
             );
-            int ink = !canRun ? p.textDisabled() : (hov ? p.textPrimary() : p.textSecondary());
+            int ink = !canRun ? p.textDisabled() : OreUiPaint.buttonTextColor(p, hov);
             ExecutionCockpitTheme.drawResetGlyph(
                 canvas,
                 resetRect.x() + resetRect.width() / 2,
-                resetRect.y() + resetRect.height() / 2,
+                resetRect.y() + (resetRect.height() - 2) / 2,
                 ink
             );
         }
@@ -410,7 +408,7 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
                 speedRect.width(),
                 speedRect.height(),
                 p,
-                true,
+                false,
                 hov,
                 false,
                 false
@@ -421,9 +419,9 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
                 canvas,
                 spd,
                 speedRect.x() + Math.max(2, (speedRect.width() - tw) / 2),
-                ChromeText.centeredY(speedRect.y(), speedRect.height(), canvas),
+                ChromeText.centeredButtonY(speedRect.y(), speedRect.height(), canvas),
                 Math.max(8, speedRect.width() - 4),
-                hov ? p.textPrimary() : p.focusRing()
+                OreUiPaint.isInvertedHover(p, hov) ? p.textOnAccent() : (hov ? p.textPrimary() : p.focusRing())
             );
         }
 
@@ -441,7 +439,9 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
                 editPathRect,
                 mode,
                 p,
-                hov ? CirrusTextures.Icon.calculatorHover : CirrusTextures.Icon.calculatorUnselect,
+                hov && OreUiPaint.isDark(p)
+                        ? CirrusTextures.Icon.calculatorHover
+                        : CirrusTextures.Icon.calculatorUnselect,
                 12,
                 12,
                 false,
@@ -460,9 +460,9 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
                 saveCpRect,
                 mode,
                 p,
-                hov ? CirrusTextures.Icon.Calc.Task.trackSelected : CirrusTextures.Icon.Calc.Task.track,
-                11,
-                11,
+                hov && OreUiPaint.isDark(p) ? CirrusTextures.Icon.Calc.Task.trackSelected : CirrusTextures.Icon.Calc.Task.track,
+                12,
+                12,
                 false,
                 false,
                 canRun,

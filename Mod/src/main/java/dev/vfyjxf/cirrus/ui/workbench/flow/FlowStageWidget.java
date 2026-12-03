@@ -643,7 +643,7 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
                     false,
                     false
                 );
-                int ink = hov ? p.focusRing() : p.textSecondary();
+                int ink = OreUiPaint.isInvertedHover(p, hov) ? p.textOnAccent() : (hov ? p.focusRing() : p.textSecondary());
                 ChromeButtons.doubleChevronRight(
                     canvas,
                     leftExpandRect.x() + 6,
@@ -657,7 +657,7 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
                         leftExpandRect.x() + 17,
                         ChromeText.centeredButtonY(leftExpandRect.y(), leftExpandRect.height(), canvas),
                         leftExpandRect.width() - 21,
-                        hov ? p.textPrimary() : p.textSecondary()
+                        OreUiPaint.buttonTextColor(p, hov)
                     );
                 }
             }
@@ -676,7 +676,7 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
                     false,
                     false
                 );
-                int ink = hov ? p.focusRing() : p.textSecondary();
+                int ink = OreUiPaint.isInvertedHover(p, hov) ? p.textOnAccent() : (hov ? p.focusRing() : p.textSecondary());
                 if (rightExpandRect.width() >= 48) {
                     ChromeText.drawFitted(
                         canvas,
@@ -684,7 +684,7 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
                         rightExpandRect.x() + 6,
                         ChromeText.centeredButtonY(rightExpandRect.y(), rightExpandRect.height(), canvas),
                         rightExpandRect.width() - 22,
-                        hov ? p.textPrimary() : p.textSecondary()
+                        OreUiPaint.buttonTextColor(p, hov)
                     );
                 }
                 ChromeButtons.doubleChevronLeft(
@@ -703,18 +703,21 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
                 boolean active = currentView == viewModes[i];
                 boolean hov = r.contains(mouseX, mouseY);
                 if (active) {
-                    OreUiPaint.selectedToggle(canvas, r.x(), r.y(), r.width(), r.height(), p, hov);
+                    OreUiPaint.selectedSolid(canvas, r.x(), r.y(), r.width(), r.height(), p, hov);
                 } else {
                     OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), p, false, hov, false, false);
                 }
                 Component lbl = ChromeText
                         .fit(canvas, modeLabel(viewModes[i], compactModes), Math.max(8, r.width() - 8));
                 int tx = r.x() + Math.max(4, (r.width() - ChromeText.width(canvas, lbl)) / 2);
-                int ty = active
-                        ? ChromeText.centeredY(r.y(), r.height(), canvas)
-                        : ChromeText.centeredButtonY(r.y(), r.height(), canvas);
-                ChromeText
-                        .draw(canvas, lbl, tx, ty, active ? p.focusRing() : hov ? p.textPrimary() : p.textSecondary());
+                int ty = ChromeText.centeredButtonY(r.y(), r.height(), canvas);
+                ChromeText.draw(
+                    canvas,
+                    lbl,
+                    tx,
+                    ty,
+                    active ? OreUiPaint.selectedSolidTextColor(p) : OreUiPaint.buttonTextColor(p, hov)
+                );
             }
 
             if (bookmarkRect != null) {
@@ -745,12 +748,12 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
                         false
                     );
                 }
-                int ink = bookmarked ? p.focusRing() : (hov ? p.textPrimary() : p.textSecondary());
+                int ink = bookmarked ? OreUiPaint.selectedSoftTextColor(p) : OreUiPaint.buttonTextColor(p, hov);
                 boolean compactBm = bookmarkRect.width() < 40;
                 Component lbl = ChromeText.fit(canvas, bookmarkLabel(bookmarked, compactBm), Math.max(8, bookmarkRect.width() - 6));
                 int tx = bookmarkRect.x() + Math.max(3, (bookmarkRect.width() - ChromeText.width(canvas, lbl)) / 2);
                 int ty = bookmarked
-                        ? ChromeText.centeredY(bookmarkRect.y(), bookmarkRect.height(), canvas)
+                        ? ChromeText.centeredY(bookmarkRect.y() + 1, bookmarkRect.height() - 1, canvas)
                         : ChromeText.centeredButtonY(bookmarkRect.y(), bookmarkRect.height(), canvas);
                 ChromeText.draw(canvas, lbl, tx, ty, ink);
             }
@@ -782,9 +785,11 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
                         false
                     );
                 }
-                int ink = mapOn ? p.focusRing() : (hov ? p.textPrimary() : p.textMuted());
+                int ink = mapOn
+                        ? OreUiPaint.selectedSoftTextColor(p)
+                        : OreUiPaint.isInvertedHover(p, hov) ? p.textOnAccent() : (hov ? p.textPrimary() : p.textMuted());
                 int ix = minimapToggleRect.x() + (minimapToggleRect.width() - 10) / 2;
-                int iy = minimapToggleRect.y() + (minimapToggleRect.height() - 7) / 2;
+                int iy = minimapToggleRect.y() + (minimapToggleRect.height() - 7) / 2 + (mapOn ? 1 : 0);
                 canvas.strokeRect(ix, iy, 10, 7, ink, 1);
                 canvas.fill(ix + 2, iy + 2, 3, 2, ink);
                 canvas.fill(ix + 6, iy + 3, 2, 2, mapOn ? p.textPrimary() : ink);
@@ -821,9 +826,9 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
                 int contentW = ChromeText.width(canvas, lbl) + 10;
                 int tx = viewMenuRect.x() + Math.max(5, (viewMenuRect.width() - contentW) / 2);
                 int ty = open
-                        ? ChromeText.centeredY(viewMenuRect.y(), viewMenuRect.height(), canvas)
+                        ? ChromeText.centeredY(viewMenuRect.y() + 1, viewMenuRect.height() - 1, canvas)
                         : ChromeText.centeredButtonY(viewMenuRect.y(), viewMenuRect.height(), canvas);
-                int ink = open ? p.focusRing() : hov ? p.textPrimary() : p.textSecondary();
+                int ink = open ? OreUiPaint.selectedSoftTextColor(p) : OreUiPaint.buttonTextColor(p, hov);
                 ChromeText.draw(canvas, lbl, tx, ty, ink);
                 ChromeButtons.caretDown(
                     canvas,

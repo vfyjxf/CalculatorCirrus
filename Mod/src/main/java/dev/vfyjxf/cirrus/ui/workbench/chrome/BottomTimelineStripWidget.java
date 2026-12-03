@@ -528,7 +528,9 @@ public class BottomTimelineStripWidget extends Widget implements OreUiTooltipPro
             }
             int ink = rect.node().redo()
                     ? palette.textDisabled()
-                    : isCurrent ? palette.focusRing() : palette.textPrimary();
+                    : isCurrent
+                            ? OreUiPaint.selectedSoftTextColor(palette)
+                            : OreUiPaint.buttonPrimaryTextColor(palette, hovered);
             ChromeText.drawFitted(
                 canvas,
                 labelOf(rect.node()),

@@ -1,6 +1,7 @@
 package dev.vfyjxf.cirrus.ui.workbench.copilot;
 
 import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
+import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
 import dev.vfyjxf.cirrus.api.content.render.StackRenderer;
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
@@ -161,6 +162,15 @@ public final class CoPilotPaint {
 
     public static void renderStack(SceneCanvas canvas, ContentStack<?, ?> stack, int x, int y, int size) {
         ContentRenderBatch.render(canvas, 0.0f, batch -> batch.submitStack(stack, x, y, size, size));
+    }
+
+    /** Renders only the base icon sprite without vanilla stack-count decorations (used when OreUI draws its own count). */
+    public static void renderStackBase(SceneCanvas canvas, ContentStack<?, ?> stack, int x, int y, int size) {
+        ContentRenderBatch.render(
+            canvas,
+            0.0f,
+            batch -> batch.submitStack(stack, x, y, size, size, RenderOptions.baseOnly)
+        );
     }
 
     public static void renderSlotItem(

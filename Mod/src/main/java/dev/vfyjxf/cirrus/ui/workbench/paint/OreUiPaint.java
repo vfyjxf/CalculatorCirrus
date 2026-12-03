@@ -127,6 +127,7 @@ public final class OreUiPaint {
         canvas.texture(surface, x, y, width, height);
     }
 
+    /** S1: physically-pressed recessed sky-cobalt selected state (zero indicator bars). */
     public static void selectedToggle(
         SceneCanvas canvas,
         int x,
@@ -139,19 +140,60 @@ public final class OreUiPaint {
         if (width <= 0 || height <= 0) {
             return;
         }
-        boolean dark = isDark(palette);
-        int accent = palette.focusRing();
-        int face = dark ? withAlpha(accent, hovered ? 0.28f : 0.22f) : withAlpha(accent, hovered ? 0.18f : 0.13f);
-        int border = withAlpha(accent, dark ? 0.88f : 0.78f);
-        int topSpec = lighten(accent, dark ? 0.42f : 0.30f);
-        int ledge = withAlpha(accent, dark ? 0.38f : 0.26f);
-        canvas.fill(x, y, width, height, palette.cardSurface());
-        canvas.fill(x + 1, y + 1, Math.max(0, width - 2), Math.max(0, height - 2), face);
-        if (width > 2 && height > 3) {
-            canvas.fill(x + 1, y + 1, width - 2, 1, withAlpha(topSpec, dark ? 0.45f : 0.55f));
-            canvas.fill(x + 1, y + height - 2, width - 2, 1, ledge);
+        VisualTexture surface = isDark(palette)
+                ? (hovered ? OreUiTextures.Dark.btnSelectedSoftHover : OreUiTextures.Dark.btnSelectedSoft)
+                : (hovered ? OreUiTextures.Light.btnSelectedSoftHover : OreUiTextures.Light.btnSelectedSoft);
+        canvas.texture(surface, x, y, width, height);
+    }
+
+    /** T1: raised 3D solid cobalt selected state for primary tabs, mode rail, and selected dropdown rows. */
+    public static void selectedSolid(
+        SceneCanvas canvas,
+        int x,
+        int y,
+        int width,
+        int height,
+        CirrusPalette palette,
+        boolean hovered
+    ) {
+        if (width <= 0 || height <= 0) {
+            return;
         }
-        canvas.strokeRect(x, y, width, height, border, 1);
+        VisualTexture surface = isDark(palette)
+                ? (hovered ? OreUiTextures.Dark.btnSelectedSolidHover : OreUiTextures.Dark.btnSelectedSolid)
+                : (hovered ? OreUiTextures.Light.btnSelectedSolidHover : OreUiTextures.Light.btnSelectedSolid);
+        canvas.texture(surface, x, y, width, height);
+    }
+
+    public static int selectedSoftTextColor(CirrusPalette palette) {
+        return isDark(palette) ? OreUiTextures.Dark.selectedSoftText : OreUiTextures.Light.selectedSoftText;
+    }
+
+    public static int selectedSolidTextColor(CirrusPalette palette) {
+        return palette.textOnAccent();
+    }
+
+    /** True when a standard raised button is inverted to vivid cobalt hover in Light mode (LH-2). */
+    public static boolean isInvertedHover(CirrusPalette palette, boolean hovered) {
+        return hovered && !isDark(palette);
+    }
+
+    /** Text/glyph color for standard raised buttons (secondary idle, primary on Dark hover, white on Light LH-2 cobalt hover). */
+    public static int buttonTextColor(CirrusPalette palette, boolean hovered) {
+        if (!hovered) {
+            return palette.textSecondary();
+        }
+        return isDark(palette) ? palette.textPrimary() : palette.textOnAccent();
+    }
+
+    /** Primary-emphasis text/glyph color for standard raised buttons (white on Light LH-2 cobalt hover). */
+    public static int buttonPrimaryTextColor(CirrusPalette palette, boolean hovered) {
+        return isInvertedHover(palette, hovered) ? palette.textOnAccent() : palette.textPrimary();
+    }
+
+    /** Icon theme variant for a raised button: uses bright white icon_dark sprites on Light LH-2 cobalt hover. */
+    public static WorkbenchThemeMode buttonIconTheme(CirrusPalette palette, boolean hovered) {
+        return (isDark(palette) || hovered) ? WorkbenchThemeMode.obsidianBlueprint : WorkbenchThemeMode.atelierStone;
     }
 
     public static void popover(SceneCanvas canvas, int x, int y, int width, int height, CirrusPalette palette) {
@@ -269,8 +311,8 @@ public final class OreUiPaint {
         int pillH = Math.max(minPillHeight, height);
         int textW = label == null ? 0 : canvas.font().width(label);
         int width = textW + 10;
-        int fill = isDark(palette) ? withAlpha(inkColor, 0.20f) : withAlpha(inkColor, 0.12f);
-        int border = withAlpha(inkColor, isDark(palette) ? 0.62f : 0.45f);
+        int fill = isDark(palette) ? withAlpha(inkColor, 0.20f) : withAlpha(inkColor, 0.14f);
+        int border = withAlpha(inkColor, isDark(palette) ? 0.62f : 0.58f);
         canvas.fill(x, y, width, pillH, fill);
         canvas.strokeRect(x, y, width, pillH, border, 1);
         if (label != null && !label.getString().isEmpty()) {

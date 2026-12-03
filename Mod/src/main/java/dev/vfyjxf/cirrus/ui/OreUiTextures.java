@@ -48,7 +48,8 @@ public final class OreUiTextures {
         int thumbFace,
         int thumbHighlight,
         int thumbLedge,
-        int outerInk
+        int outerInk,
+        int hoverInk
     ) {
         return new OreSwitchTexture(
             knobRight,
@@ -59,12 +60,14 @@ public final class OreUiTextures {
             thumbFace,
             thumbHighlight,
             thumbLedge,
-            outerInk
+            outerInk,
+            hoverInk
         );
     }
 
     public static final class Dark {
-        public static final int outerInk = 0xFF14171E;
+        public static final int outerInk = 0xFF0E1117;
+        public static final int hoverOutline = 0xFFE8EEF7;
         public static final int dockFace = 0xF7292F3B;
         public static final int dockHighlight = 0xFF3E4759;
         public static final int dockLedge = 0xFF1B1F29;
@@ -74,14 +77,14 @@ public final class OreUiTextures {
         public static final int cardHoverFace = 0xFF3F485A;
         public static final int cardHoverHighlight = 0xFF5D6982;
         public static final int cardHoverLedge = 0xFF282E3B;
-        public static final int cardSelectedFace = 0xFF3B4659;
-        public static final int cardSelectedHighlight = 0xFF5A6C8A;
-        public static final int cardSelectedLedge = 0xFF252F40;
+        public static final int cardSelectedFace = 0xFF2B3E59;
+        public static final int cardSelectedHighlight = 0xFF4A6B96;
+        public static final int cardSelectedLedge = 0xFF1B293D;
         public static final int cardSelectedBorder = 0xFF63BCFC;
         public static final int cardFooter = 0xFF2B313E;
         public static final int cardDivider = 0xFF434C5E;
         public static final int inputFace = 0xFF222834;
-        public static final int inputShadow = 0xFF161A22;
+        public static final int inputShadow = 0xFF141821;
         public static final int inputLip = 0xFF3A4252;
         public static final int slotCavity = 0xFF242A36;
         public static final int slotTopShadow = 0xFF151921;
@@ -89,18 +92,19 @@ public final class OreUiTextures {
         public static final int slotRim = 0xFF3D4556;
         public static final int slotDarkCavity = 0xFF34242D;
         public static final int buttonUpFace = 0xFF434C5E;
-        public static final int buttonUpHighlight = 0xFF626E87;
-        public static final int buttonUpLedge = 0xFF2A303D;
-        public static final int buttonHoverFace = 0xFF505B70;
-        public static final int buttonHoverHighlight = 0xFF72809C;
-        public static final int buttonHoverLedge = 0xFF323947;
-        public static final int buttonDownFace = 0xFF2C3240;
-        public static final int ctaPrimaryFace = 0xFF2F7D38;
-        public static final int ctaPrimaryHighlight = 0xFF5EC268;
-        public static final int ctaPrimaryLedge = 0xFF1D5423;
-        public static final int ctaDangerFace = 0xFFB8323C;
-        public static final int ctaDangerHighlight = 0xFFE3626C;
-        public static final int ctaDangerLedge = 0xFF7D1E26;
+        public static final int buttonUpHighlight = 0xFF6F7D99;
+        public static final int buttonUpLedge = 0xFF2B3240;
+        public static final int buttonHoverFace = 0xFF4F5A70;
+        public static final int buttonHoverHighlight = 0xFF8494B3;
+        public static final int buttonHoverLedge = 0xFF333B4C;
+        public static final int buttonDownFace = 0xFF29303E;
+        public static final int selectedSoftText = 0xFF94D4FF;
+        public static final int ctaPrimaryFace = 0xFF2E7D32;
+        public static final int ctaPrimaryHighlight = 0xFF5EC464;
+        public static final int ctaPrimaryLedge = 0xFF1B521E;
+        public static final int ctaDangerFace = 0xFFC2323C;
+        public static final int ctaDangerHighlight = 0xFFE86872;
+        public static final int ctaDangerLedge = 0xFF821C24;
         public static final int meterTrack = 0xFF212631;
         public static final int meterBorder = 0xFF465064;
         public static final int scrollTrack = 0xFF1F242E;
@@ -143,11 +147,38 @@ public final class OreUiTextures {
             buttonHoverFace,
             buttonHoverHighlight,
             buttonHoverLedge,
+            hoverOutline,
+            2,
+            1
+        );
+        public static final VisualTexture btnDown = pressed(buttonDownFace, inputShadow, 0xFF495368, outerInk);
+        /** S1: physically-pressed recessed sky-cobalt for secondary toggles & embedded selected controls. */
+        public static final VisualTexture btnSelectedSoft = pressed(0xFF253954, 0xFF121E30, 0xFF3C5C87, 0xFF63BCFC);
+        public static final VisualTexture btnSelectedSoftHover = pressed(
+            0xFF2D4666,
+            0xFF16263D,
+            0xFF4A70A3,
+            hoverOutline
+        );
+        /** T1: raised 3D solid cobalt for primary tabs, left mode rail, and selected dropdown rows (never concave). */
+        public static final VisualTexture btnSelectedSolid = raised(
+            0xFF2264BA,
+            0xFF5BA0F5,
+            0xFF12396E,
             outerInk,
             2,
             1
         );
-        public static final VisualTexture btnDown = pressed(buttonDownFace, inputShadow, cardDivider, outerInk);
+        public static final VisualTexture btnSelectedSolidHover = raised(
+            0xFF2A72CE,
+            0xFF72B2FF,
+            0xFF164585,
+            hoverOutline,
+            2,
+            1
+        );
+        public static final VisualTexture railActive = btnSelectedSolid;
+        public static final VisualTexture railActiveHover = btnSelectedSolidHover;
         public static final VisualTexture ctaPrimary = raised(
             ctaPrimaryFace,
             ctaPrimaryHighlight,
@@ -173,7 +204,8 @@ public final class OreUiTextures {
             buttonUpFace,
             buttonUpHighlight,
             buttonUpLedge,
-            outerInk
+            outerInk,
+            hoverOutline
         );
         public static final SizedTexture switchOffHover = oreSwitch(
             false,
@@ -184,7 +216,8 @@ public final class OreUiTextures {
             buttonHoverFace,
             buttonHoverHighlight,
             buttonHoverLedge,
-            outerInk
+            outerInk,
+            hoverOutline
         );
         public static final SizedTexture switchOn = oreSwitch(
             true,
@@ -195,7 +228,8 @@ public final class OreUiTextures {
             0xFFE2E8F0,
             0xFFFFFFFF,
             0xFF94A3B8,
-            outerInk
+            outerInk,
+            hoverOutline
         );
         public static final SizedTexture switchOnHover = oreSwitch(
             true,
@@ -206,7 +240,8 @@ public final class OreUiTextures {
             0xFFF8FAFC,
             0xFFFFFFFF,
             0xFFAAB8CC,
-            outerInk
+            outerInk,
+            hoverOutline
         );
         public static final VisualTexture scrollTrackTex = flatBox(scrollTrack, cardDivider);
         public static final VisualTexture scrollThumbTex = raised(
@@ -224,50 +259,56 @@ public final class OreUiTextures {
     }
 
     public static final class Light {
-        public static final int outerInk = 0xFF5D6370;
-        public static final int dockFace = 0xFAC2C6CE;
-        public static final int dockHighlight = 0xFFE4E7EC;
-        public static final int dockLedge = 0xFF989EA8;
-        public static final int cardFace = 0xFFCFD3DA;
-        public static final int cardHighlight = 0xFFECEFF4;
-        public static final int cardLedge = 0xFFA3A9B4;
-        public static final int cardHoverFace = 0xFFD9DDE4;
-        public static final int cardHoverHighlight = 0xFFF4F6FA;
-        public static final int cardHoverLedge = 0xFFAEB4BF;
-        public static final int cardSelectedFace = 0xFFCFDCE6;
-        public static final int cardSelectedHighlight = 0xFFEBF2F7;
-        public static final int cardSelectedLedge = 0xFF92B0C7;
-        public static final int cardSelectedBorder = 0xFF2B6584;
-        public static final int cardFooter = 0xFFBCC1CA;
-        public static final int cardDivider = 0xFF9DA3AE;
-        public static final int inputFace = 0xFFA7ACB6;
-        public static final int inputShadow = 0xFF7D838E;
-        public static final int inputLip = 0xFFD4D8E0;
-        public static final int inputBorder = 0xFF6F7582;
-        public static final int slotCavity = 0xFF8E939D;
-        public static final int slotTopShadow = 0xFF5B606A;
-        public static final int slotLeftShadow = 0xFF6D737E;
-        public static final int slotRim = 0xFFC4C8D1;
-        public static final int slotDarkCavity = 0xFFA88C92;
-        public static final int buttonUpFace = 0xFFCDD1D9;
-        public static final int buttonUpHighlight = 0xFFEAEDF2;
-        public static final int buttonUpLedge = 0xFF9BA1AC;
-        public static final int buttonHoverFace = 0xFFD8DCE3;
-        public static final int buttonHoverHighlight = 0xFFF2F5F9;
-        public static final int buttonHoverLedge = 0xFFA5ABB6;
-        public static final int buttonDownFace = 0xFFB3B8C2;
-        public static final int ctaPrimaryFace = 0xFF317322;
-        public static final int ctaPrimaryHighlight = 0xFF60B54C;
-        public static final int ctaPrimaryLedge = 0xFF204D15;
-        public static final int ctaDangerFace = 0xFFAC272F;
-        public static final int ctaDangerHighlight = 0xFFD95B62;
-        public static final int ctaDangerLedge = 0xFF72181E;
-        public static final int meterTrack = 0xFFACB1BB;
-        public static final int meterBorder = 0xFF7B818E;
-        public static final int scrollTrack = 0xFFADB2BC;
-        public static final int scrollThumb = 0xFFD1D5DC;
-        public static final int scrollThumbHighlight = 0xFFECEFF4;
-        public static final int scrollThumbLedge = 0xFF979DA8;
+        public static final int outerInk = 0xFF23272F;
+        public static final int hoverOutline = 0xFF1A6ED8;
+        public static final int dockFace = 0xFAD6DBE4;
+        public static final int dockHighlight = 0xFFF2F5FA;
+        public static final int dockLedge = 0xFFAAB2C0;
+        public static final int cardFace = 0xFFE7EBF1;
+        public static final int cardHighlight = 0xFFFFFFFF;
+        public static final int cardLedge = 0xFFB8C0CE;
+        public static final int cardHoverFace = 0xFFF2F6FC;
+        public static final int cardHoverHighlight = 0xFFFFFFFF;
+        public static final int cardHoverLedge = 0xFFA6B9D4;
+        public static final int cardSelectedFace = 0xFFC7DFFB;
+        public static final int cardSelectedHighlight = 0xFFEBF4FF;
+        public static final int cardSelectedLedge = 0xFF8CB4E0;
+        public static final int cardSelectedBorder = 0xFF1557A6;
+        public static final int cardFooter = 0xFFD9DEE7;
+        public static final int cardDivider = 0xFFB5BDCB;
+        public static final int inputFace = 0xFFF7F9FC;
+        public static final int inputShadow = 0xFFB5BDCB;
+        public static final int inputLip = 0xFFFFFFFF;
+        public static final int inputBorder = 0xFF23272F;
+        public static final int slotCavity = 0xFF949BA8;
+        public static final int slotTopShadow = 0xFF59606E;
+        public static final int slotLeftShadow = 0xFF687080;
+        public static final int slotRim = 0xFFE6EAF0;
+        public static final int slotDarkCavity = 0xFFB8949B;
+        public static final int buttonUpFace = 0xFFE8ECF2;
+        public static final int buttonUpHighlight = 0xFFFFFFFF;
+        public static final int buttonUpLedge = 0xFFA6AEBC;
+        /** LH-2: vivid cobalt invert hover for unmistakable contrast against bright stone cards & docks. */
+        public static final int buttonHoverFace = 0xFF256CC7;
+        public static final int buttonHoverHighlight = 0xFF62A4F5;
+        public static final int buttonHoverLedge = 0xFF154485;
+        public static final int buttonHoverBorder = 0xFF0E2B54;
+        public static final int buttonDownFace = 0xFFC4CCD8;
+        public static final int buttonDownShadow = 0xFF868F9F;
+        public static final int buttonDownLip = 0xFFEFF2F7;
+        public static final int selectedSoftText = 0xFF0C3263;
+        public static final int ctaPrimaryFace = 0xFF2E7D32;
+        public static final int ctaPrimaryHighlight = 0xFF5EC464;
+        public static final int ctaPrimaryLedge = 0xFF1C5420;
+        public static final int ctaDangerFace = 0xFFC62828;
+        public static final int ctaDangerHighlight = 0xFFEF6666;
+        public static final int ctaDangerLedge = 0xFF8A1919;
+        public static final int meterTrack = 0xFFBCC4D1;
+        public static final int meterBorder = 0xFF7D8696;
+        public static final int scrollTrack = 0xFFC0C7D4;
+        public static final int scrollThumb = 0xFFE4E8F0;
+        public static final int scrollThumbHighlight = 0xFFFFFFFF;
+        public static final int scrollThumbLedge = 0xFFA6AEBC;
 
         public static final VisualTexture dock = raised(dockFace, dockHighlight, dockLedge, outerInk, 2, 1);
         public static final VisualTexture card = raised(cardFace, cardHighlight, cardLedge, outerInk, 2, 1);
@@ -275,7 +316,7 @@ public final class OreUiTextures {
             cardHoverFace,
             cardHoverHighlight,
             cardHoverLedge,
-            outerInk,
+            hoverOutline,
             2,
             1
         );
@@ -287,36 +328,46 @@ public final class OreUiTextures {
             2,
             1
         );
-        /** Option 2A cobalt-slate active mode tile giving crisp relief contrast for untinted light-stone select icons. */
-        public static final VisualTexture railActive = raised(
-            0xFF3C6E8C,
-            0xFF6BA0BE,
-            0xFF264B62,
-            0xFF1F3D50,
-            2,
-            2
+        /** S1: physically-pressed recessed sky-cobalt for secondary toggles & embedded selected controls. */
+        public static final VisualTexture btnSelectedSoft = pressed(0xFFC7DFFB, 0xFF79A8DE, 0xFFEDF5FF, 0xFF1557A6);
+        public static final VisualTexture btnSelectedSoftHover = pressed(
+            0xFFD6E9FD,
+            0xFF8AB5E3,
+            0xFFF5FAFF,
+            hoverOutline
         );
-        public static final VisualTexture railActiveHover = raised(
-            0xFF457A9A,
-            0xFF76ACC9,
-            0xFF2B546D,
-            0xFF1F3D50,
+        /** T1: raised 3D solid cobalt for primary tabs, left mode rail, and selected dropdown rows (never concave). */
+        public static final VisualTexture btnSelectedSolid = raised(
+            0xFF2268C4,
+            0xFF63A8F7,
+            0xFF123E7A,
+            0xFF0F2A4F,
             2,
-            2
+            1
         );
+        public static final VisualTexture btnSelectedSolidHover = raised(
+            0xFF2B76D6,
+            0xFF7AB8FF,
+            0xFF164A8F,
+            0xFF0F2A4F,
+            2,
+            1
+        );
+        public static final VisualTexture railActive = btnSelectedSolid;
+        public static final VisualTexture railActiveHover = btnSelectedSolidHover;
         public static final VisualTexture railHover = raised(
-            0xFF8B929E,
-            0xFFA9B0BC,
-            0xFF6B727E,
-            outerInk,
+            buttonHoverFace,
+            buttonHoverHighlight,
+            buttonHoverLedge,
+            buttonHoverBorder,
             2,
             1
         );
         public static final VisualTexture flat = flatBox(cardFace, cardDivider);
-        public static final VisualTexture inset = flatBox(0xFFBCC1CA, cardDivider);
+        public static final VisualTexture inset = flatBox(0xFFD9DEE7, cardDivider);
         public static final VisualTexture recessed = searchField(inputFace, inputShadow, inputLip, inputBorder);
         public static final VisualTexture slotBase = slot(slotCavity, slotTopShadow, slotLeftShadow, slotRim);
-        public static final VisualTexture slotDark = slot(slotDarkCavity, 0xFF74535A, 0xFF88646C, slotRim);
+        public static final VisualTexture slotDark = slot(slotDarkCavity, 0xFF7D555E, 0xFF946A73, slotRim);
         public static final VisualTexture btnUp = raised(
             buttonUpFace,
             buttonUpHighlight,
@@ -329,16 +380,16 @@ public final class OreUiTextures {
             buttonHoverFace,
             buttonHoverHighlight,
             buttonHoverLedge,
-            outerInk,
+            buttonHoverBorder,
             2,
             1
         );
-        public static final VisualTexture btnDown = pressed(buttonDownFace, inputShadow, inputLip, outerInk);
+        public static final VisualTexture btnDown = pressed(buttonDownFace, buttonDownShadow, buttonDownLip, outerInk);
         public static final VisualTexture ctaPrimary = raised(
             ctaPrimaryFace,
             ctaPrimaryHighlight,
             ctaPrimaryLedge,
-            0xFF22471A,
+            0xFF173D1A,
             2,
             1
         );
@@ -346,7 +397,7 @@ public final class OreUiTextures {
             ctaDangerFace,
             ctaDangerHighlight,
             ctaDangerLedge,
-            0xFF632025,
+            0xFF4D1010,
             2,
             1
         );
@@ -354,45 +405,49 @@ public final class OreUiTextures {
             false,
             false,
             false,
-            0xFFA4AAB5,
+            0xFF9AA3B2,
             ctaPrimaryFace,
-            0xFFD8DCE3,
-            0xFFF2F5F9,
-            0xFF9FA5B0,
-            outerInk
+            buttonUpFace,
+            buttonUpHighlight,
+            buttonUpLedge,
+            outerInk,
+            hoverOutline
         );
         public static final SizedTexture switchOffHover = oreSwitch(
             false,
             false,
             true,
-            0xFFB0B6C0,
-            0xFF3D8A2B,
-            0xFFE2E6EC,
-            0xFFF8FAFC,
-            0xFFA9AFBA,
-            outerInk
+            0xFFAAB3C2,
+            0xFF38963D,
+            0xFFEDF4FE,
+            0xFFFFFFFF,
+            0xFF96B6DE,
+            outerInk,
+            hoverOutline
         );
         public static final SizedTexture switchOn = oreSwitch(
             true,
             true,
             false,
-            0xFFA4AAB5,
+            0xFF9AA3B2,
             ctaPrimaryFace,
-            0xFFE8ECF2,
+            0xFFF2F5FA,
             0xFFFFFFFF,
-            0xFFA4ACB8,
-            outerInk
+            0xFFA6AEBC,
+            outerInk,
+            hoverOutline
         );
         public static final SizedTexture switchOnHover = oreSwitch(
             true,
             true,
             true,
-            0xFFB0B6C0,
-            0xFF3D8A2B,
-            0xFFF2F5FA,
+            0xFFAAB3C2,
+            0xFF38963D,
+            0xFFEDF4FE,
             0xFFFFFFFF,
-            0xFFAEB6C2,
-            outerInk
+            0xFF96B6DE,
+            outerInk,
+            hoverOutline
         );
         public static final VisualTexture scrollTrackTex = flatBox(scrollTrack, meterBorder);
         public static final VisualTexture scrollThumbTex = raised(
@@ -403,7 +458,7 @@ public final class OreUiTextures {
             1,
             1
         );
-        public static final VisualTexture minimapFrame = flatBox(0xF0C2C6CE, outerInk);
+        public static final VisualTexture minimapFrame = flatBox(0xF0D6DBE4, outerInk);
         public static final VisualTexture meterTrackTex = flatBox(meterTrack, meterBorder);
 
         private Light() {}
@@ -617,7 +672,8 @@ public final class OreUiTextures {
         int thumbFace,
         int thumbHighlight,
         int thumbLedge,
-        int outerInk
+        int outerInk,
+        int hoverInk
     ) implements SizedTexture, BatchableTexture {
 
         @Override
@@ -635,19 +691,46 @@ public final class OreUiTextures {
             if (width <= 0 || height <= 0) {
                 return;
             }
+            int frameInk = hovered ? hoverInk : outerInk;
             int trackY = y + 1;
             int trackH = Math.max(6, height - 2);
-            graphics.fill(x, trackY, x + width, trackY + trackH, outerInk);
-            graphics.fill(x + 1, trackY + 1, x + width - 1, trackY + trackH - 1, activeTrack ? trackOn : trackOff);
-            int thumbW = Math.max(6, width / 2);
+            graphics.fill(x, trackY, x + width, trackY + trackH, frameInk);
+            int trackFill = activeTrack ? trackOn : trackOff;
+            graphics.fill(x + 1, trackY + 1, x + width - 1, trackY + trackH - 1, trackFill);
+            if (width > 2 && trackH > 3) {
+                graphics.fill(x + 1, trackY + 1, x + width - 1, trackY + 2, 0x3A000000);
+            }
+            int thumbW = Math.max(8, width / 2);
             int thumbX = knobRight ? x + width - thumbW : x;
             int thumbH = Math.max(8, height);
-            graphics.fill(thumbX, y, thumbX + thumbW, y + thumbH, outerInk);
-            if (thumbW > 2 && thumbH > 3) {
-                int capH = thumbH - 3;
+            int exposedW = width - thumbW - 1;
+            if (exposedW >= 5 && trackH >= 6) {
+                int gx = knobRight ? x + 1 + exposedW / 2 : x + thumbW + exposedW / 2;
+                int gy = trackY + trackH / 2;
+                if (activeTrack) {
+                    graphics.fill(gx, gy - 2, gx + 1, gy + 2, 0xFFFFFFFF);
+                } else {
+                    int ringInk = 0xB8FFFFFF;
+                    graphics.fill(gx - 1, gy - 2, gx + 2, gy - 1, ringInk);
+                    graphics.fill(gx - 1, gy + 1, gx + 2, gy + 2, ringInk);
+                    graphics.fill(gx - 1, gy - 1, gx, gy + 1, ringInk);
+                    graphics.fill(gx + 1, gy - 1, gx + 2, gy + 1, ringInk);
+                }
+            }
+            graphics.fill(thumbX, y, thumbX + thumbW, y + thumbH, frameInk);
+            if (thumbW > 2 && thumbH > 4) {
+                int ledgeH = thumbH >= 10 ? 2 : 1;
+                int capH = thumbH - 2 - ledgeH;
                 graphics.fill(thumbX + 1, y + 1 + capH, thumbX + thumbW - 1, y + thumbH - 1, thumbLedge);
                 graphics.fill(thumbX + 1, y + 1, thumbX + thumbW - 1, y + 1 + capH, thumbFace);
                 graphics.fill(thumbX + 1, y + 1, thumbX + thumbW - 1, y + 2, thumbHighlight);
+                if (thumbW >= 9 && capH >= 6) {
+                    int cx = thumbX + thumbW / 2;
+                    int gripTop = y + 3;
+                    int gripBot = y + 1 + capH - 1;
+                    graphics.fill(cx - 2, gripTop, cx - 1, gripBot, thumbLedge);
+                    graphics.fill(cx + 1, gripTop, cx + 2, gripBot, thumbLedge);
+                }
             }
         }
 
@@ -656,20 +739,45 @@ public final class OreUiTextures {
             if (width <= 0f || height <= 0f) {
                 return;
             }
+            int ink = mul(hovered ? hoverInk : outerInk, color);
             float trackY = y + 1f;
             float trackH = Math.max(6f, height - 2f);
-            int ink = mul(outerInk, color);
             emitter.colored(x, trackY, width, trackH, ink);
             emitter.colored(x + 1f, trackY + 1f, width - 2f, trackH - 2f, mul(activeTrack ? trackOn : trackOff, color));
-            float thumbW = Math.max(6f, width * 0.5f);
+            if (width > 2f && trackH > 3f) {
+                emitter.colored(x + 1f, trackY + 1f, width - 2f, 1f, mul(0x3A000000, color));
+            }
+            float thumbW = Math.max(8f, Math.round(width * 0.5f));
             float thumbX = knobRight ? x + width - thumbW : x;
             float thumbH = Math.max(8f, height);
+            float exposedW = width - thumbW - 1f;
+            if (exposedW >= 5f && trackH >= 6f) {
+                float gx = (float) Math.floor(knobRight ? x + 1f + exposedW * 0.5f : x + thumbW + exposedW * 0.5f);
+                float gy = (float) Math.floor(trackY + trackH * 0.5f);
+                if (activeTrack) {
+                    emitter.colored(gx, gy - 2f, 1f, 4f, mul(0xFFFFFFFF, color));
+                } else {
+                    int ringInk = mul(0xB8FFFFFF, color);
+                    emitter.colored(gx - 1f, gy - 2f, 3f, 1f, ringInk);
+                    emitter.colored(gx - 1f, gy + 1f, 3f, 1f, ringInk);
+                    emitter.colored(gx - 1f, gy - 1f, 1f, 2f, ringInk);
+                    emitter.colored(gx + 1f, gy - 1f, 1f, 2f, ringInk);
+                }
+            }
             emitter.colored(thumbX, y, thumbW, thumbH, ink);
-            if (thumbW > 2f && thumbH > 3f) {
-                float capH = thumbH - 3f;
-                emitter.colored(thumbX + 1f, y + 1f + capH, thumbW - 2f, 1f, mul(thumbLedge, color));
+            if (thumbW > 2f && thumbH > 4f) {
+                float ledgeH = thumbH >= 10f ? 2f : 1f;
+                float capH = thumbH - 2f - ledgeH;
+                int ledgeColor = mul(thumbLedge, color);
+                emitter.colored(thumbX + 1f, y + 1f + capH, thumbW - 2f, ledgeH, ledgeColor);
                 emitter.colored(thumbX + 1f, y + 1f, thumbW - 2f, capH, mul(thumbFace, color));
                 emitter.colored(thumbX + 1f, y + 1f, thumbW - 2f, 1f, mul(thumbHighlight, color));
+                if (thumbW >= 9f && capH >= 6f) {
+                    float cx = (float) Math.floor(thumbX + thumbW * 0.5f);
+                    float gripH = capH - 3f;
+                    emitter.colored(cx - 2f, y + 3f, 1f, gripH, ledgeColor);
+                    emitter.colored(cx + 1f, y + 3f, 1f, gripH, ledgeColor);
+                }
             }
         }
     }

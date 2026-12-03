@@ -6,7 +6,7 @@ import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentVisual;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentVisualCache;
-import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
+import dev.vfyjxf.cirrus.api.recipe.content.complex.ToolUsageContent;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
@@ -218,7 +218,7 @@ public class RecipeContentSlotsWidget extends Widget implements OreUiTooltipProv
                 continue;
             }
             int slotX = x + i * stride;
-            if (content instanceof DurabilityContent) {
+            if (content instanceof ToolUsageContent) {
                 batch.submitRecipeContent(content, slotX + slotBorder, y + slotBorder, contentSize, contentSize, options);
                 continue;
             }

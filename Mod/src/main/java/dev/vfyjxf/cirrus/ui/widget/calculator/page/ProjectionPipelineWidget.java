@@ -3,11 +3,16 @@ package dev.vfyjxf.cirrus.ui.widget.calculator.page;
 import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
 import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
-import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
+import dev.vfyjxf.cirrus.api.recipe.content.complex.ToolUsageContent;
+import dev.vfyjxf.cirrus.api.recipe.projection.ComponentInheritanceSpec;
+import dev.vfyjxf.cirrus.api.recipe.projection.HeuristicCandidate;
+import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionKeys;
 import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionPlugin;
+import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionSlot;
 import dev.vfyjxf.cirrus.api.recipe.projection.RecipeProjection;
 import dev.vfyjxf.cirrus.api.recipe.projection.SlotAddress;
 import dev.vfyjxf.cirrus.api.recipe.projection.SlotChannel;
+import dev.vfyjxf.cirrus.api.recipe.projection.ToolRepairSpec;
 import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.PipelineStepTrace;
 import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionChange;
 import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionGuard;
@@ -16,6 +21,8 @@ import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionStage;
 import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.SlotDiff;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
+import dev.vfyjxf.cirrus.ui.CirrusTextures;
+import dev.vfyjxf.cirrus.ui.CirrusThemeIcons;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
@@ -37,6 +44,8 @@ import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.client.gui.Font;
 import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.item.ItemStack;
 import org.eclipse.collections.api.factory.Lists;
 import org.jspecify.annotations.Nullable;
 
@@ -144,6 +153,14 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
         }
 
         record MetaEntry(String kindBadge, String text) implements StepEntry {}
+
+        record HintEntry(
+            HeuristicCandidate candidate,
+            @Nullable RecipeContent targetContent,
+            String titleText,
+            String reasonText,
+            String confidenceBadge
+        ) implements StepEntry {}
 
         record GuardEntry(ProjectionGuard.Finding finding, String text) implements StepEntry {}
     }
@@ -286,7 +303,7 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
                         }
                     }
                     for (ProjectionChange change : step.changes()) {
-                        entries.add(toStepEntry(step, change));
+                        appendStepEntries(step, change, entries);
                     }
                     if (entries.isEmpty() && !step.blocked()) {
                         continue;
@@ -329,6 +346,48 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
         return List.copyOf(out);
     }
 
+    private void appendStepEntries(PipelineStepTrace step, ProjectionChange change, List<StepEntry> out) {
+        if (change instanceof ProjectionChange.AttributeChange ac
+                && ac.key().equals(ProjectionKeys.heuristicCandidates)
+                && ac.after() instanceof List<?> rawList
+                && !rawList.isEmpty()) {
+            boolean addedAny = false;
+            for (Object elem : rawList) {
+                if (elem instanceof HeuristicCandidate candidate) {
+                    out.add(buildHintEntry(candidate));
+                    addedAny = true;
+                }
+            }
+            if (addedAny) {
+                return;
+            }
+        }
+        out.add(toStepEntry(step, change));
+    }
+
+    private StepEntry.HintEntry buildHintEntry(HeuristicCandidate candidate) {
+        RecipeContent targetContent = null;
+        if (candidate.slotAddress() != null && result != null) {
+            ProjectionSlot<? extends RecipeContent> slot = result.original().slot(candidate.slotAddress());
+            if (slot != null) {
+                targetContent = slot.content();
+            }
+        }
+        String kindLabel = tr(
+            "cirrus.ui.projection.heuristic.kind_short." + candidate.kind().name(),
+            tr("cirrus.ui.projection.heuristic.kind." + candidate.kind().name(), humanizeSlug(candidate.kind().name()))
+        );
+        String targetSuffix = candidate.slotAddress() == null
+                ? tr("cirrus.ui.projection.recipe_target", "Recipe")
+                : formatSlotTarget(candidate.slotAddress());
+        String title = kindLabel + " \u00b7 " + targetSuffix;
+        String reason = tr(candidate.reasonKey(), humanizeSlug(candidate.kind().name()));
+        String confBadge = candidate.confidence() == HeuristicCandidate.Confidence.high
+                ? tr("cirrus.ui.projection.heuristic.conf_high", "HIGH")
+                : tr("cirrus.ui.projection.heuristic.conf_medium", "REVIEW");
+        return new StepEntry.HintEntry(candidate, targetContent, title, reason, confBadge);
+    }
+
     private static StepEntry toStepEntry(PipelineStepTrace step, ProjectionChange change) {
         if (change instanceof ProjectionChange.SlotChange sc) {
             SlotDiff.DiffStatus status = switch (sc.reason()) {
@@ -365,27 +424,28 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
             );
         }
         if (change instanceof ProjectionChange.AttributeChange ac) {
-            String target = ac.targetSlot() == null
-                    ? tr("cirrus.ui.projection.recipe_target", "Recipe")
-                    : ac.targetSlot().shortLabel();
-            String before = ac.before() == null
-                    ? tr("cirrus.ui.projection.none_value", "(none)")
-                    : String.valueOf(ac.before());
-            String after = ac.after() == null
-                    ? tr("cirrus.ui.projection.removed_value", "(removed)")
-                    : String.valueOf(ac.after());
-            return new StepEntry.MetaEntry(
-                tr("cirrus.ui.projection.badge_attr", "ATTR"),
-                target + " · " + shortPath(ac.key().id()) + ": " + before + " \u2192 " + after
-            );
+            String target = formatSlotTarget(ac.targetSlot());
+            String attrLabel = formatAttributeKey(ac.key().id());
+            String before = ac.before() == null ? null : formatAttributeValue(ac.before());
+            String after = ac.after() == null ? null : formatAttributeValue(ac.after());
+            String summary;
+            if (before == null && after != null) {
+                summary = target + " · " + attrLabel + ": " + after;
+            } else if (before != null && after == null) {
+                summary = target + " · " + attrLabel + ": " + before + " \u2192 "
+                        + tr("cirrus.ui.projection.removed_value", "(removed)");
+            } else {
+                String left = before == null ? tr("cirrus.ui.projection.none_value", "(none)") : before;
+                String right = after == null ? tr("cirrus.ui.projection.removed_value", "(removed)") : after;
+                summary = target + " · " + attrLabel + ": " + left + " \u2192 " + right;
+            }
+            return new StepEntry.MetaEntry(tr("cirrus.ui.projection.badge_attr", "ATTR"), summary);
         }
         ProjectionChange.TagChange tc = (ProjectionChange.TagChange) change;
-        String target = tc.targetSlot() == null
-                ? tr("cirrus.ui.projection.recipe_target", "Recipe")
-                : tc.targetSlot().shortLabel();
+        String target = formatSlotTarget(tc.targetSlot());
         return new StepEntry.MetaEntry(
             tr("cirrus.ui.projection.badge_tag", "TAG"),
-            target + " · " + (tc.added() ? "+" : "-") + tc.tag()
+            target + " · " + (tc.added() ? "+" : "-") + formatTagName(tc.tag())
         );
     }
 
@@ -504,6 +564,35 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
                     .keyValue(Component.translatable("cirrus.ui.projection.kv_effect"), Component.literal(owner.effectIdText()), OreUiRichTooltip.Tone.accent)
                     .keyValue(Component.translatable("cirrus.ui.projection.kv_plugin"), Component.literal(owner.pluginLabel()), OreUiRichTooltip.Tone.secondary)
                     .build();
+            case StepEntry.HintEntry he -> {
+                HeuristicCandidate c = he.candidate();
+                boolean high = c.confidence() == HeuristicCandidate.Confidence.high;
+                OreUiRichTooltip.Tone confTone = high ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.warning;
+                String kindName = tr(
+                    "cirrus.ui.projection.heuristic.kind_short." + c.kind().name(),
+                    tr("cirrus.ui.projection.heuristic.kind." + c.kind().name(), humanizeSlug(c.kind().name()))
+                );
+                String targetLabel = he.targetContent() != null
+                        ? formatSlotTarget(c.slotAddress()) + " \u00b7 " + ProjectionDiffTemplates.contentTitle(he.targetContent()).getString()
+                        : formatSlotTarget(c.slotAddress());
+                String scopeLabel = c.recommendedScope() == HeuristicCandidate.Scope.content
+                        ? tr("cirrus.ui.projection.heuristic.scope_content", "By Item (All Recipes)")
+                        : tr("cirrus.ui.projection.heuristic.scope_recipe", "This Recipe / Slot");
+                yield OreUiRichTooltip.builder(Component.literal(kindName))
+                        .badge(
+                            Component.translatable(
+                                high
+                                        ? "cirrus.ui.projection.heuristic.conf_high_long"
+                                        : "cirrus.ui.projection.heuristic.conf_medium_long"
+                            ),
+                            confTone
+                        )
+                        .text(Component.literal(he.reasonText()), OreUiRichTooltip.Tone.secondary)
+                        .keyValue(Component.translatable("cirrus.ui.projection.kv_target"), Component.literal(targetLabel), OreUiRichTooltip.Tone.primary)
+                        .keyValue(Component.translatable("cirrus.ui.projection.kv_scope"), Component.literal(scopeLabel), OreUiRichTooltip.Tone.accent)
+                        .footer(Component.translatable("cirrus.ui.projection.heuristic.pipeline_footer"))
+                        .build();
+            }
             case StepEntry.GuardEntry ge -> {
                 ProjectionGuard.Finding f = ge.finding();
                 yield OreUiRichTooltip.builder(Component.literal(f.guardId().toString()))
@@ -591,7 +680,7 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
             renderPluginStrip(canvas, palette, pad, y, innerW, mouseX, mouseY);
         }
 
-        renderPendingMiniSlots(canvas, pendingSlots, palette, partialTicks);
+        renderPendingMiniSlots(canvas, pendingSlots, palette, partialTicks, mouseX, mouseY);
     }
 
     private int computeHeight(@Nullable SceneCanvas canvas, int totalWidth) {
@@ -670,6 +759,14 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
                 int textAvail = Math.max(48, rowW - entryPadX * 2 - 4 - badgeW - 6);
                 int lines = wrapText(canvas, me.text(), textAvail).size();
                 yield Math.max(20, lines * textLineH + entryPadY * 2);
+            }
+            case StepEntry.HintEntry he -> {
+                int iconW = he.targetContent() != null ? 18 : 11;
+                int confW = textWidth(canvas, Component.literal(he.confidenceBadge())) + 10;
+                int textAvail = Math.max(48, rowW - entryPadX * 2 - 4 - iconW - 6 - confW - 6);
+                int titleLines = wrapText(canvas, he.titleText(), textAvail).size();
+                int reasonLines = wrapText(canvas, he.reasonText(), Math.max(48, rowW - entryPadX * 2 - 4 - iconW - 6)).size();
+                yield Math.max(24, (titleLines + Math.min(2, reasonLines)) * textLineH + 1 + entryPadY * 2);
             }
             case StepEntry.GuardEntry ge -> {
                 String tag = ge.finding().blocking() ? "BLOCK" : "SKIP";
@@ -1115,6 +1212,56 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
                     ty += textLineH;
                 }
             }
+            case StepEntry.HintEntry he -> {
+                boolean high = he.candidate().confidence() == HeuristicCandidate.Confidence.high;
+                int accent = high ? palette.diffAdded() : palette.costH();
+                canvas.fill(x, y, w, h, hovered ? palette.cardSurfaceHover() : OreUiPaint.cardFooter(palette));
+                canvas.strokeRect(
+                    x,
+                    y,
+                    w,
+                    h,
+                    hovered ? palette.focusRing() : OreUiPaint.withAlpha(accent, 0.55f),
+                    1
+                );
+                canvas.fill(x, y, 2, h, accent);
+
+                int iconX = x + entryPadX;
+                int iconW;
+                if (he.targetContent() != null) {
+                    int slotY = y + Math.max(2, (h - 18) / 2);
+                    OreUiPaint.slot(canvas, iconX, slotY, 18, palette);
+                    pendingSlots.add(new MiniSlotDraw(he.targetContent(), iconX, slotY, 18));
+                    iconW = 18;
+                } else {
+                    var spark = CirrusThemeIcons.resolve(CirrusTextures.Icon.Projection.hintSpark, this);
+                    canvas.texture(spark, iconX + 1, y + Math.max(2, (h - spark.height()) / 2), spark.width(), spark.height());
+                    iconW = spark.width() + 2;
+                }
+
+                Component confComp = Component.literal(he.confidenceBadge());
+                int confW = ChromeText.width(canvas, confComp) + 10;
+                int confX = x + w - entryPadX - confW;
+                OreUiPaint.tagPill(canvas, confX, y + entryPadY, 12, confComp, accent, palette);
+
+                int tx = iconX + iconW + 6;
+                int titleAvail = Math.max(48, confX - tx - 6);
+                int reasonAvail = Math.max(48, (x + w - entryPadX) - tx);
+                List<String> titleLines = wrapText(canvas, he.titleText(), titleAvail);
+                List<String> reasonLines = wrapText(canvas, he.reasonText(), reasonAvail);
+                int shownReason = Math.min(2, reasonLines.size());
+                int totalTextH = (titleLines.size() + shownReason) * textLineH + 1;
+                int ty = y + Math.max(entryPadY, (h - totalTextH) / 2);
+                for (String line : titleLines) {
+                    ChromeText.draw(canvas, Component.literal(line), tx, ty, palette.textPrimary());
+                    ty += textLineH;
+                }
+                ty += 1;
+                for (int i = 0; i < shownReason; i++) {
+                    ChromeText.draw(canvas, Component.literal(reasonLines.get(i)), tx, ty, palette.textMuted());
+                    ty += textLineH;
+                }
+            }
             case StepEntry.GuardEntry ge -> {
                 boolean blocking = ge.finding().blocking();
                 int accent = blocking ? palette.ruleHardBan() : palette.costH();
@@ -1360,6 +1507,108 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
         return slash >= 0 && slash + 1 < p.length() ? p.substring(slash + 1) : p;
     }
 
+    private static String formatSlotTarget(@Nullable SlotAddress address) {
+        if (address == null) {
+            return tr("cirrus.ui.projection.recipe_target", "Recipe");
+        }
+        String side = address.channel() == SlotChannel.input
+                ? tr("cirrus.ui.projection.side_in", "IN")
+                : tr("cirrus.ui.projection.side_out", "OUT");
+        return side + " " + address.shortLabel();
+    }
+
+    private static String formatAttributeKey(Namespace keyId) {
+        String tail = shortPath(keyId);
+        return tr("cirrus.ui.projection.attr." + tail, humanizeSlug(tail));
+    }
+
+    private static String formatTagName(Namespace tagId) {
+        String tail = shortPath(tagId);
+        return tr("cirrus.ui.projection.tag." + tail, humanizeSlug(tail));
+    }
+
+    private static String formatAttributeValue(Object value) {
+        if (value instanceof SlotAddress address) {
+            return formatSlotTarget(address);
+        }
+        if (value instanceof HeuristicCandidate candidate) {
+            return formatHeuristicCandidate(candidate);
+        }
+        if (value instanceof List<?> list) {
+            return formatListValue(list);
+        }
+        if (value instanceof ComponentInheritanceSpec spec) {
+            return formatSlotTarget(spec.sourceSlot()) + " · " + humanizeSlug(spec.damagePolicy().name());
+        }
+        if (value instanceof ToolRepairSpec spec) {
+            int pct = Math.round(spec.restoreFraction() * 100f);
+            return humanizeSlug(spec.mode().name()) + (pct > 0 ? " " + pct + "%" : "");
+        }
+        if (value instanceof ItemStack stack) {
+            return stack.isEmpty() ? tr("cirrus.ui.projection.empty_value", "(empty)") : stack.getHoverName().getString();
+        }
+        if (value instanceof Namespace ns) {
+            return humanizeSlug(shortPath(ns));
+        }
+        if (value instanceof ResourceLocation rl) {
+            return humanizeSlug(rl.getPath());
+        }
+        return String.valueOf(value);
+    }
+
+    private static String formatListValue(List<?> list) {
+        if (list.isEmpty()) {
+            return tr("cirrus.ui.projection.none_value", "(none)");
+        }
+        StringBuilder sb = new StringBuilder();
+        int limit = Math.min(3, list.size());
+        for (int i = 0; i < limit; i++) {
+            if (i > 0) {
+                sb.append(", ");
+            }
+            Object elem = list.get(i);
+            sb.append(elem == null ? tr("cirrus.ui.projection.none_value", "(none)") : formatAttributeValue(elem));
+        }
+        if (list.size() > limit) {
+            sb.append(" (+").append(list.size() - limit).append(')');
+        }
+        return sb.toString();
+    }
+
+    private static String formatHeuristicCandidate(HeuristicCandidate candidate) {
+        String kindLabel = tr(
+            "cirrus.ui.projection.heuristic.kind." + candidate.kind().name(),
+            humanizeSlug(candidate.kind().name())
+        );
+        String target = formatSlotTarget(candidate.slotAddress());
+        return kindLabel + " (" + target + ")";
+    }
+
+    private static String humanizeSlug(String slug) {
+        String cleaned = slug.replace('_', ' ').replace('-', ' ').trim();
+        if (cleaned.isEmpty()) {
+            return slug;
+        }
+        StringBuilder sb = new StringBuilder(cleaned.length() + 4);
+        boolean capNext = true;
+        for (int i = 0; i < cleaned.length(); i++) {
+            char c = cleaned.charAt(i);
+            if (c == ' ') {
+                sb.append(c);
+                capNext = true;
+            } else if (capNext) {
+                sb.append(Character.toUpperCase(c));
+                capNext = false;
+            } else {
+                if (Character.isUpperCase(c) && i > 0 && cleaned.charAt(i - 1) != ' ') {
+                    sb.append(' ');
+                }
+                sb.append(c);
+            }
+        }
+        return sb.toString();
+    }
+
     private static String tr(String key, String fallback) {
         try {
             if (Language.getInstance().has(key)) {
@@ -1545,7 +1794,9 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
         SceneCanvas canvas,
         List<MiniSlotDraw> pendingSlots,
         CirrusPalette palette,
-        float partialTicks
+        float partialTicks,
+        int mouseX,
+        int mouseY
     ) {
         if (pendingSlots.isEmpty()) {
             return;
@@ -1568,7 +1819,7 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
                         inner,
                         RenderOptions.baseOnly
                     );
-                    if (!(content instanceof DurabilityContent)) {
+                    if (!(content instanceof ToolUsageContent)) {
                         submitScaledSlotAmount(
                             batch,
                             font,
@@ -1583,6 +1834,22 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
             });
         } catch (RuntimeException ignored) {
             // Skip slot rendering when client renderer is unavailable in headless tests.
+        }
+        for (MiniSlotDraw slot : pendingSlots) {
+            if (mouseX >= slot.x()
+                    && mouseX < slot.x() + slot.slotSize()
+                    && mouseY >= slot.y()
+                    && mouseY < slot.y() + slot.slotSize()) {
+                canvas.fill(
+                    slot.x() + 1,
+                    slot.y() + 1,
+                    Math.max(0, slot.slotSize() - 2),
+                    Math.max(0, slot.slotSize() - 2),
+                    OreUiPaint.withAlpha(palette.focusRing(), 0.18f)
+                );
+                canvas.strokeRect(slot.x(), slot.y(), slot.slotSize(), slot.slotSize(), palette.focusRing(), 1);
+                break;
+            }
         }
     }
 

@@ -1445,7 +1445,13 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
                 clearCatRect = new Rect(cx, pillY, crumbW, pillH);
                 boolean hov = clearCatRect.contains(mouseX, mouseY);
                 OreUiPaint.selectedToggle(canvas, cx, pillY, crumbW, pillH, p, hov);
-                ChromeText.draw(canvas, fittedCrumb, cx + 5, ChromeText.centeredY(pillY, pillH, canvas), p.focusRing());
+                ChromeText.draw(
+                    canvas,
+                    fittedCrumb,
+                    cx + 5,
+                    ChromeText.centeredY(pillY + 1, pillH - 1, canvas),
+                    OreUiPaint.selectedSoftTextColor(p)
+                );
                 ChromeButtons.cross(
                     canvas,
                     cx + crumbW - 10,
@@ -1517,9 +1523,9 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
                     lbl,
                     r.x() + 6,
                     active
-                            ? ChromeText.centeredY(r.y(), r.height(), canvas)
+                            ? ChromeText.centeredY(r.y() + 1, r.height() - 1, canvas)
                             : ChromeText.centeredButtonY(r.y(), r.height(), canvas),
-                    active ? p.focusRing() : hov ? p.textPrimary() : p.textSecondary()
+                    active ? OreUiPaint.selectedSoftTextColor(p) : OreUiPaint.buttonTextColor(p, hov)
                 );
                 cx += fw + 3;
             }

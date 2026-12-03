@@ -4,7 +4,7 @@ import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusThemeIcons;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
-import dev.vfyjxf.cirrus.ui.OreUiTextures;
+import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cloudlib.api.event.EventDispatch;
 import dev.vfyjxf.cloudlib.api.ui.InputContext;
@@ -28,9 +28,11 @@ public class CirrusButtonWidget extends Widget {
     private static final int labelPadding = 10;
     private static final int iconLabelGap = 4;
     private static final int minLabelButtonWidth = 20;
+    private static final int contentSidePadding = 4;
 
     private @Nullable Supplier<? extends SizedTexture> iconSupplier;
     private @Nullable Supplier<? extends SizedTexture> hoverIconSupplier;
+    private BooleanSupplier activeDotSupplier = () -> false;
     private @Nullable Component label;
     private @Nullable Consumer<InputContext> action;
     private @Nullable Supplier<Tooltip> tooltipSupplier;
@@ -98,6 +100,11 @@ public class CirrusButtonWidget extends Widget {
         return this;
     }
 
+    public CirrusButtonWidget activeDot(BooleanSupplier activeDotSupplier) {
+        this.activeDotSupplier = activeDotSupplier == null ? () -> false : activeDotSupplier;
+        return this;
+    }
+
     public CirrusButtonWidget label(@Nullable Component label) {
         this.label = label;
         updatePreferredMinWidth();
@@ -121,7 +128,10 @@ public class CirrusButtonWidget extends Widget {
         if (explicitTextColor != null) {
             return explicitTextColor;
         }
-        if (!OreUiPaint.isDark(palette) && selectedSupplier.getAsBoolean()) {
+        if (selectedSupplier.getAsBoolean()) {
+            return OreUiPaint.selectedSoftTextColor(palette);
+        }
+        if (!pressed && OreUiPaint.isInvertedHover(palette, hovered())) {
             return palette.textOnAccent();
         }
         return palette.textPrimary();
@@ -184,49 +194,67 @@ public class CirrusButtonWidget extends Widget {
         boolean light = !OreUiPaint.isDark(palette);
         boolean selected = selectedSupplier.getAsBoolean();
         boolean down = pressed || selected;
-        if (light && selected) {
-            canvas.texture(
-                enabled && hovered() ? OreUiTextures.Light.railActiveHover : OreUiTextures.Light.railActive,
-                0,
-                0,
-                Math.max(0, width()),
-                Math.max(0, height())
-            );
+        if (selected) {
+            OreUiPaint.selectedToggle(canvas, 0, 0, width(), height(), palette, enabled && hovered());
         } else {
-            CirrusControlChrome.renderButtonBackground(canvas, this, 0, 0, width(), height(), down, hovered(), enabled);
+            CirrusControlChrome.renderButtonBackground(canvas, this, 0, 0, width(), height(), pressed, hovered(), enabled);
         }
 
-        SizedTexture rawIcon = currentIcon(light, selected);
-        SizedTexture icon = rawIcon == null ? null : CirrusThemeIcons.resolveSized(rawIcon, this);
-        int iconOffset = 0;
+        SizedTexture rawIcon = currentIcon();
+        boolean invertHoverIcon = enabled && !selected && !pressed && OreUiPaint.isInvertedHover(palette, hovered());
+        SizedTexture icon = rawIcon == null
+                ? null
+                : invertHoverIcon
+                        ? CirrusThemeIcons.resolveSized(rawIcon, WorkbenchThemeMode.obsidianBlueprint)
+                        : CirrusThemeIcons.resolveSized(rawIcon, this);
+        int iconW = icon == null ? 0 : icon.width();
+        int iconH = icon == null ? 0 : icon.height();
+
+        Component renderedLabel = null;
+        int textWidth = 0;
+        Font font = null;
+        if (label != null) {
+            font = context().font();
+            int reservedIcon = icon == null ? 0 : iconW + iconLabelGap;
+            int availableTextWidth = Math.max(0, width() - contentSidePadding * 2 - reservedIcon);
+            renderedLabel = fitLabel(font, label, availableTextWidth);
+            textWidth = font.width(renderedLabel);
+        }
+
+        int groupWidth;
+        if (icon != null && textWidth > 0) {
+            groupWidth = iconW + iconLabelGap + textWidth;
+        } else if (icon != null) {
+            groupWidth = iconW;
+        } else {
+            groupWidth = textWidth;
+        }
+        int groupX = Math.max(
+            icon != null && label == null ? 0 : contentSidePadding,
+            (width() - groupWidth) / 2
+        );
+
         if (icon != null) {
-            int iconX;
-            int iconY = CirrusControlChrome.centeredIconY(height(), icon.height(), down && !(light && selected));
-            if (label == null) {
-                iconX = CirrusControlChrome.centeredIconX(width(), icon.width());
-            } else {
-                iconX = 4;
-                iconOffset = icon.width() + iconLabelGap;
-            }
+            int iconX = label == null ? CirrusControlChrome.centeredIconX(width(), iconW) : groupX;
+            int iconY = CirrusControlChrome.centeredIconY(height(), iconH, down);
             if (enabled) {
-                canvas.texture(icon, iconX, iconY, icon.width(), icon.height());
+                canvas.texture(icon, iconX, iconY, iconW, iconH);
             } else {
                 int disabledTint = light ? OreUiPaint.withAlpha(0xFFFFFFFF, 0.45f) : 0xAA_FFFFFF;
-                canvas.color(disabledTint).texture(icon, iconX, iconY, icon.width(), icon.height());
+                canvas.color(disabledTint).texture(icon, iconX, iconY, iconW, iconH);
                 canvas.resetColor();
             }
         }
 
-        if (label != null) {
-            var font = context().font();
-            int availableTextWidth = Math.max(0, width() - iconOffset - 4);
-            Component renderedLabel = fitLabel(font, label, availableTextWidth);
-            int textWidth = font.width(renderedLabel);
-            int textX = iconOffset == 0
-                    ? (width() - textWidth) / 2
-                    : iconOffset + (width() - iconOffset - textWidth) / 2;
-            int textY = CirrusControlChrome.centeredTextY(0, height(), font) + (down ? 1 : 0);
+        if (renderedLabel != null && font != null && textWidth > 0) {
+            int textX = icon == null ? (width() - textWidth) / 2 : groupX + iconW + iconLabelGap;
+            int faceHeight = Math.max(1, height() - 2);
+            int textY = CirrusControlChrome.centeredTextY(0, faceHeight, font) + (down ? 1 : 0);
             canvas.text(renderedLabel, Math.max(1, textX), textY, resolvedTextColor(), false);
+        }
+
+        if (activeDotSupplier.getAsBoolean()) {
+            canvas.fill(Math.max(1, width() - 4), 2, 2, 2, palette.costH());
         }
     }
 
@@ -277,21 +305,11 @@ public class CirrusButtonWidget extends Widget {
     }
 
     private @Nullable SizedTexture currentIcon() {
-        return currentIcon(!OreUiPaint.isDark(CirrusUiTheme.palette(this)), selectedSupplier.getAsBoolean());
-    }
-
-    private @Nullable SizedTexture currentIcon(boolean light, boolean selected) {
         if (iconSupplier == null) {
             return null;
         }
-        if (hoverIconSupplier != null) {
-            if (light) {
-                if (selected) {
-                    return hoverIconSupplier.get();
-                }
-            } else if (enabled && hovered()) {
-                return hoverIconSupplier.get();
-            }
+        if (hoverIconSupplier != null && enabled && hovered()) {
+            return hoverIconSupplier.get();
         }
         return iconSupplier.get();
     }

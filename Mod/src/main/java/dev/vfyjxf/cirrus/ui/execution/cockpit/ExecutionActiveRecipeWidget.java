@@ -301,24 +301,22 @@ public final class ExecutionActiveRecipeWidget extends Widget implements OreUiTo
             int fw = ChromeText.width(canvas, followComp) + 10;
             followRect = new Rect(rightLimit - fw, (headerH - 14) / 2, fw, 14);
             boolean fHov = followRect.contains(mouseX, mouseY);
-            OreUiPaint.raisedButton(
+            OreUiPaint.selectedToggle(
                 canvas,
                 followRect.x(),
                 followRect.y(),
                 followRect.width(),
                 followRect.height(),
                 p,
-                true,
-                fHov,
-                false,
-                false
+                fHov
             );
+            int ftw = ChromeText.width(canvas, followComp);
             ChromeText.draw(
                 canvas,
                 followComp,
-                followRect.x() + 5,
-                ChromeText.centeredY(followRect.y(), followRect.height(), canvas),
-                p.focusRing()
+                followRect.x() + Math.max(3, (followRect.width() - ftw) / 2),
+                ChromeText.centeredY(followRect.y() + 1, followRect.height() - 1, canvas),
+                OreUiPaint.selectedSoftTextColor(p)
             );
             rightLimit = followRect.x() - 4;
         }

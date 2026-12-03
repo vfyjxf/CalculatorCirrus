@@ -142,7 +142,40 @@ public final class ExecutionRecipeLayoutPreviewWidget extends Widget implements 
             OreUiRecipeGrid.drawRecipeArrow(canvas, ax0, ax1, midY, palette, false);
         }
         renderSlotContents(canvas, baseX, baseY, partialTicks);
+        renderHoveredSlotHighlight(canvas, baseX, baseY, mouseX, mouseY, palette);
         renderValueMeters(canvas, baseX, baseY, mouseX, mouseY, palette, theme);
+    }
+
+    private void renderHoveredSlotHighlight(
+        SceneCanvas canvas,
+        int baseX,
+        int baseY,
+        int mouseX,
+        int mouseY,
+        CirrusPalette palette
+    ) {
+        if (!hovered()) {
+            return;
+        }
+        int sz = ExecutionRecipePreviewLayout.slotSize;
+        for (ExecutionRecipePreviewLayout.SlotEntry entry : layout.inputs()) {
+            int sx = baseX + entry.x();
+            int sy = baseY + entry.y();
+            if (mouseX >= sx && mouseX < sx + sz && mouseY >= sy && mouseY < sy + sz) {
+                canvas.fill(sx + 1, sy + 1, sz - 2, sz - 2, OreUiPaint.withAlpha(palette.focusRing(), 0.18f));
+                canvas.strokeRect(sx, sy, sz, sz, palette.focusRing(), 1);
+                return;
+            }
+        }
+        for (ExecutionRecipePreviewLayout.SlotEntry entry : layout.outputs()) {
+            int sx = baseX + entry.x();
+            int sy = baseY + entry.y();
+            if (mouseX >= sx && mouseX < sx + sz && mouseY >= sy && mouseY < sy + sz) {
+                canvas.fill(sx + 1, sy + 1, sz - 2, sz - 2, OreUiPaint.withAlpha(palette.focusRing(), 0.18f));
+                canvas.strokeRect(sx, sy, sz, sz, palette.focusRing(), 1);
+                return;
+            }
+        }
     }
 
     private void renderValueMeters(

@@ -3,7 +3,7 @@ package dev.vfyjxf.cirrus.ui.workbench.chrome;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.CirrusThemeIcons;
-import dev.vfyjxf.cirrus.ui.OreUiTextures;
+import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchBreakpoint;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchMode;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellContext;
@@ -171,21 +171,23 @@ public class LeftModeRailWidget extends Widget implements OreUiTooltipProvider {
     }
 
     public VisualTexture modeIcon(WorkbenchMode mode, boolean active, boolean hovered) {
+        boolean invertedLightHover = hovered && !OreUiPaint.isDark(shellContext.palette());
+        boolean whiteGlyph = active || invertedLightHover;
         var base = switch (Objects.requireNonNull(mode, "mode")) {
-            case planner -> active
+            case planner -> whiteGlyph
                     ? CirrusTextures.Icon.calculatorSelect
                     : hovered ? CirrusTextures.Icon.calculatorHover : CirrusTextures.Icon.calculatorUnselect;
-            case facilities -> active
+            case facilities -> whiteGlyph
                     ? CirrusTextures.Icon.contextSelect
                     : hovered ? CirrusTextures.Icon.contextHover : CirrusTextures.Icon.contextUnselect;
-            case database -> active
+            case database -> whiteGlyph
                     ? CirrusTextures.Icon.databaseSelect
                     : hovered ? CirrusTextures.Icon.databaseHover : CirrusTextures.Icon.databaseUnselect;
-            case settings -> active
+            case settings -> whiteGlyph
                     ? CirrusTextures.Icon.settingsSelect
                     : hovered ? CirrusTextures.Icon.settingsHover : CirrusTextures.Icon.settingsUnselect;
         };
-        return CirrusThemeIcons.resolve(base, shellContext.theme());
+        return CirrusThemeIcons.resolve(base, whiteGlyph ? WorkbenchThemeMode.obsidianBlueprint : shellContext.theme());
     }
 
     public int iconTint(WorkbenchMode mode, boolean hovered) {
@@ -240,22 +242,11 @@ public class LeftModeRailWidget extends Widget implements OreUiTooltipProvider {
         if (iconSize <= 0) {
             return;
         }
-        boolean dark = OreUiPaint.isDark(palette);
         if (shellContext.zenMode()) {
             int boxW = Math.max(12, width() - 2);
             int boxH = Math.max(12, height() - 2);
             boolean hover = ChromeText.hit(mouseX, mouseY, 0, 0, width(), height());
-            if (dark) {
-                OreUiPaint.raisedCard(canvas, 1, 1, boxW, boxH, palette, hover, true);
-            } else {
-                canvas.texture(
-                    hover ? OreUiTextures.Light.railActiveHover : OreUiTextures.Light.railActive,
-                    1,
-                    1,
-                    boxW,
-                    boxH
-                );
-            }
+            OreUiPaint.selectedSolid(canvas, 1, 1, boxW, boxH, palette, hover);
             int drawSize = Math.min(14, Math.max(8, Math.min(boxW, boxH) - 8));
             int drawX = 1 + (boxW - drawSize) / 2;
             int drawY = 1 + Math.max(2, (boxH - 2 - drawSize) / 2);
@@ -276,17 +267,7 @@ public class LeftModeRailWidget extends Widget implements OreUiTooltipProvider {
         int glideY = Math.round(activeTileY.update(targetActiveY, 20f));
         boolean activeHover = ChromeText.hit(mouseX, mouseY, tileX, targetActiveY, tileW, tileH);
         if (glideY + tileH <= height() + 4) {
-            if (dark) {
-                OreUiPaint.raisedCard(canvas, tileX, glideY, tileW, tileH, palette, activeHover, true);
-            } else {
-                canvas.texture(
-                    activeHover ? OreUiTextures.Light.railActiveHover : OreUiTextures.Light.railActive,
-                    tileX,
-                    glideY,
-                    tileW,
-                    tileH
-                );
-            }
+            OreUiPaint.selectedSolid(canvas, tileX, glideY, tileW, tileH, palette, activeHover);
         }
         for (int index = 0; index < modes.length; index++) {
             WorkbenchMode mode = modes[index];
@@ -298,11 +279,7 @@ public class LeftModeRailWidget extends Widget implements OreUiTooltipProvider {
             int tileY = Math.max(2, y - 3);
             boolean hover = ChromeText.hit(mouseX, mouseY, tileX, tileY, tileW, tileH);
             if (!active && hover) {
-                if (dark) {
-                    OreUiPaint.raisedButton(canvas, tileX, tileY, tileW, tileH, palette, false, true, false, false);
-                } else {
-                    canvas.texture(OreUiTextures.Light.railHover, tileX, tileY, tileW, tileH);
-                }
+                OreUiPaint.raisedButton(canvas, tileX, tileY, tileW, tileH, palette, false, true, false, false);
             }
             int drawIconSize = Math.min(16, iconSize);
             int drawX = tileX + Math.max(2, (tileW - drawIconSize) / 2);

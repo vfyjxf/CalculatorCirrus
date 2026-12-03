@@ -2,12 +2,16 @@ package dev.vfyjxf.cirrus.api.recipe.projection.display;
 
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.ValueContent;
+import dev.vfyjxf.cirrus.api.recipe.projection.ComponentInheritanceSpec;
 import dev.vfyjxf.cirrus.api.recipe.projection.GridSpec;
+import dev.vfyjxf.cirrus.api.recipe.projection.HeuristicCandidate;
+import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionKeys;
 import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionPlugin;
 import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionSlot;
 import dev.vfyjxf.cirrus.api.recipe.projection.RecipeProjection;
 import dev.vfyjxf.cirrus.api.recipe.projection.SlotAddress;
 import dev.vfyjxf.cirrus.api.recipe.projection.SlotChannel;
+import dev.vfyjxf.cirrus.api.recipe.projection.ToolRepairSpec;
 import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ChangeReason;
 import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.GridDiff;
 import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.PipelineStepTrace;
@@ -454,16 +458,25 @@ public record ProjectionDisplayModel(
                 null
             );
         }
+        String metaBadge;
         String metaSummary;
         @Nullable
         SlotAddress target;
         if (change instanceof ProjectionChange.AttributeChange ac) {
             target = ac.targetSlot();
-            metaSummary = ac.key().id().path() + " = " + (ac.after() == null ? "removed" : ac.after());
+            if (ac.key().equals(ProjectionKeys.heuristicCandidates)) {
+                metaBadge = "HINT";
+                metaSummary = formatMetaValue(ac.after());
+            } else {
+                metaBadge = "ATTR";
+                String keyName = humanizePathTail(ac.key().id().path());
+                metaSummary = keyName + ": " + (ac.after() == null ? "removed" : formatMetaValue(ac.after()));
+            }
         } else {
             ProjectionChange.TagChange tc = (ProjectionChange.TagChange) change;
             target = tc.targetSlot();
-            metaSummary = (tc.added() ? "+" : "-") + tc.tag().path();
+            metaBadge = tc.added() ? "+TAG" : "-TAG";
+            metaSummary = humanizePathTail(tc.tag().path());
         }
         return new ChangeRow(
             null,
@@ -472,12 +485,81 @@ public record ProjectionDisplayModel(
             null,
             null,
             null,
-            metaSummary,
+            metaBadge,
             Lists.immutable.of(step.effectId()),
             Lists.immutable.of(step.plugin()),
             1,
             metaSummary
         );
+    }
+
+    private static String formatMetaValue(@Nullable Object value) {
+        if (value == null) {
+            return "(none)";
+        }
+        if (value instanceof SlotAddress addr) {
+            String side = addr.channel() == SlotChannel.input ? "IN " : "OUT ";
+            return side + addr.shortLabel();
+        }
+        if (value instanceof HeuristicCandidate c) {
+            String slotPart = c.slotAddress() == null ? "Recipe" : formatMetaValue(c.slotAddress());
+            return humanizePathTail(c.kind().name()) + " (" + slotPart + ")";
+        }
+        if (value instanceof List<?> list) {
+            if (list.isEmpty()) {
+                return "(none)";
+            }
+            StringBuilder sb = new StringBuilder();
+            int limit = Math.min(2, list.size());
+            for (int i = 0; i < limit; i++) {
+                if (i > 0) {
+                    sb.append(", ");
+                }
+                sb.append(formatMetaValue(list.get(i)));
+            }
+            if (list.size() > limit) {
+                sb.append(" (+").append(list.size() - limit).append(')');
+            }
+            return sb.toString();
+        }
+        if (value instanceof ComponentInheritanceSpec spec) {
+            return formatMetaValue(spec.sourceSlot()) + " \u00b7 " + humanizePathTail(spec.damagePolicy().name());
+        }
+        if (value instanceof ToolRepairSpec spec) {
+            int pct = Math.round(spec.restoreFraction() * 100f);
+            return humanizePathTail(spec.mode().name()) + (pct > 0 ? " " + pct + "%" : "");
+        }
+        if (value instanceof Namespace ns) {
+            return humanizePathTail(ns.path());
+        }
+        return String.valueOf(value);
+    }
+
+    private static String humanizePathTail(String raw) {
+        int slash = raw.lastIndexOf('/');
+        String tail = slash >= 0 && slash + 1 < raw.length() ? raw.substring(slash + 1) : raw;
+        String cleaned = tail.replace('_', ' ').replace('-', ' ').trim();
+        if (cleaned.isEmpty()) {
+            return raw;
+        }
+        StringBuilder sb = new StringBuilder(cleaned.length() + 4);
+        boolean capNext = true;
+        for (int i = 0; i < cleaned.length(); i++) {
+            char c = cleaned.charAt(i);
+            if (c == ' ') {
+                sb.append(c);
+                capNext = true;
+            } else if (capNext) {
+                sb.append(Character.toUpperCase(c));
+                capNext = false;
+            } else {
+                if (Character.isUpperCase(c) && i > 0 && cleaned.charAt(i - 1) != ' ') {
+                    sb.append(' ');
+                }
+                sb.append(c);
+            }
+        }
+        return sb.toString();
     }
 
     private record StepChangePair(PipelineStepTrace step, ProjectionChange change) {}

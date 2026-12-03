@@ -21,9 +21,23 @@ cirrus:
       calculator_cirrus:
         input:
           durability_cost: Durability Cost
+          durability_to_energy: Powered Durability Variant
+          fluid_container_return_fold: Fluid Container Return Fold
           fluid_container_unpack: Fluid Container Unpack
+          non_consumed_catalyst: Non-Consumed Catalyst
+          powered_tool_cost: Powered Tool Energy Cost
+          powered_tool_to_energy: Powered Tool to Energy
+          unbreakable_tool_reduction: Unbreakable & Unbreaking Tool
         output:
+          component_inheritance: Component Inheritance & Upgrade
           guaranteed: Guaranteed Output
+        recipe:
+          chance_normalization: Bulk Chance Normalization
+          heuristic_discovery: Heuristic Candidate Discovery
+          machine_overclock: Machine Overclock
+          parallel_batch_scaling: Parallel Batch Scaling
+          tool_repair: Tool Repair
+          user_rule_overrides: User Content & Slot Overrides
   system:
     calculator_cirrus:
       debug_projection: Debug Projection
@@ -49,6 +63,16 @@ cirrus:
         water_conversion: Water & Mud
   ui:
     projection:
+      attr:
+        chance_scale_factor: Batch Scale Factor
+        component_inheritance: Component Inheritance
+        durability_cost: Durability Cost
+        fe_per_durability: FE / Durability
+        heuristic_candidates: Discovered Hints
+        tool_energy_capacity: Tool Energy Capacity
+        tool_energy_cost: Powered Tool Cost
+        tool_repair: Tool Repair
+        upgrade_source_slot: Upgrade Source
       badge_active: ACTIVE
       badge_active_changes: ACTIVE +%s
       badge_all_changes: ALL +%s
@@ -68,6 +92,9 @@ cirrus:
       bind_system_tip: Use this projection variant by default for all recipes in this system (click again to clear)
       catalyst_suffix: (catalyst)
       changes_plus: '+%s changes'
+      data_updated: 'data updated: %s'
+      data_updated_generic: data updated
+      discovery_title: Discovery & Slot Rules
       dur_unit: dur
       durability_label: Durability
       durability_per_craft: '-%s / craft'
@@ -76,21 +103,134 @@ cirrus:
       empty_value: (empty)
       fluid_container: Fluid Container
       guard_failed: Guard failed
+      heuristic:
+        conf_high: HIGH
+        conf_high_long: High Confidence
+        conf_medium: REVIEW
+        conf_medium_long: Needs Review
+        dismiss_tip: Dismiss this hint for this slot
+        kind:
+          catalyst: Catalyst Candidate
+          chanceNormalization: Bulk Chance Candidate
+          componentInheritance: Component Upgrade Candidate
+          durabilityTool: Durability Tool Candidate
+          fluidContainer: Fluid Container Candidate
+          poweredTool: Powered Tool Candidate
+          toolRepair: Tool Repair Candidate
+        kind_short:
+          catalyst: Catalyst
+          chanceNormalization: Bulk Chance
+          componentInheritance: Component Upgrade
+          durabilityTool: Durability Tool
+          fluidContainer: Fluid Container
+          poweredTool: Powered Tool
+          toolRepair: Tool Repair
+        pipeline_footer: Review, apply, or dismiss in the right panel
+        reason:
+          component_upgrade: Input and output are different damageable equipment items
+          damageable_tool: Single damageable tool input not appearing in outputs
+          fluid_container: Input holds an unpackable fluid via NeoForge FluidHandler
+          fluid_pair: Filled fluid container input paired with matching empty container output
+          powered_tool: Input exposes Forge Energy storage (IEnergyStorage)
+          powered_variant_tool: Electric variant of a damageable tool (supports both durability and FE)
+          probabilistic_slots: Recipe contains probabilistic (<100%) outputs or inputs
+          self_remainder_tool: Tool returns itself as a crafting remainder after use
+          tool_repair: Same damageable item in input and output with extra material slot
+        scope_content: By Item (All Recipes)
+        scope_recipe: This Recipe / Slot
       kind_tag: Tag
       kind_variants: Variants
       kv_active_effects: Active Effects
       kv_after: After
       kv_before: Before
       kv_durability_cost: Durability Cost
+      kv_energy_tool_cost: Powered Tool Energy
       kv_effect: Effect
       kv_effects: Effects
       kv_moved_from: Moved From
       kv_plugin: Plugin
       kv_reason: Reason
+      kv_scope: Scope
+      kv_target: Target
       kv_tool_life: Tool Life
       kv_total_changes: Total Changes
       no_edits: No edits
       none_value: (none)
+      opt:
+        auto_apply_heuristics: Auto-Apply High-Confidence Heuristics
+        auto_apply_heuristics.desc: Automatically promote high-confidence heuristic tools and fluid containers in the prepare stage
+        auto_fold_fluid_containers: Auto-Fold Fluid Container Returns
+        auto_fold_fluid_containers.desc: Automatically fold paired filled-container inputs and empty-container outputs into fluid + container catalyst
+        chance_max_scale: Max Chance Batch Scale
+        chance_max_scale.desc: Maximum integer batch multiplier used when averaging probabilistic slots
+        chance_min_batch: Min Batch Size for Chance Normalization
+        chance_min_batch.desc: Minimum craft batch count required before probabilistic normalization activates
+        chance_min_percent: Min Chance Cutoff (%)
+        chance_min_percent.desc: Drops rarer than this percentage are stripped instead of averaged in bulk mode
+        chance_mode: Bulk Chance
+        chance_mode.desc: Handle probabilistic outputs/inputs for large batches (Off, Strip, or Expected Average)
+        chance_mode.average: Average
+        chance_mode.off: 'Off'
+        chance_mode.strip: Strip
+        convert_powered_durability: Convert Powered Durability Variants to FE
+        convert_powered_durability.desc: Automatically convert durability-consuming tools that expose IEnergyStorage into Forge Energy cost
+        energy_multiplier: Machine Energy Multiplier (%)
+        energy_multiplier.desc: Scales recipe Forge Energy (FE) consumption by this percentage
+        fe_per_durability: FE per Durability Point
+        fe_per_durability.desc: Forge Energy consumed per 1 point of durability when an electric tool replaces a durability tool
+        parallel_batch: Parallel Batch Factor
+        parallel_batch.desc: Scales consumed inputs, outputs, and energy for parallel machine batches while keeping time fixed
+        powered_tool_mode: Powered Tool Representation
+        powered_tool_mode.desc: Keep electric tools as tool-charge slots or unpack them into catalyst + FE input
+        powered_tool_mode.tool_charge: Tool Internal Charge
+        powered_tool_mode.unpack_to_energy: Unpack to Catalyst + FE
+        repair_auto_scale_material: Auto-Scale Repair Material
+        repair_auto_scale_material.desc: Automatically scale repair material count to match incoming tool damage
+        speed_multiplier: Machine Speed Multiplier (%)
+        speed_multiplier.desc: Scales recipe processing speed (200% halves processing ticks)
+        tool_unbreaking: Assumed Tool Unbreaking Level
+        tool_unbreaking.desc: Reduces multi-point tool durability costs using this assumed Unbreaking level
+        unbreakable_catalyst: Treat Unbreakable Tools as Catalysts
+        unbreakable_catalyst.desc: Promote Unbreakable durability tools to non-consumed catalysts
+      override:
+        action:
+          catalyst: Catalyst
+          catalyst.desc: Mark input as a non-consumed catalyst (0% consumption)
+          componentInheritance: Inherit Data
+          componentInheritance.desc: Copy data components (enchants, name, damage) from this input to output
+          durabilityToEnergy: Durability → FE
+          durabilityToEnergy.desc: Electric variant of a durability tool — base durability converted via FE/Dur rate
+          durabilityTool: Durability
+          durabilityTool.desc: Reusable tool consuming N durability points per craft
+          fluidContainer: Fluid Container
+          fluidContainer.desc: Unpack filled fluid container into fluid input + container catalyst
+          guaranteedOutput: Guaranteed Only
+          guaranteedOutput.desc: Strip all probabilistic (<100%) outputs from this recipe
+          poweredTool: Powered FE
+          poweredTool.desc: Pure electric tool consuming N Forge Energy (FE) per craft
+          toolRepair: Tool Repair
+          toolRepair.desc: Treat recipe as a tool repair restoring N% durability per material
+        active_title: Active Rules
+        apply_recipe: Apply to Recipe
+        apply_recipe_tip: Apply this recipe-wide rule to the current recipe
+        custom_title: Custom Rule
+        remove_tip: Click to remove this rule
+        save_item: By Item
+        save_item_tip: Apply to %s across every recipe using this item
+        save_slot: This Slot
+        save_slot_tip: Apply only to %s in this recipe
+        target_recipe_tip: Target the whole recipe (for recipe-wide rules like Guaranteed Only)
+        target_slot_tip: 'Target %1$s · %2$s (click to select)'
+        to_fe_tip: Convert this tool as an electric variant (Durability → FE)
+        unit_dur: dur
+        unit_dur_tip: Durability points consumed per craft
+        unit_fe: FE
+        unit_fe_tip: Forge Energy (FE) consumed per craft
+        unit_pct: '%'
+        unit_pct_tip: Durability percentage restored per repair material (1-100%)
+      scope_global: Global
+      scope_recipe: Recipe
+      scope_system: System
       profile_default_name: Default
       profile_delete_tip: Delete this projection variant
       profile_new_name: 'Variant #%s'
@@ -121,6 +261,16 @@ cirrus:
       status_removed: REMOVED
       status_transformed: TRANSFORMED
       status_unchanged: UNCHANGED
+      tag:
+        catalyst: Catalyst
+        component_upgrade: Component Upgrade
+        durability_tool: Durability Tool
+        fluid_container: Fluid Container
+        guaranteed_output: Guaranteed Output
+        powered_tool: Powered Tool
+        tool_repair: Tool Repair
+        upgrade_base: Upgrade Base
+        upgrade_result: Upgrade Result
       tool_life_value: '%1$s crafts / tool (%2$s max)'
       uses_per_tool: '%s uses/tool'
       verb_added: added
@@ -203,8 +353,8 @@ cirrus:
         folder_debug: Debug
         source_row_meta: '%1$s · %2$s recipes'
         sources_filter_all: All
-        sources_filter_disabled: Off
-        sources_filter_enabled: On
+        sources_filter_disabled: 'Off'
+        sources_filter_enabled: 'On'
         folder_world_interaction: World Interaction
         folder_footer: Click to filter · Click arrow or double-click to fold
         folder_minecraft: Minecraft

@@ -7,7 +7,10 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import dev.vfyjxf.cirrus.CirrusConstants;
 import dev.vfyjxf.cirrus.api.recipe.projection.ExecutionContext;
+import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionKeys;
+import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionOverrideSnapshot;
 import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionPlugin;
+import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionRuleOverride;
 import dev.vfyjxf.cirrus.api.recipe.projection.context.ProjectionContextOption;
 import dev.vfyjxf.cirrus.api.recipe.projection.context.ProjectionContexts;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -54,6 +57,9 @@ public final class ProjectionProfileStore {
     private final Map<String, ProjectionProfile> profiles = new LinkedHashMap<>();
     private final Map<Namespace, String> systemDefaultProfiles = new LinkedHashMap<>();
     private final Map<String, String> recipeDefaultProfiles = new LinkedHashMap<>();
+    private final Map<ResourceLocation, ProjectionRuleOverride> itemOverrides = new LinkedHashMap<>();
+    private final Map<ResourceLocation, ProjectionRuleOverride> tagOverrides = new LinkedHashMap<>();
+    private final Map<String, Map<String, ProjectionRuleOverride>> recipeOverrides = new LinkedHashMap<>();
     private final AtomicLong version = new AtomicLong(1L);
     private final CopyOnWriteArrayList<Runnable> listeners = new CopyOnWriteArrayList<>();
     private String activeProfileId = ProjectionProfile.defaultId;
@@ -173,15 +179,99 @@ public final class ProjectionProfileStore {
         return activeProfile();
     }
 
+    public synchronized ProjectionOverrideSnapshot overrideSnapshot() {
+        return new ProjectionOverrideSnapshot(itemOverrides, tagOverrides, recipeOverrides);
+    }
+
+    public void setItemOverride(ResourceLocation itemId, @Nullable ProjectionRuleOverride override) {
+        Checks.checkNotNull(itemId, "itemId");
+        boolean changed;
+        synchronized (this) {
+            if (override == null) {
+                changed = itemOverrides.remove(itemId) != null;
+            } else {
+                changed = !Objects.equals(itemOverrides.put(itemId, override), override);
+            }
+            if (!changed) {
+                return;
+            }
+            commitLocked();
+        }
+        notifyListeners();
+    }
+
+    public void setTagOverride(ResourceLocation tagId, @Nullable ProjectionRuleOverride override) {
+        Checks.checkNotNull(tagId, "tagId");
+        boolean changed;
+        synchronized (this) {
+            if (override == null) {
+                changed = tagOverrides.remove(tagId) != null;
+            } else {
+                changed = !Objects.equals(tagOverrides.put(tagId, override), override);
+            }
+            if (!changed) {
+                return;
+            }
+            commitLocked();
+        }
+        notifyListeners();
+    }
+
+    public void setRecipeSlotOverride(
+        Namespace systemId,
+        ResourceLocation recipeId,
+        String slotKey,
+        @Nullable ProjectionRuleOverride override
+    ) {
+        Checks.checkNotNull(slotKey, "slotKey");
+        String recipeKey = recipeBindingKey(systemId, recipeId);
+        boolean changed;
+        synchronized (this) {
+            if (override == null) {
+                Map<String, ProjectionRuleOverride> map = recipeOverrides.get(recipeKey);
+                if (map == null) {
+                    return;
+                }
+                changed = map.remove(slotKey) != null;
+                if (map.isEmpty()) {
+                    recipeOverrides.remove(recipeKey);
+                }
+            } else {
+                Map<String, ProjectionRuleOverride> map = recipeOverrides.computeIfAbsent(
+                    recipeKey,
+                    ignored -> new LinkedHashMap<>()
+                );
+                changed = !Objects.equals(map.put(slotKey, override), override);
+            }
+            if (!changed) {
+                return;
+            }
+            commitLocked();
+        }
+        notifyListeners();
+    }
+
+    public void clearRecipeOverrides(Namespace systemId, ResourceLocation recipeId) {
+        String recipeKey = recipeBindingKey(systemId, recipeId);
+        synchronized (this) {
+            if (recipeOverrides.remove(recipeKey) == null) {
+                return;
+            }
+            commitLocked();
+        }
+        notifyListeners();
+    }
+
     /**
-     * Captures a lock-free immutable snapshot of all profiles, bindings, and pre-built
+     * Captures a lock-free immutable snapshot of all profiles, bindings, overrides, and pre-built
      * {@link ExecutionContext} instances for fast parallel DAG compilation.
      */
     public synchronized CompiledContexts snapshotContexts(
         Collection<ProjectionPlugin> plugins,
         Collection<ProjectionContextOption<?>> options
     ) {
-        ExecutionContext root = ProjectionContexts.global();
+        ProjectionOverrideSnapshot overrides = overrideSnapshot();
+        ExecutionContext root = ProjectionContexts.global().set(ProjectionKeys.ruleOverrides, overrides);
         Map<String, ExecutionContext> contextsById = new LinkedHashMap<>(profiles.size() * 2);
         for (ProjectionProfile profile : profiles.values()) {
             contextsById.put(profile.id(), profile.applyTo(root, plugins, options));
@@ -411,6 +501,41 @@ public final class ProjectionProfileStore {
                     }
                 }
             }
+            if (root.has("itemOverrides") && root.get("itemOverrides").isJsonObject()) {
+                for (Map.Entry<String, JsonElement> ie : root.getAsJsonObject("itemOverrides").entrySet()) {
+                    ResourceLocation rl = ResourceLocation.tryParse(ie.getKey());
+                    ProjectionRuleOverride parsedOverride = parseRuleOverride(ie.getValue());
+                    if (rl != null && parsedOverride != null) {
+                        itemOverrides.put(rl, parsedOverride);
+                    }
+                }
+            }
+            if (root.has("tagOverrides") && root.get("tagOverrides").isJsonObject()) {
+                for (Map.Entry<String, JsonElement> te : root.getAsJsonObject("tagOverrides").entrySet()) {
+                    ResourceLocation rl = ResourceLocation.tryParse(te.getKey());
+                    ProjectionRuleOverride parsedOverride = parseRuleOverride(te.getValue());
+                    if (rl != null && parsedOverride != null) {
+                        tagOverrides.put(rl, parsedOverride);
+                    }
+                }
+            }
+            if (root.has("recipeOverrides") && root.get("recipeOverrides").isJsonObject()) {
+                for (Map.Entry<String, JsonElement> re : root.getAsJsonObject("recipeOverrides").entrySet()) {
+                    if (!re.getValue().isJsonObject()) {
+                        continue;
+                    }
+                    Map<String, ProjectionRuleOverride> slotMap = new LinkedHashMap<>();
+                    for (Map.Entry<String, JsonElement> se : re.getValue().getAsJsonObject().entrySet()) {
+                        ProjectionRuleOverride parsedOverride = parseRuleOverride(se.getValue());
+                        if (parsedOverride != null) {
+                            slotMap.put(se.getKey(), parsedOverride);
+                        }
+                    }
+                    if (!slotMap.isEmpty()) {
+                        recipeOverrides.put(re.getKey(), slotMap);
+                    }
+                }
+            }
         } catch (IOException | RuntimeException e) {
             logger.warn("Failed loading projection profiles from {}: {}", storageFile, e.toString());
         }
@@ -459,10 +584,73 @@ public final class ProjectionProfileStore {
             }
             root.add("recipeDefaults", recObj);
 
+            if (!itemOverrides.isEmpty()) {
+                JsonObject itemObj = new JsonObject();
+                for (Map.Entry<ResourceLocation, ProjectionRuleOverride> ie : itemOverrides.entrySet()) {
+                    itemObj.add(ie.getKey().toString(), serializeRuleOverride(ie.getValue()));
+                }
+                root.add("itemOverrides", itemObj);
+            }
+            if (!tagOverrides.isEmpty()) {
+                JsonObject tagObj = new JsonObject();
+                for (Map.Entry<ResourceLocation, ProjectionRuleOverride> te : tagOverrides.entrySet()) {
+                    tagObj.add(te.getKey().toString(), serializeRuleOverride(te.getValue()));
+                }
+                root.add("tagOverrides", tagObj);
+            }
+            if (!recipeOverrides.isEmpty()) {
+                JsonObject recOverObj = new JsonObject();
+                for (Map.Entry<String, Map<String, ProjectionRuleOverride>> re : recipeOverrides.entrySet()) {
+                    if (re.getValue().isEmpty()) {
+                        continue;
+                    }
+                    JsonObject slotObj = new JsonObject();
+                    for (Map.Entry<String, ProjectionRuleOverride> se : re.getValue().entrySet()) {
+                        slotObj.add(se.getKey(), serializeRuleOverride(se.getValue()));
+                    }
+                    recOverObj.add(re.getKey(), slotObj);
+                }
+                root.add("recipeOverrides", recOverObj);
+            }
+
             Files.writeString(storageFile, gson.toJson(root), StandardCharsets.UTF_8);
         } catch (IOException e) {
             logger.warn("Failed saving projection profiles to {}: {}", storageFile, e.toString());
         }
+    }
+
+    private static JsonObject serializeRuleOverride(ProjectionRuleOverride rule) {
+        JsonObject obj = new JsonObject();
+        obj.addProperty("action", rule.action().name());
+        if (rule.value() > 0L) {
+            obj.addProperty("value", rule.value());
+        }
+        if (rule.secondaryValue() > 0L) {
+            obj.addProperty("secondaryValue", rule.secondaryValue());
+        }
+        return obj;
+    }
+
+    private static @Nullable ProjectionRuleOverride parseRuleOverride(JsonElement element) {
+        if (element == null || !element.isJsonObject()) {
+            return null;
+        }
+        JsonObject obj = element.getAsJsonObject();
+        if (!obj.has("action") || !obj.get("action").isJsonPrimitive()) {
+            return null;
+        }
+        String actionName = obj.get("action").getAsString();
+        ProjectionRuleOverride.Action action;
+        try {
+            action = ProjectionRuleOverride.Action.valueOf(actionName);
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+        long val = obj.has("value") && obj.get("value").isJsonPrimitive() ? obj.get("value").getAsLong() : 0L;
+        long sec = obj.has("secondaryValue") && obj.get("secondaryValue").isJsonPrimitive()
+                ? obj.get("secondaryValue").getAsLong()
+                : 0L;
+        return new ProjectionRuleOverride(action, val, sec);
     }
 
     /**

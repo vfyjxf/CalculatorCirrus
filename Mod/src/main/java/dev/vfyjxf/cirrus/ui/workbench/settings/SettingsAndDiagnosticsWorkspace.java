@@ -375,8 +375,8 @@ public class SettingsAndDiagnosticsWorkspace extends CompositeWidget<Widget> {
         planner.addContent(
             switchRow(
                 CirrusLangs.Calculator.Settings.useLiveStock,
-                ExecutionOverlayClientConfig::calculatorUseLiveStock,
-                ExecutionOverlayClientConfig::setCalculatorUseLiveStock
+                ExecutionOverlayClientConfig::workbenchUseLiveStock,
+                ExecutionOverlayClientConfig::setWorkbenchUseLiveStock
             )
         );
         CirrusChoiceBoxWidget<ProgressionPreset> progressionChoice = new CirrusChoiceBoxWidget<ProgressionPreset>(
