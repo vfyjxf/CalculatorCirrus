@@ -11,7 +11,7 @@ import org.jetbrains.annotations.Range;
 public record TimeValue(long time) {
 
     public static TimeValue fromTick(@Range(from = 1, to = Integer.MAX_VALUE) int ticks) {
-        Checks.checkRange(ticks, 1, Integer.MAX_VALUE);
+        Checks.checkRangeClosed(ticks, 1, Integer.MAX_VALUE);
         return new TimeValue(ticks);
     }
 
