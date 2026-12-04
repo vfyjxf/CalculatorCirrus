@@ -108,12 +108,12 @@ public final class RecipeSemanticKeyBuilder {
         String firstMach = "none";
         dw.writeBytes(bytesMachPrefix);
         if (machCount == 1) {
-            firstMach = rawMachines.get(0).canonicalKey();
+            firstMach = c != null ? c.machineKey(rawMachines.get(0)) : rawMachines.get(0).canonicalKey();
             dw.writeString(firstMach);
         } else if (machCount > 1) {
             String[] machines = new String[machCount];
             for (int i = 0; i < machCount; i++) {
-                machines[i] = rawMachines.get(i).canonicalKey();
+                machines[i] = c != null ? c.machineKey(rawMachines.get(i)) : rawMachines.get(i).canonicalKey();
             }
             Arrays.sort(machines);
             firstMach = machines[0];
@@ -655,6 +655,7 @@ public final class RecipeSemanticKeyBuilder {
         private final ConcurrentHashMap<BatchCache.CandListKey, SortedCandBytes> byContent = new ConcurrentHashMap<>(1024);
         private final ConcurrentHashMap<Namespace, String> nsStrings = new ConcurrentHashMap<>(256);
         private final ConcurrentHashMap<TagKey<?>, String> tagStrings = new ConcurrentHashMap<>(256);
+        private final ConcurrentHashMap<MachineEntry, String> machineKeys = new ConcurrentHashMap<>(256);
         private final ConcurrentHashMap<LineageKey, String> lineageByKey = new ConcurrentHashMap<>(1024);
 
         String namespaceString(Namespace ns) {
@@ -663,6 +664,14 @@ public final class RecipeSemanticKeyBuilder {
 
         String tagString(TagKey<?> tag) {
             return tagStrings.computeIfAbsent(tag, PlanningTagKeys::canonicalString);
+        }
+
+        String machineKey(MachineEntry entry) {
+            String cached = machineKeys.get(entry);
+            if (cached != null) {
+                return cached;
+            }
+            return machineKeys.computeIfAbsent(entry, MachineEntry::canonicalKey);
         }
 
         String lineageString(LineageKey key) {
@@ -697,6 +706,7 @@ public final class RecipeSemanticKeyBuilder {
         private final @Nullable Map<CandListKey, SortedCandBytes> byContent;
         private final Map<Namespace, String> nsStrings = new HashMap<>(128);
         private final Map<TagKey<?>, String> tagStrings = new HashMap<>(128);
+        private final IdentityHashMap<MachineEntry, String> machineKeysById = new IdentityHashMap<>(128);
         private final Map<LineageKey, String> lineageByKey = new HashMap<>(256);
 
         public BatchCache() {
@@ -706,6 +716,16 @@ public final class RecipeSemanticKeyBuilder {
         public BatchCache(@Nullable SharedCache shared) {
             this.shared = shared;
             this.byContent = shared == null ? new HashMap<>(1024) : null;
+        }
+
+        String machineKey(MachineEntry entry) {
+            String cached = machineKeysById.get(entry);
+            if (cached != null) {
+                return cached;
+            }
+            String val = shared != null ? shared.machineKey(entry) : entry.canonicalKey();
+            machineKeysById.put(entry, val);
+            return val;
         }
 
         String namespaceString(Namespace ns) {

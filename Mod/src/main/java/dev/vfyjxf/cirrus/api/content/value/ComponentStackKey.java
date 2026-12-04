@@ -32,10 +32,13 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class ComponentStackKey implements Comparable<ComponentStackKey> {
 
     private static final int patchSuffixCacheCap = 1 << 16;
+    private static final int baseKeyCacheCapPerType = 1 << 16;
     private static final ConcurrentHashMap<DataComponentPatch, String> patchSuffixCache = new ConcurrentHashMap<>(1024);
+    private static final ConcurrentHashMap<StackType<?, ?>, ConcurrentHashMap<Object, String>> baseKeyCacheByType = new ConcurrentHashMap<>(8);
 
     public static void clearPatchSuffixCache() {
         patchSuffixCache.clear();
+        baseKeyCacheByType.clear();
     }
 
     private final StackType<?, ?> type;
@@ -184,8 +187,7 @@ public final class ComponentStackKey implements Comparable<ComponentStackKey> {
         if (cached != null) {
             return cached;
         }
-        String idStr = displayId();
-        String base = contentTypeId() + "|" + idStr;
+        String base = cachedBaseKey();
         DataComponentPatch patch = stack.componentsPatch();
         if (patch.isEmpty()) {
             cachedCanonicalKey = base;
@@ -197,22 +199,52 @@ public final class ComponentStackKey implements Comparable<ComponentStackKey> {
         return computed;
     }
 
+    private String cachedBaseKey() {
+        ConcurrentHashMap<Object, String> byContent = baseKeyCacheByType.get(type);
+        if (byContent == null) {
+            byContent = baseKeyCacheByType.computeIfAbsent(type, k -> new ConcurrentHashMap<>(2048));
+        }
+        String existing = byContent.get(content);
+        if (existing != null) {
+            return existing;
+        }
+        String computed = contentTypeId() + "|" + displayId();
+        if (byContent.size() < baseKeyCacheCapPerType) {
+            String prev = byContent.putIfAbsent(content, computed);
+            if (prev != null) {
+                return prev;
+            }
+        }
+        return computed;
+    }
+
     private static String cachedPatchSuffix(DataComponentPatch patch) {
         String cached = patchSuffixCache.get(patch);
         if (cached != null) {
             return cached;
         }
-        String computed = computePatchSuffix(patch);
-        if (patchSuffixCache.size() > patchSuffixCacheCap) {
-            patchSuffixCache.clear();
+        if (patchSuffixCache.size() < patchSuffixCacheCap) {
+            return patchSuffixCache.computeIfAbsent(patch, ComponentStackKey::computePatchSuffix);
         }
-        patchSuffixCache.putIfAbsent(patch, computed);
-        return computed;
+        return computePatchSuffix(patch);
     }
 
     private static String computePatchSuffix(DataComponentPatch patch) {
+        var entries = patch.entrySet();
+        if (entries.size() == 1) {
+            Map.Entry<DataComponentType<?>, Optional<?>> single = entries.iterator().next();
+            DataComponentType<?> compType = single.getKey();
+            if (compType == null || compType.isTransient()) {
+                return "";
+            }
+            ResourceLocation compLoc = BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(compType);
+            String compKey = compLoc != null ? compLoc.toString() : compType.getClass().getName();
+            Optional<?> val = single.getValue();
+            String valStr = val.map(Object::toString).orElse("!<removed>");
+            return "|" + compKey + "=" + valStr;
+        }
         TreeMap<String, String> sortedPatch = new TreeMap<>();
-        for (Map.Entry<DataComponentType<?>, Optional<?>> entry : patch.entrySet()) {
+        for (Map.Entry<DataComponentType<?>, Optional<?>> entry : entries) {
             DataComponentType<?> compType = entry.getKey();
             if (compType == null || compType.isTransient()) {
                 continue;

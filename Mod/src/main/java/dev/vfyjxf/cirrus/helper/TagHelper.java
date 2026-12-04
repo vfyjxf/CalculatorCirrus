@@ -56,6 +56,19 @@ public final class TagHelper {
         return findIndexedTag(tagType, holders.size(), holders);
     }
 
+    public static <T> @Nullable TagKey<T> findTagMatchContents(
+        TagType<T> tagType,
+        @Unmodifiable Collection<? extends T> contents
+    ) {
+        if (contents.isEmpty()) return null;
+        ContentType<T> contentType = tagType.contentType();
+        HashSet<Holder<?>> holders = new HashSet<>(contents.size());
+        for (T content : contents) {
+            holders.add(contentType.getHolder(content));
+        }
+        return findIndexedTag(tagType, holders.size(), holders);
+    }
+
     @SuppressWarnings("unchecked")
     private static <T> TagKey<T>[] allTags(TagType<T> tagType) {
         CacheKey key = new CacheKey(tagType.typeId(), tagType.registryKey().location());

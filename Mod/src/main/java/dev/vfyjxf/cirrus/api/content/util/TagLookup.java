@@ -30,6 +30,13 @@ public sealed interface TagLookup<T> permits TagLookupImpl {
         return TagHelper.findTagMatchStacks(tagType, stacks);
     }
 
+    static <T> @Nullable TagKey<T> findTagMatchContents(
+        TagType<T> tagType,
+        @Unmodifiable Collection<? extends T> contents
+    ) {
+        return TagHelper.findTagMatchContents(tagType, contents);
+    }
+
     static <T> TagLookup<T> create(TagType<T> tagType) {
         return new TagLookupImpl<>(tagType);
     }

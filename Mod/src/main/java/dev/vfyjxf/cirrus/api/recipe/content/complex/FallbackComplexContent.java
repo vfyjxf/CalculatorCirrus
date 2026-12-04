@@ -165,9 +165,15 @@ public class FallbackComplexContent implements ComplexContent {
         };
     }
 
+    private static final ContentDomain itemDomain = ContentDomain.ofType(CirrusTypes.Contents.item);
+
+    private boolean testItemStack(ContentStack<?, ?> stack) {
+        return stack.value() instanceof ItemStack itemStack && ingredient.test(itemStack);
+    }
+
     @Override
     public ContentDomain contentDomain() {
-        return ContentDomain.ofType(CirrusTypes.Contents.item);
+        return itemDomain;
     }
 
     @Override
@@ -177,10 +183,14 @@ public class FallbackComplexContent implements ComplexContent {
             simple = ingredient.isSimple();
         } catch (RuntimeException | LinkageError ignored) {}
         if (simple) {
-            lookup.forEachMatchingObjectInType(CirrusTypes.Contents.item, this::satisfy, sink);
+            lookup.forEachMatchingObjectInType(CirrusTypes.Contents.item, this::testItemStack, sink);
             return;
         }
-        ComplexContent.super.resolveAgainst(lookup, sink);
+        lookup.forEachInDomain(itemDomain, stack -> {
+            if (testItemStack(stack)) {
+                sink.accept(stack);
+            }
+        });
     }
 
     @Override
@@ -190,9 +200,9 @@ public class FallbackComplexContent implements ComplexContent {
             simple = ingredient.isSimple();
         } catch (RuntimeException | LinkageError ignored) {}
         if (simple) {
-            return lookup.anyMatchingObjectInType(CirrusTypes.Contents.item, this::satisfy);
+            return lookup.anyMatchingObjectInType(CirrusTypes.Contents.item, this::testItemStack);
         }
-        return ComplexContent.super.hasAnyMatchAgainst(lookup);
+        return lookup.anyInDomain(itemDomain, this::testItemStack);
     }
 
     @Override
