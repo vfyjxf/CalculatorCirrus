@@ -5,6 +5,7 @@ import dev.vfyjxf.cirrus.api.planning.graph.RawIngredientSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawOutputSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawRecipeRecord;
 import dev.vfyjxf.cirrus.api.planning.model.PlanningTagKeys;
+import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeSemanticKey;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -12,6 +13,7 @@ import net.minecraft.tags.TagKey;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.charset.StandardCharsets;
+import java.security.DigestException;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -47,6 +49,33 @@ public final class RecipeSemanticKeyBuilder {
     private static final byte[] bytesShortCatPrefix = "C:".getBytes(StandardCharsets.UTF_8);
     private static final byte[] bytesShortInPrefix = "I:".getBytes(StandardCharsets.UTF_8);
     private static final byte[] bytesShortPredPrefix = "|p=".getBytes(StandardCharsets.UTF_8);
+    private static final char[] hexDigits = "0123456789abcdef".toCharArray();
+
+    private static final int commonPrefixLimit = 64;
+    private static final String[][][] commonBuildPrefixes;
+    private static final String[][] commonIoPrefixes;
+
+    static {
+        SlotMatchMode[] modes = SlotMatchMode.values();
+        commonBuildPrefixes = new String[2][modes.length][commonPrefixLimit + 1];
+        for (int cat = 0; cat < 2; cat++) {
+            String head = cat == 1 ? "CAT:" : "IN:";
+            for (SlotMatchMode m : modes) {
+                int mi = m.ordinal();
+                String tail = ":" + m.name() + ":-:";
+                for (int amt = 0; amt <= commonPrefixLimit; amt++) {
+                    commonBuildPrefixes[cat][mi][amt] = head + amt + tail;
+                }
+            }
+        }
+        commonIoPrefixes = new String[2][commonPrefixLimit + 1];
+        for (int cat = 0; cat < 2; cat++) {
+            String head = cat == 1 ? "C:" : "I:";
+            for (int amt = 0; amt <= commonPrefixLimit; amt++) {
+                commonIoPrefixes[cat][amt] = head + amt + ":";
+            }
+        }
+    }
 
     private static final SortedCandBytes emptyCands = new SortedCandBytes(new byte[0], true, "");
 
@@ -142,11 +171,10 @@ public final class RecipeSemanticKeyBuilder {
         }
         dw.writeByte((byte) ']');
 
-        String hex = RecipeSemanticKey.toHex(dw.digest());
-        String lineage = sysStr + "|inCount=" + inCount + "|outCount=" + outCount + "|mach=" + firstMach;
-        if (c != null) {
-            lineage = c.internLineage(lineage);
-        }
+        String hex = dw.digestHex();
+        String lineage = c != null
+                ? c.lineageString(sysStr, inCount, outCount, firstMach)
+                : (sysStr + "|inCount=" + inCount + "|outCount=" + outCount + "|mach=" + firstMach);
         return RecipeSemanticKey.ofDigest(record.systemId(), hex, lineage);
     }
 
@@ -199,7 +227,7 @@ public final class RecipeSemanticKeyBuilder {
             }
         }
         dw.writeByte((byte) ']');
-        return RecipeSemanticKey.toHex(dw.digest());
+        return dw.digestHex();
     }
 
     private static void updateBuildInputSlot(
@@ -237,30 +265,41 @@ public final class RecipeSemanticKeyBuilder {
     }
 
     private static SlotToken buildSlotToken(RawIngredientSlot in, @Nullable BatchCache cache) {
-        String prefix = (in.catalyst() ? "CAT:" : "IN:")
-                + in.amount()
-                + ":" + in.matchMode().name()
-                + ":" + tagTokenOf(in, cache)
-                + ":";
+        long amt = in.amount();
+        String prefix;
+        if (in.tagKey().isEmpty() && amt >= 0L && amt <= commonPrefixLimit) {
+            prefix = commonBuildPrefixes[in.catalyst() ? 1 : 0][in.matchMode().ordinal()][(int) amt];
+        } else {
+            prefix = (in.catalyst() ? "CAT:" : "IN:")
+                    + amt
+                    + ":" + in.matchMode().name()
+                    + ":" + tagTokenOf(in, cache)
+                    + ":";
+        }
         String suffix = in.predicate().isPresent() ? "|pred=" + in.predicate().get().semanticSignature() : "";
         List<ComponentStackKey> cands = in.candidates();
-        if (cands.isEmpty()) {
+        int csz = cands.size();
+        if (csz == 0) {
             return new SlotToken(prefix, "", null, suffix);
         }
-        if (cands.size() == 1) {
+        if (csz == 1) {
             return new SlotToken(prefix, cands.get(0).canonicalKey(), null, suffix);
         }
         return new SlotToken(prefix, null, resolveCandBytes(cands, cache), suffix);
     }
 
     private static SlotToken ioSlotToken(RawIngredientSlot in, @Nullable BatchCache cache) {
-        String prefix = (in.catalyst() ? "C:" : "I:") + in.amount() + ":";
+        long amt = in.amount();
+        String prefix = (amt >= 0L && amt <= commonPrefixLimit)
+                ? commonIoPrefixes[in.catalyst() ? 1 : 0][(int) amt]
+                : ((in.catalyst() ? "C:" : "I:") + amt + ":");
         String suffix = in.predicate().isPresent() ? "|p=" + in.predicate().get().semanticSignature() : "";
         List<ComponentStackKey> cands = in.candidates();
-        if (cands.isEmpty()) {
+        int csz = cands.size();
+        if (csz == 0) {
             return new SlotToken(prefix, "", null, suffix);
         }
-        if (cands.size() == 1) {
+        if (csz == 1) {
             return new SlotToken(prefix, cands.get(0).canonicalKey(), null, suffix);
         }
         return new SlotToken(prefix, null, resolveCandBytes(cands, cache), suffix);
@@ -303,41 +342,78 @@ public final class RecipeSemanticKeyBuilder {
 
     private static SortedCandBytes computeCandBytes(List<ComponentStackKey> cands) {
         int sz = cands.size();
+        if (sz == 2) {
+            String k0 = cands.get(0).canonicalKey();
+            String k1 = cands.get(1).canonicalKey();
+            if (k0.compareTo(k1) > 0) {
+                String tmp = k0;
+                k0 = k1;
+                k1 = tmp;
+            }
+            int l0 = k0.length();
+            int l1 = k1.length();
+            byte[] out = new byte[l0 + 1 + l1];
+            boolean ascii = true;
+            for (int j = 0; j < l0; j++) {
+                char ch = k0.charAt(j);
+                if (ch >= 0x80) {
+                    ascii = false;
+                    break;
+                }
+                out[j] = (byte) ch;
+            }
+            if (ascii) {
+                out[l0] = (byte) ',';
+                int base = l0 + 1;
+                for (int j = 0; j < l1; j++) {
+                    char ch = k1.charAt(j);
+                    if (ch >= 0x80) {
+                        ascii = false;
+                        break;
+                    }
+                    out[base + j] = (byte) ch;
+                }
+                if (ascii) {
+                    return new SortedCandBytes(out, true, null);
+                }
+            }
+            String joined = k0 + "," + k1;
+            return new SortedCandBytes(joined.getBytes(StandardCharsets.UTF_8), false, joined);
+        }
         String[] keys = new String[sz];
         int totalChars = sz - 1;
-        boolean allAscii = true;
+        boolean sorted = true;
+        String prev = null;
         for (int i = 0; i < sz; i++) {
             String k = cands.get(i).canonicalKey();
             keys[i] = k;
+            totalChars += k.length();
+            if (sorted && prev != null && prev.compareTo(k) > 0) {
+                sorted = false;
+            }
+            prev = k;
+        }
+        if (!sorted) {
+            Arrays.sort(keys);
+        }
+        byte[] out = new byte[totalChars];
+        int pos = 0;
+        for (int i = 0; i < sz; i++) {
+            if (i > 0) {
+                out[pos++] = (byte) ',';
+            }
+            String k = keys[i];
             int len = k.length();
-            totalChars += len;
-            if (allAscii) {
-                for (int j = 0; j < len; j++) {
-                    if (k.charAt(j) >= 0x80) {
-                        allAscii = false;
-                        break;
-                    }
+            for (int j = 0; j < len; j++) {
+                char ch = k.charAt(j);
+                if (ch >= 0x80) {
+                    String joined = String.join(",", keys);
+                    return new SortedCandBytes(joined.getBytes(StandardCharsets.UTF_8), false, joined);
                 }
+                out[pos++] = (byte) ch;
             }
         }
-        Arrays.sort(keys);
-        if (allAscii) {
-            byte[] out = new byte[totalChars];
-            int pos = 0;
-            for (int i = 0; i < sz; i++) {
-                if (i > 0) {
-                    out[pos++] = (byte) ',';
-                }
-                String k = keys[i];
-                int len = k.length();
-                for (int j = 0; j < len; j++) {
-                    out[pos++] = (byte) k.charAt(j);
-                }
-            }
-            return new SortedCandBytes(out, true, null);
-        }
-        String joined = String.join(",", keys);
-        return new SortedCandBytes(joined.getBytes(StandardCharsets.UTF_8), false, joined);
+        return new SortedCandBytes(out, true, null);
     }
 
     /**
@@ -349,6 +425,8 @@ public final class RecipeSemanticKeyBuilder {
         private static final int capacity = 4096;
         private final byte[] buf = new byte[capacity];
         private final byte[] numBuf = new byte[24];
+        private final byte[] digestBuf = new byte[32];
+        private final char[] hexChars = new char[64];
         private @Nullable MessageDigest md;
         private int pos;
 
@@ -438,9 +516,20 @@ public final class RecipeSemanticKeyBuilder {
             pos += len;
         }
 
-        byte[] digest() {
+        String digestHex() {
             flush();
-            return Objects.requireNonNull(md).digest();
+            MessageDigest d = Objects.requireNonNull(md);
+            try {
+                d.digest(digestBuf, 0, 32);
+            } catch (DigestException e) {
+                return RecipeSemanticKey.toHex(d.digest());
+            }
+            for (int i = 0; i < 32; i++) {
+                int v = digestBuf[i] & 0xFF;
+                hexChars[i << 1] = hexDigits[v >>> 4];
+                hexChars[(i << 1) | 1] = hexDigits[v & 0x0F];
+            }
+            return new String(hexChars);
         }
     }
 
@@ -560,11 +649,13 @@ public final class RecipeSemanticKeyBuilder {
      * Thread-safe L2 cache shared across parallel normalization chunks and passes so large tag
      * candidate lists are sorted and UTF-8 encoded once per normalization instead of per chunk.
      */
+    private record LineageKey(String sysStr, int inCount, int outCount, String firstMach) {}
+
     public static final class SharedCache {
-        private final ConcurrentHashMap<BatchCache.CandListKey, SortedCandBytes> byContent = new ConcurrentHashMap<>(512);
+        private final ConcurrentHashMap<BatchCache.CandListKey, SortedCandBytes> byContent = new ConcurrentHashMap<>(1024);
         private final ConcurrentHashMap<Namespace, String> nsStrings = new ConcurrentHashMap<>(256);
         private final ConcurrentHashMap<TagKey<?>, String> tagStrings = new ConcurrentHashMap<>(256);
-        private final ConcurrentHashMap<String, String> lineageIntern = new ConcurrentHashMap<>(1024);
+        private final ConcurrentHashMap<LineageKey, String> lineageByKey = new ConcurrentHashMap<>(1024);
 
         String namespaceString(Namespace ns) {
             return nsStrings.computeIfAbsent(ns, Namespace::toString);
@@ -574,9 +665,15 @@ public final class RecipeSemanticKeyBuilder {
             return tagStrings.computeIfAbsent(tag, PlanningTagKeys::canonicalString);
         }
 
-        String internLineage(String lineage) {
-            String existing = lineageIntern.putIfAbsent(lineage, lineage);
-            return existing != null ? existing : lineage;
+        String lineageString(LineageKey key) {
+            String cached = lineageByKey.get(key);
+            if (cached != null) {
+                return cached;
+            }
+            return lineageByKey.computeIfAbsent(
+                key,
+                k -> k.sysStr + "|inCount=" + k.inCount + "|outCount=" + k.outCount + "|mach=" + k.firstMach
+            );
         }
 
         SortedCandBytes getOrComputeCandidates(List<ComponentStackKey> cands) {
@@ -585,9 +682,7 @@ public final class RecipeSemanticKeyBuilder {
             if (cached != null) {
                 return cached;
             }
-            SortedCandBytes computed = computeCandBytes(cands);
-            SortedCandBytes prev = byContent.putIfAbsent(contentKey, computed);
-            return prev != null ? prev : computed;
+            return byContent.computeIfAbsent(contentKey, ignored -> computeCandBytes(cands));
         }
     }
 
@@ -602,7 +697,7 @@ public final class RecipeSemanticKeyBuilder {
         private final @Nullable Map<CandListKey, SortedCandBytes> byContent;
         private final Map<Namespace, String> nsStrings = new HashMap<>(128);
         private final Map<TagKey<?>, String> tagStrings = new HashMap<>(128);
-        private final Map<String, String> lineageIntern = new HashMap<>(256);
+        private final Map<LineageKey, String> lineageByKey = new HashMap<>(256);
 
         public BatchCache() {
             this(null);
@@ -633,13 +728,16 @@ public final class RecipeSemanticKeyBuilder {
             return val;
         }
 
-        String internLineage(String lineage) {
-            String existing = lineageIntern.get(lineage);
+        String lineageString(String sysStr, int inCount, int outCount, String firstMach) {
+            LineageKey key = new LineageKey(sysStr, inCount, outCount, firstMach);
+            String existing = lineageByKey.get(key);
             if (existing != null) {
                 return existing;
             }
-            String canonical = shared != null ? shared.internLineage(lineage) : lineage;
-            lineageIntern.put(canonical, canonical);
+            String canonical = shared != null
+                    ? shared.lineageString(key)
+                    : (sysStr + "|inCount=" + inCount + "|outCount=" + outCount + "|mach=" + firstMach);
+            lineageByKey.put(key, canonical);
             return canonical;
         }
 
@@ -669,8 +767,8 @@ public final class RecipeSemanticKeyBuilder {
 
             CandListKey(List<ComponentStackKey> list) {
                 this.list = list;
-                int h = list.size();
                 int sz = list.size();
+                int h = sz;
                 for (int i = 0; i < sz; i++) {
                     h = 31 * h + list.get(i).hashCode();
                 }
@@ -692,6 +790,9 @@ public final class RecipeSemanticKeyBuilder {
                 }
                 List<ComponentStackKey> a = this.list;
                 List<ComponentStackKey> b = other.list;
+                if (a == b) {
+                    return true;
+                }
                 int sz = a.size();
                 if (sz != b.size()) {
                     return false;

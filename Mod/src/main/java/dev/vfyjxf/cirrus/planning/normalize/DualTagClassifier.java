@@ -9,6 +9,8 @@ import dev.vfyjxf.cirrus.api.planning.tag.RecipeTagAssignment;
 import dev.vfyjxf.cirrus.api.planning.tag.TagProvenance;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystemTags;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
+import it.unimi.dsi.fastutil.objects.Object2ByteOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
 import net.minecraft.resources.ResourceLocation;
 import org.jspecify.annotations.Nullable;
 
@@ -302,29 +304,40 @@ public final class DualTagClassifier {
      * per-normalization {@link LexicalCache}. Semantics are 100% identical to
      * {@code EnumSet.copyOf(tagSet(classify(record, mirrorDuplicate, suspectJei, hasReversePackingPartner)))}.
      */
-    static EnumSet<CanonicalRecipeTag> classifyTags(
+    private static final CanonicalRecipeTag[] canonicalTagValues = CanonicalRecipeTag.values();
+    private static final int bitJunkOrDuplicate = 1 << CanonicalRecipeTag.junkOrDuplicate.ordinal();
+    private static final int bitSuspiciousJei = 1 << CanonicalRecipeTag.suspiciousJei.ordinal();
+    private static final int bitResourceGeneration = 1 << CanonicalRecipeTag.resourceGeneration.ordinal();
+    private static final int bitCatalyticLoop = 1 << CanonicalRecipeTag.catalyticLoop.ordinal();
+    private static final int bitVariantSwap = 1 << CanonicalRecipeTag.variantSwap.ordinal();
+    private static final int bitRecolor = 1 << CanonicalRecipeTag.recolor.ordinal();
+    private static final int bitRecycling = 1 << CanonicalRecipeTag.recycling.ordinal();
+    private static final int bitPackingUnpacking = 1 << CanonicalRecipeTag.packingUnpacking.ordinal();
+    private static final int bitNormalProduction = 1 << CanonicalRecipeTag.normalProduction.ordinal();
+
+    static int classifyTagsMask(
         RawRecipeRecord record,
         boolean mirrorDuplicate,
         boolean suspectJei,
         boolean hasReversePackingPartner,
         LexicalCache cache
     ) {
-        EnumSet<CanonicalRecipeTag> tags = EnumSet.noneOf(CanonicalRecipeTag.class);
+        int mask = 0;
         Set<Namespace> sysTags = record.systemTags();
 
         if (mirrorDuplicate
                 || sysTags.contains(RecipeSystemTags.displayOnly)
                 || sysTags.contains(RecipeSystemTags.mirrorDuplicate)
                 || isDebugOrUnobtainableRecipe(record, cache)) {
-            tags.add(CanonicalRecipeTag.junkOrDuplicate);
+            mask |= bitJunkOrDuplicate;
         }
 
         if (suspectJei) {
-            tags.add(CanonicalRecipeTag.suspiciousJei);
+            mask |= bitSuspiciousJei;
         }
 
         if (sysTags.contains(RecipeSystemTags.resourceGen)) {
-            tags.add(CanonicalRecipeTag.resourceGeneration);
+            mask |= bitResourceGeneration;
         }
 
         List<RawOutputSlot> outputs = record.outputs();
@@ -342,7 +355,8 @@ public final class DualTagClassifier {
         boolean catalyticOverlap = false;
         boolean variantExchange = false;
         List<RawIngredientSlot> inputs = record.inputs();
-        for (int i = 0; i < inputs.size(); i++) {
+        int inSize = inputs.size();
+        for (int i = 0; i < inSize; i++) {
             RawIngredientSlot in = inputs.get(i);
             if (!in.catalyst()) {
                 hasConsumed = true;
@@ -370,23 +384,23 @@ public final class DualTagClassifier {
             }
         }
         if (catalyticOverlap) {
-            tags.add(CanonicalRecipeTag.catalyticLoop);
+            mask |= bitCatalyticLoop;
         } else if (!hasConsumed && outSize > 0) {
-            tags.add(CanonicalRecipeTag.resourceGeneration);
+            mask |= bitResourceGeneration;
         }
         if (variantExchange) {
-            tags.add(CanonicalRecipeTag.variantSwap);
+            mask |= bitVariantSwap;
         }
 
         if (hasConsumed && isRecolorRecipe(record, cache)) {
-            tags.add(CanonicalRecipeTag.recolor);
+            mask |= bitRecolor;
         }
 
         if (hasConsumed && isRecyclingRecipe(record, cache)) {
-            tags.add(CanonicalRecipeTag.recycling);
+            mask |= bitRecycling;
         }
 
-        if (hasReversePackingPartner && inputs.size() == 1 && outSize == 1) {
+        if (hasReversePackingPartner && inSize == 1 && outSize == 1) {
             RawIngredientSlot in = inputs.get(0);
             RawOutputSlot o = outputs.get(0);
             if (!in.catalyst()
@@ -395,17 +409,55 @@ public final class DualTagClassifier {
                 long a = in.amount();
                 long b = o.amount();
                 if ((a == 9L && b == 1L) || (a == 1L && b == 9L) || (a == 4L && b == 1L) || (a == 1L && b == 4L)) {
-                    tags.add(CanonicalRecipeTag.packingUnpacking);
+                    mask |= bitPackingUnpacking;
                 }
             }
         }
 
-        for (CanonicalRecipeTag existing : record.canonicalTags()) {
-            tags.add(existing);
+        Set<CanonicalRecipeTag> existingTags = record.canonicalTags();
+        if (!existingTags.isEmpty()) {
+            for (CanonicalRecipeTag existing : existingTags) {
+                mask |= (1 << existing.ordinal());
+            }
         }
 
-        if (tags.isEmpty() || (tags.size() == 1 && tags.contains(CanonicalRecipeTag.resourceGeneration))) {
-            tags.add(CanonicalRecipeTag.normalProduction);
+        if (mask == 0 || mask == bitResourceGeneration) {
+            mask |= bitNormalProduction;
+        }
+        return mask;
+    }
+
+    static Set<CanonicalRecipeTag> maskToTagSet(int mask) {
+        if (mask == 0) {
+            return Set.of();
+        }
+        if ((mask & (mask - 1)) == 0) {
+            return RawRecipeRecord.singletonTagSet(canonicalTagValues[Integer.numberOfTrailingZeros(mask)]);
+        }
+        EnumSet<CanonicalRecipeTag> tags = EnumSet.noneOf(CanonicalRecipeTag.class);
+        int rem = mask;
+        while (rem != 0) {
+            int bit = Integer.numberOfTrailingZeros(rem);
+            tags.add(canonicalTagValues[bit]);
+            rem &= rem - 1;
+        }
+        return tags;
+    }
+
+    static EnumSet<CanonicalRecipeTag> classifyTags(
+        RawRecipeRecord record,
+        boolean mirrorDuplicate,
+        boolean suspectJei,
+        boolean hasReversePackingPartner,
+        LexicalCache cache
+    ) {
+        int mask = classifyTagsMask(record, mirrorDuplicate, suspectJei, hasReversePackingPartner, cache);
+        EnumSet<CanonicalRecipeTag> tags = EnumSet.noneOf(CanonicalRecipeTag.class);
+        int rem = mask;
+        while (rem != 0) {
+            int bit = Integer.numberOfTrailingZeros(rem);
+            tags.add(canonicalTagValues[bit]);
+            rem &= rem - 1;
         }
         return tags;
     }
@@ -417,28 +469,32 @@ public final class DualTagClassifier {
     }
 
     private static boolean isRecolorRecipe(RawRecipeRecord record, @Nullable LexicalCache cache) {
-        for (RawOutputSlot output : record.outputs()) {
-            ColoredPath outPath = cache != null
-                    ? cache.coloredPath(output.resource().location())
-                    : ColoredPath.parse(output.resource().location());
+        List<RawOutputSlot> outputs = record.outputs();
+        List<RawIngredientSlot> inputs = record.inputs();
+        int outSz = outputs.size();
+        int inSz = inputs.size();
+        for (int oi = 0; oi < outSz; oi++) {
+            ResourceLocation outLoc = outputs.get(oi).resource().location();
+            ColoredPath outPath = cache != null ? cache.coloredPath(outLoc) : ColoredPath.parse(outLoc);
             if (outPath == null) {
                 continue;
             }
-            for (RawIngredientSlot input : record.inputs()) {
+            for (int ii = 0; ii < inSz; ii++) {
+                RawIngredientSlot input = inputs.get(ii);
                 if (input.catalyst()) {
                     continue;
                 }
                 List<ComponentStackKey> cands = input.candidates();
-                if (cache != null && cands.size() > 1) {
+                int csz = cands.size();
+                if (cache != null && csz > 1) {
                     if (cache.listHasDifferentColorForBase(cands, outPath.base(), outPath.color())) {
                         return true;
                     }
                     continue;
                 }
-                for (ComponentStackKey candidate : cands) {
-                    ColoredPath inPath = cache != null
-                            ? cache.coloredPath(candidate.location())
-                            : ColoredPath.parse(candidate.location());
+                for (int ci = 0; ci < csz; ci++) {
+                    ResourceLocation candLoc = cands.get(ci).location();
+                    ColoredPath inPath = cache != null ? cache.coloredPath(candLoc) : ColoredPath.parse(candLoc);
                     if (inPath != null
                             && !inPath.color().equals(outPath.color())
                             && inPath.base().equals(outPath.base())) {
@@ -455,14 +511,18 @@ public final class DualTagClassifier {
     }
 
     private static boolean isRecyclingRecipe(RawRecipeRecord record, @Nullable LexicalCache cache) {
-        for (RawOutputSlot output : record.outputs()) {
-            String material = cache != null
-                    ? cache.baseMaterial(output.resource().location())
-                    : baseMaterialOf(output.resource().location());
+        List<RawOutputSlot> outputs = record.outputs();
+        List<RawIngredientSlot> inputs = record.inputs();
+        int outSz = outputs.size();
+        int inSz = inputs.size();
+        for (int oi = 0; oi < outSz; oi++) {
+            ResourceLocation outLoc = outputs.get(oi).resource().location();
+            String material = cache != null ? cache.baseMaterial(outLoc) : baseMaterialOf(outLoc);
             if (material == null) {
                 continue;
             }
-            for (RawIngredientSlot input : record.inputs()) {
+            for (int ii = 0; ii < inSz; ii++) {
+                RawIngredientSlot input = inputs.get(ii);
                 if (input.catalyst()) {
                     continue;
                 }
@@ -470,7 +530,7 @@ public final class DualTagClassifier {
                     return true;
                 }
                 List<ComponentStackKey> cands = input.candidates();
-                for (int ci = 0; ci < cands.size(); ci++) {
+                for (int ci = 0, csz = cands.size(); ci < csz; ci++) {
                     ResourceLocation loc = cands.get(ci).location();
                     if (loc == null) {
                         continue;
@@ -536,20 +596,23 @@ public final class DualTagClassifier {
                 return true;
             }
         }
-        for (RawOutputSlot output : record.outputs()) {
-            ResourceLocation loc = output.resource().location();
+        List<RawOutputSlot> outputs = record.outputs();
+        for (int oi = 0, outSz = outputs.size(); oi < outSz; oi++) {
+            ResourceLocation loc = outputs.get(oi).resource().location();
             if (cache != null ? cache.isDebug(loc) : hasStrictDebugMarker(loc)) {
                 return true;
             }
         }
-        for (RawIngredientSlot input : record.inputs()) {
-            List<ComponentStackKey> cands = input.candidates();
-            if (cands.isEmpty()) {
+        List<RawIngredientSlot> inputs = record.inputs();
+        for (int ii = 0, inSz = inputs.size(); ii < inSz; ii++) {
+            List<ComponentStackKey> cands = inputs.get(ii).candidates();
+            int csz = cands.size();
+            if (csz == 0) {
                 continue;
             }
             boolean allCandidatesDebug = true;
-            for (ComponentStackKey candidate : cands) {
-                ResourceLocation loc = candidate.location();
+            for (int ci = 0; ci < csz; ci++) {
+                ResourceLocation loc = cands.get(ci).location();
                 if (!(cache != null ? cache.isDebug(loc) : hasStrictDebugMarker(loc))) {
                     allCandidatesDebug = false;
                     break;
@@ -745,23 +808,11 @@ public final class DualTagClassifier {
         private static final Object seenOnce = new Object();
 
         private final @Nullable SharedLexicalCache shared;
-        private final Map<ResourceLocation, ColoredPath> colorByLoc = new HashMap<>(1024);
-        private final Map<ResourceLocation, String> materialByLoc = new HashMap<>(1024);
-        private final Map<ResourceLocation, Boolean> debugByLoc = new HashMap<>(1024);
-        private final Map<ResourceLocation, Boolean> recyclingTokenByLoc = new HashMap<>(1024);
+        private final Object2ObjectOpenHashMap<ResourceLocation, ColoredPath> colorByLoc = new Object2ObjectOpenHashMap<>(2048);
+        private final Object2ObjectOpenHashMap<ResourceLocation, String> materialByLoc = new Object2ObjectOpenHashMap<>(2048);
+        private final Object2ByteOpenHashMap<ResourceLocation> debugByLoc = new Object2ByteOpenHashMap<>(2048);
+        private final Object2ByteOpenHashMap<ResourceLocation> recyclingTokenByLoc = new Object2ByteOpenHashMap<>(2048);
         private final IdentityHashMap<List<ComponentStackKey>, Object> listColorBases = new IdentityHashMap<>(256);
-
-        boolean hasRecyclingProductToken(ResourceLocation loc) {
-            Boolean cached = recyclingTokenByLoc.get(loc);
-            if (cached != null) {
-                return cached;
-            }
-            boolean r = shared != null
-                    ? shared.hasRecyclingProductToken(loc)
-                    : hasAnyRecyclingProductToken(loc.getPath());
-            recyclingTokenByLoc.put(loc, r);
-            return r;
-        }
         private final IdentityHashMap<List<ComponentStackKey>, Object> listMembershipSets = new IdentityHashMap<>(256);
 
         LexicalCache() {
@@ -770,6 +821,20 @@ public final class DualTagClassifier {
 
         LexicalCache(@Nullable SharedLexicalCache shared) {
             this.shared = shared;
+            debugByLoc.defaultReturnValue((byte) -1);
+            recyclingTokenByLoc.defaultReturnValue((byte) -1);
+        }
+
+        boolean hasRecyclingProductToken(ResourceLocation loc) {
+            byte cached = recyclingTokenByLoc.getByte(loc);
+            if (cached >= 0) {
+                return cached != 0;
+            }
+            boolean r = shared != null
+                    ? shared.hasRecyclingProductToken(loc)
+                    : hasAnyRecyclingProductToken(loc.getPath());
+            recyclingTokenByLoc.put(loc, r ? (byte) 1 : (byte) 0);
+            return r;
         }
 
         @Nullable
@@ -816,12 +881,12 @@ public final class DualTagClassifier {
             if (loc == null) {
                 return false;
             }
-            Boolean cached = debugByLoc.get(loc);
-            if (cached != null) {
-                return cached;
+            byte cached = debugByLoc.getByte(loc);
+            if (cached >= 0) {
+                return cached != 0;
             }
             boolean d = shared != null ? shared.isDebug(loc) : hasStrictDebugMarker(loc);
-            debugByLoc.put(loc, d);
+            debugByLoc.put(loc, d ? (byte) 1 : (byte) 0);
             return d;
         }
 

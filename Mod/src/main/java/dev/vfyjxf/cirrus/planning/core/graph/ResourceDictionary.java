@@ -1,22 +1,20 @@
 package dev.vfyjxf.cirrus.planning.core.graph;
 
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Arrays;
-import java.util.HashMap;
-import java.util.Map;
-import java.util.Objects;
 
 public final class ResourceDictionary {
 
     private final ComponentStackKey[] keys;
-    private final Map<ComponentStackKey, Integer> idByKey;
+    private final Object2IntOpenHashMap<ComponentStackKey> idByKey;
     private final String[] canonicalStrings;
 
     private ResourceDictionary(
         ComponentStackKey[] keys,
-        Map<ComponentStackKey, Integer> idByKey,
+        Object2IntOpenHashMap<ComponentStackKey> idByKey,
         String[] canonicalStrings
     ) {
         this.keys = keys;
@@ -37,8 +35,7 @@ public final class ResourceDictionary {
     }
 
     public int idOf(ComponentStackKey key) {
-        Integer id = idByKey.get(key);
-        return id == null ? -1 : id;
+        return idByKey.getInt(key);
     }
 
     public static @Nullable ComponentStackKey normalizeOrNull(
@@ -50,9 +47,13 @@ public final class ResourceDictionary {
 
     static final class Builder {
 
-        private final Map<ComponentStackKey, Integer> tempIds = new HashMap<>(8192);
+        private final Object2IntOpenHashMap<ComponentStackKey> tempIds = new Object2IntOpenHashMap<>(8192);
         private ComponentStackKey[] tempKeys = new ComponentStackKey[4096];
         private int count;
+
+        Builder() {
+            tempIds.defaultReturnValue(-1);
+        }
 
         int internRaw(@Nullable ComponentStackKey raw, int[] normalizedCounter) {
             if (raw == null) {
@@ -62,8 +63,8 @@ public final class ResourceDictionary {
         }
 
         int intern(ComponentStackKey key) {
-            Integer existing = tempIds.get(key);
-            if (existing != null) {
+            int existing = tempIds.getInt(key);
+            if (existing >= 0) {
                 return existing;
             }
             int id = count++;
@@ -77,8 +78,13 @@ public final class ResourceDictionary {
 
         Built freeze() {
             ComponentStackKey[] sorted = Arrays.copyOf(tempKeys, count);
-            Arrays.sort(sorted);
-            Map<ComponentStackKey, Integer> finalMap = new HashMap<>((int) (count / 0.7) + 16);
+            if (count >= 8192) {
+                Arrays.parallelSort(sorted);
+            } else {
+                Arrays.sort(sorted);
+            }
+            Object2IntOpenHashMap<ComponentStackKey> finalMap = new Object2IntOpenHashMap<>(Math.max(16, count));
+            finalMap.defaultReturnValue(-1);
             String[] canonical = new String[count];
             for (int i = 0; i < count; i++) {
                 finalMap.put(sorted[i], i);
@@ -86,7 +92,7 @@ public final class ResourceDictionary {
             }
             int[] perm = new int[count];
             for (int oldId = 0; oldId < count; oldId++) {
-                perm[oldId] = Objects.requireNonNull(finalMap.get(tempKeys[oldId]));
+                perm[oldId] = finalMap.getInt(tempKeys[oldId]);
             }
             return new Built(new ResourceDictionary(sorted, finalMap, canonical), perm);
         }

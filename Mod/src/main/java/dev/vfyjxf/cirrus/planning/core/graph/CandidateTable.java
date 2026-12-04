@@ -116,6 +116,14 @@ public final class CandidateTable {
             }
         }
 
+        int singleListIdOf(int canonicalResId) {
+            return singleListIds[canonicalResId];
+        }
+
+        int emptyListId() {
+            return emptyListId;
+        }
+
         long hash64Of(int listId) {
             return listHashes[listId];
         }

@@ -16,18 +16,19 @@ import dev.vfyjxf.cloudlib.api.util.Namespace;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.ObjectOpenHashSet;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.EnumSet;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.stream.IntStream;
 
 /**
@@ -54,8 +55,15 @@ public final class JeiRecipeNormalizer {
     ) {}
 
     private static final int massSinkMinGroupSize = 64;
+    private static final int bitNormalProduction = 1 << CanonicalRecipeTag.normalProduction.ordinal();
+    private static final int bitRecycling = 1 << CanonicalRecipeTag.recycling.ordinal();
+    private static final int bitJunkOrDuplicate = 1 << CanonicalRecipeTag.junkOrDuplicate.ordinal();
+    private static final int bitVariantSwap = 1 << CanonicalRecipeTag.variantSwap.ordinal();
+    private static final int bitSuspiciousJei = 1 << CanonicalRecipeTag.suspiciousJei.ordinal();
 
     private record PackingPair(ComponentStackKey in, long inAmt, ComponentStackKey out, long outAmt) {}
+
+    private record SingleOutIoSig(ComponentStackKey outRes, long outAmt, int inCount) {}
 
     private JeiRecipeNormalizer() {}
 
@@ -82,15 +90,18 @@ public final class JeiRecipeNormalizer {
         boolean hasPatches = !activePatches.isEmpty();
         boolean hasEnrichers = !activeEnrichers.isEmpty();
         int patchesApplied = 0;
-        Set<String> jeiOutputKeys = new HashSet<>(Math.max(256, total / 4));
-        Set<String> nativeOutputKeys = new HashSet<>(Math.max(256, total / 4));
+        ObjectOpenHashSet<SingleOutIoSig> jeiSingleIoSigs = new ObjectOpenHashSet<>(Math.max(256, total / 4));
+        ObjectOpenHashSet<SingleOutIoSig> nativeSingleIoSigs = new ObjectOpenHashSet<>(Math.max(256, total / 4));
+        ObjectOpenHashSet<ComponentStackKey> jeiMultiOutKeys = new ObjectOpenHashSet<>(256);
+        ObjectOpenHashSet<ComponentStackKey> nativeMultiOutKeys = new ObjectOpenHashSet<>(256);
         boolean anyJeiEmptyOut = false;
         boolean anyNativeEmptyOut = false;
 
         for (int idx = 0; idx < total; idx++) {
             RawRecipeRecord cur = rawRecords.get(idx);
             if (hasPatches) {
-                for (JeiNormalizationPatch patch : activePatches) {
+                for (int pi = 0, psz = activePatches.size(); pi < psz; pi++) {
+                    JeiNormalizationPatch patch = activePatches.get(pi);
                     if (patch.matches(cur)) {
                         if (patch.fidelityOverride() != null) {
                             hasExplicitFidelityOverride[idx] = true;
@@ -101,7 +112,8 @@ public final class JeiRecipeNormalizer {
                 }
             }
             if (hasEnrichers) {
-                for (RecipeMetadataEnricher enricher : activeEnrichers) {
+                for (int ei = 0, esz = activeEnrichers.size(); ei < esz; ei++) {
+                    RecipeMetadataEnricher enricher = activeEnrichers.get(ei);
                     RecipeMetadataEnricher.EnrichmentDelta delta = enricher.enrich(cur);
                     if (delta != null && delta != RecipeMetadataEnricher.EnrichmentDelta.none) {
                         if (delta.fidelityOverride() != null) {
@@ -117,51 +129,66 @@ public final class JeiRecipeNormalizer {
             isColonyFlags[idx] = isColonyViewSystem(cur.systemId());
             apparentCosts[idx] = estimateApparentUnitCost(cur);
             List<RawOutputSlot> outs = cur.outputs();
+            int outSz = outs.size();
             if (isJei) {
-                if (outs.isEmpty()) {
+                if (outSz == 1) {
+                    RawOutputSlot o = outs.get(0);
+                    jeiSingleIoSigs.add(new SingleOutIoSig(o.resource(), o.amount(), cur.inputs().size()));
+                } else if (outSz == 0) {
                     anyJeiEmptyOut = true;
                 } else {
-                    for (int oi = 0; oi < outs.size(); oi++) {
-                        jeiOutputKeys.add(outs.get(oi).resource().canonicalKey());
+                    for (int oi = 0; oi < outSz; oi++) {
+                        jeiMultiOutKeys.add(outs.get(oi).resource());
                     }
                 }
             } else if (!cur.canonicalTags().contains(CanonicalRecipeTag.junkOrDuplicate)) {
-                if (outs.isEmpty()) {
+                if (outSz == 1) {
+                    RawOutputSlot o = outs.get(0);
+                    nativeSingleIoSigs.add(new SingleOutIoSig(o.resource(), o.amount(), cur.inputs().size()));
+                } else if (outSz == 0) {
                     anyNativeEmptyOut = true;
                 } else {
-                    for (int oi = 0; oi < outs.size(); oi++) {
-                        nativeOutputKeys.add(outs.get(oi).resource().canonicalKey());
+                    for (int oi = 0; oi < outSz; oi++) {
+                        nativeMultiOutKeys.add(outs.get(oi).resource());
                     }
                 }
             }
         }
 
         // Parallel chunked SHA-256 semantic key + native I/O fingerprint computation (stateless per recipe, deterministic).
-        // Only compute native ioFingerprint when every output also appears in at least one JEI record;
-        // non-overlapping outputs can never produce an identical ioFingerprint.
+        // Only compute native ioFingerprint when a JEI record has matching output/input-count signature;
+        // non-matching records can never produce an identical ioFingerprint.
         final boolean jeiHasEmptyOut = anyJeiEmptyOut;
         final boolean nativeHasEmptyOut = anyNativeEmptyOut;
         final int parallelThreshold = 4096;
         final int chunkSize = 2048;
         boolean useParallel = total >= parallelThreshold && Runtime.getRuntime().availableProcessors() > 1;
         RecipeSemanticKeyBuilder.SharedCache sharedKeyCache = useParallel ? new RecipeSemanticKeyBuilder.SharedCache() : null;
+        ConcurrentLinkedQueue<RecipeSemanticKeyBuilder.BatchCache> keyCachePool = new ConcurrentLinkedQueue<>();
         RecipeSemanticKeyBuilder.BatchCache singleKeyCache = useParallel ? null : new RecipeSemanticKeyBuilder.BatchCache();
         if (useParallel) {
             int chunkCount = (total + chunkSize - 1) / chunkSize;
             IntStream.range(0, chunkCount).parallel().forEach(chunkIdx -> {
                 int start = chunkIdx * chunkSize;
                 int end = Math.min(total, start + chunkSize);
-                RecipeSemanticKeyBuilder.BatchCache localKeyCache = new RecipeSemanticKeyBuilder.BatchCache(sharedKeyCache);
-                for (int idx = start; idx < end; idx++) {
-                    RawRecipeRecord cur = working[idx];
-                    semKeys[idx] = cur.semanticKey().isPresent()
-                            ? cur.semanticKey().get()
-                            : RecipeSemanticKeyBuilder.build(cur, true, localKeyCache);
-                    if (!isJeiFlags[idx]
-                            && !cur.canonicalTags().contains(CanonicalRecipeTag.junkOrDuplicate)
-                            && allOutputsInSet(cur, jeiOutputKeys, jeiHasEmptyOut)) {
-                        nativeFps[idx] = RecipeSemanticKeyBuilder.ioFingerprint(cur, localKeyCache);
+                RecipeSemanticKeyBuilder.BatchCache localKeyCache = keyCachePool.poll();
+                if (localKeyCache == null) {
+                    localKeyCache = new RecipeSemanticKeyBuilder.BatchCache(sharedKeyCache);
+                }
+                try {
+                    for (int idx = start; idx < end; idx++) {
+                        RawRecipeRecord cur = working[idx];
+                        semKeys[idx] = cur.semanticKey().isPresent()
+                                ? cur.semanticKey().get()
+                                : RecipeSemanticKeyBuilder.build(cur, true, localKeyCache);
+                        if (!isJeiFlags[idx]
+                                && !cur.canonicalTags().contains(CanonicalRecipeTag.junkOrDuplicate)
+                                && mayMatchIoFingerprint(cur, jeiSingleIoSigs, jeiMultiOutKeys, jeiHasEmptyOut)) {
+                            nativeFps[idx] = RecipeSemanticKeyBuilder.ioFingerprint(cur, localKeyCache);
+                        }
                     }
+                } finally {
+                    keyCachePool.offer(localKeyCache);
                 }
             });
         } else {
@@ -172,19 +199,20 @@ public final class JeiRecipeNormalizer {
                         : RecipeSemanticKeyBuilder.build(cur, true, singleKeyCache);
                 if (!isJeiFlags[idx]
                         && !cur.canonicalTags().contains(CanonicalRecipeTag.junkOrDuplicate)
-                        && allOutputsInSet(cur, jeiOutputKeys, jeiHasEmptyOut)) {
+                        && mayMatchIoFingerprint(cur, jeiSingleIoSigs, jeiMultiOutKeys, jeiHasEmptyOut)) {
                     nativeFps[idx] = RecipeSemanticKeyBuilder.ioFingerprint(cur, singleKeyCache);
                 }
             }
         }
-        jeiOutputKeys.clear();
+        jeiSingleIoSigs.clear();
+        jeiMultiOutKeys.clear();
 
-        Set<String> nativeIoFingerprints = new HashSet<>(Math.max(64, total / 8));
-        Map<Namespace, Integer> systemRecipeCount = new HashMap<>(512);
-        Map<Namespace, Integer> systemMissingIdCount = new HashMap<>(512);
-        Map<ComponentStackKey, List<FidelityScorer.SiblingSample>> siblingSamplesByOut = new HashMap<>(Math.max(256, total / 4));
-        Map<ComponentStackKey, Integer> producerCountByOut = new HashMap<>(Math.max(256, total / 4));
-        Map<ComponentStackKey, Integer> nonColonyProducerCountByOut = new HashMap<>(Math.max(256, total / 4));
+        Set<String> nativeIoFingerprints = new ObjectOpenHashSet<>(Math.max(64, total / 8));
+        Object2IntOpenHashMap<Namespace> systemRecipeCount = new Object2IntOpenHashMap<>(512);
+        Object2IntOpenHashMap<Namespace> systemMissingIdCount = new Object2IntOpenHashMap<>(512);
+        Object2ObjectOpenHashMap<ComponentStackKey, Object> siblingSamplesByOut = new Object2ObjectOpenHashMap<>(Math.max(256, total / 4));
+        Object2IntOpenHashMap<ComponentStackKey> producerCountByOut = new Object2IntOpenHashMap<>(Math.max(256, total / 4));
+        Object2IntOpenHashMap<ComponentStackKey> nonColonyProducerCountByOut = new Object2IntOpenHashMap<>(Math.max(256, total / 4));
         Object2IntOpenHashMap<Namespace> massSinkSysIds = new Object2IntOpenHashMap<>(256);
         massSinkSysIds.defaultReturnValue(-1);
         int nextMassSinkSysId = 0;
@@ -193,7 +221,7 @@ public final class JeiRecipeNormalizer {
         int nextMassSinkOutId = 0;
         Long2IntOpenHashMap massSinkCounts = new Long2IntOpenHashMap(Math.max(256, total / 2));
         boolean anyMassSinkCandidate = false;
-        Set<PackingPair> singlePairs = new HashSet<>(Math.max(256, total / 8));
+        ObjectOpenHashSet<PackingPair> singlePairs = new ObjectOpenHashSet<>(Math.max(256, total / 8));
 
         for (int idx = 0; idx < total; idx++) {
             RawRecipeRecord cur = working[idx];
@@ -209,24 +237,29 @@ public final class JeiRecipeNormalizer {
                 }
             }
 
-            systemRecipeCount.merge(cur.systemId(), 1, Integer::sum);
+            systemRecipeCount.addTo(cur.systemId(), 1);
             if (cur.explicitId().isEmpty()) {
-                systemMissingIdCount.merge(cur.systemId(), 1, Integer::sum);
+                systemMissingIdCount.addTo(cur.systemId(), 1);
             }
 
             double apparentUnitCost = apparentCosts[idx];
-            boolean feasibleAnchor = !cur.hasOpaqueConstraint()
+            RecipeEvidenceTier tier = cur.evidenceTier();
+            boolean isAnchorTier = tier != RecipeEvidenceTier.tierC;
+            boolean feasibleAnchor = isAnchorTier
+                    && !cur.hasOpaqueConstraint()
                     && !cur.canonicalTags().contains(CanonicalRecipeTag.junkOrDuplicate)
                     && !cur.systemTags().contains(RecipeSystemTags.displayOnly);
             boolean isColonyView = isColonyFlags[idx];
-            if (!cur.outputs().isEmpty() && !cur.inputs().isEmpty()) {
+            List<RawOutputSlot> curOutputs = cur.outputs();
+            int curOutSz = curOutputs.size();
+            if (curOutSz > 0 && !cur.inputs().isEmpty()) {
                 Namespace sys = cur.systemId();
                 int sysId = massSinkSysIds.getInt(sys);
                 if (sysId < 0) {
                     sysId = nextMassSinkSysId++;
                     massSinkSysIds.put(sys, sysId);
                 }
-                ComponentStackKey outKey = cur.outputs().get(0).resource();
+                ComponentStackKey outKey = curOutputs.get(0).resource();
                 int outId = massSinkOutIds.getInt(outKey);
                 if (outId < 0) {
                     outId = nextMassSinkOutId++;
@@ -238,21 +271,35 @@ public final class JeiRecipeNormalizer {
                 }
             }
             RecipeSemanticKey semKey = semKeys[idx];
-            for (RawOutputSlot out : cur.outputs()) {
-                producerCountByOut.merge(out.resource(), 1, Integer::sum);
+            for (int oi = 0; oi < curOutSz; oi++) {
+                RawOutputSlot out = curOutputs.get(oi);
+                ComponentStackKey outRes = out.resource();
+                producerCountByOut.addTo(outRes, 1);
                 if (!isColonyView) {
-                    nonColonyProducerCountByOut.merge(out.resource(), 1, Integer::sum);
+                    nonColonyProducerCountByOut.addTo(outRes, 1);
                 }
-                double normalizedOut = normalizedQuantity(out.resource(), out.amount());
-                siblingSamplesByOut.computeIfAbsent(out.resource(), k -> new ArrayList<>(2))
-                        .add(
-                            new FidelityScorer.SiblingSample(
-                                semKey.lineageGroup(),
-                                cur.evidenceTier(),
-                                apparentUnitCost / Math.max(1e-6, normalizedOut),
-                                feasibleAnchor
-                            )
-                        );
+                if (isAnchorTier) {
+                    double normalizedOut = normalizedQuantity(outRes, out.amount());
+                    FidelityScorer.SiblingSample sample = new FidelityScorer.SiblingSample(
+                        semKey.lineageGroup(),
+                        tier,
+                        apparentUnitCost / Math.max(1e-6, normalizedOut),
+                        feasibleAnchor
+                    );
+                    Object existing = siblingSamplesByOut.get(outRes);
+                    if (existing == null) {
+                        siblingSamplesByOut.put(outRes, sample);
+                    } else if (existing instanceof FidelityScorer.SiblingSample first) {
+                        List<FidelityScorer.SiblingSample> list = new ArrayList<>(4);
+                        list.add(first);
+                        list.add(sample);
+                        siblingSamplesByOut.put(outRes, list);
+                    } else {
+                        @SuppressWarnings("unchecked")
+                        List<FidelityScorer.SiblingSample> list = (List<FidelityScorer.SiblingSample>) existing;
+                        list.add(sample);
+                    }
+                }
             }
         }
 
@@ -286,9 +333,22 @@ public final class JeiRecipeNormalizer {
         massSinkOutIds.clear();
 
         // Precompute contamination-proof sibling anchors per output.
-        Map<ComponentStackKey, FidelityScorer.SiblingAnchor> anchorByOut = new HashMap<>(siblingSamplesByOut.size() * 2);
-        for (var entry : siblingSamplesByOut.entrySet()) {
-            anchorByOut.put(entry.getKey(), FidelityScorer.computeSiblingAnchor(entry.getValue()));
+        Object2ObjectOpenHashMap<ComponentStackKey, FidelityScorer.SiblingAnchor> anchorByOut = new Object2ObjectOpenHashMap<>(Math.max(16, siblingSamplesByOut.size()));
+        var sibIt = siblingSamplesByOut.object2ObjectEntrySet().fastIterator();
+        while (sibIt.hasNext()) {
+            var entry = sibIt.next();
+            Object val = entry.getValue();
+            FidelityScorer.SiblingAnchor anchor;
+            if (val instanceof FidelityScorer.SiblingSample single) {
+                anchor = FidelityScorer.computeSingleSiblingAnchor(single);
+            } else {
+                @SuppressWarnings("unchecked")
+                List<FidelityScorer.SiblingSample> list = (List<FidelityScorer.SiblingSample>) val;
+                anchor = FidelityScorer.computeSiblingAnchor(list);
+            }
+            if (anchor != FidelityScorer.SiblingAnchor.none) {
+                anchorByOut.put(entry.getKey(), anchor);
+            }
         }
         siblingSamplesByOut.clear();
 
@@ -304,36 +364,49 @@ public final class JeiRecipeNormalizer {
             int chunkCount = (total + chunkSize - 1) / chunkSize;
             int[][] chunkCounts = new int[chunkCount][3];
             DualTagClassifier.SharedLexicalCache sharedLexCache = new DualTagClassifier.SharedLexicalCache();
+            ConcurrentLinkedQueue<DualTagClassifier.LexicalCache> lexCachePool = new ConcurrentLinkedQueue<>();
             IntStream.range(0, chunkCount).parallel().forEach(chunkIdx -> {
                 int start = chunkIdx * chunkSize;
                 int end = Math.min(total, start + chunkSize);
-                RecipeSemanticKeyBuilder.BatchCache localKeyCache = new RecipeSemanticKeyBuilder.BatchCache(sharedKeyCache);
-                DualTagClassifier.LexicalCache localLexCache = new DualTagClassifier.LexicalCache(sharedLexCache);
-                normalizePass2Range(
-                    start,
-                    end,
-                    working,
-                    semKeys,
-                    apparentCosts,
-                    isJeiFlags,
-                    isColonyFlags,
-                    hasExplicitFidelityOverride,
-                    massSinkFlags,
-                    hasNativeFingerprints,
-                    nativeIoFingerprints,
-                    nativeOutputKeys,
-                    nativeHasEmptyOut,
-                    systemRecipeCount,
-                    systemMissingIdCount,
-                    producerCountByOut,
-                    nonColonyProducerCountByOut,
-                    anchorByOut,
-                    singlePairs,
-                    localKeyCache,
-                    localLexCache,
-                    outArr,
-                    chunkCounts[chunkIdx]
-                );
+                RecipeSemanticKeyBuilder.BatchCache localKeyCache = keyCachePool.poll();
+                if (localKeyCache == null) {
+                    localKeyCache = new RecipeSemanticKeyBuilder.BatchCache(sharedKeyCache);
+                }
+                DualTagClassifier.LexicalCache localLexCache = lexCachePool.poll();
+                if (localLexCache == null) {
+                    localLexCache = new DualTagClassifier.LexicalCache(sharedLexCache);
+                }
+                try {
+                    normalizePass2Range(
+                        start,
+                        end,
+                        working,
+                        semKeys,
+                        apparentCosts,
+                        isJeiFlags,
+                        isColonyFlags,
+                        hasExplicitFidelityOverride,
+                        massSinkFlags,
+                        hasNativeFingerprints,
+                        nativeIoFingerprints,
+                        nativeSingleIoSigs,
+                        nativeMultiOutKeys,
+                        nativeHasEmptyOut,
+                        systemRecipeCount,
+                        systemMissingIdCount,
+                        producerCountByOut,
+                        nonColonyProducerCountByOut,
+                        anchorByOut,
+                        singlePairs,
+                        localKeyCache,
+                        localLexCache,
+                        outArr,
+                        chunkCounts[chunkIdx]
+                    );
+                } finally {
+                    keyCachePool.offer(localKeyCache);
+                    lexCachePool.offer(localLexCache);
+                }
             });
             int m = 0, s = 0, u = 0;
             for (int[] c : chunkCounts) {
@@ -358,7 +431,8 @@ public final class JeiRecipeNormalizer {
                 massSinkFlags,
                 hasNativeFingerprints,
                 nativeIoFingerprints,
-                nativeOutputKeys,
+                nativeSingleIoSigs,
+                nativeMultiOutKeys,
                 nativeHasEmptyOut,
                 systemRecipeCount,
                 systemMissingIdCount,
@@ -382,14 +456,23 @@ public final class JeiRecipeNormalizer {
         );
     }
 
-    private static boolean allOutputsInSet(RawRecipeRecord rec, Set<String> keys, boolean allowEmpty) {
+    private static boolean mayMatchIoFingerprint(
+        RawRecipeRecord rec,
+        ObjectOpenHashSet<SingleOutIoSig> singleSigs,
+        ObjectOpenHashSet<ComponentStackKey> multiOutKeys,
+        boolean allowEmpty
+    ) {
         List<RawOutputSlot> outs = rec.outputs();
         int sz = outs.size();
+        if (sz == 1) {
+            RawOutputSlot o = outs.get(0);
+            return singleSigs.contains(new SingleOutIoSig(o.resource(), o.amount(), rec.inputs().size()));
+        }
         if (sz == 0) {
             return allowEmpty;
         }
         for (int i = 0; i < sz; i++) {
-            if (!keys.contains(outs.get(i).resource().canonicalKey())) {
+            if (!multiOutKeys.contains(outs.get(i).resource())) {
                 return false;
             }
         }
@@ -408,14 +491,15 @@ public final class JeiRecipeNormalizer {
         boolean[] massSinkFlags,
         boolean hasNativeFingerprints,
         Set<String> nativeIoFingerprints,
-        Set<String> nativeOutputKeys,
+        ObjectOpenHashSet<SingleOutIoSig> nativeSingleIoSigs,
+        ObjectOpenHashSet<ComponentStackKey> nativeMultiOutKeys,
         boolean nativeHasEmptyOut,
-        Map<Namespace, Integer> systemRecipeCount,
-        Map<Namespace, Integer> systemMissingIdCount,
-        Map<ComponentStackKey, Integer> producerCountByOut,
-        Map<ComponentStackKey, Integer> nonColonyProducerCountByOut,
-        Map<ComponentStackKey, FidelityScorer.SiblingAnchor> anchorByOut,
-        Set<PackingPair> singlePairs,
+        Object2IntOpenHashMap<Namespace> systemRecipeCount,
+        Object2IntOpenHashMap<Namespace> systemMissingIdCount,
+        Object2IntOpenHashMap<ComponentStackKey> producerCountByOut,
+        Object2IntOpenHashMap<ComponentStackKey> nonColonyProducerCountByOut,
+        Object2ObjectOpenHashMap<ComponentStackKey, FidelityScorer.SiblingAnchor> anchorByOut,
+        ObjectOpenHashSet<PackingPair> singlePairs,
         RecipeSemanticKeyBuilder.BatchCache keyCache,
         DualTagClassifier.LexicalCache lexicalCache,
         RawRecipeRecord[] outArr,
@@ -430,54 +514,59 @@ public final class JeiRecipeNormalizer {
             boolean isJei = isJeiFlags[idx];
             boolean mirrorDup = isJei
                     && hasNativeFingerprints
-                    && allOutputsInSet(cur, nativeOutputKeys, nativeHasEmptyOut)
+                    && mayMatchIoFingerprint(cur, nativeSingleIoSigs, nativeMultiOutKeys, nativeHasEmptyOut)
                     && nativeIoFingerprints.contains(RecipeSemanticKeyBuilder.ioFingerprint(cur, keyCache));
 
-            int sysTotal = systemRecipeCount.getOrDefault(cur.systemId(), 1);
-            int sysMissing = systemMissingIdCount.getOrDefault(cur.systemId(), 0);
-            double missingIdRatio = (double) sysMissing / Math.max(1, sysTotal);
+            int sysTotal = systemRecipeCount.getInt(cur.systemId());
+            if (sysTotal <= 0) {
+                sysTotal = 1;
+            }
+            int sysMissing = systemMissingIdCount.getInt(cur.systemId());
+            double missingIdRatio = (double) sysMissing / sysTotal;
 
-            double srcQuality = switch (cur.evidenceTier()) {
+            RecipeEvidenceTier tier = cur.evidenceTier();
+            double srcQuality = switch (tier) {
                 case tierA -> 1.0;
                 case tierB -> 0.85;
                 case tierC -> missingIdRatio > 0.90 && sysTotal > 20 ? 0.45 : 0.68;
             };
-            double inComplete = cur.inputs().isEmpty() ? 0.10 : 1.0;
-            double outComplete = cur.outputs().isEmpty() ? 0.0 : (cur.outputs().size() >= 4 && isJei ? 0.35 : 1.0);
-            double gateDesc = cur.hasOpaqueConstraint()
+            List<RawIngredientSlot> curInputs = cur.inputs();
+            List<RawOutputSlot> curOutputs = cur.outputs();
+            int inSz = curInputs.size();
+            int outSz = curOutputs.size();
+            double inComplete = inSz == 0 ? 0.10 : 1.0;
+            double outComplete = outSz == 0 ? 0.0 : (outSz >= 4 && isJei ? 0.35 : 1.0);
+            boolean hasOpaque = cur.hasOpaqueConstraint();
+            double gateDesc = hasOpaque
                     ? 0.25
                     : (isJei && cur.machines().isEmpty() && !cur.systemTags().contains(RecipeSystemTags.handOperable) ? 0.55 : 0.95);
-            double repro = cur.evidenceTier() == RecipeEvidenceTier.tierA ? 1.0 : 0.60;
-
-            FidelityScorer.StructuralFeatures feats = new FidelityScorer.StructuralFeatures(
-                srcQuality,
-                inComplete,
-                outComplete,
-                gateDesc,
-                repro
-            );
+            double repro = tier == RecipeEvidenceTier.tierA ? 1.0 : 0.60;
+            double sStruct = FidelityScorer.weightedStructScore(srcQuality, inComplete, outComplete, gateDesc, repro);
+            boolean missingOutOrGate = hasOpaque || outSz == 0;
 
             double apparentTotal = apparentCosts[idx];
             double minPhi = 1.0;
             boolean anySuspect = false;
             boolean isUniqueProducer = false;
-            for (RawOutputSlot out : cur.outputs()) {
-                if (producerCountByOut.getOrDefault(out.resource(), 0) == 1) {
+            for (int oi = 0; oi < outSz; oi++) {
+                RawOutputSlot out = curOutputs.get(oi);
+                ComponentStackKey outRes = out.resource();
+                if (producerCountByOut.getInt(outRes) == 1) {
                     isUniqueProducer = true;
                 }
-                FidelityScorer.SiblingAnchor anchor = anchorByOut.getOrDefault(out.resource(), FidelityScorer.SiblingAnchor.none);
-                double normalizedOut = normalizedQuantity(out.resource(), out.amount());
-                FidelityScorer.FidelityAssessment assessment = FidelityScorer.assess(
-                    feats,
-                    cur.evidenceTier(),
+                FidelityScorer.SiblingAnchor anchor = anchorByOut.getOrDefault(outRes, FidelityScorer.SiblingAnchor.none);
+                double normalizedOut = normalizedQuantity(outRes, out.amount());
+                double phi = FidelityScorer.assessPhi(
+                    sStruct,
+                    tier,
                     apparentTotal / Math.max(1e-6, normalizedOut),
-                    cur.hasOpaqueConstraint() || cur.outputs().isEmpty(),
+                    missingOutOrGate,
                     anchor
                 );
-                if (assessment.phiStruct() < minPhi) {
-                    minPhi = assessment.phiStruct();
+                if (phi < minPhi) {
+                    minPhi = phi;
                 }
-                if (assessment.suspect()) {
+                if (phi < FidelityScorer.defaultSuspectThreshold || missingOutOrGate) {
                     anySuspect = true;
                 }
             }
@@ -486,7 +575,7 @@ public final class JeiRecipeNormalizer {
             double finalPhi;
             if (hasExplicitFidelityOverride[idx]) {
                 finalPhi = cur.structuralFidelity();
-            } else if (cur.evidenceTier() == RecipeEvidenceTier.tierB && cur.structuralFidelity() >= 0.85) {
+            } else if (tier == RecipeEvidenceTier.tierB && cur.structuralFidelity() >= 0.85) {
                 finalPhi = cur.structuralFidelity();
             } else {
                 finalPhi = minPhi;
@@ -497,9 +586,9 @@ public final class JeiRecipeNormalizer {
                             : (anySuspect || finalPhi < FidelityScorer.defaultSuspectThreshold));
 
             boolean hasReversePacking = false;
-            if (cur.inputs().size() == 1 && cur.outputs().size() == 1) {
-                RawIngredientSlot in = cur.inputs().get(0);
-                RawOutputSlot o = cur.outputs().get(0);
+            if (inSz == 1 && outSz == 1) {
+                RawIngredientSlot in = curInputs.get(0);
+                RawOutputSlot o = curOutputs.get(0);
                 if (!in.catalyst() && in.candidates().size() == 1 && !in.candidates().get(0).equals(o.resource())) {
                     hasReversePacking = singlePairs.contains(
                         new PackingPair(o.resource(), o.amount(), in.candidates().get(0), in.amount())
@@ -507,47 +596,42 @@ public final class JeiRecipeNormalizer {
                 }
             }
 
-            EnumSet<CanonicalRecipeTag> finalTags = DualTagClassifier
-                    .classifyTags(cur, mirrorDup, suspectJei, hasReversePacking, lexicalCache);
+            int tagMask = DualTagClassifier
+                    .classifyTagsMask(cur, mirrorDup, suspectJei, hasReversePacking, lexicalCache);
 
             if (massSinkFlags[idx]) {
-                finalTags.remove(CanonicalRecipeTag.normalProduction);
-                finalTags.add(CanonicalRecipeTag.recycling);
+                tagMask = (tagMask & ~bitNormalProduction) | bitRecycling;
             }
 
             // JEI display categories that embed operator placeholders (e.g. minecraft:barrier or
             // structure_void as mode-skip icons in Industrial Foregoing stonework factory) are not
             // valid survival stoichiometries; mark as junkOrDuplicate when alternatives exist.
             if (isJei && hasOperatorPlaceholderSlot(cur)) {
-                finalTags.remove(CanonicalRecipeTag.normalProduction);
-                finalTags.add(CanonicalRecipeTag.junkOrDuplicate);
+                tagMask = (tagMask & ~bitNormalProduction) | bitJunkOrDuplicate;
             }
 
             boolean colonyMirror = false;
-            if (isColonyFlags[idx] && !cur.outputs().isEmpty()) {
-                ComponentStackKey primaryOut = cur.outputs().get(0).resource();
-                if (nonColonyProducerCountByOut.getOrDefault(primaryOut, 0) > 0) {
+            if (isColonyFlags[idx] && outSz > 0) {
+                ComponentStackKey primaryOut = curOutputs.get(0).resource();
+                if (nonColonyProducerCountByOut.getInt(primaryOut) > 0) {
                     colonyMirror = true;
-                    finalTags.remove(CanonicalRecipeTag.normalProduction);
-                    finalTags.add(CanonicalRecipeTag.junkOrDuplicate);
+                    tagMask = (tagMask & ~bitNormalProduction) | bitJunkOrDuplicate;
                 } else {
-                    finalTags.remove(CanonicalRecipeTag.normalProduction);
-                    finalTags.add(CanonicalRecipeTag.variantSwap);
+                    tagMask = (tagMask & ~bitNormalProduction) | bitVariantSwap;
                 }
             }
 
             // Unique producer safety net: never silently drop the sole producer as junk;
             // keep it inspectable as suspiciousJei so planner produces conditional verification.
-            if (isUniqueProducer && finalTags.contains(CanonicalRecipeTag.junkOrDuplicate) && !mirrorDup && !colonyMirror) {
-                finalTags.remove(CanonicalRecipeTag.junkOrDuplicate);
-                finalTags.add(CanonicalRecipeTag.suspiciousJei);
+            if (isUniqueProducer && (tagMask & bitJunkOrDuplicate) != 0 && !mirrorDup && !colonyMirror) {
+                tagMask = (tagMask & ~bitJunkOrDuplicate) | bitSuspiciousJei;
                 uniqueProtected++;
             }
 
             if (mirrorDup) {
                 mirrorCount++;
             }
-            if (finalTags.contains(CanonicalRecipeTag.suspiciousJei)) {
+            if ((tagMask & bitSuspiciousJei) != 0) {
                 suspectCount++;
             }
 
@@ -556,16 +640,16 @@ public final class JeiRecipeNormalizer {
                 cur.sourceKind(),
                 cur.explicitId(),
                 cur.machines(),
-                cur.inputs(),
-                cur.outputs(),
+                curInputs,
+                curOutputs,
                 cur.recipeValues(),
                 cur.sourceRef(),
                 cur.systemTags(),
-                finalTags,
-                cur.evidenceTier(),
+                DualTagClassifier.maskToTagSet(tagMask),
+                tier,
                 finalPhi,
                 Optional.of(semKeys[idx]),
-                cur.hasOpaqueConstraint()
+                hasOpaque
             );
         }
         statsOut[0] = mirrorCount;
@@ -613,13 +697,16 @@ public final class JeiRecipeNormalizer {
     }
 
     private static boolean hasOperatorPlaceholderSlot(RawRecipeRecord rec) {
-        for (RawIngredientSlot in : rec.inputs()) {
-            if (in.candidates().isEmpty()) {
+        List<RawIngredientSlot> inputs = rec.inputs();
+        for (int i = 0, inSz = inputs.size(); i < inSz; i++) {
+            List<ComponentStackKey> cands = inputs.get(i).candidates();
+            int csz = cands.size();
+            if (csz == 0) {
                 continue;
             }
             boolean allPlaceholders = true;
-            for (ComponentStackKey cand : in.candidates()) {
-                var loc = cand.location();
+            for (int j = 0; j < csz; j++) {
+                var loc = cands.get(j).location();
                 boolean isPlaceholder = loc != null
                         && "minecraft".equals(loc.getNamespace())
                         && ("barrier".equals(loc.getPath()) || "structure_void".equals(loc.getPath()));
@@ -650,11 +737,14 @@ public final class JeiRecipeNormalizer {
     /** Scale-invariant structural input proxy using each Cirrus StackType's standard unit quantity. */
     private static double estimateApparentUnitCost(RawRecipeRecord rec) {
         double cost = 1.0;
-        for (RawIngredientSlot in : rec.inputs()) {
+        List<RawIngredientSlot> inputs = rec.inputs();
+        for (int i = 0, inSz = inputs.size(); i < inSz; i++) {
+            RawIngredientSlot in = inputs.get(i);
             if (!in.catalyst()) {
-                double qty = in.candidates().isEmpty()
+                List<ComponentStackKey> cands = in.candidates();
+                double qty = cands.isEmpty()
                         ? (double) in.amount()
-                        : normalizedQuantity(in.candidates().get(0), in.amount());
+                        : normalizedQuantity(cands.get(0), in.amount());
                 cost += Math.min(1000.0, qty);
             } else {
                 cost += 0.25;

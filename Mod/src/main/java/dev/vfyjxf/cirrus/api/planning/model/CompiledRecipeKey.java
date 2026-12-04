@@ -24,12 +24,15 @@ public record CompiledRecipeKey(Namespace systemId, Optional<ResourceLocation> e
 
     @Override
     public int compareTo(CompiledRecipeKey other) {
-        int c = systemId.compareTo(other.systemId);
-        if (c != 0) return c;
+        if (this == other) return 0;
+        if (systemId != other.systemId) {
+            int c = systemId.compareTo(other.systemId);
+            if (c != 0) return c;
+        }
         boolean aPresent = explicitRecipeId.isPresent();
         boolean bPresent = other.explicitRecipeId.isPresent();
         if (aPresent && bPresent) {
-            c = explicitRecipeId.get().compareTo(other.explicitRecipeId.get());
+            int c = explicitRecipeId.get().compareTo(other.explicitRecipeId.get());
             if (c != 0) return c;
         } else if (aPresent != bPresent) {
             return aPresent ? 1 : -1;

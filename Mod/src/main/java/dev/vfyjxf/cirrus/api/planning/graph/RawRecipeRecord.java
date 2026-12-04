@@ -123,9 +123,31 @@ public record RawRecipeRecord(
         } else {
             systemTags = Collections.unmodifiableSet(new TreeSet<>(systemTags));
         }
-        canonicalTags = canonicalTags.isEmpty()
-                ? Set.of()
-                : Collections.unmodifiableSet(EnumSet.copyOf(canonicalTags));
+        if (canonicalTags.isEmpty()) {
+            canonicalTags = Set.of();
+        } else if (canonicalTags.size() == 1) {
+            CanonicalRecipeTag only = canonicalTags.iterator().next();
+            canonicalTags = singleCanonicalTagSets[only.ordinal()];
+        } else {
+            canonicalTags = Collections.unmodifiableSet(EnumSet.copyOf(canonicalTags));
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static final Set<CanonicalRecipeTag>[] singleCanonicalTagSets = initSingleCanonicalTagSets();
+
+    @SuppressWarnings("unchecked")
+    private static Set<CanonicalRecipeTag>[] initSingleCanonicalTagSets() {
+        CanonicalRecipeTag[] values = CanonicalRecipeTag.values();
+        Set<CanonicalRecipeTag>[] table = (Set<CanonicalRecipeTag>[]) new Set<?>[values.length];
+        for (int i = 0; i < values.length; i++) {
+            table[i] = Set.of(values[i]);
+        }
+        return table;
+    }
+
+    public static Set<CanonicalRecipeTag> singletonTagSet(CanonicalRecipeTag tag) {
+        return singleCanonicalTagSets[tag.ordinal()];
     }
 
     private static RecipeEvidenceTier defaultTierFor(String sourceKind) {

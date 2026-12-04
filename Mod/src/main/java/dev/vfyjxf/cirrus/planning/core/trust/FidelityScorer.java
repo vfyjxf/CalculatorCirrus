@@ -106,31 +106,34 @@ public final class FidelityScorer {
      * collapses duplicate recipes inside each lineage group via median, then weights Layer A = 1.0,
      * Layer B <= 0.25 (only when A exists, else B alone as weak anchor), Layer C = 0.0.
      */
+    public static SiblingAnchor computeSingleSiblingAnchor(SiblingSample s) {
+        double cost = s.unitCostSeconds();
+        if (!Double.isFinite(cost) || cost < 0.0 || s.tier() == RecipeEvidenceTier.tierC) {
+            return SiblingAnchor.none;
+        }
+        double wMed = logCost(cost);
+        AnchorStatus status = s.tier() == RecipeEvidenceTier.tierA
+                ? AnchorStatus.singleAnchorTierA
+                : AnchorStatus.weakAnchorTierB;
+        double scale = status == AnchorStatus.weakAnchorTierB ? Math.max(defaultSMin, 0.50) : defaultSMin;
+        double medianCost = defaultCRef * StrictMath.exp(wMed);
+        double minFeasible = s.feasibleAnchor() ? cost : Double.POSITIVE_INFINITY;
+        return new SiblingAnchor(
+            wMed,
+            scale,
+            medianCost,
+            minFeasible,
+            Double.isFinite(minFeasible),
+            status
+        );
+    }
+
     public static SiblingAnchor computeSiblingAnchor(List<SiblingSample> samples) {
         if (samples == null || samples.isEmpty()) {
             return SiblingAnchor.none;
         }
         if (samples.size() == 1) {
-            SiblingSample s = samples.get(0);
-            double cost = s.unitCostSeconds();
-            if (!Double.isFinite(cost) || cost < 0.0 || s.tier() == RecipeEvidenceTier.tierC) {
-                return SiblingAnchor.none;
-            }
-            double wMed = logCost(cost);
-            AnchorStatus status = s.tier() == RecipeEvidenceTier.tierA
-                    ? AnchorStatus.singleAnchorTierA
-                    : AnchorStatus.weakAnchorTierB;
-            double scale = status == AnchorStatus.weakAnchorTierB ? Math.max(defaultSMin, 0.50) : defaultSMin;
-            double medianCost = defaultCRef * StrictMath.exp(wMed);
-            double minFeasible = s.feasibleAnchor() ? cost : Double.POSITIVE_INFINITY;
-            return new SiblingAnchor(
-                wMed,
-                scale,
-                medianCost,
-                minFeasible,
-                Double.isFinite(minFeasible),
-                status
-            );
+            return computeSingleSiblingAnchor(samples.get(0));
         }
         Map<String, List<Double>> tierAGroups = null;
         Map<String, List<Double>> tierBGroups = null;
@@ -211,6 +214,39 @@ public final class FidelityScorer {
             Double.isFinite(minFeasibleAnchor),
             status
         );
+    }
+
+    public static double weightedStructScore(
+        double sourceQuality,
+        double inputCompleteness,
+        double outputCompleteness,
+        double gateDescribable,
+        double independentRepro
+    ) {
+        return clamp01(sourceQuality) * wSource
+                + clamp01(inputCompleteness) * wInputCompleteness
+                + clamp01(outputCompleteness) * wOutputCompleteness
+                + clamp01(gateDescribable) * wGateDescribable
+                + clamp01(independentRepro) * wIndependentRepro;
+    }
+
+    public static double assessPhi(
+        double sStruct,
+        RecipeEvidenceTier tier,
+        double apparentUnitCost,
+        boolean missingOutputOrGate,
+        SiblingAnchor anchor
+    ) {
+        if (tier == RecipeEvidenceTier.tierA && !missingOutputOrGate) {
+            return clamp01(sStruct);
+        }
+        SiblingAnchor a = anchor == null ? SiblingAnchor.none : anchor;
+        double zMinus = 0.0;
+        if (a.status() != AnchorStatus.noAnchor && Double.isFinite(apparentUnitCost) && apparentUnitCost >= 0.0) {
+            double xR = logCost(apparentUnitCost);
+            zMinus = Math.max(0.0, (a.logMedianX() - xR) / a.robustScaleS() - defaultZ0);
+        }
+        return clamp01(sStruct * StrictMath.exp(-defaultKappa * Math.min(zMinus, defaultZMax)));
     }
 
     public static FidelityAssessment assess(

@@ -1969,12 +1969,7 @@ public final class ConeExtractor {
         for (ComponentStackKey rk : usableMap.keySet()) {
             int gid = dict.idOf(rk);
             if (gid < 0) continue;
-            for (int ci = ig.consStart(gid); ci < ig.consEnd(gid); ci++) {
-                int r = ig.consRecipe(ci);
-                for (int oi = ig.outStart(r); oi < ig.outEnd(r); oi++) {
-                    oneHop[ig.outRes(oi)] = true;
-                }
-            }
+            ig.markOneHopOutputs(gid, oneHop);
         }
         return oneHop;
     }
@@ -1990,12 +1985,7 @@ public final class ConeExtractor {
                 oneHop = new boolean[dict.size()];
             }
             oneHop[gid] = true;
-            for (int ci = ig.consStart(gid); ci < ig.consEnd(gid); ci++) {
-                int r = ig.consRecipe(ci);
-                for (int oi = ig.outStart(r); oi < ig.outEnd(r); oi++) {
-                    oneHop[ig.outRes(oi)] = true;
-                }
-            }
+            ig.markOneHopOutputs(gid, oneHop);
         }
         return oneHop;
     }

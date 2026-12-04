@@ -30,6 +30,7 @@ import net.minecraft.tags.TagKey;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -89,8 +90,10 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
 
     private final int[] prodStart;
     private final int[] prodRecipe;
-    private final int[] consStart;
-    private final int[] consRecipe;
+    private final int[] resToCandListStart;
+    private final int[] resToCandList;
+    private final int[] candListToRecStart;
+    private final int[] candListToRec;
     private final int[] exactConsumerCount;
 
     private final Object2IntOpenHashMap<CompiledRecipeKey> compactIdByKey;
@@ -144,8 +147,10 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
         long[] outAmount,
         int[] prodStart,
         int[] prodRecipe,
-        int[] consStart,
-        int[] consRecipe,
+        int[] resToCandListStart,
+        int[] resToCandList,
+        int[] candListToRecStart,
+        int[] candListToRec,
         int[] exactConsumerCount
     ) {
         this.catalogVersion = catalogVersion;
@@ -188,8 +193,10 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
         this.outAmount = outAmount;
         this.prodStart = prodStart;
         this.prodRecipe = prodRecipe;
-        this.consStart = consStart;
-        this.consRecipe = consRecipe;
+        this.resToCandListStart = resToCandListStart;
+        this.resToCandList = resToCandList;
+        this.candListToRecStart = candListToRecStart;
+        this.candListToRec = candListToRec;
         this.exactConsumerCount = exactConsumerCount;
         this.materializedCache = new CompiledRecipe[recipeCount];
         int dynCount = 0;
@@ -447,16 +454,18 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
         return prodStart[resId + 1] - prodStart[resId];
     }
 
-    public int consStart(int resId) {
-        return consStart[resId];
-    }
-
-    public int consEnd(int resId) {
-        return consStart[resId + 1];
-    }
-
-    public int consRecipe(int idx) {
-        return consRecipe[idx];
+    public void markOneHopOutputs(int resId, boolean[] oneHop) {
+        int ls = resToCandListStart[resId], le = resToCandListStart[resId + 1];
+        for (int li = ls; li < le; li++) {
+            int lid = resToCandList[li];
+            int rs = candListToRecStart[lid], re = candListToRecStart[lid + 1];
+            for (int ri = rs; ri < re; ri++) {
+                int r = candListToRec[ri];
+                for (int oi = outStart[r]; oi < outStart[r + 1]; oi++) {
+                    oneHop[outRes[oi]] = true;
+                }
+            }
+        }
     }
 
     public int exactConsumerCount(int resId) {
@@ -588,13 +597,50 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
         if (resId < 0) {
             return List.of();
         }
-        int s = consStart[resId], e = consStart[resId + 1];
-        if (s == e) {
+        int ls = resToCandListStart[resId], le = resToCandListStart[resId + 1];
+        if (ls == le) {
             return List.of();
         }
-        List<CompiledRecipe> out = new ArrayList<>(e - s);
-        for (int i = s; i < e; i++) {
-            out.add(materializeRecipe(consRecipe[i]));
+        if (le - ls == 1) {
+            int lid = resToCandList[ls];
+            int rs = candListToRecStart[lid], re = candListToRecStart[lid + 1];
+            if (rs == re) {
+                return List.of();
+            }
+            List<CompiledRecipe> out = new ArrayList<>(re - rs);
+            for (int i = rs; i < re; i++) {
+                out.add(materializeRecipe(candListToRec[i]));
+            }
+            return List.copyOf(out);
+        }
+        int totalEst = 0;
+        for (int li = ls; li < le; li++) {
+            int lid = resToCandList[li];
+            totalEst += candListToRecStart[lid + 1] - candListToRecStart[lid];
+        }
+        if (totalEst == 0) {
+            return List.of();
+        }
+        int[] buf = new int[totalEst];
+        int w = 0;
+        for (int li = ls; li < le; li++) {
+            int lid = resToCandList[li];
+            int rs = candListToRecStart[lid], re = candListToRecStart[lid + 1];
+            int len = re - rs;
+            if (len > 0) {
+                System.arraycopy(candListToRec, rs, buf, w, len);
+                w += len;
+            }
+        }
+        Arrays.sort(buf, 0, w);
+        List<CompiledRecipe> out = new ArrayList<>(w);
+        int prev = -1;
+        for (int i = 0; i < w; i++) {
+            int r = buf[i];
+            if (r != prev) {
+                out.add(materializeRecipe(r));
+                prev = r;
+            }
         }
         return List.copyOf(out);
     }
