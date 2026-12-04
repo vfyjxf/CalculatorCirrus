@@ -268,8 +268,11 @@ public sealed class ContentApiImpl implements ContentApi permits ClientContentAp
     @SuppressWarnings("unchecked")
     @Override
     public <T, S> VariantType<T, S> findVariantType(StackType<T, S> stackType, T content) {
-        var contentWithType = new ContentWithType<>(content, stackType.contentType());
-        VariantType<T, S> ret = (VariantType<T, S>) variantTypeByContent.get(contentWithType);
+        VariantType<T, S> ret = null;
+        if (!variantTypeByContent.isEmpty()) {
+            var contentWithType = new ContentWithType<>(content, stackType.contentType());
+            ret = (VariantType<T, S>) variantTypeByContent.get(contentWithType);
+        }
         if (ret == null || ret.stackType() != stackType) {
             ret = (VariantType<T, S>) fallbackVariantTypes.get(stackType);
         }

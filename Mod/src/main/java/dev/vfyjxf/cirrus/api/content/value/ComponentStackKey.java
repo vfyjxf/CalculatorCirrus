@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Component-aware map key wrapping a normalized {@link ContentStack}. Equality is exactly
@@ -29,6 +30,13 @@ import java.util.TreeMap;
  * canonical strongly-typed resource identity preserving 100% of Cirrus stack types and data components.
  */
 public final class ComponentStackKey implements Comparable<ComponentStackKey> {
+
+    private static final int patchSuffixCacheCap = 1 << 16;
+    private static final ConcurrentHashMap<DataComponentPatch, String> patchSuffixCache = new ConcurrentHashMap<>(1024);
+
+    public static void clearPatchSuffixCache() {
+        patchSuffixCache.clear();
+    }
 
     private final StackType<?, ?> type;
     private final Object content;
@@ -183,6 +191,26 @@ public final class ComponentStackKey implements Comparable<ComponentStackKey> {
             cachedCanonicalKey = base;
             return base;
         }
+        String suffix = cachedPatchSuffix(patch);
+        String computed = suffix.isEmpty() ? base : base + suffix;
+        cachedCanonicalKey = computed;
+        return computed;
+    }
+
+    private static String cachedPatchSuffix(DataComponentPatch patch) {
+        String cached = patchSuffixCache.get(patch);
+        if (cached != null) {
+            return cached;
+        }
+        String computed = computePatchSuffix(patch);
+        if (patchSuffixCache.size() > patchSuffixCacheCap) {
+            patchSuffixCache.clear();
+        }
+        patchSuffixCache.putIfAbsent(patch, computed);
+        return computed;
+    }
+
+    private static String computePatchSuffix(DataComponentPatch patch) {
         TreeMap<String, String> sortedPatch = new TreeMap<>();
         for (Map.Entry<DataComponentType<?>, Optional<?>> entry : patch.entrySet()) {
             DataComponentType<?> compType = entry.getKey();
@@ -195,19 +223,16 @@ public final class ComponentStackKey implements Comparable<ComponentStackKey> {
             sortedPatch.put(compKey, val.map(Object::toString).orElse("!<removed>"));
         }
         if (sortedPatch.isEmpty()) {
-            cachedCanonicalKey = base;
-            return base;
+            return "";
         }
-        StringBuilder sb = new StringBuilder(base).append('|');
+        StringBuilder sb = new StringBuilder(64).append('|');
         boolean first = true;
         for (var e : sortedPatch.entrySet()) {
             if (!first) sb.append(',');
             first = false;
             sb.append(e.getKey()).append('=').append(e.getValue());
         }
-        String computed = sb.toString();
-        cachedCanonicalKey = computed;
-        return computed;
+        return sb.toString();
     }
 
     public String displayId() {

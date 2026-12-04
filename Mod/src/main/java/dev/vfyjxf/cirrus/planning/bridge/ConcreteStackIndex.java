@@ -164,6 +164,56 @@ public final class ConcreteStackIndex implements ConcreteCandidateLookup {
         return false;
     }
 
+    @Override
+    public void forEachMatchingObjectInType(
+        ContentType<?> contentType,
+        Predicate<ContentStack<?, ?>> identityOnlyPredicate,
+        Consumer<ContentStack<?, ?>> sink
+    ) {
+        Map<Object, List<Entry>> objMap = byTypeAndObject.get(contentType);
+        if (objMap == null || objMap.isEmpty()) {
+            return;
+        }
+        for (List<Entry> bucket : objMap.values()) {
+            if (bucket == null || bucket.isEmpty()) {
+                continue;
+            }
+            boolean matched;
+            try {
+                matched = identityOnlyPredicate.test(bucket.get(0).stack());
+            } catch (RuntimeException | LinkageError ignored) {
+                matched = false;
+            }
+            if (matched) {
+                for (int i = 0; i < bucket.size(); i++) {
+                    sink.accept(bucket.get(i).stack());
+                }
+            }
+        }
+    }
+
+    @Override
+    public boolean anyMatchingObjectInType(
+        ContentType<?> contentType,
+        Predicate<ContentStack<?, ?>> identityOnlyPredicate
+    ) {
+        Map<Object, List<Entry>> objMap = byTypeAndObject.get(contentType);
+        if (objMap == null || objMap.isEmpty()) {
+            return false;
+        }
+        for (List<Entry> bucket : objMap.values()) {
+            if (bucket == null || bucket.isEmpty()) {
+                continue;
+            }
+            try {
+                if (identityOnlyPredicate.test(bucket.get(0).stack())) {
+                    return true;
+                }
+            } catch (RuntimeException | LinkageError ignored) {}
+        }
+        return false;
+    }
+
     private static boolean anyInBucket(@Nullable List<Entry> bucket, Predicate<ContentStack<?, ?>> predicate) {
         if (bucket == null || bucket.isEmpty()) {
             return false;

@@ -1,5 +1,6 @@
 package dev.vfyjxf.cirrus.api.recipe.content;
 
+import dev.vfyjxf.cirrus.api.content.type.ContentType;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 
 import java.util.function.Consumer;
@@ -26,5 +27,33 @@ public interface ConcreteCandidateLookup {
             }
         });
         return found[0];
+    }
+
+    /**
+     * Evaluates an identity-only predicate (whose result depends solely on {@code stack.content()},
+     * never on data components) against all concrete stacks of {@code contentType}. Implementations
+     * backed by per-object buckets test the predicate once per distinct base object instead of once
+     * per component variant.
+     */
+    default void forEachMatchingObjectInType(
+        ContentType<?> contentType,
+        Predicate<ContentStack<?, ?>> identityOnlyPredicate,
+        Consumer<ContentStack<?, ?>> sink
+    ) {
+        forEachInDomain(ContentDomain.ofType(contentType), stack -> {
+            if (identityOnlyPredicate.test(stack)) {
+                sink.accept(stack);
+            }
+        });
+    }
+
+    /**
+     * Short-circuiting existence probe for an identity-only predicate over {@code contentType}.
+     */
+    default boolean anyMatchingObjectInType(
+        ContentType<?> contentType,
+        Predicate<ContentStack<?, ?>> identityOnlyPredicate
+    ) {
+        return anyInDomain(ContentDomain.ofType(contentType), identityOnlyPredicate);
     }
 }

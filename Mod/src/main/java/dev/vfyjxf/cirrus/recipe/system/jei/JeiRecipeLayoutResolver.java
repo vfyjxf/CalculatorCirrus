@@ -18,6 +18,7 @@ import dev.vfyjxf.cirrus.api.recipe.system.ResolveResult;
 import dev.vfyjxf.cirrus.api.recipe.system.RoutingRecipeView;
 import dev.vfyjxf.cirrus.internal.integration.jei.CirrusJeiPlugin;
 import dev.vfyjxf.cloudlib.api.util.MutableLists;
+import mezz.jei.api.ingredients.IIngredientType;
 import mezz.jei.api.ingredients.IIngredientTypeWithSubtypes;
 import mezz.jei.api.ingredients.ITypedIngredient;
 import mezz.jei.api.ingredients.subtypes.ISubtypeManager;
@@ -33,6 +34,7 @@ import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.lang.ref.SoftReference;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
@@ -45,12 +47,68 @@ public final class JeiRecipeLayoutResolver {
     private static final Logger logger = LoggerFactory.getLogger("CalculatorCirrus Database");
     private static final Set<LayoutIgnoreClassKey> ignoredLayoutClasses = ConcurrentHashMap.newKeySet();
     private static final Set<LayoutIgnoreRecipeKey> ignoredLayoutRecipes = ConcurrentHashMap.newKeySet();
+    private static final Object nullViewSentinel = new Object();
+    private static volatile @Nullable ManagerViewCache activeViewCache;
 
     private JeiRecipeLayoutResolver() {}
 
     public static void clearIgnoredLayouts() {
         ignoredLayoutClasses.clear();
         ignoredLayoutRecipes.clear();
+        activeViewCache = null;
+    }
+
+    private static ConcurrentHashMap<ViewCacheKey, Object> viewCacheFor(IRecipeManager manager) {
+        ManagerViewCache current = activeViewCache;
+        if (current != null && current.manager == manager) {
+            ConcurrentHashMap<ViewCacheKey, Object> map = current.mapRef.get();
+            if (map != null) {
+                return map;
+            }
+        }
+        synchronized (JeiRecipeLayoutResolver.class) {
+            current = activeViewCache;
+            if (current != null && current.manager == manager) {
+                ConcurrentHashMap<ViewCacheKey, Object> map = current.mapRef.get();
+                if (map != null) {
+                    return map;
+                }
+            }
+            ConcurrentHashMap<ViewCacheKey, Object> fresh = new ConcurrentHashMap<>(4096);
+            activeViewCache = new ManagerViewCache(manager, new SoftReference<>(fresh));
+            return fresh;
+        }
+    }
+
+    private record ManagerViewCache(
+        IRecipeManager manager,
+        SoftReference<ConcurrentHashMap<ViewCacheKey, Object>> mapRef
+    ) {}
+
+    private static final class ViewCacheKey {
+        private final RecipeType<?> recipeType;
+        private final Object recipe;
+        private final int hash;
+
+        private ViewCacheKey(RecipeType<?> recipeType, Object recipe) {
+            this.recipeType = recipeType;
+            this.recipe = recipe;
+            this.hash = 31 * recipeType.hashCode() + System.identityHashCode(recipe);
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return this == o
+                    || (o instanceof ViewCacheKey other
+                            && this.hash == other.hash
+                            && this.recipe == other.recipe
+                            && this.recipeType.equals(other.recipeType));
+        }
     }
 
     public static <R> ResolveResult resolve(RecipeSystem<R> system, R recipe, RecipeType<R> recipeType) {
@@ -103,6 +161,27 @@ public final class JeiRecipeLayoutResolver {
         IRecipeManager manager,
         RecipeType<R> recipeType
     ) {
+        ConcurrentHashMap<ViewCacheKey, Object> cache = viewCacheFor(manager);
+        ViewCacheKey cacheKey = new ViewCacheKey(recipeType, recipe);
+        Object cached = cache.get(cacheKey);
+        if (cached != null) {
+            return cached == nullViewSentinel ? null : (RoutingRecipeView) cached;
+        }
+        RoutingRecipeView computed = computeRoutingView(system, recipe, manager, recipeType);
+        Object toStore = computed == null ? nullViewSentinel : computed;
+        Object existing = cache.putIfAbsent(cacheKey, toStore);
+        if (existing != null) {
+            return existing == nullViewSentinel ? null : (RoutingRecipeView) existing;
+        }
+        return computed;
+    }
+
+    private static <R> @Nullable RoutingRecipeView computeRoutingView(
+        RecipeSystem<R> system,
+        R recipe,
+        IRecipeManager manager,
+        RecipeType<R> recipeType
+    ) {
         var category = manager.getRecipeCategory(recipeType);
         ResourceLocation recipeId = safeRegistryName(system, category, recipe);
         if (shouldSkipLayout(recipeType, category, recipe, recipeId)) {
@@ -134,7 +213,7 @@ public final class JeiRecipeLayoutResolver {
         if (inputs.isEmpty() || outputs.isEmpty()) {
             return null;
         }
-        return new RoutingRecipeView(inputs, outputs);
+        return new RoutingRecipeView(List.copyOf(inputs), List.copyOf(outputs));
     }
 
     private static <T> List<T> iterableToList(Iterable<? extends T> values) {
@@ -304,14 +383,32 @@ public final class JeiRecipeLayoutResolver {
             return;
         }
 
+        ArrayList<ITypedIngredient<?>> rawIngredients = new ArrayList<>(8);
+        rawIngredients.add(first);
+        var firstIngredientType = first.getType();
+        boolean sameIngredientType = true;
+        while (it.hasNext()) {
+            ITypedIngredient<?> next = it.next();
+            if (sameIngredientType && next.getType() != firstIngredientType) {
+                sameIngredientType = false;
+            }
+            rawIngredients.add(next);
+        }
+
+        if (sameIngredientType) {
+            InputContent tagFastPath = tryResolveHomogeneousTag(contentApi, firstIngredientType, rawIngredients, chance);
+            if (tagFastPath != null) {
+                if (!tagFastPath.isEmpty()) {
+                    out.add(tagFastPath);
+                }
+                return;
+            }
+        }
+
         boolean sameStackType = true;
         MutableList<ContentStack<?, ?>> stacks = MutableLists.empty();
-        ContentStack<?, ?> firstStack = resolveIngredient(contentApi, first);
-        if (firstStack.notEmpty()) {
-            stacks.add(firstStack);
-        }
-        while (it.hasNext()) {
-            ContentStack<?, ?> stack = resolveIngredient(contentApi, it.next());
+        for (int i = 0; i < rawIngredients.size(); i++) {
+            ContentStack<?, ?> stack = resolveIngredient(contentApi, rawIngredients.get(i));
             if (stack.notEmpty()) {
                 if (stacks.notEmpty() && stack.type() != stacks.getFirst().type()) {
                     sameStackType = false;
@@ -370,6 +467,49 @@ public final class JeiRecipeLayoutResolver {
             return ContentStack.fromStack(stackType, stack, amount > 0L ? amount : stackType.quantity());
         }
         return ContentStack.empty();
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static @Nullable InputContent tryResolveHomogeneousTag(
+        ContentApi contentApi,
+        IIngredientType<?> ingredientType,
+        List<ITypedIngredient<?>> rawIngredients,
+        float chance
+    ) {
+        StackType stackType = contentApi.findStackTypeForIngredientType(ingredientType);
+        if (stackType == null) {
+            return null;
+        }
+        TagType tagType = stackType.tagType();
+        if (tagType == null) {
+            return null;
+        }
+        ArrayList<Object> rawStacks = new ArrayList<>(rawIngredients.size());
+        long firstAmount = -1L;
+        boolean allSameAmount = true;
+        for (int i = 0; i < rawIngredients.size(); i++) {
+            Object raw = rawIngredients.get(i).getIngredient();
+            if (raw == null || stackType.isEmpty(raw)) {
+                continue;
+            }
+            long rawAmount = stackType.getAmount(raw);
+            long effAmount = rawAmount > 0L ? rawAmount : stackType.quantity();
+            if (firstAmount < 0L) {
+                firstAmount = effAmount;
+            } else if (effAmount != firstAmount) {
+                allSameAmount = false;
+            }
+            rawStacks.add(raw);
+        }
+        if (rawStacks.isEmpty()) {
+            return null;
+        }
+        TagKey<?> tag = TagLookup.findTagMatchStacks(tagType, stackType, rawStacks);
+        if (tag == null) {
+            return null;
+        }
+        long amount = allSameAmount ? firstAmount : 1L;
+        return InputContent.fromTag(tagType, tag, amount, chance);
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})

@@ -15,6 +15,7 @@ import dev.vfyjxf.cirrus.recipe.execution.ExecutionDriverApiImpl;
 import dev.vfyjxf.cirrus.recipe.execution.ExecutionTargetRecipeState;
 import dev.vfyjxf.cirrus.recipe.execution.driver.slot.CraftingTableExecutionDriver;
 import dev.vfyjxf.cirrus.recipe.execution.interaction.CraftingTableLikeInteraction;
+import dev.vfyjxf.cirrus.recipe.system.jei.JeiRecipeLayoutResolver;
 import dev.vfyjxf.cirrus.ui.widget.calculator.page.DatabasePage;
 import dev.vfyjxf.cirrus.ui.workbench.flow.ExecutionChecklistWidget;
 import net.minecraft.client.gui.screens.inventory.CraftingScreen;
@@ -107,6 +108,7 @@ public final class CirrusClientRuntime {
         // system instances on reload, so without this invalidate the prewarm
         // would hit the cache and serve the pre-reload catalog until TTL expiry
         RecipeDatabaseCatalogCache.invalidate();
+        JeiRecipeLayoutResolver.clearIgnoredLayouts();
         ExecutionChecklistWidget.ProbeSources.clear();
         ExecutionTargetRecipeState.setPlanStateSource(null);
         CirrusPlanningRuntime.closeShared();

@@ -113,22 +113,25 @@ final class TypedContentStack<T, S> implements ContentStack<T, S> {
 
     @Override
     public ContentStack<T, S> copy() {
-        ContentStack<T, S> copied = ContentStack.super.copy();
-        if (copied instanceof TypedContentStack<?, ?> typed) typed.adoptCachesFrom(this);
+        if (isEmpty()) return ContentStack.empty();
+        TypedContentStack<T, S> copied = new TypedContentStack<>(type, variantType, value, amount);
+        copied.adoptCachesFrom(this);
         return copied;
     }
 
     @Override
     public ContentStack<T, S> copyWithAmount(long amount) {
-        ContentStack<T, S> copied = ContentStack.super.copyWithAmount(amount);
-        if (copied instanceof TypedContentStack<?, ?> typed) typed.adoptCachesFrom(this);
+        if (isEmpty()) return ContentStack.empty();
+        TypedContentStack<T, S> copied = new TypedContentStack<>(type, variantType, value, amount);
+        copied.adoptCachesFrom(this);
         return copied;
     }
 
     @Override
     public ContentStack<T, S> normalize() {
-        ContentStack<T, S> normalized = ContentStack.super.normalize();
-        if (normalized instanceof TypedContentStack<?, ?> typed) typed.adoptCachesFrom(this);
+        if (isEmpty()) return ContentStack.empty();
+        TypedContentStack<T, S> normalized = new TypedContentStack<>(type, variantType, value, type.quantity());
+        normalized.adoptCachesFrom(this);
         return normalized;
     }
 

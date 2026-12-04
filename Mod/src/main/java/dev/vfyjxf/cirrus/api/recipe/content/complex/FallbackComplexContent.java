@@ -1,6 +1,7 @@
 package dev.vfyjxf.cirrus.api.recipe.content.complex;
 
 import com.mojang.serialization.Codec;
+import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JavaOps;
 import dev.vfyjxf.cirrus.api.CirrusTypes;
 import dev.vfyjxf.cirrus.api.content.value.ContentKind;
@@ -8,10 +9,14 @@ import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.ContentVariant;
 import dev.vfyjxf.cirrus.api.recipe.RecipeContentType;
 import dev.vfyjxf.cirrus.api.recipe.content.ComplexContent;
+import dev.vfyjxf.cirrus.api.recipe.content.ConcreteCandidateLookup;
 import dev.vfyjxf.cirrus.api.recipe.content.ContentDomain;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
+import dev.vfyjxf.cloudlib.api.util.Games;
 import dev.vfyjxf.cloudlib.util.Checks;
+import net.minecraft.core.RegistryAccess;
+import net.minecraft.resources.RegistryOps;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.common.crafting.ICustomIngredient;
@@ -21,10 +26,14 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 public class FallbackComplexContent implements ComplexContent {
 
     private static final ConcurrentHashMap<Class<?>, Boolean> overridesEqualsCache = new ConcurrentHashMap<>();
+    private static volatile @Nullable CachedRegistryOps cachedRegistryOps;
+
+    private record CachedRegistryOps(RegistryAccess access, DynamicOps<Object> ops) {}
 
     public static InputContent from(ICustomIngredient ingredient, long amount, float chance) {
         if (amount < 0) return empty;
@@ -63,6 +72,22 @@ public class FallbackComplexContent implements ComplexContent {
         return computed;
     }
 
+    private static DynamicOps<Object> serializationOps() {
+        try {
+            RegistryAccess access = Games.registryAccess();
+            if (access != null) {
+                CachedRegistryOps current = cachedRegistryOps;
+                if (current != null && current.access == access) {
+                    return current.ops;
+                }
+                DynamicOps<Object> ops = RegistryOps.create(JavaOps.INSTANCE, access);
+                cachedRegistryOps = new CachedRegistryOps(access, ops);
+                return ops;
+            }
+        } catch (RuntimeException | LinkageError ignored) {}
+        return JavaOps.INSTANCE;
+    }
+
     @SuppressWarnings("unchecked")
     private static Object computeStructuralKey(ICustomIngredient ingredient) {
         if (overridesEquals(ingredient.getClass())) {
@@ -71,12 +96,16 @@ public class FallbackComplexContent implements ComplexContent {
         try {
             IngredientType<?> type = ingredient.getType();
             Codec<ICustomIngredient> codec = (Codec<ICustomIngredient>) type.codec().codec();
-            var encoded = codec.encodeStart(JavaOps.INSTANCE, ingredient).result();
+            DynamicOps<Object> ops = serializationOps();
+            var encoded = codec.encodeStart(ops, ingredient).result();
+            if (encoded.isEmpty() && ops != JavaOps.INSTANCE) {
+                encoded = codec.encodeStart(JavaOps.INSTANCE, ingredient).result();
+            }
             if (encoded.isPresent()) {
                 return new EncodedIngredientKey(type, encoded.get());
             }
         } catch (RuntimeException ignored) {
-            // Fall back to identity if a custom ingredient's codec cannot encode via JavaOps.
+            // Fall back to identity if a custom ingredient's codec cannot encode via JavaOps/RegistryOps.
         }
         return ingredient;
     }
@@ -139,6 +168,31 @@ public class FallbackComplexContent implements ComplexContent {
     @Override
     public ContentDomain contentDomain() {
         return ContentDomain.ofType(CirrusTypes.Contents.item);
+    }
+
+    @Override
+    public void resolveAgainst(ConcreteCandidateLookup lookup, Consumer<ContentStack<?, ?>> sink) {
+        boolean simple = false;
+        try {
+            simple = ingredient.isSimple();
+        } catch (RuntimeException | LinkageError ignored) {}
+        if (simple) {
+            lookup.forEachMatchingObjectInType(CirrusTypes.Contents.item, this::satisfy, sink);
+            return;
+        }
+        ComplexContent.super.resolveAgainst(lookup, sink);
+    }
+
+    @Override
+    public boolean hasAnyMatchAgainst(ConcreteCandidateLookup lookup) {
+        boolean simple = false;
+        try {
+            simple = ingredient.isSimple();
+        } catch (RuntimeException | LinkageError ignored) {}
+        if (simple) {
+            return lookup.anyMatchingObjectInType(CirrusTypes.Contents.item, this::satisfy);
+        }
+        return ComplexContent.super.hasAnyMatchAgainst(lookup);
     }
 
     @Override

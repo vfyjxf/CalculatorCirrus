@@ -1,6 +1,7 @@
 package dev.vfyjxf.cirrus.api.content;
 
 import com.google.common.collect.MapMaker;
+import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import net.minecraft.core.component.DataComponentMap;
 import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
@@ -79,6 +80,7 @@ public final class ComponentCanonicalizer {
     public static void clear() {
         identityCache.clear();
         pool.clear();
+        ComponentStackKey.clearPatchSuffixCache();
         generation++;
     }
 
