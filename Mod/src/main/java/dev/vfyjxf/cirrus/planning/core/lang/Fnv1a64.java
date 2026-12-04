@@ -46,7 +46,49 @@ public final class Fnv1a64 {
     }
 
     public static long mixLong(long h, long value) {
-        return mixString(h, Long.toString(value));
+        if (value == 0L) {
+            return mixByte(h, '0');
+        }
+        if (value == Long.MIN_VALUE) {
+            return mixString(h, "-9223372036854775808");
+        }
+        if (value < 0L) {
+            h = mixByte(h, '-');
+            value = -value;
+        }
+        if (value < 10L) {
+            return mixByte(h, '0' + (int) value);
+        }
+        if (value < 100L) {
+            int v = (int) value;
+            int tens = v / 10;
+            h = mixByte(h, '0' + tens);
+            return mixByte(h, '0' + (v - tens * 10));
+        }
+        long lo = 0L;
+        long hi = 0L;
+        int count = 0;
+        while (value > 0L) {
+            long q = value / 10L;
+            long d = value - q * 10L;
+            if (count < 16) {
+                lo |= d << (count << 2);
+            } else {
+                hi |= d << ((count - 16) << 2);
+            }
+            count++;
+            value = q;
+        }
+        for (int i = count - 1; i >= 16; i--) {
+            h ^= ('0' + ((int) ((hi >>> ((i - 16) << 2)) & 0xFL)));
+            h *= prime;
+        }
+        int loStart = Math.min(count - 1, 15);
+        for (int i = loStart; i >= 0; i--) {
+            h ^= ('0' + ((int) ((lo >>> (i << 2)) & 0xFL)));
+            h *= prime;
+        }
+        return h;
     }
 
     public static long initial() {

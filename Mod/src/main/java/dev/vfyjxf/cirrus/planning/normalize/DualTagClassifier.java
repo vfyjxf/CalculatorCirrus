@@ -22,6 +22,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 /**
@@ -55,14 +56,6 @@ public final class DualTagClassifier {
             .flatMap(Arrays::stream)
             .collect(Collectors.toUnmodifiableSet());
 
-    private static final Set<String> recyclingBaseSuffixes = Set.of(
-        "ingot",
-        "nugget",
-        "dust",
-        "gem",
-        "scrap",
-        "shard"
-    );
     private static final List<String> recyclingProductTokens = List.of(
         "plate",
         "gear",
@@ -476,9 +469,17 @@ public final class DualTagClassifier {
                 if (input.tagKey().isPresent() && isProductOf(input.tagKey().get().location().getPath(), material)) {
                     return true;
                 }
-                for (ComponentStackKey candidate : input.candidates()) {
-                    ResourceLocation loc = candidate.location();
-                    if (loc != null && isProductOf(loc.getPath(), material)) {
+                List<ComponentStackKey> cands = input.candidates();
+                for (int ci = 0; ci < cands.size(); ci++) {
+                    ResourceLocation loc = cands.get(ci).location();
+                    if (loc == null) {
+                        continue;
+                    }
+                    if (cache != null) {
+                        if (cache.hasRecyclingProductToken(loc) && loc.getPath().contains(material)) {
+                            return true;
+                        }
+                    } else if (isProductOf(loc.getPath(), material)) {
                         return true;
                     }
                 }
@@ -492,31 +493,36 @@ public final class DualTagClassifier {
             return null;
         }
         String path = loc.getPath();
-        int slash = path.lastIndexOf('/');
-        if (slash >= 0) {
-            path = path.substring(slash + 1);
-        }
+        int start = path.lastIndexOf('/') + 1;
         int underscore = path.lastIndexOf('_');
-        if (underscore <= 0) {
+        if (underscore <= start) {
             return null;
         }
-        String suffix = path.substring(underscore + 1);
-        if (!recyclingBaseSuffixes.contains(suffix)) {
-            return null;
-        }
-        return path.substring(0, underscore);
+        int suffixStart = underscore + 1;
+        int suffixLen = path.length() - suffixStart;
+        boolean matched = switch (suffixLen) {
+            case 3 -> path.regionMatches(suffixStart, "gem", 0, 3);
+            case 4 -> path.regionMatches(suffixStart, "dust", 0, 4);
+            case 5 -> path.regionMatches(suffixStart, "ingot", 0, 5)
+                    || path.regionMatches(suffixStart, "scrap", 0, 5)
+                    || path.regionMatches(suffixStart, "shard", 0, 5);
+            case 6 -> path.regionMatches(suffixStart, "nugget", 0, 6);
+            default -> false;
+        };
+        return matched ? path.substring(start, underscore) : null;
     }
 
-    private static boolean isProductOf(String path, String material) {
-        if (!path.contains(material)) {
-            return false;
-        }
-        for (String token : recyclingProductTokens) {
-            if (path.contains(token)) {
+    private static boolean hasAnyRecyclingProductToken(String path) {
+        for (int i = 0; i < recyclingProductTokens.size(); i++) {
+            if (path.contains(recyclingProductTokens.get(i))) {
                 return true;
             }
         }
         return false;
+    }
+
+    private static boolean isProductOf(String path, String material) {
+        return path.contains(material) && hasAnyRecyclingProductToken(path);
     }
 
     private static boolean isDebugOrUnobtainableRecipe(RawRecipeRecord record) {
@@ -525,8 +531,8 @@ public final class DualTagClassifier {
 
     private static boolean isDebugOrUnobtainableRecipe(RawRecipeRecord record, @Nullable LexicalCache cache) {
         if (record.explicitId().isPresent()) {
-            ResourceLocation id = record.explicitId().get();
-            if (cache != null ? cache.isDebug(id) : hasStrictDebugMarker(id)) {
+            // Explicit recipe IDs are unique per recipe; check directly without polluting resource cache.
+            if (hasStrictDebugMarker(record.explicitId().get())) {
                 return true;
             }
         }
@@ -564,21 +570,23 @@ public final class DualTagClassifier {
     }
 
     private static boolean hasWordToken(String path, String target) {
-        int start = 0;
-        int len = path.length();
-        for (int i = 0; i <= len; i++) {
-            if (i == len
-                    || path.charAt(i) == '/'
-                    || path.charAt(i) == '_'
-                    || path.charAt(i) == '-'
-                    || path.charAt(i) == '.') {
-                if (i - start == target.length() && path.regionMatches(start, target, 0, target.length())) {
-                    return true;
-                }
-                start = i + 1;
+        int targetLen = target.length();
+        int pathLen = path.length();
+        int idx = path.indexOf(target);
+        while (idx >= 0) {
+            boolean leftOk = idx == 0 || isWordSep(path.charAt(idx - 1));
+            int after = idx + targetLen;
+            boolean rightOk = after == pathLen || isWordSep(path.charAt(after));
+            if (leftOk && rightOk) {
+                return true;
             }
+            idx = path.indexOf(target, idx + 1);
         }
         return false;
+    }
+
+    private static boolean isWordSep(char ch) {
+        return ch == '/' || ch == '_' || ch == '-' || ch == '.';
     }
 
     private record ColoredPath(String color, String base) {
@@ -592,31 +600,33 @@ public final class DualTagClassifier {
             if (len == 0) {
                 return null;
             }
-            // Fast zero-regex scan for '_' delimited tokens without String.split.
-            int tokenCount = 1;
-            for (int i = 0; i < len; i++) {
-                if (path.charAt(i) == '_') {
-                    tokenCount++;
-                }
-            }
-            int[] starts = new int[tokenCount];
-            int[] ends = new int[tokenCount];
-            int t = 0;
+            // Zero-allocation scan first: 95%+ of resource paths contain no dye color word.
+            int tokenCount = 0;
             int s = 0;
             boolean maybeColored = false;
             for (int i = 0; i <= len; i++) {
                 if (i == len || path.charAt(i) == '_') {
-                    starts[t] = s;
-                    ends[t] = i;
+                    tokenCount++;
                     if (!maybeColored && isColorWord(path, s, i)) {
                         maybeColored = true;
                     }
-                    t++;
                     s = i + 1;
                 }
             }
             if (!maybeColored) {
                 return null;
+            }
+            int[] starts = new int[tokenCount];
+            int[] ends = new int[tokenCount];
+            int t = 0;
+            s = 0;
+            for (int i = 0; i <= len; i++) {
+                if (i == len || path.charAt(i) == '_') {
+                    starts[t] = s;
+                    ends[t] = i;
+                    t++;
+                    s = i + 1;
+                }
             }
             // Match trailing empty-token stripping behavior of String.split("_")
             int effectiveCount = tokenCount;
@@ -676,17 +686,91 @@ public final class DualTagClassifier {
         }
     }
 
-    static final class LexicalCache {
+    static final class SharedLexicalCache {
         private static final ColoredPath noColor = new ColoredPath("", "");
         private static final String noMaterial = "";
+
+        private final ConcurrentHashMap<ResourceLocation, ColoredPath> colorByLoc = new ConcurrentHashMap<>(4096);
+        private final ConcurrentHashMap<ResourceLocation, String> materialByLoc = new ConcurrentHashMap<>(4096);
+        private final ConcurrentHashMap<ResourceLocation, Boolean> debugByLoc = new ConcurrentHashMap<>(4096);
+        private final ConcurrentHashMap<ResourceLocation, Boolean> recyclingTokenByLoc = new ConcurrentHashMap<>(4096);
+
+        boolean hasRecyclingProductToken(ResourceLocation loc) {
+            Boolean cached = recyclingTokenByLoc.get(loc);
+            if (cached != null) {
+                return cached;
+            }
+            boolean r = hasAnyRecyclingProductToken(loc.getPath());
+            recyclingTokenByLoc.putIfAbsent(loc, r);
+            return r;
+        }
+
+        ColoredPath coloredPathRaw(ResourceLocation loc) {
+            ColoredPath cached = colorByLoc.get(loc);
+            if (cached != null) {
+                return cached;
+            }
+            ColoredPath parsed = ColoredPath.parse(loc);
+            ColoredPath stored = parsed == null ? noColor : parsed;
+            ColoredPath prev = colorByLoc.putIfAbsent(loc, stored);
+            return prev != null ? prev : stored;
+        }
+
+        String baseMaterialRaw(ResourceLocation loc) {
+            String cached = materialByLoc.get(loc);
+            if (cached != null) {
+                return cached;
+            }
+            String mat = baseMaterialOf(loc);
+            String stored = mat == null ? noMaterial : mat;
+            String prev = materialByLoc.putIfAbsent(loc, stored);
+            return prev != null ? prev : stored;
+        }
+
+        boolean isDebug(ResourceLocation loc) {
+            Boolean cached = debugByLoc.get(loc);
+            if (cached != null) {
+                return cached;
+            }
+            boolean d = hasStrictDebugMarker(loc);
+            debugByLoc.putIfAbsent(loc, d);
+            return d;
+        }
+    }
+
+    static final class LexicalCache {
+        private static final ColoredPath noColor = SharedLexicalCache.noColor;
+        private static final String noMaterial = SharedLexicalCache.noMaterial;
         private static final String multiColor = "*";
         private static final Object seenOnce = new Object();
 
-        private final Map<ResourceLocation, ColoredPath> colorByLoc = new HashMap<>(4096);
-        private final Map<ResourceLocation, String> materialByLoc = new HashMap<>(4096);
-        private final Map<ResourceLocation, Boolean> debugByLoc = new HashMap<>(4096);
-        private final IdentityHashMap<List<ComponentStackKey>, Object> listColorBases = new IdentityHashMap<>(512);
-        private final IdentityHashMap<List<ComponentStackKey>, Object> listMembershipSets = new IdentityHashMap<>(512);
+        private final @Nullable SharedLexicalCache shared;
+        private final Map<ResourceLocation, ColoredPath> colorByLoc = new HashMap<>(1024);
+        private final Map<ResourceLocation, String> materialByLoc = new HashMap<>(1024);
+        private final Map<ResourceLocation, Boolean> debugByLoc = new HashMap<>(1024);
+        private final Map<ResourceLocation, Boolean> recyclingTokenByLoc = new HashMap<>(1024);
+        private final IdentityHashMap<List<ComponentStackKey>, Object> listColorBases = new IdentityHashMap<>(256);
+
+        boolean hasRecyclingProductToken(ResourceLocation loc) {
+            Boolean cached = recyclingTokenByLoc.get(loc);
+            if (cached != null) {
+                return cached;
+            }
+            boolean r = shared != null
+                    ? shared.hasRecyclingProductToken(loc)
+                    : hasAnyRecyclingProductToken(loc.getPath());
+            recyclingTokenByLoc.put(loc, r);
+            return r;
+        }
+        private final IdentityHashMap<List<ComponentStackKey>, Object> listMembershipSets = new IdentityHashMap<>(256);
+
+        LexicalCache() {
+            this(null);
+        }
+
+        LexicalCache(@Nullable SharedLexicalCache shared) {
+            this.shared = shared;
+        }
 
         @Nullable
         ColoredPath coloredPath(@Nullable ResourceLocation loc) {
@@ -697,9 +781,15 @@ public final class DualTagClassifier {
             if (cached != null) {
                 return cached == noColor ? null : cached;
             }
-            ColoredPath parsed = ColoredPath.parse(loc);
-            colorByLoc.put(loc, parsed == null ? noColor : parsed);
-            return parsed;
+            ColoredPath stored;
+            if (shared != null) {
+                stored = shared.coloredPathRaw(loc);
+            } else {
+                ColoredPath parsed = ColoredPath.parse(loc);
+                stored = parsed == null ? noColor : parsed;
+            }
+            colorByLoc.put(loc, stored);
+            return stored == noColor ? null : stored;
         }
 
         @Nullable
@@ -711,9 +801,15 @@ public final class DualTagClassifier {
             if (cached != null) {
                 return cached.isEmpty() ? null : cached;
             }
-            String mat = baseMaterialOf(loc);
-            materialByLoc.put(loc, mat == null ? noMaterial : mat);
-            return mat;
+            String stored;
+            if (shared != null) {
+                stored = shared.baseMaterialRaw(loc);
+            } else {
+                String mat = baseMaterialOf(loc);
+                stored = mat == null ? noMaterial : mat;
+            }
+            materialByLoc.put(loc, stored);
+            return stored.isEmpty() ? null : stored;
         }
 
         boolean isDebug(@Nullable ResourceLocation loc) {
@@ -724,7 +820,7 @@ public final class DualTagClassifier {
             if (cached != null) {
                 return cached;
             }
-            boolean d = hasStrictDebugMarker(loc);
+            boolean d = shared != null ? shared.isDebug(loc) : hasStrictDebugMarker(loc);
             debugByLoc.put(loc, d);
             return d;
         }

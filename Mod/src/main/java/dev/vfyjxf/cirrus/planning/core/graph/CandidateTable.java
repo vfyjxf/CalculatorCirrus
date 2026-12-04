@@ -15,10 +15,10 @@ public final class CandidateTable {
     private final int[][] lists;
     private final List<ComponentStackKey>[] cachedViews;
 
-    @SuppressWarnings("unchecked")
+    @SuppressWarnings({"unchecked", "PMD.ArrayIsStoredDirectly"}) // lists array is freshly constructed by Builder.freeze
     CandidateTable(ResourceDictionary dict, int[][] lists) {
         this.dict = dict;
-        this.lists = lists.clone();
+        this.lists = lists;
         this.cachedViews = (List<ComponentStackKey>[]) new List<?>[lists.length];
     }
 
@@ -52,11 +52,46 @@ public final class CandidateTable {
 
     static final class Builder {
 
+        private final int[] singleListIds;
+        private int emptyListId = -1;
         private final Map<IntArrayKey, Integer> table = new HashMap<>(4096);
         private final List<int[]> lists = new ArrayList<>(4096);
         private long[] listHashes = new long[4096];
 
+        Builder(int resourceCount) {
+            this.singleListIds = new int[resourceCount];
+            Arrays.fill(this.singleListIds, -1);
+        }
+
+        int internSingle(int canonicalResId, ResourceDictionary dict) {
+            int existing = singleListIds[canonicalResId];
+            if (existing >= 0) {
+                return existing;
+            }
+            int id = lists.size();
+            lists.add(new int[]{canonicalResId});
+            singleListIds[canonicalResId] = id;
+            ensureHashCapacity(id);
+            listHashes[id] = Fnv1a64.mixString(Fnv1a64.initial(), dict.shortStringOf(canonicalResId));
+            return id;
+        }
+
         int internSortedUnique(int[] sortedUnique, ResourceDictionary dict) {
+            int len = sortedUnique.length;
+            if (len == 1) {
+                return internSingle(sortedUnique[0], dict);
+            }
+            if (len == 0) {
+                if (emptyListId >= 0) {
+                    return emptyListId;
+                }
+                int id = lists.size();
+                lists.add(sortedUnique);
+                emptyListId = id;
+                ensureHashCapacity(id);
+                listHashes[id] = Fnv1a64.initial();
+                return id;
+            }
             IntArrayKey key = new IntArrayKey(sortedUnique);
             Integer existing = table.get(key);
             if (existing != null) {
@@ -65,16 +100,20 @@ public final class CandidateTable {
             int id = lists.size();
             lists.add(sortedUnique);
             table.put(key, id);
-            if (id == listHashes.length) {
-                listHashes = Arrays.copyOf(listHashes, listHashes.length * 2);
-            }
+            ensureHashCapacity(id);
             long h = Fnv1a64.initial();
-            for (int i = 0; i < sortedUnique.length; i++) {
+            for (int i = 0; i < len; i++) {
                 if (i > 0) h = Fnv1a64.mixByte(h, ',');
                 h = Fnv1a64.mixString(h, dict.shortStringOf(sortedUnique[i]));
             }
             listHashes[id] = h;
             return id;
+        }
+
+        private void ensureHashCapacity(int id) {
+            if (id == listHashes.length) {
+                listHashes = Arrays.copyOf(listHashes, listHashes.length * 2);
+            }
         }
 
         long hash64Of(int listId) {

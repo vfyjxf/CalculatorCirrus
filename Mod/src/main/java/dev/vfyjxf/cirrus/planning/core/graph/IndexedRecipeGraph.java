@@ -25,17 +25,18 @@ import dev.vfyjxf.cirrus.api.planning.tag.RecipeSemanticKey;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import net.minecraft.tags.TagKey;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeSet;
 
 public final class IndexedRecipeGraph implements CompiledRecipeGraph {
 
@@ -92,7 +93,7 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
     private final int[] consRecipe;
     private final int[] exactConsumerCount;
 
-    private final Map<CompiledRecipeKey, Integer> compactIdByKey;
+    private final Object2IntOpenHashMap<CompiledRecipeKey> compactIdByKey;
     private final CompiledRecipe[] materializedCache;
     private final Set<ComponentStackKey> producibleResources;
     private final int[] dynamicPredicateRecipes;
@@ -102,6 +103,7 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
     private Map<Integer, List<CompiledCycleMacro>> macrosByOutputRes = Map.of();
     private Int2ObjectOpenHashMap<Map<ComponentStackKey, Long>> selfAmpSeedsByRecipe = new Int2ObjectOpenHashMap<>(0);
 
+    @SuppressWarnings("PMD.ArrayIsStoredDirectly") // package-private ownership transfer from DefaultRecipeGraphCompiler
     IndexedRecipeGraph(
         long catalogVersion,
         SystemAdmissionPolicy policy,
@@ -155,40 +157,40 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
         this.stats = stats;
         this.unresolvedOutputs = unresolvedOutputs;
         this.recipeCount = recipeKeys.length;
-        this.recipeKeys = recipeKeys.clone();
-        this.roles = roles.clone();
-        this.advisories = advisories.clone();
-        this.sourceRefs = sourceRefs.clone();
-        this.handCraftable = handCraftable.clone();
-        this.capabilities = capabilities.clone();
-        this.compatMachines = compatMachines.clone();
-        this.recipeValues = recipeValues.clone();
-        this.systemTags = systemTags.clone();
-        this.canonicalTags = canonicalTags.clone();
-        this.evidenceTiers = evidenceTiers.clone();
-        this.structuralFidelities = structuralFidelities.clone();
-        this.semanticKeys = semanticKeys.clone();
-        this.inStart = inStart.clone();
-        this.inSlotIndex = inSlotIndex.clone();
-        this.inCandList = inCandList.clone();
-        this.inAmount = inAmount.clone();
-        this.inMatchMode = inMatchMode.clone();
-        this.inTag = inTag.clone();
-        this.inPredicate = inPredicate.clone();
-        this.catStart = catStart.clone();
-        this.catSlotIndex = catSlotIndex.clone();
-        this.catCandList = catCandList.clone();
-        this.catDurCost = catDurCost.clone();
-        this.catMaxDur = catMaxDur.clone();
-        this.catPredicate = catPredicate.clone();
-        this.outStart = outStart.clone();
-        this.outRes = outRes.clone();
-        this.outAmount = outAmount.clone();
-        this.prodStart = prodStart.clone();
-        this.prodRecipe = prodRecipe.clone();
-        this.consStart = consStart.clone();
-        this.consRecipe = consRecipe.clone();
-        this.exactConsumerCount = exactConsumerCount.clone();
+        this.recipeKeys = recipeKeys;
+        this.roles = roles;
+        this.advisories = advisories;
+        this.sourceRefs = sourceRefs;
+        this.handCraftable = handCraftable;
+        this.capabilities = capabilities;
+        this.compatMachines = compatMachines;
+        this.recipeValues = recipeValues;
+        this.systemTags = systemTags;
+        this.canonicalTags = canonicalTags;
+        this.evidenceTiers = evidenceTiers;
+        this.structuralFidelities = structuralFidelities;
+        this.semanticKeys = semanticKeys;
+        this.inStart = inStart;
+        this.inSlotIndex = inSlotIndex;
+        this.inCandList = inCandList;
+        this.inAmount = inAmount;
+        this.inMatchMode = inMatchMode;
+        this.inTag = inTag;
+        this.inPredicate = inPredicate;
+        this.catStart = catStart;
+        this.catSlotIndex = catSlotIndex;
+        this.catCandList = catCandList;
+        this.catDurCost = catDurCost;
+        this.catMaxDur = catMaxDur;
+        this.catPredicate = catPredicate;
+        this.outStart = outStart;
+        this.outRes = outRes;
+        this.outAmount = outAmount;
+        this.prodStart = prodStart;
+        this.prodRecipe = prodRecipe;
+        this.consStart = consStart;
+        this.consRecipe = consRecipe;
+        this.exactConsumerCount = exactConsumerCount;
         this.materializedCache = new CompiledRecipe[recipeCount];
         int dynCount = 0;
         for (int r = 0; r < recipeCount; r++) {
@@ -207,13 +209,21 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
         }
         this.dynamicPredicateRecipes = dyn;
 
-        Map<CompiledRecipeKey, Integer> keyMap = new HashMap<>((int) (recipeCount / 0.7) + 16);
+        Object2IntOpenHashMap<CompiledRecipeKey> keyMap = new Object2IntOpenHashMap<>(recipeCount + 16);
+        keyMap.defaultReturnValue(-1);
         for (int i = 0; i < recipeCount; i++) {
             keyMap.put(recipeKeys[i], i);
         }
         this.compactIdByKey = keyMap;
 
-        TreeSet<ComponentStackKey> producible = new TreeSet<>();
+        int prodResCount = 0;
+        for (int u = 0; u < dict.size(); u++) {
+            if (prodStart[u + 1] > prodStart[u]) {
+                prodResCount++;
+            }
+        }
+        // ResourceDictionary is already sorted in canonical ComponentStackKey order.
+        LinkedHashSet<ComponentStackKey> producible = new LinkedHashSet<>((int) (prodResCount / 0.75f) + 16);
         for (int u = 0; u < dict.size(); u++) {
             if (prodStart[u + 1] > prodStart[u]) {
                 producible.add(dict.keyOf(u));
@@ -608,8 +618,8 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
 
     @Override
     public Optional<CompiledRecipe> recipeByKey(CompiledRecipeKey key) {
-        Integer id = compactIdByKey.get(key);
-        return id == null ? Optional.empty() : Optional.of(materializeRecipe(id));
+        int id = compactIdByKey.getInt(key);
+        return id < 0 ? Optional.empty() : Optional.of(materializeRecipe(id));
     }
 
     @Override

@@ -116,12 +116,15 @@ public final class JeiRecipeNormalizer {
         // Parallel chunked SHA-256 semantic key + native I/O fingerprint computation (stateless per recipe, deterministic).
         final int parallelThreshold = 4096;
         final int chunkSize = 2048;
-        if (total >= parallelThreshold && Runtime.getRuntime().availableProcessors() > 1) {
+        boolean useParallel = total >= parallelThreshold && Runtime.getRuntime().availableProcessors() > 1;
+        RecipeSemanticKeyBuilder.SharedCache sharedKeyCache = useParallel ? new RecipeSemanticKeyBuilder.SharedCache() : null;
+        RecipeSemanticKeyBuilder.BatchCache singleKeyCache = useParallel ? null : new RecipeSemanticKeyBuilder.BatchCache();
+        if (useParallel) {
             int chunkCount = (total + chunkSize - 1) / chunkSize;
             IntStream.range(0, chunkCount).parallel().forEach(chunkIdx -> {
                 int start = chunkIdx * chunkSize;
                 int end = Math.min(total, start + chunkSize);
-                RecipeSemanticKeyBuilder.BatchCache localKeyCache = new RecipeSemanticKeyBuilder.BatchCache();
+                RecipeSemanticKeyBuilder.BatchCache localKeyCache = new RecipeSemanticKeyBuilder.BatchCache(sharedKeyCache);
                 for (int idx = start; idx < end; idx++) {
                     RawRecipeRecord cur = working[idx];
                     semKeys[idx] = cur.semanticKey().isPresent()
@@ -133,14 +136,13 @@ public final class JeiRecipeNormalizer {
                 }
             });
         } else {
-            RecipeSemanticKeyBuilder.BatchCache keyCache = new RecipeSemanticKeyBuilder.BatchCache();
             for (int idx = 0; idx < total; idx++) {
                 RawRecipeRecord cur = working[idx];
                 semKeys[idx] = cur.semanticKey().isPresent()
                         ? cur.semanticKey().get()
-                        : RecipeSemanticKeyBuilder.build(cur, true, keyCache);
+                        : RecipeSemanticKeyBuilder.build(cur, true, singleKeyCache);
                 if (!isJeiFlags[idx] && !cur.canonicalTags().contains(CanonicalRecipeTag.junkOrDuplicate)) {
-                    nativeFps[idx] = RecipeSemanticKeyBuilder.ioFingerprint(cur, keyCache);
+                    nativeFps[idx] = RecipeSemanticKeyBuilder.ioFingerprint(cur, singleKeyCache);
                 }
             }
         }
@@ -242,14 +244,15 @@ public final class JeiRecipeNormalizer {
         int suspectCount;
         int uniqueProtected;
 
-        if (total >= parallelThreshold && Runtime.getRuntime().availableProcessors() > 1) {
+        if (useParallel) {
             int chunkCount = (total + chunkSize - 1) / chunkSize;
             int[][] chunkCounts = new int[chunkCount][3];
+            DualTagClassifier.SharedLexicalCache sharedLexCache = new DualTagClassifier.SharedLexicalCache();
             IntStream.range(0, chunkCount).parallel().forEach(chunkIdx -> {
                 int start = chunkIdx * chunkSize;
                 int end = Math.min(total, start + chunkSize);
-                RecipeSemanticKeyBuilder.BatchCache localKeyCache = new RecipeSemanticKeyBuilder.BatchCache();
-                DualTagClassifier.LexicalCache localLexCache = new DualTagClassifier.LexicalCache();
+                RecipeSemanticKeyBuilder.BatchCache localKeyCache = new RecipeSemanticKeyBuilder.BatchCache(sharedKeyCache);
+                DualTagClassifier.LexicalCache localLexCache = new DualTagClassifier.LexicalCache(sharedLexCache);
                 normalizePass2Range(
                     start,
                     end,
@@ -303,7 +306,7 @@ public final class JeiRecipeNormalizer {
                 nonColonyProducerCountByOut,
                 anchorByOut,
                 singlePairs,
-                new RecipeSemanticKeyBuilder.BatchCache(),
+                singleKeyCache != null ? singleKeyCache : new RecipeSemanticKeyBuilder.BatchCache(),
                 new DualTagClassifier.LexicalCache(),
                 outArr,
                 counts

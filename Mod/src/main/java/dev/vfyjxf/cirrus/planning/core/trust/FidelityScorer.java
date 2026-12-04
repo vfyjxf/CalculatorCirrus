@@ -110,36 +110,70 @@ public final class FidelityScorer {
         if (samples == null || samples.isEmpty()) {
             return SiblingAnchor.none;
         }
-        Map<String, List<Double>> tierAGroups = new LinkedHashMap<>();
-        Map<String, List<Double>> tierBGroups = new LinkedHashMap<>();
+        if (samples.size() == 1) {
+            SiblingSample s = samples.get(0);
+            double cost = s.unitCostSeconds();
+            if (!Double.isFinite(cost) || cost < 0.0 || s.tier() == RecipeEvidenceTier.tierC) {
+                return SiblingAnchor.none;
+            }
+            double wMed = logCost(cost);
+            AnchorStatus status = s.tier() == RecipeEvidenceTier.tierA
+                    ? AnchorStatus.singleAnchorTierA
+                    : AnchorStatus.weakAnchorTierB;
+            double scale = status == AnchorStatus.weakAnchorTierB ? Math.max(defaultSMin, 0.50) : defaultSMin;
+            double medianCost = defaultCRef * StrictMath.exp(wMed);
+            double minFeasible = s.feasibleAnchor() ? cost : Double.POSITIVE_INFINITY;
+            return new SiblingAnchor(
+                wMed,
+                scale,
+                medianCost,
+                minFeasible,
+                Double.isFinite(minFeasible),
+                status
+            );
+        }
+        Map<String, List<Double>> tierAGroups = null;
+        Map<String, List<Double>> tierBGroups = null;
         double minFeasibleAnchor = Double.POSITIVE_INFINITY;
 
-        for (SiblingSample s : samples) {
-            if (!Double.isFinite(s.unitCostSeconds()) || s.unitCostSeconds() < 0.0) {
+        for (int i = 0; i < samples.size(); i++) {
+            SiblingSample s = samples.get(i);
+            double cost = s.unitCostSeconds();
+            if (!Double.isFinite(cost) || cost < 0.0) {
                 continue;
             }
             if (s.tier() == RecipeEvidenceTier.tierA) {
-                tierAGroups.computeIfAbsent(s.lineageGroup(), k -> new ArrayList<>()).add(logCost(s.unitCostSeconds()));
-                if (s.feasibleAnchor() && s.unitCostSeconds() < minFeasibleAnchor) {
-                    minFeasibleAnchor = s.unitCostSeconds();
+                if (tierAGroups == null) {
+                    tierAGroups = new LinkedHashMap<>(4);
+                }
+                tierAGroups.computeIfAbsent(s.lineageGroup(), k -> new ArrayList<>(2)).add(logCost(cost));
+                if (s.feasibleAnchor() && cost < minFeasibleAnchor) {
+                    minFeasibleAnchor = cost;
                 }
             } else if (s.tier() == RecipeEvidenceTier.tierB) {
-                tierBGroups.computeIfAbsent(s.lineageGroup(), k -> new ArrayList<>()).add(logCost(s.unitCostSeconds()));
-                if (s.feasibleAnchor() && s.unitCostSeconds() < minFeasibleAnchor) {
-                    minFeasibleAnchor = s.unitCostSeconds();
+                if (tierBGroups == null) {
+                    tierBGroups = new LinkedHashMap<>(4);
+                }
+                tierBGroups.computeIfAbsent(s.lineageGroup(), k -> new ArrayList<>(2)).add(logCost(cost));
+                if (s.feasibleAnchor() && cost < minFeasibleAnchor) {
+                    minFeasibleAnchor = cost;
                 }
             }
             // Layer C explicitly receives 0.0 anchor weight (cannot contaminate anchor even at 200:1).
         }
 
-        List<WeightedLogPoint> points = new ArrayList<>();
+        if (tierAGroups == null && tierBGroups == null) {
+            return SiblingAnchor.none;
+        }
+        int totalGroups = (tierAGroups != null ? tierAGroups.size() : 0) + (tierBGroups != null ? tierBGroups.size() : 0);
+        List<WeightedLogPoint> points = new ArrayList<>(totalGroups);
         AnchorStatus status;
-        if (!tierAGroups.isEmpty()) {
+        if (tierAGroups != null) {
             double wA = 1.0 / tierAGroups.size();
             for (List<Double> vals : tierAGroups.values()) {
                 points.add(new WeightedLogPoint(median(vals), wA));
             }
-            if (!tierBGroups.isEmpty()) {
+            if (tierBGroups != null) {
                 double totalB = Math.min(defaultLayerBMaxTotalWeight, tierBGroups.size() * 0.125);
                 double wB = totalB / tierBGroups.size();
                 for (List<Double> vals : tierBGroups.values()) {
@@ -147,7 +181,7 @@ public final class FidelityScorer {
                 }
             }
             status = tierAGroups.size() == 1 ? AnchorStatus.singleAnchorTierA : AnchorStatus.anchoredTierA;
-        } else if (!tierBGroups.isEmpty()) {
+        } else if (tierBGroups != null) {
             double wB = 1.0 / tierBGroups.size();
             for (List<Double> vals : tierBGroups.values()) {
                 points.add(new WeightedLogPoint(median(vals), wB));
@@ -159,7 +193,8 @@ public final class FidelityScorer {
 
         double wMed = weightedMedian(points);
         List<WeightedLogPoint> absDevs = new ArrayList<>(points.size());
-        for (WeightedLogPoint pt : points) {
+        for (int i = 0; i < points.size(); i++) {
+            WeightedLogPoint pt = points.get(i);
             absDevs.add(new WeightedLogPoint(Math.abs(pt.logVal() - wMed), pt.weight()));
         }
         double mad = weightedMedian(absDevs);

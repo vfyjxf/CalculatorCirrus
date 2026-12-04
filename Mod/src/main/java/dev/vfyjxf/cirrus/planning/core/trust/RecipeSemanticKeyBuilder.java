@@ -19,6 +19,7 @@ import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Deterministic SHA-256 semantic key builder:
@@ -473,16 +474,14 @@ public final class RecipeSemanticKeyBuilder {
     }
 
     /**
-     * Single-threaded per-normalization cache eliminating redundant candidate-list sorting,
-     * string joining, namespace stringification, and lineage string allocation.
+     * Thread-safe L2 cache shared across parallel normalization chunks and passes so large tag
+     * candidate lists are sorted and UTF-8 encoded once per normalization instead of per chunk.
      */
-    public static final class BatchCache {
-        final byte[] scratch = new byte[256];
-        private final IdentityHashMap<List<ComponentStackKey>, SortedCandBytes> byIdentity = new IdentityHashMap<>(2048);
-        private final Map<CandListKey, SortedCandBytes> byContent = new HashMap<>(2048);
-        private final Map<Namespace, String> nsStrings = new HashMap<>(512);
-        private final Map<TagKey<?>, String> tagStrings = new HashMap<>(512);
-        private final Map<String, String> lineageIntern = new HashMap<>(1024);
+    public static final class SharedCache {
+        private final ConcurrentHashMap<BatchCache.CandListKey, SortedCandBytes> byContent = new ConcurrentHashMap<>(512);
+        private final ConcurrentHashMap<Namespace, String> nsStrings = new ConcurrentHashMap<>(256);
+        private final ConcurrentHashMap<TagKey<?>, String> tagStrings = new ConcurrentHashMap<>(256);
+        private final ConcurrentHashMap<String, String> lineageIntern = new ConcurrentHashMap<>(1024);
 
         String namespaceString(Namespace ns) {
             return nsStrings.computeIfAbsent(ns, Namespace::toString);
@@ -493,12 +492,72 @@ public final class RecipeSemanticKeyBuilder {
         }
 
         String internLineage(String lineage) {
+            String existing = lineageIntern.putIfAbsent(lineage, lineage);
+            return existing != null ? existing : lineage;
+        }
+
+        SortedCandBytes getOrComputeCandidates(List<ComponentStackKey> cands) {
+            BatchCache.CandListKey contentKey = new BatchCache.CandListKey(cands);
+            SortedCandBytes cached = byContent.get(contentKey);
+            if (cached != null) {
+                return cached;
+            }
+            SortedCandBytes computed = computeCandBytes(cands);
+            SortedCandBytes prev = byContent.putIfAbsent(contentKey, computed);
+            return prev != null ? prev : computed;
+        }
+    }
+
+    /**
+     * Single-threaded L1 cache (optionally backed by a thread-safe {@link SharedCache}) eliminating
+     * redundant candidate-list sorting, string joining, namespace stringification, and lineage allocation.
+     */
+    public static final class BatchCache {
+        final byte[] scratch = new byte[256];
+        private final @Nullable SharedCache shared;
+        private final IdentityHashMap<List<ComponentStackKey>, SortedCandBytes> byIdentity = new IdentityHashMap<>(512);
+        private final @Nullable Map<CandListKey, SortedCandBytes> byContent;
+        private final Map<Namespace, String> nsStrings = new HashMap<>(128);
+        private final Map<TagKey<?>, String> tagStrings = new HashMap<>(128);
+        private final Map<String, String> lineageIntern = new HashMap<>(256);
+
+        public BatchCache() {
+            this(null);
+        }
+
+        public BatchCache(@Nullable SharedCache shared) {
+            this.shared = shared;
+            this.byContent = shared == null ? new HashMap<>(1024) : null;
+        }
+
+        String namespaceString(Namespace ns) {
+            String cached = nsStrings.get(ns);
+            if (cached != null) {
+                return cached;
+            }
+            String val = shared != null ? shared.namespaceString(ns) : ns.toString();
+            nsStrings.put(ns, val);
+            return val;
+        }
+
+        String tagString(TagKey<?> tag) {
+            String cached = tagStrings.get(tag);
+            if (cached != null) {
+                return cached;
+            }
+            String val = shared != null ? shared.tagString(tag) : PlanningTagKeys.canonicalString(tag);
+            tagStrings.put(tag, val);
+            return val;
+        }
+
+        String internLineage(String lineage) {
             String existing = lineageIntern.get(lineage);
             if (existing != null) {
                 return existing;
             }
-            lineageIntern.put(lineage, lineage);
-            return lineage;
+            String canonical = shared != null ? shared.internLineage(lineage) : lineage;
+            lineageIntern.put(canonical, canonical);
+            return canonical;
         }
 
         SortedCandBytes getOrComputeCandidates(List<ComponentStackKey> cands) {
@@ -506,11 +565,16 @@ public final class RecipeSemanticKeyBuilder {
             if (cached != null) {
                 return cached;
             }
-            CandListKey contentKey = new CandListKey(cands);
-            cached = byContent.get(contentKey);
-            if (cached == null) {
-                cached = computeCandBytes(cands);
-                byContent.put(contentKey, cached);
+            if (shared != null) {
+                cached = shared.getOrComputeCandidates(cands);
+            } else {
+                CandListKey contentKey = new CandListKey(cands);
+                Map<CandListKey, SortedCandBytes> local = Objects.requireNonNull(byContent);
+                cached = local.get(contentKey);
+                if (cached == null) {
+                    cached = computeCandBytes(cands);
+                    local.put(contentKey, cached);
+                }
             }
             byIdentity.put(cands, cached);
             return cached;

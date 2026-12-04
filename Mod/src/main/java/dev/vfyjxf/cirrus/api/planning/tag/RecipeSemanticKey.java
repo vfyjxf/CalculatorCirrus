@@ -5,6 +5,7 @@ import dev.vfyjxf.cloudlib.api.util.Namespace;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.HexFormat;
 import java.util.Objects;
 
 /**
@@ -25,7 +26,7 @@ public record RecipeSemanticKey(
         }
     });
 
-    private static final char[] hexDigits = "0123456789abcdef".toCharArray();
+    private static final HexFormat hexFormat = HexFormat.of();
 
     public RecipeSemanticKey {
         Objects.requireNonNull(systemId, "systemId");
@@ -59,13 +60,7 @@ public record RecipeSemanticKey(
     }
 
     public static String toHex(byte[] digest) {
-        char[] out = new char[digest.length * 2];
-        for (int i = 0; i < digest.length; i++) {
-            int v = digest[i] & 0xFF;
-            out[i * 2] = hexDigits[v >>> 4];
-            out[i * 2 + 1] = hexDigits[v & 0x0F];
-        }
-        return new String(out);
+        return hexFormat.formatHex(digest);
     }
 
     public static String sha256Hex(String text) {

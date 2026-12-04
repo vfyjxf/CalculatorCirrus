@@ -24,6 +24,9 @@ import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystemTags;
 import dev.vfyjxf.cirrus.planning.core.lang.Fnv1a64;
 import dev.vfyjxf.cirrus.planning.core.lang.SafeMath;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 import org.jspecify.annotations.Nullable;
@@ -65,6 +68,7 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
         int[] normalizedIds = new int[1];
 
         Map<Namespace, SystemAdmission> admissionCache = new HashMap<>(512);
+        Map<Namespace, MachineCapabilityId> capabilityCache = new HashMap<>(512);
         Map<Namespace, String> nsStringCache = new HashMap<>(512);
         Map<TagKey<?>, String> tagStringCache = new HashMap<>(512);
         ResourceDictionary.Builder dictBuilder = new ResourceDictionary.Builder();
@@ -255,7 +259,7 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
             }
 
             RecipeAdvisory baseAdvisory = policy.advisoryOf(raw);
-            MachineCapabilityId cap = policy.capabilityOf(raw.systemId());
+            MachineCapabilityId cap = capabilityCache.computeIfAbsent(raw.systemId(), policy::capabilityOf);
             List<MachineEntry> orderedMachines = policy.orderMachinesForCapability(raw.systemId(), raw.machines());
             boolean hand = MachineCapabilityGroups
                     .isHandCraftable(raw.systemId(), raw.systemTags(), orderedMachines, parsedInputs.size());
@@ -334,7 +338,7 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
         int[] perm = builtDict.oldToCanonical();
 
         // Remap staged records to canonical resource IDs, intern candidate lists, and compute FNV-1a keys.
-        CandidateTable.Builder candBuilder = new CandidateTable.Builder();
+        CandidateTable.Builder candBuilder = new CandidateTable.Builder(dict.size());
         IdentityHashMap<int[], Integer> tempCandToListId = new IdentityHashMap<>(2048);
         List<CanonicalRecord> canonicalRecords = new ArrayList<>(staged.size());
 
@@ -365,26 +369,30 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
         List<CanonicalRecord> deduped = new ArrayList<>(canonicalRecords.size());
         int deduplicated = 0;
         boolean anyHashSalted = false;
-        Map<Namespace, Map<Long, List<CanonicalRecord>>> hashBucketsBySystem = new HashMap<>(Math.max(16, admissionCache.size() * 2));
+        Map<Namespace, Long2ObjectOpenHashMap<Object>> hashBucketsBySystem = new HashMap<>(Math.max(16, admissionCache.size() * 2));
 
         for (int i = 0; i < canonicalRecords.size(); i++) {
             CanonicalRecord cr = canonicalRecords.get(i);
-            Map<Long, List<CanonicalRecord>> byHash = hashBucketsBySystem
-                    .computeIfAbsent(cr.systemId, ignored -> new HashMap<>(64));
-            List<CanonicalRecord> bucket = byHash.get(cr.structuralHash64);
+            Long2ObjectOpenHashMap<Object> byHash = hashBucketsBySystem
+                    .computeIfAbsent(cr.systemId, ignored -> new Long2ObjectOpenHashMap<>(64));
+            Object bucket = byHash.get(cr.structuralHash64);
             if (bucket == null) {
-                List<CanonicalRecord> single = new ArrayList<>(1);
-                single.add(cr);
-                byHash.put(cr.structuralHash64, single);
+                byHash.put(cr.structuralHash64, cr);
                 deduped.add(cr);
                 continue;
             }
             boolean duplicate = false;
-            for (int bi = 0; bi < bucket.size(); bi++) {
-                CanonicalRecord existing = bucket.get(bi);
-                if (cr.sameStructure(existing) && Objects.equals(cr.explicitId, existing.explicitId)) {
-                    duplicate = true;
-                    break;
+            if (bucket instanceof CanonicalRecord existing) {
+                duplicate = cr.sameStructure(existing) && Objects.equals(cr.explicitId, existing.explicitId);
+            } else {
+                @SuppressWarnings("unchecked")
+                List<CanonicalRecord> list = (List<CanonicalRecord>) bucket;
+                for (int bi = 0; bi < list.size(); bi++) {
+                    CanonicalRecord existing = list.get(bi);
+                    if (cr.sameStructure(existing) && Objects.equals(cr.explicitId, existing.explicitId)) {
+                        duplicate = true;
+                        break;
+                    }
                 }
             }
             if (duplicate) {
@@ -397,9 +405,11 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
             while (hasKeyCollision(byHash, cr.explicitId, finalHash)) {
                 finalHash = Fnv1a64.mixString(cr.structuralHash64, "|#" + salt++);
             }
-            cr = cr.withFinalHash(finalHash);
-            anyHashSalted = true;
-            byHash.computeIfAbsent(finalHash, ignored -> new ArrayList<>(1)).add(cr);
+            if (finalHash != cr.structuralHash64) {
+                cr = cr.withFinalHash(finalHash);
+                anyHashSalted = true;
+            }
+            addToHashBucket(byHash, finalHash, cr);
             deduped.add(cr);
         }
         canonicalRecords.clear();
@@ -766,6 +776,10 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
     }
 
     private static final int[] emptyIntArray = new int[0];
+    private static final long[] emptyLongArray = new long[0];
+    private static final byte[] emptyByteArray = new byte[0];
+    private static final @Nullable TagKey<?>[] emptyTagArray = new TagKey<?>[0];
+    private static final @Nullable SlotResourcePredicate[] emptyPredicateArray = new SlotResourcePredicate[0];
 
     private static @Nullable StageRecord buildStageRecord(
         Namespace systemId,
@@ -924,21 +938,21 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
         CandidateTable.Builder candBuilder,
         IdentityHashMap<int[], Integer> tempCandToListId
     ) {
-        if (tempCands.length == 0) {
+        int len = tempCands.length;
+        if (len == 1) {
+            return candBuilder.internSingle(perm[tempCands[0]], dict);
+        }
+        if (len == 0) {
             return candBuilder.internSortedUnique(emptyIntArray, dict);
         }
-        if (tempCands.length > 1) {
-            Integer cached = tempCandToListId.get(tempCands);
-            if (cached != null) {
-                return cached;
-            }
-            int[] mapped = remapSortDedupe(tempCands, perm);
-            int listId = candBuilder.internSortedUnique(mapped, dict);
-            tempCandToListId.put(tempCands, listId);
-            return listId;
+        Integer cached = tempCandToListId.get(tempCands);
+        if (cached != null) {
+            return cached;
         }
-        int[] mapped = new int[]{perm[tempCands[0]]};
-        return candBuilder.internSortedUnique(mapped, dict);
+        int[] mapped = remapSortDedupe(tempCands, perm);
+        int listId = candBuilder.internSortedUnique(mapped, dict);
+        tempCandToListId.put(tempCands, listId);
+        return listId;
     }
 
     private static CanonicalRecord canonicalize(
@@ -962,10 +976,10 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
         if (rawInCount == 0) {
             inCount = 0;
             inCandList = emptyIntArray;
-            inAmount = new long[0];
-            inMatchMode = new byte[0];
-            inTag = new TagKey<?>[0];
-            inPredicate = new SlotResourcePredicate[0];
+            inAmount = emptyLongArray;
+            inMatchMode = emptyByteArray;
+            inTag = emptyTagArray;
+            inPredicate = emptyPredicateArray;
         } else if (rawInCount == 1) {
             TempInput ti = sr.inputs.get(0);
             inCount = 1;
@@ -989,10 +1003,10 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
                     ti.amount
                 );
             }
-            Arrays.sort(entries);
+            Arrays.sort(entries, InputCoalesceEntry::compareKey);
             int write = 0;
             for (int i = 1; i < rawInCount; i++) {
-                if (entries[write].compareTo(entries[i]) == 0) {
+                if (InputCoalesceEntry.compareKey(entries[write], entries[i]) == 0) {
                     entries[write].amount = SafeMath.addSaturating(entries[write].amount, entries[i].amount);
                 } else {
                     entries[++write] = entries[i];
@@ -1025,7 +1039,7 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
             catCandList = emptyIntArray;
             catDurCost = emptyIntArray;
             catMaxDur = emptyIntArray;
-            catPredicate = new SlotResourcePredicate[0];
+            catPredicate = emptyPredicateArray;
         } else if (catCount == 1) {
             TempCat tc = sr.cats.get(0);
             catCandList = new int[]{internTempCand(tc.cands, perm, dict, candBuilder, tempCandToListId)};
@@ -1187,20 +1201,44 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
     }
 
     private static boolean hasKeyCollision(
-        Map<Long, List<CanonicalRecord>> byHash,
+        Long2ObjectOpenHashMap<Object> byHash,
         @Nullable ResourceLocation explicitId,
         long hash
     ) {
-        List<CanonicalRecord> bucket = byHash.get(hash);
+        Object bucket = byHash.get(hash);
         if (bucket == null) {
             return false;
         }
-        for (CanonicalRecord existing : bucket) {
-            if (Objects.equals(existing.explicitId, explicitId)) {
+        if (bucket instanceof CanonicalRecord existing) {
+            return Objects.equals(existing.explicitId, explicitId);
+        }
+        @SuppressWarnings("unchecked")
+        List<CanonicalRecord> list = (List<CanonicalRecord>) bucket;
+        for (int i = 0; i < list.size(); i++) {
+            if (Objects.equals(list.get(i).explicitId, explicitId)) {
                 return true;
             }
         }
         return false;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void addToHashBucket(
+        Long2ObjectOpenHashMap<Object> byHash,
+        long hash,
+        CanonicalRecord cr
+    ) {
+        Object existing = byHash.get(hash);
+        if (existing == null) {
+            byHash.put(hash, cr);
+        } else if (existing instanceof CanonicalRecord single) {
+            List<CanonicalRecord> list = new ArrayList<>(2);
+            list.add(single);
+            list.add(cr);
+            byHash.put(hash, list);
+        } else {
+            ((List<CanonicalRecord>) existing).add(cr);
+        }
     }
 
     private static int detectRolesAndAdvisories(
@@ -1259,8 +1297,11 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
         }
 
         // 2. Per-recipe structural role & advisory pass + two-step mass-sink detection
-        //    (avoids allocating 100k+ single-element ArrayLists for non-mass-sink outputs).
-        Map<SysOutKey, int[]> sysOutCounters = new HashMap<>(Math.max(256, n / 2));
+        //    (uses packed primitive long keys to avoid 70k+ SysOutKey/int[]/HashMap$Node allocations).
+        Object2IntOpenHashMap<Namespace> sysIds = new Object2IntOpenHashMap<>(256);
+        sysIds.defaultReturnValue(-1);
+        int nextSysIdx = 0;
+        Long2IntOpenHashMap sysOutCounters = new Long2IntOpenHashMap(Math.max(256, n / 2));
         boolean anyMassSinkCandidate = false;
         for (int r = 0; r < n; r++) {
             int inS = inStart[r], inE = inStart[r + 1];
@@ -1268,14 +1309,16 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
             int outCnt = outE - outS;
 
             if (outCnt >= 1) {
-                SysOutKey sok = new SysOutKey(keys[r].systemId(), outRes[outS]);
-                int[] cnt = sysOutCounters.get(sok);
-                if (cnt == null) {
-                    sysOutCounters.put(sok, new int[]{1});
-                } else {
-                    if (++cnt[0] == massSinkThreshold) {
-                        anyMassSinkCandidate = true;
-                    }
+                Namespace sys = keys[r].systemId();
+                int sysIdx = sysIds.getInt(sys);
+                if (sysIdx < 0) {
+                    sysIdx = nextSysIdx++;
+                    sysIds.put(sys, sysIdx);
+                }
+                long packed = ((long) sysIdx << 32) | (outRes[outS] & 0xFFFFFFFFL);
+                int prev = sysOutCounters.addTo(packed, 1);
+                if (prev + 1 == massSinkThreshold) {
+                    anyMassSinkCandidate = true;
                 }
             }
 
@@ -1320,13 +1363,19 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
 
         // 3. MASS_SINK structural advisory: >= 64 recipes in same system -> same primary output, mostly non-tag inputs.
         if (anyMassSinkCandidate) {
-            Map<SysOutKey, List<Integer>> massSinkGroups = new HashMap<>(16);
+            Long2ObjectOpenHashMap<List<Integer>> massSinkGroups = new Long2ObjectOpenHashMap<>(16);
             for (int r = 0; r < n; r++) {
                 if (outStart[r + 1] - outStart[r] >= 1) {
-                    SysOutKey sok = new SysOutKey(keys[r].systemId(), outRes[outStart[r]]);
-                    int[] cnt = sysOutCounters.get(sok);
-                    if (cnt != null && cnt[0] >= massSinkThreshold) {
-                        massSinkGroups.computeIfAbsent(sok, ignored -> new ArrayList<>(cnt[0])).add(r);
+                    int sysIdx = sysIds.getInt(keys[r].systemId());
+                    long packed = ((long) sysIdx << 32) | (outRes[outStart[r]] & 0xFFFFFFFFL);
+                    int cnt = sysOutCounters.get(packed);
+                    if (cnt >= massSinkThreshold) {
+                        List<Integer> list = massSinkGroups.get(packed);
+                        if (list == null) {
+                            list = new ArrayList<>(cnt);
+                            massSinkGroups.put(packed, list);
+                        }
+                        list.add(r);
                     }
                 }
             }
@@ -1368,8 +1417,6 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
     }
 
     private record SinglePairKey(int inRes, long inAmt, int outRes, long outAmt) {}
-
-    private record SysOutKey(Namespace systemId, int outRes) {}
 
     private record TempInput(
         @Nullable TagKey<?> tag,
@@ -1444,7 +1491,7 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
         @Nullable Map<Integer, Long> selfAmpSeeds
     ) {}
 
-    private static final class InputCoalesceEntry implements Comparable<InputCoalesceEntry> {
+    private static final class InputCoalesceEntry {
         final @Nullable TagKey<?> tag;
         final int listId;
         final SlotMatchMode matchMode;
@@ -1452,6 +1499,7 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
         final @Nullable SlotResourcePredicate predicate;
         long amount;
 
+        @SuppressWarnings("PMD.ArrayIsStoredDirectly") // shares interned candidate list from CandidateTable.Builder
         InputCoalesceEntry(
             @Nullable TagKey<?> tag,
             int listId,
@@ -1468,25 +1516,24 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
             this.amount = amount;
         }
 
-        @Override
-        public int compareTo(InputCoalesceEntry o) {
+        static int compareKey(InputCoalesceEntry a, InputCoalesceEntry b) {
             int c;
-            if (tag == null && o.tag == null) {
+            if (a.tag == null && b.tag == null) {
                 c = 0;
-            } else if (tag == null) {
+            } else if (a.tag == null) {
                 c = -1;
-            } else if (o.tag == null) {
+            } else if (b.tag == null) {
                 c = 1;
             } else {
-                c = PlanningTagKeys.comparator.compare(tag, o.tag);
+                c = PlanningTagKeys.comparator.compare(a.tag, b.tag);
             }
             if (c != 0) return c;
-            c = Arrays.compare(members, o.members);
+            c = Arrays.compare(a.members, b.members);
             if (c != 0) return c;
-            c = Integer.compare(matchMode.ordinal(), o.matchMode.ordinal());
+            c = Integer.compare(a.matchMode.ordinal(), b.matchMode.ordinal());
             if (c != 0) return c;
-            String pA = predicate == null ? "" : predicate.semanticSignature();
-            String pB = o.predicate == null ? "" : o.predicate.semanticSignature();
+            String pA = a.predicate == null ? "" : a.predicate.semanticSignature();
+            String pB = b.predicate == null ? "" : b.predicate.semanticSignature();
             return pA.compareTo(pB);
         }
     }

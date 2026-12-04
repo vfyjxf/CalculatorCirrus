@@ -54,16 +54,22 @@ public final class MachineCapabilityGroups {
     }
 
     public static List<MachineEntry> orderMachines(Namespace systemId, List<MachineEntry> rawMachines) {
+        if (rawMachines == null || rawMachines.isEmpty()) {
+            return List.of();
+        }
+        if (rawMachines.size() == 1) {
+            MachineEntry only = rawMachines.get(0);
+            return only == null ? List.of() : List.of(only);
+        }
         String ownerMod = extractSystemOwnerMod(systemId);
-        LinkedHashSet<MachineEntry> unique = new LinkedHashSet<>();
+        LinkedHashSet<MachineEntry> unique = new LinkedHashSet<>(rawMachines.size() * 2);
         boolean hasNonDummyMachine = false;
-        if (rawMachines != null) {
-            for (MachineEntry m : rawMachines) {
-                if (m != null) {
-                    unique.add(m);
-                    if (!isDummyOrDebugMachine(m)) {
-                        hasNonDummyMachine = true;
-                    }
+        for (int i = 0; i < rawMachines.size(); i++) {
+            MachineEntry m = rawMachines.get(i);
+            if (m != null) {
+                unique.add(m);
+                if (!isDummyOrDebugMachine(m)) {
+                    hasNonDummyMachine = true;
                 }
             }
         }
