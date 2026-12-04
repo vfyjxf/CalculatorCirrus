@@ -79,6 +79,9 @@ public final class DifferenceComponent implements ComplexContent {
 
     @Override
     public DifferenceComponent copyWithAmountAndChance(long amount, float chance) {
+        if (this.amount == amount && Float.compare(this.chance, chance) == 0) {
+            return this;
+        }
         return new DifferenceComponent(required, rejected, amount, chance);
     }
 
@@ -130,5 +133,24 @@ public final class DifferenceComponent implements ComplexContent {
     @Override
     public RecipeContentType<? extends RecipeContent> recipeType() {
         return RecipeContentType.COMPLEX;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof DifferenceComponent that)) return false;
+        return amount == that.amount
+                && Float.compare(that.chance, chance) == 0
+                && required.equals(that.required)
+                && rejected.equals(that.rejected);
+    }
+
+    @Override
+    public int hashCode() {
+        int result = required.hashCode();
+        result = 31 * result + rejected.hashCode();
+        result = 31 * result + Long.hashCode(amount);
+        result = 31 * result + Float.hashCode(chance);
+        return result;
     }
 }

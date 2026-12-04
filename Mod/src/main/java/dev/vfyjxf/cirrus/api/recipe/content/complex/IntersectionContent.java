@@ -70,6 +70,9 @@ public final class IntersectionContent implements ComplexContent {
 
     @Override
     public IntersectionContent copyWithAmountAndChance(long amount, float chance) {
+        if (this.amount == amount && Float.compare(this.chance, chance) == 0) {
+            return this;
+        }
         return new IntersectionContent(contents, amount, chance);
     }
 
@@ -85,11 +88,12 @@ public final class IntersectionContent implements ComplexContent {
 
     @Override
     public boolean satisfy(ContentVariant actual) {
-        boolean ret = true;
         for (var content : contents) {
-            ret &= content.satisfy(actual);
+            if (!content.satisfy(actual)) {
+                return false;
+            }
         }
-        return ret;
+        return true;
     }
 
     @Override
@@ -121,5 +125,22 @@ public final class IntersectionContent implements ComplexContent {
     @Override
     public RecipeContentType<? extends RecipeContent> recipeType() {
         return RecipeContentType.COMPLEX;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof IntersectionContent that)) return false;
+        return amount == that.amount
+                && Float.compare(that.chance, chance) == 0
+                && contents.equals(that.contents);
+    }
+
+    @Override
+    public int hashCode() {
+        int result = contents.hashCode();
+        result = 31 * result + Long.hashCode(amount);
+        result = 31 * result + Float.hashCode(chance);
+        return result;
     }
 }

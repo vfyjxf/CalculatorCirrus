@@ -73,6 +73,9 @@ public final class ComponentStackKey implements Comparable<ComponentStackKey> {
         if (stack.isEmpty()) {
             throw new IllegalArgumentException("Cannot create ComponentStackKey from empty ContentStack");
         }
+        if (stack.amount() == stack.type().quantity()) {
+            return stack.componentKey();
+        }
         return stack.normalize().componentKey();
     }
 

@@ -152,6 +152,9 @@ public final class DataComponentContent<T> implements ComplexContent {
 
     @Override
     public DataComponentContent<T> copyWithAmountAndChance(long amount, float chance) {
+        if (this.amount == amount && Float.compare(this.chance, chance) == 0) {
+            return this;
+        }
         return new DataComponentContent<>(
             contentType,
             contentObjects,
@@ -241,5 +244,30 @@ public final class DataComponentContent<T> implements ComplexContent {
     @Override
     public RecipeContentType<? extends RecipeContent> recipeType() {
         return RecipeContentType.COMPLEX;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof DataComponentContent<?> that)) return false;
+        return strict == that.strict
+                && amount == that.amount
+                && Float.compare(that.chance, chance) == 0
+                && contentType == that.contentType
+                && contentObjects.equals(that.contentObjects)
+                && componentPatch.equals(that.componentPatch)
+                && Objects.equals(predicate, that.predicate);
+    }
+
+    @Override
+    public int hashCode() {
+        int result = System.identityHashCode(contentType);
+        result = 31 * result + contentObjects.hashCode();
+        result = 31 * result + componentPatch.hashCode();
+        result = 31 * result + Objects.hashCode(predicate);
+        result = 31 * result + Boolean.hashCode(strict);
+        result = 31 * result + Long.hashCode(amount);
+        result = 31 * result + Float.hashCode(chance);
+        return result;
     }
 }

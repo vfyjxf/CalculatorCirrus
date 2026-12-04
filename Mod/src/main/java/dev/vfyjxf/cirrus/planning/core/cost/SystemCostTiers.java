@@ -4,7 +4,10 @@ import dev.vfyjxf.cirrus.api.planning.cost.SystemCostTier;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystemTags;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * Pure tag-driven system cost tier mapping (zero hardcoded mod/system names).
@@ -21,6 +24,14 @@ public final class SystemCostTiers {
         double lineSetupHumanSeconds
     ) {}
 
+    private record TierCacheEntry(Set<?> key, SystemCostTier tier) {}
+
+    private static final int tierCacheMask = 255;
+    private static final TierCacheEntry[] tierCache = new TierCacheEntry[tierCacheMask + 1];
+    private static final Class<?> unmodSetClass = Collections.unmodifiableSet(new HashSet<>()).getClass();
+    private static final Class<?> unmodSortedSetClass = Collections.unmodifiableSortedSet(new TreeSet<>()).getClass();
+    private static final Class<?> unmodNavSetClass = Collections.unmodifiableNavigableSet(new TreeSet<>()).getClass();
+
     // passiveSecondsPerBatch is 0.0: real recipe time comes strictly from recipe metadata;
     // humanSecondsPerBatch / setup fields act as dimensionless effort factors for solver ranking.
     private static final TierDefaults t0 = new TierDefaults(3.0, 0.0, 2.0, 5.0, 18.0, 35.0);
@@ -35,16 +46,53 @@ public final class SystemCostTiers {
         if (systemTags == null || systemTags.isEmpty()) {
             return SystemCostTier.t2MidTechSingleMachine;
         }
-        if (systemTags.contains(RecipeSystemTags.heavyMultiblock) || systemTags.contains(RecipeSystemTags.optIn)) {
-            return SystemCostTier.t4HeavySpecialized;
+        boolean cacheable = isKnownImmutableSet(systemTags);
+        int slot = 0;
+        if (cacheable) {
+            slot = System.identityHashCode(systemTags) & tierCacheMask;
+            TierCacheEntry cached = tierCache[slot];
+            if (cached != null && cached.key == systemTags) {
+                return cached.tier;
+            }
         }
-        if (systemTags.contains(RecipeSystemTags.handOperable)) {
+        SystemCostTier computed = computeTierSinglePass(systemTags);
+        if (cacheable) {
+            tierCache[slot] = new TierCacheEntry(systemTags, computed);
+        }
+        return computed;
+    }
+
+    private static boolean isKnownImmutableSet(Set<Namespace> set) {
+        Class<?> cls = set.getClass();
+        return cls == unmodSetClass
+                || cls == unmodSortedSetClass
+                || cls == unmodNavSetClass
+                || cls.getName().startsWith("java.util.ImmutableCollections$");
+    }
+
+    private static SystemCostTier computeTierSinglePass(Set<Namespace> systemTags) {
+        boolean hasHand = false;
+        boolean hasVanilla = false;
+        boolean hasAuto = false;
+        for (Namespace tag : systemTags) {
+            if (RecipeSystemTags.heavyMultiblock.equals(tag) || RecipeSystemTags.optIn.equals(tag)) {
+                return SystemCostTier.t4HeavySpecialized;
+            }
+            if (RecipeSystemTags.handOperable.equals(tag)) {
+                hasHand = true;
+            } else if (RecipeSystemTags.vanilla.equals(tag)) {
+                hasVanilla = true;
+            } else if (RecipeSystemTags.automatable.equals(tag)) {
+                hasAuto = true;
+            }
+        }
+        if (hasHand) {
             return SystemCostTier.t0HandWorkshop;
         }
-        if (systemTags.contains(RecipeSystemTags.vanilla)) {
+        if (hasVanilla) {
             return SystemCostTier.t1BasicStaticMachine;
         }
-        if (systemTags.contains(RecipeSystemTags.automatable)) {
+        if (hasAuto) {
             return SystemCostTier.t3AutomatedFactoryLine;
         }
         return SystemCostTier.t2MidTechSingleMachine;

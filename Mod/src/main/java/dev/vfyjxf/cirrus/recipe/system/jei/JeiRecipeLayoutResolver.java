@@ -35,9 +35,11 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Stream;
 
 public final class JeiRecipeLayoutResolver {
     private static final Logger logger = LoggerFactory.getLogger("CalculatorCirrus Database");
@@ -125,7 +127,7 @@ public final class JeiRecipeLayoutResolver {
             } else if (role == RecipeIngredientRole.CATALYST) {
                 addInput(inputs, contentApi, slotView.getAllIngredients().toList(), true);
             } else if (role == RecipeIngredientRole.OUTPUT) {
-                addOutputs(outputs, contentApi, slotView.getAllIngredients().toList());
+                addOutputs(outputs, contentApi, slotView.getAllIngredients());
             }
         }
 
@@ -329,12 +331,11 @@ public final class JeiRecipeLayoutResolver {
     private static void addOutputs(
         List<OutputContent> out,
         ContentApi contentApi,
-        List<? extends ITypedIngredient<?>> ingredients
+        Stream<? extends ITypedIngredient<?>> ingredients
     ) {
-        if (ingredients.isEmpty()) {
-            return;
-        }
-        for (ITypedIngredient<?> ingredient : ingredients) {
+        Iterator<? extends ITypedIngredient<?>> it = ingredients.iterator();
+        while (it.hasNext()) {
+            ITypedIngredient<?> ingredient = it.next();
             ResolvedIngredient<?> resolved = ResolvedIngredient.of(ingredient);
             var strategy = resolveMatchStrategy(resolved);
             ContentStack<?, ?> stack = resolveIngredient(contentApi, resolved);

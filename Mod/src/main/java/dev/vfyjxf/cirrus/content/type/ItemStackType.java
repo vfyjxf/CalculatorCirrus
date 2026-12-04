@@ -107,7 +107,11 @@ public final class ItemStackType extends BasicStackType<Item, ItemStack> {
 
     @Override
     public ItemStack fromStack(ItemStack stack, long amount, DataComponentPatch componentPatch) {
-        return new ItemStack(stack.getItemHolder(), Ints.checkedCast(amount), componentPatch);
+        int count = Ints.checkedCast(amount);
+        if (componentPatch.isEmpty()) {
+            return new ItemStack(stack.getItemHolder(), count);
+        }
+        return new ItemStack(stack.getItemHolder(), count, componentPatch);
     }
 
     @Override

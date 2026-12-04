@@ -274,7 +274,9 @@ public final class ConeLpBuilder {
         // 1. Pre-index owned machines and capabilities.
         Set<MachineEntry> ownedMachines = new HashSet<>();
         Set<MachineCapabilityId> ownedCaps = new HashSet<>();
-        for (OwnedMachineGroup g : fac.ownedMachines()) {
+        List<OwnedMachineGroup> ownedGroups = fac.ownedMachines();
+        for (int i = 0, len = ownedGroups.size(); i < len; i++) {
+            OwnedMachineGroup g = ownedGroups.get(i);
             if (g.count() > 0) {
                 ownedMachines.add(g.machine());
                 ownedCaps.add(g.capability());
@@ -336,6 +338,8 @@ public final class ConeLpBuilder {
                 maskedRec[mr] = true;
             }
         }
+        // Per-recipe owned/free machine check cache: 0=unknown, 1=false, 2=true.
+        byte[] recOwnedState = new byte[recipeCount];
 
         boolean pruneSubCone = opts.overrideDemands() != null;
         boolean[] subRecMask = null;
@@ -371,12 +375,13 @@ public final class ConeLpBuilder {
                             && !cone.recPinned[r]) {
                         continue;
                     }
+                    List<MachineEntry> compat = cone.recCompatMachines[r];
                     if (!cone.recHandCraftable[r]
-                            && !cone.recCompatMachines[r].isEmpty()
-                            && !isOwnedOrFreeMachine(cone, r, fac, ownedMachines, ownedCaps)) {
+                            && !compat.isEmpty()
+                            && !isOwnedOrFreeMachineCached(cone, r, fac, ownedMachines, ownedCaps, recOwnedState)) {
                         boolean anyWilling = false;
-                        for (MachineEntry m : cone.recCompatMachines[r]) {
-                            if (guidance.isWillingToBuild(m)) {
+                        for (int mi = 0, mLen = compat.size(); mi < mLen; mi++) {
+                            if (guidance.isWillingToBuild(compat.get(mi))) {
                                 anyWilling = true;
                                 break;
                             }
@@ -440,6 +445,7 @@ public final class ConeLpBuilder {
         }
 
         boolean[] recEligible = new boolean[recipeCount];
+        int eligibleRecCount = 0;
         boolean[] resHasPinned = new boolean[nodeCount];
         int totalInSlots = cone.inStart[recipeCount];
         int totalCatSlots = cone.catStart[recipeCount];
@@ -468,13 +474,14 @@ public final class ConeLpBuilder {
                 continue;
             }
             // Verify machine willingness for non-handcraftable recipes.
+            List<MachineEntry> compat = cone.recCompatMachines[r];
             if (subRecMask == null
                     && !cone.recHandCraftable[r]
-                    && !cone.recCompatMachines[r].isEmpty()
-                    && !isOwnedOrFreeMachine(cone, r, fac, ownedMachines, ownedCaps)) {
+                    && !compat.isEmpty()
+                    && !isOwnedOrFreeMachineCached(cone, r, fac, ownedMachines, ownedCaps, recOwnedState)) {
                 boolean anyWilling = false;
-                for (MachineEntry m : cone.recCompatMachines[r]) {
-                    if (guidance.isWillingToBuild(m)) {
+                for (int mi = 0, mLen = compat.size(); mi < mLen; mi++) {
+                    if (guidance.isWillingToBuild(compat.get(mi))) {
                         anyWilling = true;
                         break;
                     }
@@ -530,6 +537,7 @@ public final class ConeLpBuilder {
             if (!slotsOk) continue;
 
             recEligible[r] = true;
+            eligibleRecCount++;
             if (cone.recPinned[r]) {
                 for (int oi = cone.outStart[r]; oi < cone.outStart[r + 1]; oi++) {
                     resHasPinned[cone.outRes[oi]] = true;
@@ -544,13 +552,14 @@ public final class ConeLpBuilder {
             rhs[row] = baseRhs[rowToRes[row]];
         }
 
-        // 4. Assemble sparse CSC columns.
-        int estRecs = pruneSubCone ? Math.min(recipeCount, activeResCount * 3 + 16) : recipeCount;
-        List<ColumnMeta> colMetas = new ArrayList<>(estRecs + activeResCount * 3 + 16);
-        IntBuf colStartBuf = new IntBuf(estRecs + activeResCount * 3 + 16);
-        IntBuf rowIdxBuf = new IntBuf((estRecs + activeResCount) * 6 + 32);
-        DoubleBuf valBuf = new DoubleBuf((estRecs + activeResCount) * 6 + 32);
-        DoubleBuf ubBuf = new DoubleBuf(estRecs + activeResCount * 3 + 16);
+        // 4. Assemble sparse CSC columns (tight initial capacity from exact eligible recipe count).
+        int estCols = eligibleRecCount + activeResCount * 2 + numPools * 2 + 16;
+        int estNnz = eligibleRecCount * 4 + activeResCount * 2 + numPools * 4 + 32;
+        List<ColumnMeta> colMetas = new ArrayList<>(estCols);
+        IntBuf colStartBuf = new IntBuf(estCols + 1);
+        IntBuf rowIdxBuf = new IntBuf(estNnz);
+        DoubleBuf valBuf = new DoubleBuf(estNnz);
+        DoubleBuf ubBuf = new DoubleBuf(estCols);
 
         Map<MachineEntry, Integer> machineCoverage = new HashMap<>();
         Map<Integer, Integer> unstockedCatCoverage = new HashMap<>();
@@ -682,7 +691,7 @@ public final class ConeLpBuilder {
             // Machine variants: 1 column if owned/handcraftable/machine-less; up to maxMachinesPerRecipeCols for unowned.
             if (cone.recHandCraftable[r]
                     || cone.recCompatMachines[r].isEmpty()
-                    || isOwnedOrFreeMachine(cone, r, fac, ownedMachines, ownedCaps)) {
+                    || isOwnedOrFreeMachineCached(cone, r, fac, ownedMachines, ownedCaps, recOwnedState)) {
                 MachineEntry ownedM = pickOwnedMachine(cone, r, fac, ownedMachines, ownedCaps);
                 appendColumn(
                     colStartBuf,
@@ -859,7 +868,7 @@ public final class ConeLpBuilder {
         double[] costs = new double[cols.length];
         double[] hpfScratch = new double[3];
         Map<MachineEntry, Optional<MachineEntry>> machOptCache = new HashMap<>(64);
-        boolean[] catalyticSccCarriers = computeCatalyticSccCarriers(cone);
+        boolean[] catalyticSccCarriers = computeCatalyticSccCarriers(cone, built.rowToRes());
 
         for (int j = 0; j < cols.length; j++) {
             ColumnMeta cm = cols[j];
@@ -1071,7 +1080,7 @@ public final class ConeLpBuilder {
         return Math.max(5e-5 / StepCosts.unitScale(rk), cost);
     }
 
-    private static boolean[] computeCatalyticSccCarriers(ConeModel cone) {
+    private static boolean[] computeCatalyticSccCarriers(ConeModel cone, int[] activeRowToRes) {
         boolean[] carriers = new boolean[cone.nodeCount];
         var scc = cone.graph.sccTopology();
         if (scc == null) {
@@ -1086,7 +1095,8 @@ public final class ConeLpBuilder {
                 hasNonReversibleProd[cone.outRes[oi]] = true;
             }
         }
-        for (int u = 0; u < cone.nodeCount; u++) {
+        for (int i = 0; i < activeRowToRes.length; i++) {
+            int u = activeRowToRes[i];
             if (!hasNonReversibleProd[u] || cone.bestLine[u] != null || cone.freeBase[u]) {
                 continue;
             }
@@ -1308,6 +1318,23 @@ public final class ConeLpBuilder {
         return idx;
     }
 
+    private static boolean isOwnedOrFreeMachineCached(
+        ConeModel cone,
+        int r,
+        FacilitySnapshot fac,
+        Set<MachineEntry> ownedMachines,
+        Set<MachineCapabilityId> ownedCaps,
+        byte[] recOwnedState
+    ) {
+        byte state = recOwnedState[r];
+        if (state != 0) {
+            return state == 2;
+        }
+        boolean owned = isOwnedOrFreeMachine(cone, r, fac, ownedMachines, ownedCaps);
+        recOwnedState[r] = owned ? (byte) 2 : (byte) 1;
+        return owned;
+    }
+
     private static boolean isOwnedOrFreeMachine(
         ConeModel cone,
         int r,
@@ -1319,7 +1346,9 @@ public final class ConeLpBuilder {
         if (cap != null && ownedCaps.contains(cap)) {
             return true;
         }
-        for (MachineEntry m : cone.recCompatMachines[r]) {
+        List<MachineEntry> compat = cone.recCompatMachines[r];
+        for (int i = 0, len = compat.size(); i < len; i++) {
+            MachineEntry m = compat.get(i);
             if ((m instanceof WorldInteractionMachineEntry special && !special.requiresProvisioning())
                     || ownedMachines.contains(m)
                     || fac.ownsMachineFor(m)) {
@@ -1336,7 +1365,9 @@ public final class ConeLpBuilder {
         Set<MachineEntry> ownedMachines,
         Set<MachineCapabilityId> ownedCaps
     ) {
-        for (MachineEntry m : cone.recCompatMachines[r]) {
+        List<MachineEntry> compat = cone.recCompatMachines[r];
+        for (int i = 0, len = compat.size(); i < len; i++) {
+            MachineEntry m = compat.get(i);
             if ((m instanceof WorldInteractionMachineEntry special && !special.requiresProvisioning())
                     || ownedMachines.contains(m)
                     || fac.ownsMachineFor(m)) {
@@ -1345,12 +1376,14 @@ public final class ConeLpBuilder {
         }
         MachineCapabilityId cap = cone.recCapability[r];
         if (cap != null && ownedCaps.contains(cap)) {
-            for (OwnedMachineGroup g : fac.ownedMachines()) {
+            List<OwnedMachineGroup> ownedGroups = fac.ownedMachines();
+            for (int i = 0, len = ownedGroups.size(); i < len; i++) {
+                OwnedMachineGroup g = ownedGroups.get(i);
                 if (g.count() > 0 && g.capability().equals(cap)) {
                     return g.machine();
                 }
             }
-            return cone.recCompatMachines[r].isEmpty() ? null : cone.recCompatMachines[r].get(0);
+            return compat.isEmpty() ? null : compat.get(0);
         }
         return null;
     }

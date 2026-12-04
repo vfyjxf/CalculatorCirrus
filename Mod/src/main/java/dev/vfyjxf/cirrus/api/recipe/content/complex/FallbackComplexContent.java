@@ -15,6 +15,8 @@ import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.common.crafting.ICustomIngredient;
 import org.jetbrains.annotations.Range;
 
+import java.util.Objects;
+
 public class FallbackComplexContent implements ComplexContent {
 
     public static InputContent from(ICustomIngredient ingredient, long amount, float chance) {
@@ -65,6 +67,9 @@ public class FallbackComplexContent implements ComplexContent {
 
     @Override
     public InputContent copyWithAmountAndChance(long amount, float chance) {
+        if (this.amount == amount && Float.compare(this.chance, chance) == 0) {
+            return this;
+        }
         return new FallbackComplexContent(ingredient, amount, chance);
     }
 
@@ -91,5 +96,22 @@ public class FallbackComplexContent implements ComplexContent {
     @Override
     public RecipeContentType<? extends RecipeContent> recipeType() {
         return RecipeContentType.COMPLEX;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof FallbackComplexContent that)) return false;
+        return amount == that.amount
+                && Float.compare(that.chance, chance) == 0
+                && Objects.equals(ingredient, that.ingredient);
+    }
+
+    @Override
+    public int hashCode() {
+        int result = Objects.hashCode(ingredient);
+        result = 31 * result + Long.hashCode(amount);
+        result = 31 * result + Float.hashCode(chance);
+        return result;
     }
 }

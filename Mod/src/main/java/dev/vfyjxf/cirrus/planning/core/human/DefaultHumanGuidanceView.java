@@ -151,21 +151,25 @@ public final class DefaultHumanGuidanceView implements HumanGuidanceView {
         if (admission == SystemAdmission.excludedDisplay) {
             return false;
         }
-        SystemRule sr = systemRules.get(systemId);
-        if (sr != null) {
-            if (sr.strength() == RuleStrength.hardBan) {
-                return false;
+        if (!systemRules.isEmpty()) {
+            SystemRule sr = systemRules.get(systemId);
+            if (sr != null) {
+                if (sr.strength() == RuleStrength.hardBan) {
+                    return false;
+                }
+                if (admission == SystemAdmission.optInOnly) {
+                    return sr.optInEnabled() || unlocked;
+                }
+                return true;
             }
-            if (admission == SystemAdmission.optInOnly) {
-                return sr.optInEnabled() || unlocked;
-            }
-            return true;
         }
-        String sysNs = namespaceOfSystem(systemId);
-        if (sysNs != null) {
-            ModNamespaceRule mnr = modNamespaceRules.get(sysNs);
-            if (mnr != null && mnr.strength() == RuleStrength.hardBan) {
-                return false;
+        if (!modNamespaceRules.isEmpty()) {
+            String sysNs = namespaceOfSystem(systemId);
+            if (sysNs != null) {
+                ModNamespaceRule mnr = modNamespaceRules.get(sysNs);
+                if (mnr != null && mnr.strength() == RuleStrength.hardBan) {
+                    return false;
+                }
             }
         }
         return admission == SystemAdmission.enabled || unlocked;
@@ -188,15 +192,22 @@ public final class DefaultHumanGuidanceView implements HumanGuidanceView {
 
     @Override
     public boolean isWillingToBuild(MachineEntry machine) {
-        MachineRule mr = machineRules.get(machine);
-        if (mr != null) {
-            return mr.willingToBuildNew() && mr.strength() != RuleStrength.hardBan;
+        if (machineRules.isEmpty() && modNamespaceRules.isEmpty()) {
+            return true;
         }
-        String ns = namespaceOfMachine(machine);
-        if (ns != null) {
-            ModNamespaceRule mnr = modNamespaceRules.get(ns);
-            if (mnr != null && mnr.strength() == RuleStrength.hardBan) {
-                return false;
+        if (!machineRules.isEmpty()) {
+            MachineRule mr = machineRules.get(machine);
+            if (mr != null) {
+                return mr.willingToBuildNew() && mr.strength() != RuleStrength.hardBan;
+            }
+        }
+        if (!modNamespaceRules.isEmpty()) {
+            String ns = namespaceOfMachine(machine);
+            if (ns != null) {
+                ModNamespaceRule mnr = modNamespaceRules.get(ns);
+                if (mnr != null && mnr.strength() == RuleStrength.hardBan) {
+                    return false;
+                }
             }
         }
         return true;
@@ -222,26 +233,31 @@ public final class DefaultHumanGuidanceView implements HumanGuidanceView {
 
     @Override
     public double softCostMultiplier(CompiledRecipeKey recipeKey, Optional<MachineEntry> machine) {
+        if (allRules.isEmpty()) {
+            return 1.0;
+        }
         double mult = 1.0;
-        RecipeRule rr = recipeRules.get(recipeKey);
+        RecipeRule rr = recipeRules.isEmpty() ? null : recipeRules.get(recipeKey);
         if (rr != null) {
             mult *= strengthMultiplier(rr.strength());
-        } else {
+        } else if (!modNamespaceRules.isEmpty()) {
             ModNamespaceRule mnr = modRuleForRecipe(recipeKey);
             if (mnr != null) {
                 mult *= strengthMultiplier(mnr.strength());
             }
         }
-        SystemRule sr = systemRules.get(recipeKey.systemId());
-        if (sr != null) {
-            mult *= strengthMultiplier(sr.strength());
+        if (!systemRules.isEmpty()) {
+            SystemRule sr = systemRules.get(recipeKey.systemId());
+            if (sr != null) {
+                mult *= strengthMultiplier(sr.strength());
+            }
         }
-        if (machine != null && machine.isPresent()) {
+        if (machine != null && machine.isPresent() && (!machineRules.isEmpty() || !modNamespaceRules.isEmpty())) {
             MachineEntry m = machine.get();
-            MachineRule mr = machineRules.get(m);
+            MachineRule mr = machineRules.isEmpty() ? null : machineRules.get(m);
             if (mr != null) {
                 mult *= strengthMultiplier(mr.strength());
-            } else {
+            } else if (!modNamespaceRules.isEmpty()) {
                 String mns = namespaceOfMachine(m);
                 if (mns != null) {
                     ModNamespaceRule mnr = modNamespaceRules.get(mns);

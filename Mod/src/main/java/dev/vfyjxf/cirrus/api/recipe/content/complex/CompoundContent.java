@@ -84,6 +84,9 @@ public final class CompoundContent implements ComplexContent {
 
     @Override
     public CompoundContent copyWithAmountAndChance(long amount, float chance) {
+        if (this.amount == amount && Float.compare(this.chance, chance) == 0) {
+            return this;
+        }
         return new CompoundContent(contents, amount, chance);
     }
 
@@ -146,5 +149,22 @@ public final class CompoundContent implements ComplexContent {
     @Override
     public RecipeContentType<? extends RecipeContent> recipeType() {
         return RecipeContentType.COMPLEX;
+    }
+
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) return true;
+        if (!(o instanceof CompoundContent that)) return false;
+        return amount == that.amount
+                && Float.compare(that.chance, chance) == 0
+                && contents.equals(that.contents);
+    }
+
+    @Override
+    public int hashCode() {
+        int result = contents.hashCode();
+        result = 31 * result + Long.hashCode(amount);
+        result = 31 * result + Float.hashCode(chance);
+        return result;
     }
 }

@@ -50,6 +50,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
@@ -65,7 +66,7 @@ public final class CirrusContentBridge {
     public static final class CaptureInterner {
         private static final List<ComponentStackKey> emptyTagSentinel = List.of();
         private final ConcurrentHashMap<TagKey<?>, List<ComponentStackKey>> tagCandidates = new ConcurrentHashMap<>(512);
-        private final ConcurrentHashMap<InputContent, List<ComponentStackKey>> predicateCandidates = new ConcurrentHashMap<>(256);
+        private final ConcurrentHashMap<InputContent, CompletableFuture<List<ComponentStackKey>>> predicateCandidates = new ConcurrentHashMap<>(256);
         private final ConcurrentHashMap<InputContent, SlotResourcePredicate> slotPredicates = new ConcurrentHashMap<>(256);
         private final ConcurrentHashMap<StackListCacheKey, InternedStackList> stackLists = new ConcurrentHashMap<>(1024);
 
@@ -100,13 +101,24 @@ public final class CirrusContentBridge {
         }
 
         List<ComponentStackKey> resolveCandidates(InputContent predicate, ConcreteStackIndex universe) {
-            List<ComponentStackKey> cached = predicateCandidates.get(predicate);
-            if (cached != null) {
-                return cached;
+            CompletableFuture<List<ComponentStackKey>> existing = predicateCandidates.get(predicate);
+            if (existing != null) {
+                return existing.join();
             }
-            List<ComponentStackKey> computed = universe.findSatisfying(predicate);
-            List<ComponentStackKey> prev = predicateCandidates.putIfAbsent(predicate, computed);
-            return prev != null ? prev : computed;
+            CompletableFuture<List<ComponentStackKey>> created = new CompletableFuture<>();
+            CompletableFuture<List<ComponentStackKey>> prev = predicateCandidates.putIfAbsent(predicate, created);
+            if (prev != null) {
+                return prev.join();
+            }
+            try {
+                List<ComponentStackKey> computed = universe.findSatisfying(predicate);
+                created.complete(computed);
+                return computed;
+            } catch (Throwable t) {
+                predicateCandidates.remove(predicate, created);
+                created.completeExceptionally(t);
+                throw t;
+            }
         }
 
         SlotResourcePredicate internSlotPredicate(InputContent predicate) {

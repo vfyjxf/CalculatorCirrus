@@ -70,12 +70,14 @@ public sealed interface ContentStack<T, S> extends ContentVariant, ContentResour
         DataComponentPatch componentPatch
     ) {
         S stack = type.fromContent(content, type.quantity(), componentPatch);
-        return fromStack(type, stack, amount);
+        if (type.isEmpty(stack)) return empty();
+        return new TypedContentStack<>(type, amount, stack);
     }
 
     static <T, S> ContentStack<T, S> fromContent(StackType<T, S> type, T content, long amount) {
         S stack = type.fromContent(content, type.quantity());
-        return fromStack(type, stack, amount);
+        if (type.isEmpty(stack)) return empty();
+        return new TypedContentStack<>(type, amount, stack);
     }
 
     //endregion
@@ -87,13 +89,13 @@ public sealed interface ContentStack<T, S> extends ContentVariant, ContentResour
     static ContentStack<Item, ItemStack> fromStack(@Nullable ItemStack stack) {
         if (stack == null || stack.isEmpty()) return empty();
         var type = CirrusTypes.Contents.itemStack;
-        return fromStack(type, type.copy(stack), type.getAmount(stack));
+        return fromStack(type, stack, type.getAmount(stack));
     }
 
     static ContentStack<Item, ItemStack> fromStack(@Nullable ItemStack stack, long amount) {
         if (stack == null || stack.isEmpty()) return empty();
         var type = CirrusTypes.Contents.itemStack;
-        return fromStack(type, type.copy(stack), amount);
+        return fromStack(type, stack, amount);
     }
 
     static ContentStack<Item, ItemStack> fromContent(Item item, long amount, DataComponentPatch componentPatch) {
@@ -115,13 +117,13 @@ public sealed interface ContentStack<T, S> extends ContentVariant, ContentResour
     static ContentStack<Fluid, FluidStack> fromStack(@Nullable FluidStack stack) {
         if (stack == null || stack.isEmpty()) return empty();
         var type = CirrusTypes.Contents.fluidStack;
-        return fromStack(type, type.copy(stack), type.getAmount(stack));
+        return fromStack(type, stack, type.getAmount(stack));
     }
 
     static ContentStack<Fluid, FluidStack> fromStack(@Nullable FluidStack stack, long amount) {
         if (stack == null || stack.isEmpty()) return empty();
         var type = CirrusTypes.Contents.fluidStack;
-        return fromStack(type, type.copy(stack), amount);
+        return fromStack(type, stack, amount);
     }
 
     static ContentStack<Fluid, FluidStack> fromContent(Fluid fluid, long amount, DataComponentPatch componentPatch) {

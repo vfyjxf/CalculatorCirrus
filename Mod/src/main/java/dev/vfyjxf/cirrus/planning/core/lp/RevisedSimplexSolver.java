@@ -517,7 +517,7 @@ public final class RevisedSimplexSolver {
         private final SparseBasisLu lu;
         private final int[] colRejectEpoch;
         private int rejectEpoch = 1;
-        private static final int candListCapacity = 24;
+        private static final int candListCapacity = 64;
         private final int[] candCols = new int[candListCapacity];
         private final double[] candScores = new double[candListCapacity];
         private int candCount = 0;
@@ -1229,54 +1229,82 @@ public final class RevisedSimplexSolver {
                 }
 
                 // Major pricing pass: scan all columns, find global best, and populate top-K list.
+                byte[] colStat = this.status;
+                int[] rejEp = this.colRejectEpoch;
+                int curRej = this.rejectEpoch;
+                double[] piArr = this.pi;
+                double[] invDevex = this.invSqrtDevex;
+                int[] cCols = this.candCols;
+                double[] cScores = this.candScores;
                 int bestCol = -1;
                 double bestScore = 0.0;
                 int cLen = 0;
                 int minIdx = 0;
                 double minScore = Double.POSITIVE_INFINITY;
+                int kStart = colStart[0];
                 for (int j = 0; j < totalCols; j++) {
-                    byte st = status[j];
-                    if (st == statusBasic || colRejectEpoch[j] == rejectEpoch) continue;
-                    double dot = 0.0;
-                    double sumAbs = 0.0;
-                    for (int k = colStart[j]; k < colStart[j + 1]; k++) {
-                        double prod = values[k] * pi[rowIdx[k]];
-                        dot += prod;
-                        sumAbs += Math.abs(prod);
-                    }
-                    double c = costs[j];
-                    double rc = c - dot;
-                    double tol = Math.max(baseTol, cancelFactor * (Math.abs(c) + sumAbs));
-                    double viol;
-                    if (st == statusLower && rc < -tol) {
-                        viol = -rc;
-                    } else if (st == statusUpper && rc > tol) {
-                        viol = rc;
-                    } else {
+                    int kEnd = colStart[j + 1];
+                    byte st = colStat[j];
+                    if (st == statusBasic || rejEp[j] == curRej) {
+                        kStart = kEnd;
                         continue;
                     }
-                    double score = viol * invSqrtDevex[j];
+                    double dot;
+                    double sumAbs;
+                    int nnz = kEnd - kStart;
+                    if (nnz == 1) {
+                        dot = values[kStart] * piArr[rowIdx[kStart]];
+                        sumAbs = Math.abs(dot);
+                    } else if (nnz == 2) {
+                        double p0 = values[kStart] * piArr[rowIdx[kStart]];
+                        double p1 = values[kStart + 1] * piArr[rowIdx[kStart + 1]];
+                        dot = p0 + p1;
+                        sumAbs = Math.abs(p0) + Math.abs(p1);
+                    } else {
+                        dot = 0.0;
+                        sumAbs = 0.0;
+                        for (int k = kStart; k < kEnd; k++) {
+                            double prod = values[k] * piArr[rowIdx[k]];
+                            dot += prod;
+                            sumAbs += Math.abs(prod);
+                        }
+                    }
+                    kStart = kEnd;
+                    double c = costs[j];
+                    double rc = c - dot;
+                    double viol;
+                    if (st == statusLower) {
+                        if (rc >= -baseTol) continue;
+                        double tol = Math.max(baseTol, cancelFactor * (Math.abs(c) + sumAbs));
+                        if (rc >= -tol) continue;
+                        viol = -rc;
+                    } else {
+                        if (rc <= baseTol) continue;
+                        double tol = Math.max(baseTol, cancelFactor * (Math.abs(c) + sumAbs));
+                        if (rc <= tol) continue;
+                        viol = rc;
+                    }
+                    double score = viol * invDevex[j];
                     if (score > bestScore) {
                         bestScore = score;
                         bestCol = j;
                     }
                     if (cLen < candListCapacity) {
-                        candCols[cLen] = j;
-                        candScores[cLen] = score;
+                        cCols[cLen] = j;
+                        cScores[cLen] = score;
                         if (score < minScore) {
                             minScore = score;
                             minIdx = cLen;
                         }
                         cLen++;
                     } else if (score > minScore) {
-                        candCols[minIdx] = j;
-                        candScores[minIdx] = score;
-                        // Recompute minimum inside the 24-slot pool.
-                        double nm = candScores[0];
+                        cCols[minIdx] = j;
+                        cScores[minIdx] = score;
+                        double nm = cScores[0];
                         int ni = 0;
                         for (int ci = 1; ci < candListCapacity; ci++) {
-                            if (candScores[ci] < nm) {
-                                nm = candScores[ci];
+                            if (cScores[ci] < nm) {
+                                nm = cScores[ci];
                                 ni = ci;
                             }
                         }
@@ -1285,7 +1313,7 @@ public final class RevisedSimplexSolver {
                     }
                 }
                 candCount = cLen;
-                candThreshold = bestScore * 0.20;
+                candThreshold = bestScore * 0.15;
                 return bestCol;
             }
 
