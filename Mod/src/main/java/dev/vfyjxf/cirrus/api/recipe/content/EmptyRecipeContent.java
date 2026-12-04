@@ -13,6 +13,11 @@ public final class EmptyRecipeContent implements InputContent, OutputContent {
     EmptyRecipeContent() {}
 
     @Override
+    public ContentDomain contentDomain() {
+        return ContentDomain.empty();
+    }
+
+    @Override
     public boolean isEmpty() {
         return true;
     }

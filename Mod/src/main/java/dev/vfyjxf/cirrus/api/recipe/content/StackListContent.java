@@ -105,6 +105,17 @@ public final class StackListContent implements InputContent {
     }
 
     @Override
+    public ContentDomain contentDomain() {
+        ContentDomain acc = ContentDomain.empty();
+        for (ContentStack<?, ?> stack : stacks) {
+            if (!stack.isEmpty()) {
+                acc = acc.union(ContentDomain.ofObject(stack.contentType(), stack.content()));
+            }
+        }
+        return acc;
+    }
+
+    @Override
     public boolean satisfy(ContentVariant actual) {
         if (!(actual instanceof ContentStack<?, ?> stack)) return false;
         for (ContentStack<?, ?> contentStack : stacks) {

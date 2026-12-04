@@ -1,6 +1,7 @@
 package dev.vfyjxf.cirrus.planning.bridge;
 
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.graph.RawIngredientSlot;
@@ -293,6 +294,7 @@ public final class CirrusCatalogAdapter {
         Map<Long, RecipeUsePolicy> systemHintPolicies = new HashMap<>();
         Set<ComponentStackKey> unresolvedOutputs = new TreeSet<>();
         EnumMap<DropReason, Integer> drops = new EnumMap<>(DropReason.class);
+        List<DeferredAdapted> deferredRecipes = null;
 
         int recipesVisited = 0;
         int recipesResolveFailed = 0;
@@ -315,6 +317,12 @@ public final class CirrusCatalogAdapter {
                 for (Map.Entry<DropReason, Integer> drop : chunk.drops.entrySet()) {
                     drops.merge(drop.getKey(), drop.getValue(), Integer::sum);
                 }
+            }
+            if (chunk.deferred != null && !chunk.deferred.isEmpty()) {
+                if (deferredRecipes == null) {
+                    deferredRecipes = new ArrayList<>(chunk.deferred.size());
+                }
+                deferredRecipes.addAll(chunk.deferred);
             }
             for (KeptAdapted kept : chunk.kept) {
                 long sourceRef = entriesByRef.size() + 1L;
@@ -339,6 +347,56 @@ public final class CirrusCatalogAdapter {
                 entriesByRef.add(kept.entry);
                 if (kept.hintPolicy != null) {
                     systemHintPolicies.put(sourceRef, kept.hintPolicy);
+                }
+            }
+        }
+
+        // Pass 2: Simple-seeded incremental fixed-point finitization of non-enumerable ComplexContent
+        // predicate recipes. Only pure-simple recipes + base/JEI resources seed U0; deferred complex
+        // recipes only release their concrete outputs into U_{k+1} once ALL of their predicate slots
+        // are satisfied, preventing dead complex recipes from polluting downstream predicates.
+        if (deferredRecipes != null && !deferredRecipes.isEmpty()) {
+            ConcreteStackIndex.Builder indexBuilder = ConcreteStackIndex.builder();
+            for (CaptureChunkResult chunk : chunkResults) {
+                if (chunk != null && chunk.observedStacks != null) {
+                    indexBuilder.addAll(chunk.observedStacks);
+                }
+            }
+            indexBuilder.addRegisteredResources();
+            indexBuilder.addJeiRegisteredVariants();
+            ConcreteStackIndex universe = indexBuilder.build();
+
+            List<PredicateUniversePropagator.DeferredEntry<DeferredAdapted>> entries = new ArrayList<>(deferredRecipes.size());
+            for (DeferredAdapted def : deferredRecipes) {
+                List<InputContent> predInputs = new ArrayList<>(def.record.deferredInputs.size());
+                for (DeferredInputPosition pos : def.record.deferredInputs) {
+                    predInputs.add(pos.deferred.predicateInput());
+                }
+                entries.add(
+                    new PredicateUniversePropagator.DeferredEntry<>(
+                        def,
+                        predInputs,
+                        def.record.concreteOutputStacks
+                    )
+                );
+            }
+            PredicateUniversePropagator.propagate(universe, entries);
+
+            // Final materialization pass on the converged fixed-point universe U*.
+            for (DeferredAdapted def : deferredRecipes) {
+                if (cancelled.getAsBoolean() || RecipeApiImpl.attachEpoch() != plan.attachEpoch()) {
+                    return Optional.empty();
+                }
+                long sourceRef = entriesByRef.size() + 1L;
+                RawRecipeRecord resolved = resolveDeferredRecord(def.record, universe, sourceRef);
+                if (resolved != null) {
+                    records.add(resolved);
+                    entriesByRef.add(def.entry);
+                    if (def.hintPolicy != null) {
+                        systemHintPolicies.put(sourceRef, def.hintPolicy);
+                    }
+                } else {
+                    drops.merge(DropReason.complexSlot, 1, Integer::sum);
                 }
             }
         }
@@ -560,24 +618,35 @@ public final class CirrusCatalogAdapter {
         List<MachineEntry> machines,
         Set<Namespace> systemTags,
         RecipeContentSource source,
-        long sourceRef
+        long sourceRef,
+        @Nullable List<ContentStack<?, ?>> observedStacks
     ) {
         if (source.inputs().isEmpty() || source.outputs().isEmpty()) {
             return AdaptOutcome.dropped(DropReason.emptySlotLists);
         }
         List<RawIngredientSlot> inputs = new ArrayList<>(source.inputs().size());
+        List<DeferredInputPosition> deferredInputs = null;
         List<RawOutputSlot> outputs = new ArrayList<>(source.outputs().size());
         List<RawOutputSlot> catalystReturns = null;
         Map<Namespace, Double> recipeValues = null;
 
         for (int i = 0; i < source.inputs().size(); i++) {
             InputContent in = source.inputs().get(i);
+            if (observedStacks != null) {
+                CirrusContentBridge.collectConcreteInputStacks(in, observedStacks::add);
+            }
             int durCost = source.durabilityCosts().getOrDefault(i, 0);
             CirrusContentBridge.InputMapping mapped = CirrusContentBridge.mapInput(in, durCost);
             if (mapped.dropReason() != null) {
                 return AdaptOutcome.dropped(mapped.dropReason());
             }
-            if (mapped.valueTypeId() != null) {
+            if (mapped.deferredPredicate() != null) {
+                if (deferredInputs == null) {
+                    deferredInputs = new ArrayList<>(2);
+                }
+                deferredInputs.add(new DeferredInputPosition(inputs.size(), mapped.deferredPredicate()));
+                inputs.add(null);
+            } else if (mapped.valueTypeId() != null) {
                 if (recipeValues == null) {
                     recipeValues = new LinkedHashMap<>();
                 }
@@ -597,7 +666,9 @@ public final class CirrusCatalogAdapter {
             return AdaptOutcome.dropped(DropReason.noInputAfterValues);
         }
 
+        List<ContentStack<?, ?>> recipeOutputStacks = new ArrayList<>(source.outputs().size());
         for (OutputContent out : source.outputs()) {
+            CirrusContentBridge.collectConcreteOutputStacks(out, recipeOutputStacks::add);
             CirrusContentBridge.OutputMapping mapped = CirrusContentBridge.mapOutput(out);
             if (mapped.dropReason() != null) {
                 return AdaptOutcome.dropped(mapped.dropReason());
@@ -625,6 +696,31 @@ public final class CirrusCatalogAdapter {
                 : RecipeEvidenceTier.tierC;
         double initialFidelity = evidenceTier == RecipeEvidenceTier.tierA ? (opaqueConstraint ? 0.65 : 1.0) : 0.70;
 
+        if (deferredInputs != null) {
+            // Do NOT add deferred recipe outputs to simpleSeedStacks (observedStacks);
+            // PredicateUniversePropagator will release them only once all predicate slots are satisfied.
+            DeferredRecord deferred = new DeferredRecord(
+                systemId,
+                sourceKind,
+                Optional.ofNullable(rawId),
+                machines,
+                inputs,
+                deferredInputs,
+                outputs,
+                List.copyOf(recipeOutputStacks),
+                recipeValues == null ? Map.of() : recipeValues,
+                systemTags,
+                evidenceTier,
+                initialFidelity,
+                opaqueConstraint
+            );
+            return AdaptOutcome.deferred(deferred);
+        }
+
+        if (observedStacks != null && !recipeOutputStacks.isEmpty()) {
+            observedStacks.addAll(recipeOutputStacks);
+        }
+
         RawRecipeRecord record = new RawRecipeRecord(
             systemId,
             sourceKind,
@@ -642,6 +738,49 @@ public final class CirrusCatalogAdapter {
             opaqueConstraint
         );
         return AdaptOutcome.kept(record);
+    }
+
+    private static @Nullable RawRecipeRecord resolveDeferredRecord(
+        DeferredRecord deferred,
+        ConcreteStackIndex universe,
+        long sourceRef
+    ) {
+        List<RawIngredientSlot> resolvedInputs = new ArrayList<>(deferred.partialInputs);
+        List<RawOutputSlot> resolvedOutputs = new ArrayList<>(deferred.outputs);
+        for (DeferredInputPosition pos : deferred.deferredInputs) {
+            CirrusContentBridge.InputMapping mapped = CirrusContentBridge.resolveDeferredPredicate(
+                pos.deferred,
+                universe
+            );
+            if (mapped.dropReason() != null || mapped.slot() == null) {
+                return null;
+            }
+            resolvedInputs.set(pos.slotIndex, mapped.slot());
+            if (mapped.catalystReturnOutput() != null) {
+                resolvedOutputs.add(mapped.catalystReturnOutput());
+            }
+        }
+        for (RawIngredientSlot slot : resolvedInputs) {
+            if (slot == null) {
+                return null;
+            }
+        }
+        return new RawRecipeRecord(
+            deferred.systemId,
+            deferred.sourceKind,
+            deferred.explicitId,
+            deferred.machines,
+            resolvedInputs,
+            resolvedOutputs,
+            deferred.recipeValues,
+            sourceRef,
+            deferred.systemTags,
+            Set.of(),
+            deferred.evidenceTier,
+            deferred.initialFidelity,
+            Optional.empty(),
+            deferred.opaqueConstraint
+        );
     }
 
     private static void recordVanillaUnresolvedOutput(Object rawRecipe, Set<ComponentStackKey> unresolvedOutputs) {
@@ -763,16 +902,39 @@ public final class CirrusCatalogAdapter {
         return out;
     }
 
+    private record DeferredInputPosition(int slotIndex, CirrusContentBridge.DeferredPredicateSlot deferred) {}
+
+    private record DeferredRecord(
+        Namespace systemId,
+        String sourceKind,
+        Optional<ResourceLocation> explicitId,
+        List<MachineEntry> machines,
+        List<RawIngredientSlot> partialInputs,
+        List<DeferredInputPosition> deferredInputs,
+        List<RawOutputSlot> outputs,
+        List<ContentStack<?, ?>> concreteOutputStacks,
+        Map<Namespace, Double> recipeValues,
+        Set<Namespace> systemTags,
+        RecipeEvidenceTier evidenceTier,
+        double initialFidelity,
+        boolean opaqueConstraint
+    ) {}
+
     private record AdaptOutcome(
         @Nullable RawRecipeRecord record,
+        @Nullable DeferredRecord deferred,
         @Nullable DropReason dropReason
     ) {
         static AdaptOutcome kept(RawRecipeRecord record) {
-            return new AdaptOutcome(record, null);
+            return new AdaptOutcome(record, null, null);
+        }
+
+        static AdaptOutcome deferred(DeferredRecord deferred) {
+            return new AdaptOutcome(null, deferred, null);
         }
 
         static AdaptOutcome dropped(DropReason reason) {
-            return new AdaptOutcome(null, reason);
+            return new AdaptOutcome(null, null, reason);
         }
     }
 
@@ -847,6 +1009,8 @@ public final class CirrusCatalogAdapter {
     ) {
         int count = task.to - task.from;
         ArrayList<KeptAdapted> kept = new ArrayList<>(Math.min(count, 256));
+        ArrayList<DeferredAdapted> deferred = null;
+        ArrayList<ContentStack<?, ?>> observedStacks = new ArrayList<>(Math.min(count * 2, 512));
         Set<ComponentStackKey> unresolvedOutputs = null;
         EnumMap<DropReason, Integer> drops = null;
         int recipesVisited = 0;
@@ -888,7 +1052,8 @@ public final class CirrusCatalogAdapter {
                     effectiveMachines,
                     task.systemTags,
                     sourceOpt.get(),
-                    0L
+                    0L,
+                    observedStacks
                 );
                 sysSuccesses++;
                 consecutiveExceptions = 0;
@@ -898,6 +1063,15 @@ public final class CirrusCatalogAdapter {
                             ? hintPolicy
                             : null;
                     kept.add(new KeptAdapted(adapted.record, entry, effectiveHint));
+                } else if (adapted.deferred != null) {
+                    RecipeUsePolicy hintPolicy = extractRoutingHintPolicy(entry);
+                    RecipeUsePolicy effectiveHint = (hintPolicy != null && hintPolicy != RecipeUsePolicy.normal)
+                            ? hintPolicy
+                            : null;
+                    if (deferred == null) {
+                        deferred = new ArrayList<>(4);
+                    }
+                    deferred.add(new DeferredAdapted(adapted.deferred, entry, effectiveHint));
                 } else if (adapted.dropReason != null) {
                     if (drops == null) {
                         drops = new EnumMap<>(DropReason.class);
@@ -921,6 +1095,8 @@ public final class CirrusCatalogAdapter {
         }
         return new CaptureChunkResult(
             kept,
+            deferred,
+            observedStacks,
             unresolvedOutputs,
             drops,
             recipesVisited,
@@ -945,8 +1121,16 @@ public final class CirrusCatalogAdapter {
 
     private record KeptAdapted(RawRecipeRecord record, RecipeEntry<?> entry, @Nullable RecipeUsePolicy hintPolicy) {}
 
+    private record DeferredAdapted(
+        DeferredRecord record,
+        RecipeEntry<?> entry,
+        @Nullable RecipeUsePolicy hintPolicy
+    ) {}
+
     private record CaptureChunkResult(
         List<KeptAdapted> kept,
+        @Nullable List<DeferredAdapted> deferred,
+        @Nullable List<ContentStack<?, ?>> observedStacks,
         @Nullable Set<ComponentStackKey> unresolvedOutputs,
         @Nullable EnumMap<DropReason, Integer> drops,
         int recipesVisited,

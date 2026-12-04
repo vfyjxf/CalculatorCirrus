@@ -1,8 +1,11 @@
 package dev.vfyjxf.cirrus.api.recipe.content.complex;
 
+import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.ContentVariant;
 import dev.vfyjxf.cirrus.api.recipe.RecipeContentType;
 import dev.vfyjxf.cirrus.api.recipe.content.ComplexContent;
+import dev.vfyjxf.cirrus.api.recipe.content.ConcreteCandidateLookup;
+import dev.vfyjxf.cirrus.api.recipe.content.ContentDomain;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cloudlib.util.Checks;
@@ -14,6 +17,7 @@ import org.eclipse.collections.impl.collector.Collectors2;
 import org.jetbrains.annotations.Range;
 
 import java.util.Collection;
+import java.util.function.Consumer;
 
 public final class CompoundContent implements ComplexContent {
 
@@ -42,6 +46,10 @@ public final class CompoundContent implements ComplexContent {
         this.contents = contents;
         this.amount = amount;
         this.chance = chance;
+    }
+
+    public ImmutableList<InputContent> contents() {
+        return contents;
     }
 
     @Override
@@ -107,6 +115,22 @@ public final class CompoundContent implements ComplexContent {
     @Override
     public RichIterable<? extends ContentVariant> enumerate() {
         return isEnumerable() ? contents.flatCollect(InputContent::enumerate).distinct() : Lists.immutable.empty();
+    }
+
+    @Override
+    public ContentDomain contentDomain() {
+        ContentDomain acc = ContentDomain.empty();
+        for (InputContent content : contents) {
+            acc = acc.union(content.contentDomain());
+        }
+        return acc;
+    }
+
+    @Override
+    public void resolveAgainst(ConcreteCandidateLookup lookup, Consumer<ContentStack<?, ?>> sink) {
+        for (InputContent content : contents) {
+            content.resolveAgainst(lookup, sink);
+        }
     }
 
     @Override

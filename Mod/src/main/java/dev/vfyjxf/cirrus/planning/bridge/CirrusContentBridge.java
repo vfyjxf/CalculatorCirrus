@@ -12,7 +12,9 @@ import dev.vfyjxf.cirrus.api.content.value.ContentVariant;
 import dev.vfyjxf.cirrus.api.planning.graph.RawIngredientSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawOutputSlot;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
+import dev.vfyjxf.cirrus.api.planning.model.SlotResourcePredicate;
 import dev.vfyjxf.cirrus.api.recipe.content.ComplexContent;
+import dev.vfyjxf.cirrus.api.recipe.content.ContentDomain;
 import dev.vfyjxf.cirrus.api.recipe.content.EmptyRecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
@@ -21,8 +23,11 @@ import dev.vfyjxf.cirrus.api.recipe.content.StackListContent;
 import dev.vfyjxf.cirrus.api.recipe.content.TagStackContent;
 import dev.vfyjxf.cirrus.api.recipe.content.TypedStackListContent;
 import dev.vfyjxf.cirrus.api.recipe.content.ValueContent;
+import dev.vfyjxf.cirrus.api.recipe.content.complex.CompoundContent;
+import dev.vfyjxf.cirrus.api.recipe.content.complex.DifferenceComponent;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.EnergyToolContent;
+import dev.vfyjxf.cirrus.api.recipe.content.complex.IntersectionContent;
 import dev.vfyjxf.cirrus.planning.adapter.DropReason;
 import dev.vfyjxf.cloudlib.api.util.Games;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -40,33 +45,49 @@ import org.jspecify.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Consumer;
 
 public final class CirrusContentBridge {
 
     private CirrusContentBridge() {}
+
+    public record DeferredPredicateSlot(
+        InputContent predicateInput,
+        long amount,
+        boolean catalyst,
+        int durabilityCost,
+        int maxDurability
+    ) {}
 
     public record InputMapping(
         @Nullable RawIngredientSlot slot,
         @Nullable RawOutputSlot catalystReturnOutput,
         @Nullable Namespace valueTypeId,
         double valueAmount,
-        @Nullable DropReason dropReason
+        @Nullable DropReason dropReason,
+        @Nullable DeferredPredicateSlot deferredPredicate
     ) {
         public static InputMapping empty() {
-            return new InputMapping(null, null, null, 0.0, null);
+            return new InputMapping(null, null, null, 0.0, null, null);
         }
 
         public static InputMapping slot(RawIngredientSlot slot, @Nullable RawOutputSlot catalystReturn) {
-            return new InputMapping(slot, catalystReturn, null, 0.0, null);
+            return new InputMapping(slot, catalystReturn, null, 0.0, null, null);
         }
 
         public static InputMapping value(Namespace valueTypeId, double amount) {
-            return new InputMapping(null, null, valueTypeId, amount, null);
+            return new InputMapping(null, null, valueTypeId, amount, null, null);
         }
 
         public static InputMapping dropped(DropReason reason) {
-            return new InputMapping(null, null, null, 0.0, reason);
+            return new InputMapping(null, null, null, 0.0, reason, null);
+        }
+
+        public static InputMapping deferred(DeferredPredicateSlot deferred) {
+            return new InputMapping(null, null, null, 0.0, null, deferred);
         }
     }
 
@@ -133,6 +154,19 @@ public final class CirrusContentBridge {
             if (base.dropReason() != null) {
                 return base;
             }
+            if (base.deferredPredicate() != null) {
+                DeferredPredicateSlot d = base.deferredPredicate();
+                int maxDur = durabilityContent.maxDurability();
+                return InputMapping.deferred(
+                    new DeferredPredicateSlot(
+                        d.predicateInput(),
+                        amount,
+                        catalyst || (maxDur > 0 && effectiveCost > 0),
+                        maxDur > 0 && effectiveCost > 0 ? effectiveCost : 0,
+                        maxDur > 0 && effectiveCost > 0 ? maxDur : 0
+                    )
+                );
+            }
             RawIngredientSlot baseSlot = base.slot();
             if (baseSlot == null) {
                 return InputMapping.dropped(DropReason.complexSlot);
@@ -165,12 +199,30 @@ public final class CirrusContentBridge {
             if (base.dropReason() != null) {
                 return base;
             }
+            long maxCap = energyTool.maxCapacity();
+            long rawCost = energyTool.energyCost();
+            if (base.deferredPredicate() != null) {
+                DeferredPredicateSlot d = base.deferredPredicate();
+                int scaledCap = 0;
+                int scaledCost = 0;
+                if (maxCap > 0L && rawCost > 0L) {
+                    if (maxCap <= Integer.MAX_VALUE && rawCost <= Integer.MAX_VALUE) {
+                        scaledCap = (int) maxCap;
+                        scaledCost = (int) rawCost;
+                    } else {
+                        long divisor = Math.max(1L, (maxCap + Integer.MAX_VALUE - 1L) / Integer.MAX_VALUE);
+                        scaledCap = (int) Math.max(1L, Math.min(Integer.MAX_VALUE, maxCap / divisor));
+                        scaledCost = (int) Math.max(1L, Math.min(Integer.MAX_VALUE, (rawCost + divisor - 1L) / divisor));
+                    }
+                }
+                return InputMapping.deferred(
+                    new DeferredPredicateSlot(d.predicateInput(), amount, true, scaledCost, scaledCap)
+                );
+            }
             RawIngredientSlot baseSlot = base.slot();
             if (baseSlot == null) {
                 return InputMapping.dropped(DropReason.complexSlot);
             }
-            long maxCap = energyTool.maxCapacity();
-            long rawCost = energyTool.energyCost();
             if (maxCap > 0L && rawCost > 0L) {
                 int scaledCap;
                 int scaledCost;
@@ -245,12 +297,28 @@ public final class CirrusContentBridge {
 
         if (input instanceof ComplexContent complex) {
             if (!complex.isEnumerable()) {
-                return InputMapping.dropped(DropReason.complexSlot);
+                return InputMapping.deferred(
+                    new DeferredPredicateSlot(
+                        complex.copyWithAmountAndChance(1L, InputContent.MAX_CHANCE),
+                        amount,
+                        catalyst,
+                        durabilityCost,
+                        0
+                    )
+                );
             }
             LinkedHashSet<ComponentStackKey> candidates = new LinkedHashSet<>();
             for (ContentVariant variant : complex.enumerate()) {
                 if (!(variant instanceof ContentStack<?, ?> stack)) {
-                    return InputMapping.dropped(DropReason.complexSlot);
+                    return InputMapping.deferred(
+                        new DeferredPredicateSlot(
+                            complex.copyWithAmountAndChance(1L, InputContent.MAX_CHANCE),
+                            amount,
+                            catalyst,
+                            durabilityCost,
+                            0
+                        )
+                    );
                 }
                 Optional<ComponentStackKey> key = toConcreteKey(stack);
                 if (key.isEmpty()) {
@@ -265,6 +333,238 @@ public final class CirrusContentBridge {
         }
 
         return InputMapping.dropped(DropReason.unknownKind);
+    }
+
+    /**
+     * Resolves a {@link DeferredPredicateSlot} against a finite {@link ConcreteStackIndex} using
+     * only the general {@link InputContent} predicate contract (zero subtype branching).
+     */
+    public static InputMapping resolveDeferredPredicate(
+        DeferredPredicateSlot deferred,
+        ConcreteStackIndex universe
+    ) {
+        Objects.requireNonNull(deferred, "deferred");
+        Objects.requireNonNull(universe, "universe");
+        List<ComponentStackKey> candidates = universe.findSatisfying(deferred.predicateInput());
+        SlotResourcePredicate predicate = asSlotPredicate(deferred.predicateInput());
+        return buildPredicateInput(
+            candidates,
+            deferred.amount(),
+            deferred.catalyst(),
+            deferred.durabilityCost(),
+            deferred.maxDurability(),
+            predicate
+        );
+    }
+
+    /**
+     * Convenience single-call mapper that immediately resolves non-enumerable predicates against
+     * the supplied finite concrete stack universe.
+     */
+    public static InputMapping mapInput(
+        @Nullable InputContent input,
+        int durabilityCost,
+        @Nullable ConcreteStackIndex universe
+    ) {
+        InputMapping firstPass = mapInput(input, durabilityCost);
+        if (firstPass.deferredPredicate() != null) {
+            return resolveDeferredPredicate(
+                firstPass.deferredPredicate(),
+                universe == null ? ConcreteStackIndex.empty : universe
+            );
+        }
+        return firstPass;
+    }
+
+    /**
+     * Extracts all concrete {@link ContentStack}s observed inside an input or output content
+     * without fabricating stacks for non-enumerable {@link ComplexContent}s.
+     */
+    public static void collectConcreteInputStacks(@Nullable InputContent input, Consumer<ContentStack<?, ?>> sink) {
+        if (input == null || input.isEmpty() || input instanceof EmptyRecipeContent || input instanceof ValueContent<?>) {
+            return;
+        }
+        if (input instanceof StackContent<?, ?> stackContent) {
+            ContentStack<?, ?> stack = stackContent.content();
+            if (stack != null && !stack.isEmpty()) {
+                sink.accept(stack);
+            }
+        } else if (input instanceof StackListContent listContent) {
+            for (ContentStack<?, ?> stack : listContent.stacks()) {
+                if (stack != null && !stack.isEmpty()) {
+                    sink.accept(stack);
+                }
+            }
+        } else if (input instanceof TypedStackListContent<?, ?> typedList) {
+            for (ContentStack<?, ?> stack : typedList.stacks()) {
+                if (stack != null && !stack.isEmpty()) {
+                    sink.accept(stack);
+                }
+            }
+        } else if (input instanceof DurabilityContent dur) {
+            collectConcreteInputStacks(dur.ingredient(), sink);
+        } else if (input instanceof EnergyToolContent tool) {
+            collectConcreteInputStacks(tool.ingredient(), sink);
+        } else if (input instanceof CompoundContent compound) {
+            for (InputContent child : compound.contents()) {
+                collectConcreteInputStacks(child, sink);
+            }
+        } else if (input instanceof DifferenceComponent diff) {
+            collectConcreteInputStacks(diff.required(), sink);
+        } else if (input instanceof IntersectionContent inter) {
+            for (InputContent child : inter.contents()) {
+                collectConcreteInputStacks(child, sink);
+            }
+        } else if (input instanceof ComplexContent complex && complex.isEnumerable()) {
+            for (ContentVariant variant : complex.enumerate()) {
+                if (variant instanceof ContentStack<?, ?> stack && !stack.isEmpty()) {
+                    sink.accept(stack);
+                }
+            }
+        }
+    }
+
+    public static void collectConcreteOutputStacks(@Nullable OutputContent output, Consumer<ContentStack<?, ?>> sink) {
+        if (output == null || output.isEmpty() || output instanceof EmptyRecipeContent || output instanceof ValueContent<?>) {
+            return;
+        }
+        if (output instanceof StackContent<?, ?> stackContent) {
+            ContentStack<?, ?> stack = stackContent.content();
+            if (stack != null && !stack.isEmpty()) {
+                sink.accept(stack);
+            }
+        }
+    }
+
+    public static SlotResourcePredicate asSlotPredicate(InputContent input) {
+        return new InputContentSlotPredicate(input.copyWithAmountAndChance(1L, InputContent.MAX_CHANCE));
+    }
+
+    private static InputMapping buildPredicateInput(
+        List<ComponentStackKey> candidates,
+        long amount,
+        boolean catalyst,
+        int durabilityCost,
+        int maxDurability,
+        SlotResourcePredicate predicate
+    ) {
+        if (durabilityCost > 0 && maxDurability > 0) {
+            return InputMapping.slot(
+                new RawIngredientSlot(
+                    Optional.empty(),
+                    candidates,
+                    amount,
+                    SlotMatchMode.identityAndComponent,
+                    durabilityCost,
+                    maxDurability,
+                    Optional.of(predicate)
+                ),
+                null
+            );
+        }
+        if (catalyst) {
+            if (candidates.size() == 1) {
+                ComponentStackKey only = candidates.get(0);
+                return InputMapping.slot(
+                    new RawIngredientSlot(
+                        Optional.empty(),
+                        candidates,
+                        amount,
+                        SlotMatchMode.identityAndComponent,
+                        0,
+                        0,
+                        Optional.of(predicate)
+                    ),
+                    new RawOutputSlot(only, amount)
+                );
+            }
+            return InputMapping.slot(
+                new RawIngredientSlot(
+                    Optional.empty(),
+                    candidates,
+                    0L,
+                    SlotMatchMode.identityAndComponent,
+                    0,
+                    1,
+                    Optional.of(predicate)
+                ),
+                null
+            );
+        }
+        return InputMapping.slot(
+            new RawIngredientSlot(
+                Optional.empty(),
+                candidates,
+                amount,
+                SlotMatchMode.identityAndComponent,
+                0,
+                0,
+                Optional.of(predicate)
+            ),
+            null
+        );
+    }
+
+    private static final class InputContentSlotPredicate implements SlotResourcePredicate {
+
+        private static final int maxCacheEntries = 256;
+
+        private final InputContent input;
+        private final ContentDomain domain;
+        private final String signature;
+        private final ConcurrentHashMap<ComponentStackKey, Boolean> cache = new ConcurrentHashMap<>(16);
+
+        private InputContentSlotPredicate(InputContent input) {
+            this.input = input;
+            this.domain = input.contentDomain();
+            this.signature = buildSignature(input, domain);
+        }
+
+        @Override
+        public boolean matches(ComponentStackKey candidate) {
+            if (candidate == null || domain.isEmpty()) {
+                return false;
+            }
+            if (!domain.mayMatchTypeId(candidate.contentTypeId())) {
+                return false;
+            }
+            Boolean cached = cache.get(candidate);
+            if (cached != null) {
+                return cached;
+            }
+            boolean result = evaluate(candidate);
+            if (cache.size() < maxCacheEntries) {
+                cache.put(candidate, result);
+            }
+            return result;
+        }
+
+        private boolean evaluate(ComponentStackKey candidate) {
+            try {
+                ContentStack<?, ?> stack = candidate.toStack(1L);
+                if (stack.isEmpty()) {
+                    return false;
+                }
+                if (!domain.mayContain(stack.contentType(), stack.content())) {
+                    return false;
+                }
+                return input.satisfy(stack);
+            } catch (RuntimeException | LinkageError ignored) {
+                return false;
+            }
+        }
+
+        @Override
+        public String semanticSignature() {
+            return signature;
+        }
+
+        private static String buildSignature(InputContent input, ContentDomain domain) {
+            StringBuilder sb = new StringBuilder(64);
+            sb.append(input.getClass().getSimpleName()).append(':').append(domain);
+            sb.append('#').append(Integer.toHexString(System.identityHashCode(input)));
+            return sb.toString();
+        }
     }
 
     public static OutputMapping mapOutput(@Nullable OutputContent output) {

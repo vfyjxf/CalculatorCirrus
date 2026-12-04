@@ -60,7 +60,7 @@ public final class CompressorRecipeSystem extends BasicVanillaSystem<ICompressor
             Ingredient ingredient = ingredients.get(i);
             if (!ingredient.isEmpty()) {
                 int count = Math.max(1, recipe.getCount(i));
-                InputContent content = InputContent.fromItemIngredient(ingredient, count);
+                InputContent content = InputContent.fromItemIngredient(ingredient, count, RecipeContent.MAX_CHANCE);
                 if (!content.isEmpty()) {
                     builder.input(content);
                     inputCount++;

@@ -6,6 +6,7 @@ import com.glodblock.github.glodium.recipe.stack.IngredientStack;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
+import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.projection.RecipeProjection;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveContext;
@@ -50,7 +51,8 @@ public final class CrystalAssemblerRecipeSystem extends BasicVanillaSystem<Cryst
             if (itemStack != null && !itemStack.isEmpty()) {
                 InputContent content = InputContent.fromItemIngredient(
                     itemStack.getIngredient(),
-                    Math.max(1, itemStack.getAmount())
+                    Math.max(1, itemStack.getAmount()),
+                    RecipeContent.MAX_CHANCE
                 );
                 if (!content.isEmpty()) {
                     builder.input(content);

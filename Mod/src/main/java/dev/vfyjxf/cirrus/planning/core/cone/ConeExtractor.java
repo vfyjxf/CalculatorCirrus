@@ -38,6 +38,7 @@ import dev.vfyjxf.cirrus.api.planning.human.TagDefaultRule;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
+import dev.vfyjxf.cirrus.api.planning.model.SlotResourcePredicate;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningRequest;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
@@ -579,6 +580,58 @@ public final class ConeExtractor {
             }
         }
 
+        // Phase 2: Multi-hop live-inventory propagation for predicate-backed input/catalyst slots.
+        Set<ComponentStackKey> dynamicPool = Set.of();
+        if (!usableMap.isEmpty()) {
+            LinkedHashSet<ComponentStackKey> pool = new LinkedHashSet<>(usableMap.size());
+            for (ComponentStackKey stockKey : usableMap.keySet()) {
+                if (!guidance.isResourceBanned(stockKey)) {
+                    pool.add(stockKey);
+                }
+            }
+            Map<ComponentStackKey, List<CompiledRecipe>> unlockedProducers = null;
+            if (ig != null && ig.dynamicPredicateRecipeCount() > 0 && !pool.isEmpty()) {
+                unlockedProducers = propagateDynamicInventoryRecipes(graph, ig, fac, pool, guidance);
+            }
+
+            // Backward-pull any dynamically unlocked upstream producer whose output satisfies a
+            // predicate slot in an extracted recipe, closing multi-hop live-inventory complex chains.
+            boolean pulled = true;
+            while (pulled) {
+                pulled = false;
+                List<CompiledRecipe> snapshot = List.copyOf(extractedRecipes.values());
+                for (CompiledRecipe r : snapshot) {
+                    for (InputSlot slot : r.inputs()) {
+                        if (slot.predicate().isPresent()) {
+                            SlotResourcePredicate pred = slot.predicate().get();
+                            for (ComponentStackKey key : pool) {
+                                if (pred.matches(key)) {
+                                    visitedNodes.add(key);
+                                    if (unlockedProducers != null) {
+                                        pulled |= pullUnlockedProducers(key, unlockedProducers, extractedRecipes, visitedNodes, maxRecipes);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    for (CatalystSlot cat : r.catalysts()) {
+                        if (cat.predicate().isPresent()) {
+                            SlotResourcePredicate pred = cat.predicate().get();
+                            for (ComponentStackKey key : pool) {
+                                if (pred.matches(key)) {
+                                    visitedNodes.add(key);
+                                    if (unlockedProducers != null) {
+                                        pulled |= pullUnlockedProducers(key, unlockedProducers, extractedRecipes, visitedNodes, maxRecipes);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            dynamicPool = pool;
+        }
+
         // 2. Build dense canonical local IDs for resources and recipes.
         ComponentStackKey[] resKeys = visitedNodes.toArray(new ComponentStackKey[0]);
         Arrays.sort(resKeys);
@@ -720,6 +773,8 @@ public final class ConeExtractor {
                 int[] cands = resolveLocalCandidates(
                     slot.tagKey().orElse(null),
                     slot.candidates(),
+                    slot.predicate().orElse(null),
+                    dynamicPool,
                     localByKey,
                     bannedRes,
                     guidance
@@ -732,7 +787,15 @@ public final class ConeExtractor {
                 slotCur++;
             }
             for (CatalystSlot cat : rec.catalysts()) {
-                int[] cands = resolveLocalCandidates(null, cat.candidates(), localByKey, bannedRes, guidance);
+                int[] cands = resolveLocalCandidates(
+                    null,
+                    cat.candidates(),
+                    cat.predicate().orElse(null),
+                    dynamicPool,
+                    localByKey,
+                    bannedRes,
+                    guidance
+                );
                 stratSlotCands[slotCur] = cands;
                 for (int u : cands) {
                     resToSlotCount[u]++;
@@ -1023,7 +1086,7 @@ public final class ConeExtractor {
                 inAmount[inCur] = slot.amountPerBatch();
                 inTag[inCur] = slot.tagKey().orElse(null);
                 inMatchMode[inCur] = slot.matchMode();
-                inOrigCandCount[inCur] = slot.candidates().size();
+                inOrigCandCount[inCur] = Math.max(slot.candidates().size(), stratSlotCands[baseSS + i].length);
                 inClassStart[inCur] = classRepList.size();
                 lpInClassStart[inCur] = lpClassRepList.size();
 
@@ -1477,6 +1540,15 @@ public final class ConeExtractor {
                     break;
                 }
             }
+            if (!anyEasy && slot.predicate().isPresent() && !usableMap.isEmpty()) {
+                SlotResourcePredicate pred = slot.predicate().get();
+                for (ComponentStackKey stockKey : usableMap.keySet()) {
+                    if (pred.matches(stockKey)) {
+                        anyEasy = true;
+                        break;
+                    }
+                }
+            }
             if (!anyEasy) {
                 return false;
             }
@@ -1843,6 +1915,14 @@ public final class ConeExtractor {
                     return true;
                 }
             }
+            if (slot.predicate().isPresent() && !usableMap.isEmpty()) {
+                SlotResourcePredicate pred = slot.predicate().get();
+                for (ComponentStackKey stockKey : usableMap.keySet()) {
+                    if (pred.matches(stockKey)) {
+                        return true;
+                    }
+                }
+            }
         }
         return false;
     }
@@ -1884,9 +1964,126 @@ public final class ConeExtractor {
         return oneHop;
     }
 
+    private static Map<ComponentStackKey, List<CompiledRecipe>> propagateDynamicInventoryRecipes(
+        CompiledRecipeGraph graph,
+        IndexedRecipeGraph ig,
+        FacilitySnapshot fac,
+        Set<ComponentStackKey> dynamicPool,
+        HumanGuidanceView guidance
+    ) {
+        int dynCount = ig.dynamicPredicateRecipeCount();
+        boolean[] activated = new boolean[dynCount];
+        Map<ComponentStackKey, List<CompiledRecipe>> unlockedByOut = new HashMap<>();
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (int i = 0; i < dynCount; i++) {
+                if (activated[i]) {
+                    continue;
+                }
+                CompiledRecipe rec = ig.materializeRecipe(ig.dynamicPredicateRecipe(i));
+                Namespace sysId = rec.key().systemId();
+                boolean sysEnabled = guidance.isSystemEnabled(
+                    sysId,
+                    graph.admissionOf(sysId),
+                    fac.unlockedSystems().contains(sysId)
+                );
+                if (guidance.isRecipeBanned(rec.key()) || !sysEnabled) {
+                    activated[i] = true;
+                    continue;
+                }
+                if (!allZeroCandPredicateSlotsSatisfied(rec, dynamicPool)) {
+                    continue;
+                }
+                activated[i] = true;
+                for (OutputSlot out : rec.outputs()) {
+                    ComponentStackKey outKey = out.resource();
+                    if (!guidance.isResourceBanned(outKey)) {
+                        unlockedByOut.computeIfAbsent(outKey, k -> new ArrayList<>(2)).add(rec);
+                        if (dynamicPool.add(outKey)) {
+                            changed = true;
+                        }
+                    }
+                }
+            }
+        }
+        return unlockedByOut;
+    }
+
+    private static boolean allZeroCandPredicateSlotsSatisfied(
+        CompiledRecipe rec,
+        Set<ComponentStackKey> dynamicPool
+    ) {
+        for (InputSlot slot : rec.inputs()) {
+            if (slot.candidates().isEmpty() && slot.predicate().isPresent()) {
+                SlotResourcePredicate pred = slot.predicate().get();
+                boolean matched = false;
+                for (ComponentStackKey key : dynamicPool) {
+                    if (pred.matches(key)) {
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched) {
+                    return false;
+                }
+            }
+        }
+        for (CatalystSlot cat : rec.catalysts()) {
+            if (cat.candidates().isEmpty() && cat.predicate().isPresent()) {
+                SlotResourcePredicate pred = cat.predicate().get();
+                boolean matched = false;
+                for (ComponentStackKey key : dynamicPool) {
+                    if (pred.matches(key)) {
+                        matched = true;
+                        break;
+                    }
+                }
+                if (!matched) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static boolean pullUnlockedProducers(
+        ComponentStackKey key,
+        Map<ComponentStackKey, List<CompiledRecipe>> unlockedProducers,
+        Map<Integer, CompiledRecipe> extractedRecipes,
+        Set<ComponentStackKey> visitedNodes,
+        int maxRecipes
+    ) {
+        List<CompiledRecipe> prods = unlockedProducers.get(key);
+        if (prods == null || prods.isEmpty()) {
+            return false;
+        }
+        boolean addedAny = false;
+        for (CompiledRecipe prod : prods) {
+            if (extractedRecipes.size() >= maxRecipes) {
+                break;
+            }
+            if (extractedRecipes.putIfAbsent(prod.compactId(), prod) == null) {
+                addedAny = true;
+                for (OutputSlot out : prod.outputs()) {
+                    visitedNodes.add(out.resource());
+                }
+                for (InputSlot in : prod.inputs()) {
+                    visitedNodes.addAll(in.candidates());
+                }
+                for (CatalystSlot cat : prod.catalysts()) {
+                    visitedNodes.addAll(cat.candidates());
+                }
+            }
+        }
+        return addedAny;
+    }
+
     private static int[] resolveLocalCandidates(
         @Nullable TagKey<?> tag,
         List<ComponentStackKey> candidates,
+        @Nullable SlotResourcePredicate predicate,
+        Set<ComponentStackKey> dynamicPool,
         Map<ComponentStackKey, Integer> localByKey,
         boolean[] bannedRes,
         HumanGuidanceView guidance
@@ -1900,12 +2097,33 @@ public final class ConeExtractor {
                 }
             }
         }
-        int[] buf = new int[candidates.size()];
+        int[] buf = new int[candidates.size() + (predicate != null ? dynamicPool.size() : 0)];
         int len = 0;
         for (ComponentStackKey rk : candidates) {
             Integer lu = localByKey.get(rk);
             if (lu != null && !bannedRes[lu]) {
                 buf[len++] = lu;
+            }
+        }
+        if (predicate != null && !dynamicPool.isEmpty()) {
+            for (ComponentStackKey stockKey : dynamicPool) {
+                if (!predicate.matches(stockKey)) {
+                    continue;
+                }
+                Integer lu = localByKey.get(stockKey);
+                if (lu == null || bannedRes[lu]) {
+                    continue;
+                }
+                boolean already = false;
+                for (int j = 0; j < len; j++) {
+                    if (buf[j] == lu) {
+                        already = true;
+                        break;
+                    }
+                }
+                if (!already) {
+                    buf[len++] = lu;
+                }
             }
         }
         return len == buf.length ? buf : Arrays.copyOf(buf, len);

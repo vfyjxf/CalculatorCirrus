@@ -2,6 +2,7 @@ package dev.vfyjxf.cirrus.api.planning.graph;
 
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
+import dev.vfyjxf.cirrus.api.planning.model.SlotResourcePredicate;
 import net.minecraft.tags.TagKey;
 
 import java.util.List;
@@ -13,8 +14,19 @@ public record InputSlot(
     long amountPerBatch,
     Optional<TagKey<?>> tagKey,
     List<ComponentStackKey> candidates,
-    SlotMatchMode matchMode
+    SlotMatchMode matchMode,
+    Optional<SlotResourcePredicate> predicate
 ) {
+
+    public InputSlot(
+        int slotIndex,
+        long amountPerBatch,
+        Optional<TagKey<?>> tagKey,
+        List<ComponentStackKey> candidates,
+        SlotMatchMode matchMode
+    ) {
+        this(slotIndex, amountPerBatch, tagKey, candidates, matchMode, Optional.empty());
+    }
 
     public InputSlot {
         if (slotIndex < 0) {
@@ -26,9 +38,17 @@ public record InputSlot(
         Objects.requireNonNull(tagKey, "tagKey");
         Objects.requireNonNull(candidates, "candidates");
         Objects.requireNonNull(matchMode, "matchMode");
+        Objects.requireNonNull(predicate, "predicate");
         candidates = List.copyOf(candidates);
-        if (candidates.isEmpty()) {
-            throw new IllegalArgumentException("InputSlot candidates must not be empty");
+        if (candidates.isEmpty() && predicate.isEmpty()) {
+            throw new IllegalArgumentException("InputSlot must have at least one candidate or a resource predicate");
         }
+    }
+
+    public boolean matchesResource(ComponentStackKey resource) {
+        if (candidates.contains(resource)) {
+            return true;
+        }
+        return predicate.isPresent() && predicate.get().matches(resource);
     }
 }

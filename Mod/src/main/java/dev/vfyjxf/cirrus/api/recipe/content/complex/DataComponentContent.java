@@ -7,6 +7,7 @@ import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.ContentVariant;
 import dev.vfyjxf.cirrus.api.recipe.RecipeContentType;
 import dev.vfyjxf.cirrus.api.recipe.content.ComplexContent;
+import dev.vfyjxf.cirrus.api.recipe.content.ContentDomain;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cloudlib.util.Checks;
@@ -14,13 +15,14 @@ import net.minecraft.core.Holder;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponentPredicate;
+import net.minecraft.core.component.PatchedDataComponentMap;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.material.Fluid;
 import net.neoforged.neoforge.common.crafting.DataComponentIngredient;
 import net.neoforged.neoforge.fluids.crafting.DataComponentFluidIngredient;
 import org.jetbrains.annotations.Range;
-import org.jspecify.annotations.Nullable;
 
+import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -30,7 +32,10 @@ public final class DataComponentContent<T> implements ComplexContent {
     public static InputContent fromItemIngredient(DataComponentIngredient ingredient, long amount, float chance) {
         if (amount <= 0) return empty;
         DataComponentPatch componentPatch = ingredient.components().asPatch();
-        Set<Item> items = ingredient.items().stream().map(Holder::value).collect(Collectors.toSet());
+        Set<Item> items = ingredient.items()
+                .stream()
+                .map(Holder::value)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
         return new DataComponentContent<>(
             CirrusTypes.Contents.item,
             items,
@@ -45,7 +50,10 @@ public final class DataComponentContent<T> implements ComplexContent {
     public static InputContent fromFluidIngredient(DataComponentFluidIngredient ingredient, long amount, float chance) {
         if (amount <= 0) return empty;
         DataComponentPatch componentPatch = ingredient.components().asPatch();
-        Set<Fluid> fluids = ingredient.fluids().stream().map(Holder::value).collect(Collectors.toSet());
+        Set<Fluid> fluids = ingredient.fluids()
+                .stream()
+                .map(Holder::value)
+                .collect(Collectors.toCollection(LinkedHashSet::new));
         return new DataComponentContent<>(
             CirrusTypes.Contents.fluidConst,
             fluids,
@@ -188,15 +196,19 @@ public final class DataComponentContent<T> implements ComplexContent {
                     yield contentObjects.contains(stack.content()) && componentPatch.equals(stackComponentPatch);
                 }
 
-                //check prototype
-                //equals to ItemStack#isSameItemSameComponents/FluidStack#isSameFluidSameComponents
-                DataComponentMap objectComponents = getObjectComponents(stack);
+                // Compare effective full DataComponentMap (prototype + patch), matching
+                // ItemStack#isSameItemSameComponents / FluidStack#isSameFluidSameComponents even when
+                // DataComponentIngredient.of(true, stack) serialized prototype defaults into componentPatch.
+                DataComponentMap stackComponents = stack.components();
+                if (stackComponents == null) yield false;
                 for (T content : contentObjects) {
+                    if (content != stack.content()) continue;
                     DataComponentMap itemComponents = contentType.getComponents(content);
-                    boolean sameContent = content == stack.content();
-                    boolean sameComponents = Objects.equals(itemComponents, objectComponents)
-                            && componentPatch.equals(stackComponentPatch);
-                    if (sameContent && sameComponents) yield true;
+                    DataComponentMap expectedComponents = PatchedDataComponentMap.fromPatch(
+                        itemComponents == null ? DataComponentMap.EMPTY : itemComponents,
+                        componentPatch
+                    );
+                    if (Objects.equals(expectedComponents, stackComponents)) yield true;
                 }
                 yield false;
             }
@@ -221,9 +233,9 @@ public final class DataComponentContent<T> implements ComplexContent {
         };
     }
 
-    private static <T, S> @Nullable DataComponentMap getObjectComponents(ContentStack<T, S> stack) {
-        ContentType<T> contentType = stack.contentType();
-        return contentType.supportComponents() ? contentType.getComponents(stack.content()) : null;
+    @Override
+    public ContentDomain contentDomain() {
+        return ContentDomain.ofObjects(contentType, contentObjects);
     }
 
     @Override

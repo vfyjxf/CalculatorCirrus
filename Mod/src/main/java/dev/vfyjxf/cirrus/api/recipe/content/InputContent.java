@@ -31,6 +31,7 @@ import org.eclipse.collections.impl.list.fixed.ArrayAdapter;
 import org.jetbrains.annotations.UnmodifiableView;
 
 import java.util.SequencedCollection;
+import java.util.function.Consumer;
 
 import static dev.vfyjxf.cirrus.api.CirrusTypes.Contents;
 import static dev.vfyjxf.cirrus.api.CirrusTypes.Contents.fluidStack;
@@ -354,6 +355,10 @@ public sealed interface InputContent extends RecipeContent permits EmptyRecipeCo
         return empty;
     }
 
+    static InputContent fromItemIngredient(Ingredient ingredient, long amount) {
+        return fromItemIngredient(ingredient, amount, MAX_CHANCE);
+    }
+
     static InputContent fromItemIngredient(Ingredient ingredient, float chance) {
         return fromItemIngredient(ingredient, 1, chance);
     }
@@ -463,6 +468,30 @@ public sealed interface InputContent extends RecipeContent permits EmptyRecipeCo
      */
     @UnmodifiableView
     RichIterable<? extends ContentVariant> enumerate();
+
+    /**
+     * Conservative broad-phase {@link ContentDomain} bound for predicate lookup against a finite
+     * concrete universe. Strictly a superset hint—never fabricates synthetic stacks.
+     */
+    default ContentDomain contentDomain() {
+        return ContentDomain.unbounded();
+    }
+
+    /**
+     * Resolves all concrete stacks from {@code lookup} that satisfy this input requirement,
+     * using {@link #contentDomain()} narrowing and structural combinator evaluation.
+     */
+    default void resolveAgainst(ConcreteCandidateLookup lookup, Consumer<ContentStack<?, ?>> sink) {
+        ContentDomain domain = contentDomain();
+        if (domain.isEmpty()) {
+            return;
+        }
+        lookup.forEachInDomain(domain, stack -> {
+            if (satisfy(stack)) {
+                sink.accept(stack);
+            }
+        });
+    }
 
     /**
      * Whether routing should preserve this input itself when reporting shortages or

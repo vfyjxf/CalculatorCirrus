@@ -2,6 +2,7 @@ package dev.vfyjxf.cirrus.api.planning.graph;
 
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
+import dev.vfyjxf.cirrus.api.planning.model.SlotResourcePredicate;
 import net.minecraft.tags.TagKey;
 
 import java.util.List;
@@ -14,7 +15,8 @@ public record RawIngredientSlot(
     long amount,
     SlotMatchMode matchMode,
     int durabilityCostPerBatch,
-    int maxDurability
+    int maxDurability,
+    Optional<SlotResourcePredicate> predicate
 ) {
 
     public RawIngredientSlot(
@@ -23,13 +25,25 @@ public record RawIngredientSlot(
         long amount,
         SlotMatchMode matchMode
     ) {
-        this(tagKey, candidates, amount, matchMode, 0, 0);
+        this(tagKey, candidates, amount, matchMode, 0, 0, Optional.empty());
+    }
+
+    public RawIngredientSlot(
+        Optional<TagKey<?>> tagKey,
+        List<ComponentStackKey> candidates,
+        long amount,
+        SlotMatchMode matchMode,
+        int durabilityCostPerBatch,
+        int maxDurability
+    ) {
+        this(tagKey, candidates, amount, matchMode, durabilityCostPerBatch, maxDurability, Optional.empty());
     }
 
     public RawIngredientSlot {
         Objects.requireNonNull(tagKey, "tagKey");
         Objects.requireNonNull(candidates, "candidates");
         Objects.requireNonNull(matchMode, "matchMode");
+        Objects.requireNonNull(predicate, "predicate");
         candidates = List.copyOf(candidates);
         if (durabilityCostPerBatch < 0) {
             throw new IllegalArgumentException("durabilityCostPerBatch must be >= 0");

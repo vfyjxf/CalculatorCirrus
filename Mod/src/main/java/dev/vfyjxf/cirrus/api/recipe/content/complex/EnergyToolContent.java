@@ -5,6 +5,8 @@ import dev.vfyjxf.cirrus.api.content.value.ContentKind;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.ContentVariant;
 import dev.vfyjxf.cirrus.api.recipe.RecipeContentType;
+import dev.vfyjxf.cirrus.api.recipe.content.ConcreteCandidateLookup;
+import dev.vfyjxf.cirrus.api.recipe.content.ContentDomain;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.StackContent;
@@ -20,6 +22,7 @@ import org.jetbrains.annotations.Range;
 import org.jetbrains.annotations.UnmodifiableView;
 
 import java.util.Objects;
+import java.util.function.Consumer;
 
 /**
  * Semantic input requirement expressing an electric/powered tool or portable device that consumes
@@ -320,6 +323,20 @@ public final class EnergyToolContent implements ToolUsageContent {
             return ingredient.satisfy(actual) || ingredient.satisfy(ContentStack.fromStack(defaultStack));
         }
         return false;
+    }
+
+    @Override
+    public ContentDomain contentDomain() {
+        return ingredient.contentDomain();
+    }
+
+    @Override
+    public void resolveAgainst(ConcreteCandidateLookup lookup, Consumer<ContentStack<?, ?>> sink) {
+        ingredient.resolveAgainst(lookup, stack -> {
+            if (satisfy(stack)) {
+                sink.accept(stack);
+            }
+        });
     }
 
     @Override

@@ -6,6 +6,7 @@ import com.glodblock.github.glodium.recipe.stack.IngredientStack;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
+import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.projection.RecipeProjection;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveContext;
@@ -46,7 +47,11 @@ public final class CircuitCutterRecipeSystem extends BasicVanillaSystem<CircuitC
         if (rawInput == null || rawInput.isEmpty() || recipe.output.isEmpty()) {
             return ResolveResult.failed(ResolveError.invalidRecipe);
         }
-        InputContent input = InputContent.fromItemIngredient(rawInput.getIngredient(), Math.max(1, rawInput.getAmount()));
+        InputContent input = InputContent.fromItemIngredient(
+            rawInput.getIngredient(),
+            Math.max(1, rawInput.getAmount()),
+            RecipeContent.MAX_CHANCE
+        );
         if (input.isEmpty()) {
             return ResolveResult.failed(ResolveError.invalidRecipe);
         }

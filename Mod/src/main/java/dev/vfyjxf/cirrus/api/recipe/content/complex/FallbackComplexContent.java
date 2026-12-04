@@ -1,12 +1,15 @@
 package dev.vfyjxf.cirrus.api.recipe.content.complex;
 
+import dev.vfyjxf.cirrus.api.CirrusTypes;
 import dev.vfyjxf.cirrus.api.content.value.ContentKind;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.ContentVariant;
 import dev.vfyjxf.cirrus.api.recipe.RecipeContentType;
 import dev.vfyjxf.cirrus.api.recipe.content.ComplexContent;
+import dev.vfyjxf.cirrus.api.recipe.content.ContentDomain;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
+import dev.vfyjxf.cloudlib.util.Checks;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.neoforged.neoforge.common.crafting.ICustomIngredient;
@@ -24,6 +27,7 @@ public class FallbackComplexContent implements ComplexContent {
     private final float chance;
 
     FallbackComplexContent(ICustomIngredient ingredient, long amount, float chance) {
+        Checks.checkRangeClosed(chance, 0, 1);
         this.ingredient = ingredient;
         this.amount = amount;
         this.chance = chance;
@@ -77,6 +81,11 @@ public class FallbackComplexContent implements ComplexContent {
             case ContentKind<?> kind -> kind.isItem() && ingredient.test(kind.type().cast().toItemStack(kind.value()));
             default -> false;
         };
+    }
+
+    @Override
+    public ContentDomain contentDomain() {
+        return ContentDomain.ofType(CirrusTypes.Contents.item);
     }
 
     @Override

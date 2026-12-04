@@ -490,7 +490,7 @@ public final class DefaultPlanVerifier implements PlanVerifier {
             } else {
                 minNeeded = 1L;
             }
-            if (bound == null || !cat.candidates().contains(bound) || ledger.totalOf(bound) < minNeeded) {
+            if (bound == null || !cat.matchesResource(bound) || ledger.totalOf(bound) < minNeeded) {
                 violations.add(ErrorCodes.errMissingCatalyst + ":" + cs.stepId() + ":" + cat.slotIndex());
                 flags[2] = false;
             } else {
@@ -761,7 +761,7 @@ public final class DefaultPlanVerifier implements PlanVerifier {
                 } else {
                     minNeeded = 1L;
                 }
-                if (bound == null || !cat.candidates().contains(bound) || sim.getOrDefault(bound, 0L) < minNeeded) {
+                if (bound == null || !cat.matchesResource(bound) || sim.getOrDefault(bound, 0L) < minNeeded) {
                     violations.add(ErrorCodes.errMissingCatalyst + ":" + inner.stepId() + ":" + cat.slotIndex());
                     flags[2] = false;
                 } else {
@@ -853,6 +853,9 @@ public final class DefaultPlanVerifier implements PlanVerifier {
     }
 
     private static boolean matchesSlot(InputSlot slot, ComponentStackKey chosen) {
+        if (slot.predicate().isPresent() && slot.predicate().get().matches(chosen)) {
+            return true;
+        }
         if (slot.matchMode() == SlotMatchMode.identityAndComponent) {
             return slot.candidates().contains(chosen);
         }

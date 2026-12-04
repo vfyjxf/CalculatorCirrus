@@ -1,14 +1,19 @@
 package dev.vfyjxf.cirrus.api.recipe.content.complex;
 
+import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.ContentVariant;
 import dev.vfyjxf.cirrus.api.recipe.RecipeContentType;
 import dev.vfyjxf.cirrus.api.recipe.content.ComplexContent;
+import dev.vfyjxf.cirrus.api.recipe.content.ConcreteCandidateLookup;
+import dev.vfyjxf.cirrus.api.recipe.content.ContentDomain;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cloudlib.util.Checks;
 import org.eclipse.collections.api.RichIterable;
 import org.eclipse.collections.api.factory.Lists;
 import org.jetbrains.annotations.Range;
+
+import java.util.function.Consumer;
 
 public final class DifferenceComponent implements ComplexContent {
 
@@ -97,6 +102,20 @@ public final class DifferenceComponent implements ComplexContent {
     @Override
     public RichIterable<? extends ContentVariant> enumerate() {
         return isEnumerable() ? required.enumerate().reject(rejected::satisfy) : Lists.immutable.empty();
+    }
+
+    @Override
+    public ContentDomain contentDomain() {
+        return required.contentDomain();
+    }
+
+    @Override
+    public void resolveAgainst(ConcreteCandidateLookup lookup, Consumer<ContentStack<?, ?>> sink) {
+        required.resolveAgainst(lookup, stack -> {
+            if (!rejected.satisfy(stack)) {
+                sink.accept(stack);
+            }
+        });
     }
 
     @Override

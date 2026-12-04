@@ -115,6 +115,11 @@ public final class TagStackContent<T> implements InputContent {
         return other instanceof TagStackContent<?> o && type == o.type && tagKey == o.tagKey;
     }
 
+    @Override
+    public ContentDomain contentDomain() {
+        return values.isEmpty() ? ContentDomain.empty() : ContentDomain.ofObjects(contentType, values.castToList());
+    }
+
     @SuppressWarnings("unchecked")
     @Override
     public boolean satisfy(ContentVariant actual) {

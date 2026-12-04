@@ -107,6 +107,11 @@ public final class StackContent<T, S> implements InputContent, OutputContent {
     }
 
     @Override
+    public ContentDomain contentDomain() {
+        return stack.isEmpty() ? ContentDomain.empty() : ContentDomain.ofObject(stack.contentType(), stack.content());
+    }
+
+    @Override
     public boolean satisfy(ContentVariant actual) {
         if (!(actual instanceof ContentStack<?, ?> other)) return false;
         return stack.matches(other, matchStrategy);

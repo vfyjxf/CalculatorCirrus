@@ -18,6 +18,7 @@ import dev.vfyjxf.cirrus.recipe.content.StackRecipeContentRenderer;
 import dev.vfyjxf.cirrus.recipe.content.TagStackRecipeContentRenderer;
 import dev.vfyjxf.cirrus.recipe.content.TypedStackListRecipeContentRenderer;
 import dev.vfyjxf.cirrus.recipe.content.ValueRecipeContentRenderer;
+import dev.vfyjxf.cirrus.recipe.content.resolver.item.CompoundIngredientResolver;
 import dev.vfyjxf.cirrus.recipe.content.resolver.item.DataComponentIngredientResolver;
 import dev.vfyjxf.cirrus.recipe.content.resolver.item.DifferenceIngredientResolver;
 import dev.vfyjxf.cirrus.recipe.execution.driver.slot.CraftingTableServerExecutionDriver;
@@ -365,6 +366,7 @@ public class InternalPlugin implements CirrusPlugin, ModPlugin {
 
     @Override
     public void registerIngredientResolver(IngredientResolverRegister register) {
+        register.registerIngredientResolver(IngredientResolvers.custom, CompoundIngredientResolver.instance);
         register.registerIngredientResolver(IngredientResolvers.custom, DataComponentIngredientResolver.instance);
         register.registerIngredientResolver(IngredientResolvers.custom, DifferenceIngredientResolver.instance);
     }

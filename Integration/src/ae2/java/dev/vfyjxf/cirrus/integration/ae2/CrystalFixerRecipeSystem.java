@@ -57,7 +57,11 @@ public final class CrystalFixerRecipeSystem extends BasicVanillaSystem<CrystalFi
 
         IngredientStack.Item fuel = recipe.getFuel();
         if (fuel != null && !fuel.isEmpty()) {
-            InputContent fuelContent = InputContent.fromItemIngredient(fuel.getIngredient(), Math.max(1, fuel.getAmount()));
+            InputContent fuelContent = InputContent.fromItemIngredient(
+                fuel.getIngredient(),
+                Math.max(1, fuel.getAmount()),
+                RecipeContent.MAX_CHANCE
+            );
             if (!fuelContent.isEmpty()) {
                 builder.input(fuelContent);
             }

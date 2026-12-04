@@ -1,7 +1,9 @@
 package dev.vfyjxf.cirrus.integration.extendedcrafting;
 
 import com.blakebr0.extendedcrafting.init.ModBlocks;
+import dev.vfyjxf.cirrus.api.CirrusTypes;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystemTags;
+import dev.vfyjxf.cirrus.api.register.IngredientResolverRegister;
 import dev.vfyjxf.cirrus.api.register.MachineEntryRegister;
 import dev.vfyjxf.cirrus.api.register.RecipeSystemRegister;
 import dev.vfyjxf.cirrus.api.register.RecipeSystemTagRegister;
@@ -33,6 +35,14 @@ final class ExtendedCraftingRegistrar implements IntegrationRegistrar {
         register.registerExtension(ExtendedTableRecipeSystem.advancedKey, higherTierPolicy);
         register.registerExtension(ExtendedTableRecipeSystem.eliteKey, higherTierPolicy);
         register.registerExtension(CraftingRecipeSystem.key, new CucumberCraftingExtension());
+    }
+
+    @Override
+    public void registerIngredientResolver(IngredientResolverRegister register) {
+        register.registerIngredientResolver(
+            CirrusTypes.IngredientResolvers.custom,
+            CucumberIngredientWithCountResolver.instance
+        );
     }
 
     @Override

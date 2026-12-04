@@ -3,14 +3,26 @@ package dev.vfyjxf.cirrus.api.recipe.content.complex;
 import dev.vfyjxf.cirrus.api.content.value.ContentVariant;
 import dev.vfyjxf.cirrus.api.recipe.RecipeContentType;
 import dev.vfyjxf.cirrus.api.recipe.content.ComplexContent;
+import dev.vfyjxf.cirrus.api.recipe.content.ContentDomain;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import org.eclipse.collections.api.RichIterable;
 import org.eclipse.collections.api.factory.Lists;
 import org.eclipse.collections.api.list.ImmutableList;
+import org.eclipse.collections.impl.collector.Collectors2;
 import org.jetbrains.annotations.Range;
 
+import java.util.Collection;
+
 public final class IntersectionContent implements ComplexContent {
+
+    public static InputContent fromContents(Collection<? extends InputContent> contents, long amount, float chance) {
+        if (contents.isEmpty() || amount <= 0) return empty;
+        var collect = contents.stream().filter(InputContent::notEmpty).map(InputContent::copy)
+                .collect(Collectors2.toImmutableList());
+        if (collect.isEmpty()) return empty;
+        return new IntersectionContent(collect, amount, chance);
+    }
 
     private final ImmutableList<InputContent> contents;
     private final long amount;
@@ -20,6 +32,10 @@ public final class IntersectionContent implements ComplexContent {
         this.contents = contents;
         this.amount = amount;
         this.chance = chance;
+    }
+
+    public ImmutableList<InputContent> contents() {
+        return contents;
     }
 
     @Override
@@ -85,6 +101,21 @@ public final class IntersectionContent implements ComplexContent {
     public RichIterable<? extends ContentVariant> enumerate() {
         if (!isEnumerable()) return Lists.immutable.empty();
         return contents.flatCollect(InputContent::enumerate).reject(content -> !satisfy(content));
+    }
+
+    @Override
+    public ContentDomain contentDomain() {
+        if (contents.isEmpty()) {
+            return ContentDomain.empty();
+        }
+        ContentDomain acc = ContentDomain.unbounded();
+        for (InputContent content : contents) {
+            acc = acc.intersect(content.contentDomain());
+            if (acc.isEmpty()) {
+                return ContentDomain.empty();
+            }
+        }
+        return acc;
     }
 
     @Override

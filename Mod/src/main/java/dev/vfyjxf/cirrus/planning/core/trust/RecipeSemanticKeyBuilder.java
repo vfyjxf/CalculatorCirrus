@@ -36,11 +36,13 @@ public final class RecipeSemanticKeyBuilder {
             }
             Collections.sort(cands);
             String tagToken = in.tagKey().map(PlanningTagKeys::canonicalString).orElse("-");
+            String predToken = in.predicate().map(p -> "|pred=" + p.semanticSignature()).orElse("");
             String token = (in.catalyst() ? "CAT:" : "IN:")
                     + in.amount()
                     + ":" + in.matchMode().name()
                     + ":" + tagToken
-                    + ":" + String.join(",", cands);
+                    + ":" + String.join(",", cands)
+                    + predToken;
             inputTokens.add(token);
         }
         if (commutativeInputSlots) {
@@ -82,7 +84,8 @@ public final class RecipeSemanticKeyBuilder {
                 cands.add(rk.canonicalKey());
             }
             Collections.sort(cands);
-            ins.add((in.catalyst() ? "C:" : "I:") + in.amount() + ":" + String.join(",", cands));
+            String predToken = in.predicate().map(p -> "|p=" + p.semanticSignature()).orElse("");
+            ins.add((in.catalyst() ? "C:" : "I:") + in.amount() + ":" + String.join(",", cands) + predToken);
         }
         Collections.sort(ins);
 

@@ -18,6 +18,7 @@ import dev.vfyjxf.cirrus.api.planning.model.CompiledCycleMacroKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
+import dev.vfyjxf.cirrus.api.planning.model.SlotResourcePredicate;
 import dev.vfyjxf.cirrus.api.planning.tag.CanonicalRecipeTag;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeSemanticKey;
@@ -72,12 +73,14 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
     private final long[] inAmount;
     private final byte[] inMatchMode;
     private final @Nullable TagKey<?>[] inTag;
+    private final @Nullable SlotResourcePredicate[] inPredicate;
 
     private final int[] catStart;
     private final int[] catSlotIndex;
     private final int[] catCandList;
     private final int[] catDurCost;
     private final int[] catMaxDur;
+    private final @Nullable SlotResourcePredicate[] catPredicate;
 
     private final int[] outStart;
     private final int[] outRes;
@@ -92,6 +95,7 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
     private final Map<CompiledRecipeKey, Integer> compactIdByKey;
     private final CompiledRecipe[] materializedCache;
     private final Set<ComponentStackKey> producibleResources;
+    private final int[] dynamicPredicateRecipes;
 
     private List<CompiledCycleMacro> allMacros = List.of();
     private Map<CompiledCycleMacroKey, CompiledCycleMacro> macroByKey = Map.of();
@@ -126,11 +130,13 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
         long[] inAmount,
         byte[] inMatchMode,
         @Nullable TagKey<?>[] inTag,
+        @Nullable SlotResourcePredicate[] inPredicate,
         int[] catStart,
         int[] catSlotIndex,
         int[] catCandList,
         int[] catDurCost,
         int[] catMaxDur,
+        @Nullable SlotResourcePredicate[] catPredicate,
         int[] outStart,
         int[] outRes,
         long[] outAmount,
@@ -168,11 +174,13 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
         this.inAmount = inAmount.clone();
         this.inMatchMode = inMatchMode.clone();
         this.inTag = inTag.clone();
+        this.inPredicate = inPredicate.clone();
         this.catStart = catStart.clone();
         this.catSlotIndex = catSlotIndex.clone();
         this.catCandList = catCandList.clone();
         this.catDurCost = catDurCost.clone();
         this.catMaxDur = catMaxDur.clone();
+        this.catPredicate = catPredicate.clone();
         this.outStart = outStart.clone();
         this.outRes = outRes.clone();
         this.outAmount = outAmount.clone();
@@ -182,6 +190,22 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
         this.consRecipe = consRecipe.clone();
         this.exactConsumerCount = exactConsumerCount.clone();
         this.materializedCache = new CompiledRecipe[recipeCount];
+        int dynCount = 0;
+        for (int r = 0; r < recipeCount; r++) {
+            if (hasZeroCandidatePredicateSlot(r)) {
+                dynCount++;
+            }
+        }
+        int[] dyn = dynCount == 0 ? new int[0] : new int[dynCount];
+        if (dynCount > 0) {
+            int pos = 0;
+            for (int r = 0; r < recipeCount; r++) {
+                if (hasZeroCandidatePredicateSlot(r)) {
+                    dyn[pos++] = r;
+                }
+            }
+        }
+        this.dynamicPredicateRecipes = dyn;
 
         Map<CompiledRecipeKey, Integer> keyMap = new HashMap<>((int) (recipeCount / 0.7) + 16);
         for (int i = 0; i < recipeCount; i++) {
@@ -433,6 +457,28 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
         return macrosByOutputRes.getOrDefault(resId, List.of());
     }
 
+    private boolean hasZeroCandidatePredicateSlot(int r) {
+        for (int i = inStart[r]; i < inStart[r + 1]; i++) {
+            if (inPredicate[i] != null && candidates.sizeOf(inCandList[i]) == 0) {
+                return true;
+            }
+        }
+        for (int i = catStart[r]; i < catStart[r + 1]; i++) {
+            if (catPredicate[i] != null && candidates.sizeOf(catCandList[i]) == 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public int dynamicPredicateRecipeCount() {
+        return dynamicPredicateRecipes.length;
+    }
+
+    public int dynamicPredicateRecipe(int index) {
+        return dynamicPredicateRecipes[index];
+    }
+
     public CompiledRecipe materializeRecipe(int r) {
         CompiledRecipe cached = materializedCache[r];
         if (cached != null) {
@@ -447,14 +493,23 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
                     inAmount[i],
                     Optional.ofNullable(inTag[i]),
                     candidates.viewOf(inCandList[i]),
-                    matchModes[inMatchMode[i]]
+                    matchModes[inMatchMode[i]],
+                    Optional.ofNullable(inPredicate[i])
                 )
             );
         }
         int cs = catStart[r], ce = catStart[r + 1];
         List<CatalystSlot> cats = new ArrayList<>(ce - cs);
         for (int i = cs; i < ce; i++) {
-            cats.add(new CatalystSlot(catSlotIndex[i], candidates.viewOf(catCandList[i]), catDurCost[i], catMaxDur[i]));
+            cats.add(
+                new CatalystSlot(
+                    catSlotIndex[i],
+                    candidates.viewOf(catCandList[i]),
+                    catDurCost[i],
+                    catMaxDur[i],
+                    Optional.ofNullable(catPredicate[i])
+                )
+            );
         }
         int os = outStart[r], oe = outStart[r + 1];
         List<OutputSlot> outs = new ArrayList<>(oe - os);

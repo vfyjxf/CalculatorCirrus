@@ -377,7 +377,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
             if (unmetSlots[r] == 0) {
                 for (var out : rec.outputs()) {
                     int v = Objects.requireNonNull(resToId.get(out.resource()));
-                    if (!reachable[v] && !unresolvedOutputs.contains(out.resource())) {
+                    if (!reachable[v]) {
                         reachable[v] = true;
                         queue.add(v);
                     }
@@ -408,7 +408,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
                         CompiledRecipe rec = recipes.get(r);
                         for (var out : rec.outputs()) {
                             int v = Objects.requireNonNull(resToId.get(out.resource()));
-                            if (!reachable[v] && !unresolvedOutputs.contains(out.resource())) {
+                            if (!reachable[v]) {
                                 reachable[v] = true;
                                 queue.add(v);
                             }
@@ -607,10 +607,19 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
                     sccHasLiveSource[cid] = hasLiveAncestor;
                     continue;
                 }
-                sccHasLiveSource[cid] = true;
                 if (hasLiveAncestor) {
+                    sccHasLiveSource[cid] = true;
                     continue;
                 }
+                // Never misclassify a downstream craftable product SCC (e.g. {atm_star, atm_star_block}) as a
+                // natural base source SCC when any member has a real non-reversible external production recipe
+                // in the full graph whose inputs/catalysts are disjoint from this SCC (even if an upstream
+                // ingredient of that recipe failed to resolve or is unreachable).
+                if (hasExternalNonReversibleProducer(graph, comp, residToGlobal, idToRes, resToId, globalToResid, residScc, cid)) {
+                    sccHasLiveSource[cid] = false;
+                    continue;
+                }
+                sccHasLiveSource[cid] = true;
 
                 // Prefer pure same-SCC reversible unpacking leaves (e.g. piglich_heart in piglich_heart <-> block).
                 List<Integer> unpackingGlobal = new ArrayList<>();
@@ -706,6 +715,66 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
             }
         }
         return leaves.isEmpty() ? Set.of() : Set.copyOf(leaves);
+    }
+
+    private static boolean hasExternalNonReversibleProducer(
+        CompiledRecipeGraph graph,
+        List<Integer> comp,
+        List<Integer> residToGlobal,
+        List<ComponentStackKey> idToRes,
+        Map<ComponentStackKey, Integer> resToId,
+        int[] globalToResid,
+        int[] residScc,
+        int cid
+    ) {
+        for (int u : comp) {
+            ComponentStackKey uk = idToRes.get(residToGlobal.get(u));
+            for (CompiledRecipe prod : graph.producersOf(uk)) {
+                if (prod.isReversibleConversion()
+                        || graph.admissionOf(prod.key().systemId()) == SystemAdmission.optInOnly) {
+                    continue;
+                }
+                if (prod.inputs().isEmpty() && prod.catalysts().isEmpty()) {
+                    continue;
+                }
+                if (!consumesAnyFromScc(prod, resToId, globalToResid, residScc, cid)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean consumesAnyFromScc(
+        CompiledRecipe recipe,
+        Map<ComponentStackKey, Integer> resToId,
+        int[] globalToResid,
+        int[] residScc,
+        int cid
+    ) {
+        for (InputSlot slot : recipe.inputs()) {
+            for (ComponentStackKey cand : slot.candidates()) {
+                Integer gid = resToId.get(cand);
+                if (gid != null) {
+                    int ru = globalToResid[gid];
+                    if (ru >= 0 && residScc[ru] == cid) {
+                        return true;
+                    }
+                }
+            }
+        }
+        for (CatalystSlot cat : recipe.catalysts()) {
+            for (ComponentStackKey cand : cat.candidates()) {
+                Integer gid = resToId.get(cand);
+                if (gid != null) {
+                    int ru = globalToResid[gid];
+                    if (ru >= 0 && residScc[ru] == cid) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
     }
 
     private static boolean isPureResidualUnpackingOnly(

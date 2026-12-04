@@ -108,6 +108,17 @@ public final class TypedStackListContent<T, S> implements InputContent {
     }
 
     @Override
+    public ContentDomain contentDomain() {
+        if (stacks.isEmpty()) {
+            return ContentDomain.empty();
+        }
+        return ContentDomain.ofObjects(
+            type.contentType(),
+            stacks.collect(ContentStack::content).castToList()
+        );
+    }
+
+    @Override
     public boolean mergeable(RecipeContent other) {
         if (!(other instanceof TypedStackListContent<?, ?> o)) return false;
         if (type != o.type || stacks.size() != o.stacks.size()) return false;

@@ -3,6 +3,7 @@ package dev.vfyjxf.cirrus.integration.ae2;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
+import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.projection.RecipeProjection;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveContext;
@@ -52,7 +53,8 @@ public final class ReactionChamberRecipeSystem extends BasicVanillaSystem<Reacti
             if (item != null && !item.isEmpty()) {
                 InputContent content = InputContent.fromItemIngredient(
                     item.getIngredient(),
-                    Math.max(1, item.getAmount())
+                    Math.max(1, item.getAmount()),
+                    RecipeContent.MAX_CHANCE
                 );
                 if (!content.isEmpty()) {
                     builder.input(content);

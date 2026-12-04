@@ -6,6 +6,7 @@ import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.ContentVariant;
 import dev.vfyjxf.cirrus.api.recipe.RecipeContentType;
 import dev.vfyjxf.cirrus.api.recipe.content.ComplexContent;
+import dev.vfyjxf.cirrus.api.recipe.content.ContentDomain;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cloudlib.util.Checks;
@@ -150,6 +151,11 @@ public final class FluidContainerContent implements ComplexContent {
             }
         }
         return true;
+    }
+
+    @Override
+    public ContentDomain contentDomain() {
+        return ContentDomain.ofType(CirrusTypes.Contents.item);
     }
 
     @Override
