@@ -15,6 +15,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.concurrent.ConcurrentHashMap;
 
 public record CompiledRecipe(
     int compactId,
@@ -32,6 +33,29 @@ public record CompiledRecipe(
     double structuralFidelity,
     Optional<RecipeSemanticKey> semanticKey
 ) {
+
+    private static final int maxInternedSystemTagSets = 4096;
+    private static final ConcurrentHashMap<Set<Namespace>, Set<Namespace>> systemTagInterner = new ConcurrentHashMap<>();
+
+    public static Set<Namespace> internSystemTags(Set<Namespace> tags) {
+        if (tags.isEmpty()) {
+            return Set.of();
+        }
+        Set<Namespace> existing = systemTagInterner.get(tags);
+        if (existing != null) {
+            return existing;
+        }
+        Set<Namespace> canonical = tags.size() == 1
+                ? Set.of(Objects.requireNonNull(tags.iterator().next()))
+                : Collections.unmodifiableSet(new TreeSet<>(tags));
+        if (systemTagInterner.size() < maxInternedSystemTagSets) {
+            Set<Namespace> raced = systemTagInterner.putIfAbsent(canonical, canonical);
+            if (raced != null) {
+                return raced;
+            }
+        }
+        return canonical;
+    }
 
     public CompiledRecipe(
         int compactId,
@@ -121,7 +145,7 @@ public record CompiledRecipe(
             }
             recipeValues = Collections.unmodifiableMap(sorted);
         }
-        systemTags = systemTags.isEmpty() ? Set.of() : Collections.unmodifiableSet(new TreeSet<>(systemTags));
+        systemTags = internSystemTags(systemTags);
         canonicalTags = canonicalTags.isEmpty()
                 ? Set.of()
                 : Collections.unmodifiableSet(EnumSet.copyOf(canonicalTags));

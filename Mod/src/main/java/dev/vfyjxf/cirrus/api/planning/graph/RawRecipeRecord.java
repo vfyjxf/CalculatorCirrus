@@ -15,7 +15,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
-import java.util.TreeSet;
 
 public record RawRecipeRecord(
     Namespace systemId,
@@ -116,13 +115,7 @@ public record RawRecipeRecord(
             }
             recipeValues = Collections.unmodifiableMap(sorted);
         }
-        if (systemTags.isEmpty()) {
-            systemTags = Set.of();
-        } else if (systemTags.size() == 1) {
-            systemTags = Set.of(Objects.requireNonNull(systemTags.iterator().next()));
-        } else {
-            systemTags = Collections.unmodifiableSet(new TreeSet<>(systemTags));
-        }
+        systemTags = CompiledRecipe.internSystemTags(systemTags);
         if (canonicalTags.isEmpty()) {
             canonicalTags = Set.of();
         } else if (canonicalTags.size() == 1) {

@@ -92,6 +92,7 @@ public final class ConeModel {
     public final int[] prodRecipe;
     private volatile int @Nullable [] lpProdStartCache;
     private volatile int @Nullable [] lpProdRecipeCache;
+    private volatile boolean @Nullable [] hasNonReversibleProdCache;
 
     public final List<CompiledCycleMacro> activeMacros;
     public final Map<Integer, List<CompiledCycleMacro>> macrosByLocalOut;
@@ -312,6 +313,25 @@ public final class ConeModel {
         }
         lpProdRecipeCache = recipes;
         lpProdStartCache = starts;
+    }
+
+    @SuppressWarnings("PMD.MethodReturnsInternalArray") // frozen boolean lookup shared read-only with LP builder
+    public boolean[] hasNonReversibleProd() {
+        boolean[] cached = hasNonReversibleProdCache;
+        if (cached != null) {
+            return cached;
+        }
+        boolean[] flags = new boolean[nodeCount];
+        for (int r = 0; r < recipeCount; r++) {
+            if (!lpRecActive[r] || recObjects[r].isReversibleConversion()) {
+                continue;
+            }
+            for (int oi = outStart[r]; oi < outStart[r + 1]; oi++) {
+                flags[outRes[oi]] = true;
+            }
+        }
+        hasNonReversibleProdCache = flags;
+        return flags;
     }
 
     public QuerySubgraph toQuerySubgraph() {

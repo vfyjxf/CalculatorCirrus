@@ -1666,6 +1666,9 @@ public final class PostSolveScheduler {
     }
 
     private static Map<Integer, Long> collectFreeStockMap(AssemblyWorkspace ws) {
+        if (!ws.hasAnyInitialStock) {
+            return Map.of();
+        }
         Map<Integer, Long> remStock = new HashMap<>();
         for (int u = 0; u < ws.availStock.length; u++) {
             long free = ws.freeConsumableStock(u);
@@ -3883,16 +3886,18 @@ public final class PostSolveScheduler {
             long[] reservedPresence,
             long[] acquireAmounts,
             long[] linePullAmounts,
-            int craftCount,
-            long[] craftBatches,
+            List<CommittedCraft> committedCrafts,
             int loopCount
         ) {
             this.availStock = availStock.clone();
             this.reservedPresence = reservedPresence.clone();
             this.acquireAmounts = acquireAmounts.clone();
             this.linePullAmounts = linePullAmounts.clone();
-            this.craftCount = craftCount;
-            this.craftBatches = craftBatches.clone();
+            this.craftCount = committedCrafts.size();
+            this.craftBatches = new long[craftCount];
+            for (int i = 0; i < craftCount; i++) {
+                this.craftBatches[i] = committedCrafts.get(i).batches;
+            }
             this.loopCount = loopCount;
         }
     }
@@ -3913,6 +3918,7 @@ public final class PostSolveScheduler {
         final Set<MachineEntry> ownedMachines = new HashSet<>();
         final Set<MachineCapabilityId> ownedCaps = new HashSet<>();
 
+        final boolean hasAnyInitialStock;
         final long[] initialStock;
         final long[] availStock;
         final long[] reservedPresence;
@@ -3964,6 +3970,14 @@ public final class PostSolveScheduler {
             this.automatedLocalRecipes = automatedLocalRecipes;
             this.allowConservedContainerLoops = allowConservedContainerLoops;
             this.subLpCache = subLpCache;
+            boolean anyStock = false;
+            for (long v : initialStock) {
+                if (v > 0L) {
+                    anyStock = true;
+                    break;
+                }
+            }
+            this.hasAnyInitialStock = anyStock;
             this.initialStock = initialStock.clone();
             this.availStock = initialStock.clone();
             this.reservedPresence = new long[cone.nodeCount];
@@ -3978,18 +3992,12 @@ public final class PostSolveScheduler {
         }
 
         WorkspaceCheckpoint checkpoint() {
-            int cc = committedCrafts.size();
-            long[] batches = new long[cc];
-            for (int i = 0; i < cc; i++) {
-                batches[i] = committedCrafts.get(i).batches;
-            }
             return new WorkspaceCheckpoint(
-                availStock.clone(),
-                reservedPresence.clone(),
-                acquireAmounts.clone(),
-                linePullAmounts.clone(),
-                cc,
-                batches,
+                availStock,
+                reservedPresence,
+                acquireAmounts,
+                linePullAmounts,
+                committedCrafts,
                 committedLoops.size()
             );
         }

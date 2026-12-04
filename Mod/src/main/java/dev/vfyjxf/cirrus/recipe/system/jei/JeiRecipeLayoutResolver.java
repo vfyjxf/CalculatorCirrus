@@ -123,9 +123,9 @@ public final class JeiRecipeLayoutResolver {
         for (var slotView : recipeLayout.get().getRecipeSlotsView().getSlotViews()) {
             RecipeIngredientRole role = slotView.getRole();
             if (role == RecipeIngredientRole.INPUT) {
-                addInput(inputs, contentApi, slotView.getAllIngredients().toList(), false);
+                addInput(inputs, contentApi, slotView.getAllIngredients(), false);
             } else if (role == RecipeIngredientRole.CATALYST) {
-                addInput(inputs, contentApi, slotView.getAllIngredients().toList(), true);
+                addInput(inputs, contentApi, slotView.getAllIngredients(), true);
             } else if (role == RecipeIngredientRole.OUTPUT) {
                 addOutputs(outputs, contentApi, slotView.getAllIngredients());
             }
@@ -256,14 +256,14 @@ public final class JeiRecipeLayoutResolver {
     }
 
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static MatchStrategy resolveMatchStrategy(ResolvedIngredient<?> ingredient) {
+    private static MatchStrategy resolveMatchStrategy(ITypedIngredient<?> ingredient) {
         ISubtypeManager subtypeManager = CirrusJeiPlugin.subtypeManagerOrNull();
         if (subtypeManager == null) {
             return MatchStrategy.identityAndComponent;
         }
-        var type = ingredient.ingredient().getType();
+        var type = ingredient.getType();
         if (type instanceof IIngredientTypeWithSubtypes<?, ?>) {
-            return subtypeManager.hasSubtypes((IIngredientTypeWithSubtypes) type, ingredient.value())
+            return subtypeManager.hasSubtypes((IIngredientTypeWithSubtypes) type, ingredient.getIngredient())
                     ? MatchStrategy.identityAndComponent
                     : MatchStrategy.identity;
         }
@@ -273,17 +273,18 @@ public final class JeiRecipeLayoutResolver {
     private static void addInput(
         List<InputContent> out,
         ContentApi contentApi,
-        List<? extends ITypedIngredient<?>> ingredients,
+        Stream<? extends ITypedIngredient<?>> ingredients,
         boolean catalyst
     ) {
-        if (ingredients.isEmpty()) {
+        Iterator<? extends ITypedIngredient<?>> it = ingredients.iterator();
+        if (!it.hasNext()) {
             return;
         }
         float chance = catalyst ? 0.0f : RecipeContent.MAX_CHANCE;
-        if (ingredients.size() == 1) {
-            ResolvedIngredient<?> only = ResolvedIngredient.of(ingredients.getFirst());
-            var strategy = resolveMatchStrategy(only);
-            ContentStack<?, ?> stack = resolveIngredient(contentApi, only);
+        ITypedIngredient<?> first = it.next();
+        if (!it.hasNext()) {
+            var strategy = resolveMatchStrategy(first);
+            ContentStack<?, ?> stack = resolveIngredient(contentApi, first);
             if (stack.notEmpty()) {
                 InputContent input = InputContent.fromStack(stack, chance, strategy);
                 if (!input.isEmpty()) {
@@ -292,7 +293,7 @@ public final class JeiRecipeLayoutResolver {
                 return;
             }
             if (!catalyst) {
-                ContentValue<?> value = resolveValue(contentApi, only);
+                ContentValue<?> value = resolveValue(contentApi, first);
                 if (value != null) {
                     InputContent input = InputContent.fromValue(value);
                     if (!input.isEmpty()) {
@@ -305,8 +306,12 @@ public final class JeiRecipeLayoutResolver {
 
         boolean sameStackType = true;
         MutableList<ContentStack<?, ?>> stacks = MutableLists.empty();
-        for (ITypedIngredient<?> ingredient : ingredients) {
-            ContentStack<?, ?> stack = resolveIngredient(contentApi, ResolvedIngredient.of(ingredient));
+        ContentStack<?, ?> firstStack = resolveIngredient(contentApi, first);
+        if (firstStack.notEmpty()) {
+            stacks.add(firstStack);
+        }
+        while (it.hasNext()) {
+            ContentStack<?, ?> stack = resolveIngredient(contentApi, it.next());
             if (stack.notEmpty()) {
                 if (stacks.notEmpty() && stack.type() != stacks.getFirst().type()) {
                     sameStackType = false;
@@ -336,9 +341,8 @@ public final class JeiRecipeLayoutResolver {
         Iterator<? extends ITypedIngredient<?>> it = ingredients.iterator();
         while (it.hasNext()) {
             ITypedIngredient<?> ingredient = it.next();
-            ResolvedIngredient<?> resolved = ResolvedIngredient.of(ingredient);
-            var strategy = resolveMatchStrategy(resolved);
-            ContentStack<?, ?> stack = resolveIngredient(contentApi, resolved);
+            var strategy = resolveMatchStrategy(ingredient);
+            ContentStack<?, ?> stack = resolveIngredient(contentApi, ingredient);
             if (stack.notEmpty()) {
                 OutputContent output = OutputContent.fromStack(stack, strategy);
                 if (!output.isEmpty()) {
@@ -347,7 +351,7 @@ public final class JeiRecipeLayoutResolver {
                 }
                 continue;
             }
-            ContentValue<?> value = resolveValue(contentApi, resolved);
+            ContentValue<?> value = resolveValue(contentApi, ingredient);
             if (value != null) {
                 OutputContent output = OutputContent.fromValue(value);
                 if (!output.isEmpty()) {
@@ -358,10 +362,10 @@ public final class JeiRecipeLayoutResolver {
         }
     }
 
-    private static <I> ContentStack<?, I> resolveIngredient(ContentApi contentApi, ResolvedIngredient<I> ingredient) {
-        StackType<?, I> stackType = contentApi.findStackTypeForIngredientType(ingredient.ingredient().getType());
+    private static <I> ContentStack<?, I> resolveIngredient(ContentApi contentApi, ITypedIngredient<I> ingredient) {
+        StackType<?, I> stackType = contentApi.findStackTypeForIngredientType(ingredient.getType());
         if (stackType != null) {
-            I stack = ingredient.value();
+            I stack = ingredient.getIngredient();
             long amount = stackType.getAmount(stack);
             return ContentStack.fromStack(stackType, stack, amount > 0L ? amount : stackType.quantity());
         }
@@ -390,17 +394,9 @@ public final class JeiRecipeLayoutResolver {
         return InputContent.fromStackList(stacks, amount, chance);
     }
 
-    private static <S> @Nullable ContentValue<?> resolveValue(ContentApi contentApi, ResolvedIngredient<S> ingredient) {
-        var bridge = contentApi.findValueTypeBridge(ingredient.ingredient().getType());
+    private static <S> @Nullable ContentValue<?> resolveValue(ContentApi contentApi, ITypedIngredient<S> ingredient) {
+        var bridge = contentApi.findValueTypeBridge(ingredient.getType());
         if (bridge == null) return null;
-        return bridge.resolve(ingredient.value());
-    }
-
-    @SuppressWarnings("unchecked")
-    private record ResolvedIngredient<I>(ITypedIngredient<I> ingredient, I value) {
-        private static <I> ResolvedIngredient<I> of(ITypedIngredient<?> ingredient) {
-            ITypedIngredient<I> typed = (ITypedIngredient<I>) ingredient;
-            return new ResolvedIngredient<>(typed, typed.getIngredient());
-        }
+        return bridge.resolve(ingredient.getIngredient());
     }
 }

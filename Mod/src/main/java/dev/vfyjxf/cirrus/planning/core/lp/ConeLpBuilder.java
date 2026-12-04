@@ -319,8 +319,12 @@ public final class ConeLpBuilder {
         long[] effectiveStock = new long[nodeCount];
         if (!ignoreStock) {
             if (opts.overrideUsableStock() != null) {
-                for (int u = 0; u < nodeCount; u++) {
-                    effectiveStock[u] = Math.max(0L, opts.overrideUsableStock().getOrDefault(u, 0L));
+                for (var e : opts.overrideUsableStock().entrySet()) {
+                    int u = e.getKey();
+                    long v = e.getValue();
+                    if (u >= 0 && u < nodeCount && v > 0L) {
+                        effectiveStock[u] = v;
+                    }
                 }
             } else {
                 System.arraycopy(cone.usableStock, 0, effectiveStock, 0, nodeCount);
@@ -343,6 +347,7 @@ public final class ConeLpBuilder {
 
         boolean pruneSubCone = opts.overrideDemands() != null;
         boolean[] subRecMask = null;
+        int @Nullable [] subRecList = null;
         int[] resToRow = new int[nodeCount];
         int[] rowToRes;
         int activeResCount;
@@ -351,6 +356,7 @@ public final class ConeLpBuilder {
             boolean[] inSubRes = new boolean[nodeCount];
             boolean[] rowNeeded = new boolean[nodeCount];
             subRecMask = new boolean[recipeCount];
+            IntBuf subRecBuf = new IntBuf(256);
             int[] bfsQ = new int[nodeCount];
             int qHead = 0;
             int qTail = 0;
@@ -389,6 +395,7 @@ public final class ConeLpBuilder {
                         if (!anyWilling) continue;
                     }
                     subRecMask[r] = true;
+                    subRecBuf.add(r);
                     for (int pos = cone.inStart[r]; pos < cone.inStart[r + 1]; pos++) {
                         int cs = cone.lpInClassStart[pos];
                         int ce = cone.lpInClassStart[pos + 1];
@@ -435,6 +442,8 @@ public final class ConeLpBuilder {
                     rowToRes[row] = u;
                 }
             }
+            subRecList = subRecBuf.toArray();
+            Arrays.sort(subRecList);
         } else {
             activeResCount = nodeCount;
             rowToRes = new int[nodeCount];
@@ -457,10 +466,9 @@ public final class ConeLpBuilder {
         Map<TagPoolKey, Integer> poolByKey = new LinkedHashMap<>();
         List<TagPoolMeta> tagPoolsList = new ArrayList<>();
 
-        for (int r = 0; r < recipeCount; r++) {
-            if (subRecMask != null && !subRecMask[r]) {
-                continue;
-            }
+        int loopLen = subRecList != null ? subRecList.length : recipeCount;
+        for (int idx = 0; idx < loopLen; idx++) {
+            int r = subRecList != null ? subRecList[idx] : idx;
             if (!cone.lpRecActive[r] || maskedRec[r]) {
                 continue;
             }
@@ -571,7 +579,8 @@ public final class ConeLpBuilder {
         double[] accVals = new double[32];
         int markEpoch = 0;
 
-        for (int r = 0; r < recipeCount; r++) {
+        for (int idx = 0; idx < loopLen; idx++) {
+            int r = subRecList != null ? subRecList[idx] : idx;
             if (!recEligible[r]) continue;
             markEpoch++;
             int accLen = 0;
@@ -1086,15 +1095,7 @@ public final class ConeLpBuilder {
         if (scc == null) {
             return carriers;
         }
-        boolean[] hasNonReversibleProd = new boolean[cone.nodeCount];
-        for (int r = 0; r < cone.recipeCount; r++) {
-            if (!cone.lpRecActive[r] || cone.recObjects[r].isReversibleConversion()) {
-                continue;
-            }
-            for (int oi = cone.outStart[r]; oi < cone.outStart[r + 1]; oi++) {
-                hasNonReversibleProd[cone.outRes[oi]] = true;
-            }
-        }
+        boolean[] hasNonReversibleProd = cone.hasNonReversibleProd();
         for (int i = 0; i < activeRowToRes.length; i++) {
             int u = activeRowToRes[i];
             if (!hasNonReversibleProd[u] || cone.bestLine[u] != null || cone.freeBase[u]) {
