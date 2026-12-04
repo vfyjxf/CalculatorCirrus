@@ -35,8 +35,10 @@ import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystemTags;
 import dev.vfyjxf.cirrus.planning.bridge.DefaultDomainProfileProvider;
 import dev.vfyjxf.cirrus.planning.bridge.PlanningExtensionRegistry;
 import dev.vfyjxf.cirrus.planning.core.cost.DefaultAcquisitionOracle;
+import dev.vfyjxf.cirrus.planning.core.graph.IndexedRecipeGraph;
 import dev.vfyjxf.cirrus.planning.core.human.DefaultHumanGuidanceView;
 import dev.vfyjxf.cirrus.planning.core.learn.ExecutionFailureTracker;
+import dev.vfyjxf.cirrus.planning.core.trust.RecipeSemanticKeyBuilder;
 import dev.vfyjxf.cirrus.planning.normalize.DualTagClassifier;
 import dev.vfyjxf.cirrus.planning.normalize.JeiNormalizationPatch;
 import dev.vfyjxf.cirrus.planning.normalize.JeiRecipeNormalizer;
@@ -162,7 +164,74 @@ class PlanningTelemetryAndExtensionTest {
         assertTrue(outPatched.inputs().get(0).catalyst(), "J4 patch must promote slot 0 to catalyst");
         assertEquals(RecipeEvidenceTier.tierB, outPatched.evidenceTier());
         assertEquals(0.92, outPatched.structuralFidelity(), 1e-9);
-        assertTrue(outPatched.semanticKey().isPresent());
+        assertFalse(outPatched.semanticKey().isPresent(), "Normalization defers SHA-256 semanticKey to on-demand graph lookup");
+        IndexedRecipeGraph compiled = (IndexedRecipeGraph) compile(norm.normalizedRecords());
+        int smeltId = compiled.producersOf(ingot).stream()
+                .filter(r -> r.key().systemId().equals(nativeSmelt.systemId()))
+                .findFirst()
+                .orElseThrow()
+                .compactId();
+        var lazyFirst = compiled.semanticKeyOf(smeltId).orElseThrow();
+        var lazySecond = compiled.semanticKeyOf(smeltId).orElseThrow();
+        assertTrue(lazyFirst == lazySecond);
+        assertEquals(RecipeSemanticKeyBuilder.build(nativeSmelt, true), lazyFirst);
+    }
+
+    @Test
+    void semanticKeyLineageAndPreHashedIoFingerprintStayLossless() {
+        ComponentStackKey a = item("test:alpha");
+        ComponentStackKey b = item("test:beta");
+        ComponentStackKey c = item("test:gamma");
+        ComponentStackKey outItem = item("test:out");
+
+        RawRecipeRecord r1 = rec(
+            "mod:alloy",
+            "mod:r1",
+            List.of("mod:z_machine", "mod:a_machine"),
+            List.of(
+                new RawIngredientSlot(Optional.empty(), List.of(b, a), 2L, SlotMatchMode.identity),
+                slot(c, 1)
+            ),
+            List.of(out(outItem, 3))
+        );
+        RawRecipeRecord r2 = rec(
+            "jei:category/mod/alloy",
+            "mod:r2",
+            List.of("mod:a_machine", "mod:z_machine"),
+            List.of(
+                slot(c, 1),
+                new RawIngredientSlot(Optional.empty(), List.of(a, b), 2L, SlotMatchMode.identity)
+            ),
+            List.of(out(outItem, 3))
+        );
+        RawRecipeRecord rDiff = rec(
+            "jei:category/mod/alloy",
+            "mod:r3",
+            List.of("mod:a_machine"),
+            List.of(
+                slot(c, 1),
+                new RawIngredientSlot(Optional.empty(), List.of(a, outItem), 2L, SlotMatchMode.identity)
+            ),
+            List.of(out(outItem, 3))
+        );
+
+        RecipeSemanticKeyBuilder.BatchCache cache = new RecipeSemanticKeyBuilder.BatchCache();
+        assertEquals(
+            RecipeSemanticKeyBuilder.build(r1, true, cache).lineageGroup(),
+            RecipeSemanticKeyBuilder.lineageGroup(r1, cache)
+        );
+        assertEquals(
+            RecipeSemanticKeyBuilder.ioFingerprint(r1, cache),
+            RecipeSemanticKeyBuilder.ioFingerprint(r2, cache)
+        );
+        assertFalse(
+            RecipeSemanticKeyBuilder.ioFingerprint(r1, cache)
+                    .equals(RecipeSemanticKeyBuilder.ioFingerprint(rDiff, cache))
+        );
+
+        Set<Namespace> t1 = CompiledRecipe.internSystemTags(Set.of(RecipeSystemTags.modNative, RecipeSystemTags.vanilla));
+        Set<Namespace> t2 = CompiledRecipe.internSystemTags(Set.of(RecipeSystemTags.vanilla, RecipeSystemTags.modNative));
+        assertTrue(t1 == t2);
     }
 
     @Test

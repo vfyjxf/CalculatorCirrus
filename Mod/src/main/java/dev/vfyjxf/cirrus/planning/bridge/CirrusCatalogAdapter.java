@@ -56,7 +56,6 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -127,13 +126,9 @@ public final class CirrusCatalogAdapter {
         public SystemSnapshot {
             Objects.requireNonNull(system, "system");
             machines = List.copyOf(Objects.requireNonNull(machines, "machines"));
-            if (systemTags == null || systemTags.isEmpty()) {
-                systemTags = Set.of();
-            } else {
-                TreeSet<Namespace> sorted = new TreeSet<>(Comparator.comparing(Namespace::toString));
-                sorted.addAll(systemTags);
-                systemTags = Collections.unmodifiableSet(sorted);
-            }
+            systemTags = (systemTags == null || systemTags.isEmpty())
+                    ? Set.of()
+                    : CompiledRecipe.internSystemTags(systemTags);
         }
     }
 
@@ -977,7 +972,7 @@ public final class CirrusCatalogAdapter {
     }
 
     private static Set<Namespace> extractSystemTags(RecipeApi api, RecipeSystem<?> system) {
-        TreeSet<Namespace> tags = new TreeSet<>(Comparator.comparing(Namespace::toString));
+        TreeSet<Namespace> tags = new TreeSet<>();
         try {
             api.getSystemTags(system.systemId()).forEach(ns -> {
                 if (ns != null) {
@@ -992,7 +987,7 @@ public final class CirrusCatalogAdapter {
         } else {
             tags.add(RecipeSystemTags.modNative);
         }
-        return tags.isEmpty() ? Set.of() : Collections.unmodifiableSet(tags);
+        return CompiledRecipe.internSystemTags(tags);
     }
 
     @SuppressWarnings("unchecked")

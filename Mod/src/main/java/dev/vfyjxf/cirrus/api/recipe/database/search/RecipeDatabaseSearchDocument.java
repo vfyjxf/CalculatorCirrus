@@ -141,6 +141,8 @@ public final class RecipeDatabaseSearchDocument {
     public enum ContentKind {
         itemName, itemId, fluidName, fluidId, tagId, otherName, otherId;
 
+        private static final ContentKind[] valuesCache = values();
+
         public boolean idChannel() {
             return switch (this) {
                 case itemId, fluidId, tagId, otherId -> true;
@@ -321,13 +323,8 @@ public final class RecipeDatabaseSearchDocument {
             int normalizedId
         ) {
             int index = field.id();
-            ContentKey normalized = new ContentKey(kind, normalizedId);
-            LinkedHashMap<ContentKey, MergedContent> fieldContent = s.contentMap(index);
-            MergedContent existing = fieldContent.get(normalized);
-            fieldContent.put(
-                normalized,
-                existing == null ? new MergedContent(value, normalizedId, amount, kind) : existing.plus(amount)
-            );
+            long packedKey = ((long) kind.ordinal() << 32) | (normalizedId & 0xFFFFFFFFL);
+            s.contentList(index).merge(packedKey, value, amount);
             s.markContentTouched(index);
         }
 
@@ -417,23 +414,25 @@ public final class RecipeDatabaseSearchDocument {
                 while (bits != 0L) {
                     int ordinal = Long.numberOfTrailingZeros(bits);
                     bits &= bits - 1L;
-                    LinkedHashMap<ContentKey, MergedContent> fieldContent = s.content[ordinal];
-                    if (fieldContent != null && !fieldContent.isEmpty()) {
+                    ContentList fieldContent = s.content[ordinal];
+                    if (fieldContent != null && fieldContent.size > 0) {
                         SearchField field = fieldSet.field(ordinal);
-                        for (MergedContent entry : fieldContent.values()) {
-                            numberOnly(s, field, entry.amount());
+                        double[] amounts = fieldContent.amounts;
+                        for (int i = 0, sz = fieldContent.size; i < sz; i++) {
+                            numberOnly(s, field, amounts[i]);
                         }
                     }
                 }
                 return;
             }
             for (SearchField field : fieldSet.fields()) {
-                LinkedHashMap<ContentKey, MergedContent> fieldContent = s.content[field.id()];
-                if (fieldContent == null || fieldContent.isEmpty()) {
+                ContentList fieldContent = s.content[field.id()];
+                if (fieldContent == null || fieldContent.size == 0) {
                     continue;
                 }
-                for (MergedContent entry : fieldContent.values()) {
-                    numberOnly(s, field, entry.amount());
+                double[] amounts = fieldContent.amounts;
+                for (int i = 0, sz = fieldContent.size; i < sz; i++) {
+                    numberOnly(s, field, amounts[i]);
                 }
             }
         }
@@ -494,19 +493,20 @@ public final class RecipeDatabaseSearchDocument {
             return Arrays.copyOf(values.data, values.size);
         }
 
-        private ContentTerm[] contentArray(@Nullable LinkedHashMap<ContentKey, MergedContent> values) {
-            if (values == null || values.isEmpty()) {
+        private ContentTerm[] contentArray(@Nullable ContentList list) {
+            if (list == null || list.size == 0) {
                 return emptyContent;
             }
-            ContentTerm[] out = new ContentTerm[values.size()];
-            int index = 0;
-            for (MergedContent content : values.values()) {
-                out[index++] = new ContentTerm(
-                    content.value(),
-                    dictionary.value(content.normalizedId()),
-                    content.amount(),
-                    content.kind()
-                );
+            int sz = list.size;
+            ContentTerm[] out = new ContentTerm[sz];
+            long[] keys = list.keys;
+            String[] values = list.values;
+            double[] amounts = list.amounts;
+            for (int i = 0; i < sz; i++) {
+                long packed = keys[i];
+                int normalizedId = (int) packed;
+                ContentKind kind = ContentKind.valuesCache[(int) (packed >>> 32)];
+                out[i] = new ContentTerm(values[i], dictionary.value(normalizedId), amounts[i], kind);
             }
             return out;
         }
@@ -522,8 +522,6 @@ public final class RecipeDatabaseSearchDocument {
             return SearchTexts.normalize(value);
         }
 
-        private record ContentKey(ContentKind kind, int normalizedId) {}
-
         private static final int smallListDedupLimit = 16;
 
         private static final class BuilderScratch {
@@ -532,7 +530,7 @@ public final class RecipeDatabaseSearchDocument {
             private final IntList[] normalizedTextIds;
             private final ByteList[] textSourceFieldIds;
             private final IntHashSet[] textDedupSets;
-            private final LinkedHashMap<ContentKey, MergedContent>[] content;
+            private final ContentList[] content;
             private final DoubleList[] numbers;
             private long touchedText;
             private long touchedContent;
@@ -551,7 +549,7 @@ public final class RecipeDatabaseSearchDocument {
                 this.normalizedTextIds = new IntList[fieldCount];
                 this.textSourceFieldIds = new ByteList[fieldCount];
                 this.textDedupSets = new IntHashSet[fieldCount];
-                this.content = new LinkedHashMap[fieldCount];
+                this.content = new ContentList[fieldCount];
                 this.numbers = new DoubleList[fieldCount];
                 this.dictionary = dictionary;
             }
@@ -619,13 +617,13 @@ public final class RecipeDatabaseSearchDocument {
                 return list;
             }
 
-            private LinkedHashMap<ContentKey, MergedContent> contentMap(int index) {
-                LinkedHashMap<ContentKey, MergedContent> map = content[index];
-                if (map == null) {
-                    map = new LinkedHashMap<>(4);
-                    content[index] = map;
+            private ContentList contentList(int index) {
+                ContentList list = content[index];
+                if (list == null) {
+                    list = new ContentList();
+                    content[index] = list;
                 }
-                return map;
+                return list;
             }
 
             private void reset() {
@@ -667,9 +665,148 @@ public final class RecipeDatabaseSearchDocument {
             }
         }
 
-        private record MergedContent(String value, int normalizedId, double amount, ContentKind kind) {
-            private MergedContent plus(double delta) {
-                return new MergedContent(value, normalizedId, amount + delta, kind);
+        private static final class ContentList {
+            private long[] keys = new long[4];
+            private String[] values = new String[4];
+            private double[] amounts = new double[4];
+            private int size;
+            private @Nullable LongIntIndex index;
+
+            private void merge(long key, String value, double amount) {
+                LongIntIndex idx = index;
+                if (idx != null) {
+                    int slot = idx.get(key);
+                    if (slot >= 0) {
+                        amounts[slot] += amount;
+                        return;
+                    }
+                } else if (size > smallListDedupLimit) {
+                    idx = new LongIntIndex(size * 2);
+                    for (int i = 0; i < size; i++) {
+                        idx.put(keys[i], i);
+                    }
+                    index = idx;
+                    int slot = idx.get(key);
+                    if (slot >= 0) {
+                        amounts[slot] += amount;
+                        return;
+                    }
+                } else {
+                    for (int i = 0; i < size; i++) {
+                        if (keys[i] == key) {
+                            amounts[i] += amount;
+                            return;
+                        }
+                    }
+                }
+                int slot = size;
+                if (slot == keys.length) {
+                    int nextCap = keys.length << 1;
+                    keys = Arrays.copyOf(keys, nextCap);
+                    values = Arrays.copyOf(values, nextCap);
+                    amounts = Arrays.copyOf(amounts, nextCap);
+                }
+                keys[slot] = key;
+                values[slot] = value;
+                amounts[slot] = amount;
+                size = slot + 1;
+                if (idx != null) {
+                    idx.put(key, slot);
+                }
+            }
+
+            private void clear() {
+                Arrays.fill(values, 0, size, null);
+                size = 0;
+                index = null;
+            }
+        }
+
+        private static final class LongIntIndex {
+            private static final long emptyKey = Long.MIN_VALUE;
+            private long[] keys;
+            private int[] slots;
+            private int mask;
+            private int size;
+            private int resizeThreshold;
+
+            private LongIntIndex(int expectedSize) {
+                int cap = 32;
+                int target = Math.max(32, expectedSize * 2);
+                while (cap < target) {
+                    cap <<= 1;
+                }
+                this.keys = new long[cap];
+                this.slots = new int[cap];
+                Arrays.fill(this.keys, emptyKey);
+                this.mask = cap - 1;
+                this.resizeThreshold = (cap * 3) >>> 2;
+            }
+
+            private int get(long key) {
+                int pos = mix(key) & mask;
+                while (true) {
+                    long k = keys[pos];
+                    if (k == key) {
+                        return slots[pos];
+                    }
+                    if (k == emptyKey) {
+                        return -1;
+                    }
+                    pos = (pos + 1) & mask;
+                }
+            }
+
+            private void put(long key, int slot) {
+                if (size >= resizeThreshold) {
+                    rehash();
+                }
+                int pos = mix(key) & mask;
+                while (true) {
+                    long k = keys[pos];
+                    if (k == emptyKey) {
+                        keys[pos] = key;
+                        slots[pos] = slot;
+                        size++;
+                        return;
+                    }
+                    if (k == key) {
+                        slots[pos] = slot;
+                        return;
+                    }
+                    pos = (pos + 1) & mask;
+                }
+            }
+
+            private void rehash() {
+                long[] oldKeys = keys;
+                int[] oldSlots = slots;
+                int newCap = oldKeys.length << 1;
+                long[] nextKeys = new long[newCap];
+                int[] nextSlots = new int[newCap];
+                Arrays.fill(nextKeys, emptyKey);
+                int newMask = newCap - 1;
+                for (int i = 0; i < oldKeys.length; i++) {
+                    long k = oldKeys[i];
+                    if (k == emptyKey) {
+                        continue;
+                    }
+                    int pos = mix(k) & newMask;
+                    while (nextKeys[pos] != emptyKey) {
+                        pos = (pos + 1) & newMask;
+                    }
+                    nextKeys[pos] = k;
+                    nextSlots[pos] = oldSlots[i];
+                }
+                this.keys = nextKeys;
+                this.slots = nextSlots;
+                this.mask = newMask;
+                this.resizeThreshold = (newCap * 3) >>> 2;
+            }
+
+            private static int mix(long x) {
+                long h = x * 0x9E3779B97F4A7C15L;
+                return (int) (h ^ (h >>> 32));
             }
         }
 

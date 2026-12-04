@@ -398,18 +398,12 @@ public final class JeiRecipeLayoutResolver {
         if (subtypeManager == null) {
             return MatchStrategy.identityAndComponent;
         }
-        if (JeiTypedItemAccess.isPlainTypedItem(ingredient)) {
+        var type = ingredient.getType();
+        if (type == VanillaTypes.ITEM_STACK && isPlainNormalizedTypedItem(ingredient)) {
             return resolvePlainItemMatchStrategy(
                 subtypeManager,
                 ((ITypedIngredient<ItemStack>) ingredient).getBaseIngredient(VanillaTypes.ITEM_STACK)
             );
-        }
-        var type = ingredient.getType();
-        if (type == VanillaTypes.ITEM_STACK) {
-            ItemStack stack = JeiTypedItemAccess.materializeUncached((ITypedIngredient<ItemStack>) ingredient);
-            return stack != null && subtypeManager.hasSubtypes(VanillaTypes.ITEM_STACK, stack)
-                    ? MatchStrategy.identityAndComponent
-                    : MatchStrategy.identity;
         }
         if (type instanceof IIngredientTypeWithSubtypes<?, ?>) {
             return subtypeManager.hasSubtypes((IIngredientTypeWithSubtypes) type, ingredient.getIngredient())
@@ -417,6 +411,11 @@ public final class JeiRecipeLayoutResolver {
                     : MatchStrategy.identity;
         }
         return MatchStrategy.identityAndComponent;
+    }
+
+    private static boolean isPlainNormalizedTypedItem(ITypedIngredient<?> ingredient) {
+        return "mezz.jei.library.ingredients.itemStacks.NormalizedTypedItem"
+                .equals(ingredient.getClass().getName());
     }
 
     private static MatchStrategy resolvePlainItemMatchStrategy(ISubtypeManager subtypeManager, @Nullable Item item) {
@@ -435,7 +434,6 @@ public final class JeiRecipeLayoutResolver {
         return hasSubtypes ? MatchStrategy.identityAndComponent : MatchStrategy.identity;
     }
 
-    @SuppressWarnings("unchecked")
     private static void addInput(
         List<InputContent> out,
         ContentApi contentApi,
@@ -449,28 +447,8 @@ public final class JeiRecipeLayoutResolver {
         float chance = catalyst ? 0.0f : RecipeContent.MAX_CHANCE;
         ITypedIngredient<?> first = it.next();
         if (!it.hasNext()) {
-            ContentStack<?, ?> stack;
-            MatchStrategy strategy;
-            if (first.getType() == VanillaTypes.ITEM_STACK && !JeiTypedItemAccess.isPlainTypedItem(first)) {
-                ItemStack rawStack = JeiTypedItemAccess.materializeUncached((ITypedIngredient<ItemStack>) first);
-                ISubtypeManager subtypeManager = CirrusJeiPlugin.subtypeManagerOrNull();
-                if (subtypeManager == null) {
-                    strategy = MatchStrategy.identityAndComponent;
-                } else {
-                    strategy = rawStack != null && subtypeManager.hasSubtypes(VanillaTypes.ITEM_STACK, rawStack)
-                            ? MatchStrategy.identityAndComponent
-                            : MatchStrategy.identity;
-                }
-                if (rawStack == null || rawStack.isEmpty()) {
-                    stack = ContentStack.empty();
-                } else {
-                    long amount = rawStack.getCount() > 0 ? rawStack.getCount() : 1L;
-                    stack = ContentStack.fromStack(CirrusTypes.Contents.itemStack, rawStack, amount);
-                }
-            } else {
-                strategy = resolveMatchStrategy(first);
-                stack = resolveIngredient(contentApi, first);
-            }
+            MatchStrategy strategy = resolveMatchStrategy(first);
+            ContentStack<?, ?> stack = resolveIngredient(contentApi, first);
             if (stack.notEmpty()) {
                 InputContent input = InputContent.fromStack(stack, chance, strategy);
                 if (!input.isEmpty()) {
@@ -537,7 +515,6 @@ public final class JeiRecipeLayoutResolver {
      * a single JEI OUTPUT slot cycling through multiple alternative ingredients represents an OR carousel,
      * NOT simultaneous multi-output production; emit only the canonical single representative per slot.
      */
-    @SuppressWarnings("unchecked")
     private static void addOutputs(
         List<OutputContent> out,
         ContentApi contentApi,
@@ -546,28 +523,8 @@ public final class JeiRecipeLayoutResolver {
         Iterator<? extends ITypedIngredient<?>> it = ingredients.iterator();
         while (it.hasNext()) {
             ITypedIngredient<?> ingredient = it.next();
-            ContentStack<?, ?> stack;
-            MatchStrategy strategy;
-            if (ingredient.getType() == VanillaTypes.ITEM_STACK && !JeiTypedItemAccess.isPlainTypedItem(ingredient)) {
-                ItemStack rawStack = JeiTypedItemAccess.materializeUncached((ITypedIngredient<ItemStack>) ingredient);
-                ISubtypeManager subtypeManager = CirrusJeiPlugin.subtypeManagerOrNull();
-                if (subtypeManager == null) {
-                    strategy = MatchStrategy.identityAndComponent;
-                } else {
-                    strategy = rawStack != null && subtypeManager.hasSubtypes(VanillaTypes.ITEM_STACK, rawStack)
-                            ? MatchStrategy.identityAndComponent
-                            : MatchStrategy.identity;
-                }
-                if (rawStack == null || rawStack.isEmpty()) {
-                    stack = ContentStack.empty();
-                } else {
-                    long amount = rawStack.getCount() > 0 ? rawStack.getCount() : 1L;
-                    stack = ContentStack.fromStack(CirrusTypes.Contents.itemStack, rawStack, amount);
-                }
-            } else {
-                strategy = resolveMatchStrategy(ingredient);
-                stack = resolveIngredient(contentApi, ingredient);
-            }
+            MatchStrategy strategy = resolveMatchStrategy(ingredient);
+            ContentStack<?, ?> stack = resolveIngredient(contentApi, ingredient);
             if (stack.notEmpty()) {
                 OutputContent output = OutputContent.fromStack(stack, strategy);
                 if (!output.isEmpty()) {
@@ -589,11 +546,12 @@ public final class JeiRecipeLayoutResolver {
 
     @SuppressWarnings("unchecked")
     private static <I> ContentStack<?, I> resolveIngredient(ContentApi contentApi, ITypedIngredient<I> ingredient) {
-        if (ingredient.getType() == VanillaTypes.ITEM_STACK) {
-            return (ContentStack<?, I>) JeiTypedItemAccess.toItemContentStack(
-                (ITypedIngredient<ItemStack>) ingredient,
-                false
-            );
+        if (ingredient.getType() == VanillaTypes.ITEM_STACK && isPlainNormalizedTypedItem(ingredient)) {
+            Item item = ((ITypedIngredient<ItemStack>) ingredient).getBaseIngredient(VanillaTypes.ITEM_STACK);
+            if (item == null || item == Items.AIR) {
+                return ContentStack.empty();
+            }
+            return (ContentStack<?, I>) ContentStack.fromContent(CirrusTypes.Contents.itemStack, item, 1L);
         }
         StackType<?, I> stackType = contentApi.findStackTypeForIngredientType(ingredient.getType());
         if (stackType != null) {
@@ -621,13 +579,21 @@ public final class JeiRecipeLayoutResolver {
                 if (item != null && item != Items.AIR) {
                     items.add(item);
                 }
-                long effAmount = JeiTypedItemAccess.effectiveItemCount(typed);
-                if (effAmount > 0L) {
-                    if (firstAmount < 0L) {
-                        firstAmount = effAmount;
-                    } else if (effAmount != firstAmount) {
-                        allSameAmount = false;
+                long effAmount;
+                if (isPlainNormalizedTypedItem(typed)) {
+                    effAmount = 1L;
+                } else {
+                    ItemStack stack = typed.getIngredient();
+                    if (stack == null || stack.isEmpty()) {
+                        continue;
                     }
+                    int count = stack.getCount();
+                    effAmount = count > 0 ? count : 1L;
+                }
+                if (firstAmount < 0L) {
+                    firstAmount = effAmount;
+                } else if (effAmount != firstAmount) {
+                    allSameAmount = false;
                 }
             }
             if (items.isEmpty()) {

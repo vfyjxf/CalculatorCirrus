@@ -7,7 +7,6 @@ import dev.vfyjxf.cirrus.api.planning.graph.RawRecipeRecord;
 import dev.vfyjxf.cirrus.api.planning.spi.RecipeMetadataEnricher;
 import dev.vfyjxf.cirrus.api.planning.tag.CanonicalRecipeTag;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
-import dev.vfyjxf.cirrus.api.planning.tag.RecipeSemanticKey;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystemTags;
 import dev.vfyjxf.cirrus.planning.core.trust.FidelityScorer;
@@ -26,7 +25,6 @@ import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.stream.IntStream;
@@ -80,7 +78,6 @@ public final class JeiRecipeNormalizer {
 
         int total = rawRecords.size();
         RawRecipeRecord[] working = new RawRecipeRecord[total];
-        RecipeSemanticKey[] semKeys = new RecipeSemanticKey[total];
         String[] nativeFps = new String[total];
         double[] apparentCosts = new double[total];
         boolean[] isJeiFlags = new boolean[total];
@@ -155,52 +152,50 @@ public final class JeiRecipeNormalizer {
             }
         }
 
-        // Parallel chunked SHA-256 semantic key + native I/O fingerprint computation (stateless per recipe, deterministic).
+        // Parallel chunked native I/O fingerprint computation (stateless per recipe, deterministic).
         // Only compute native ioFingerprint when a JEI record has matching output/input-count signature;
         // non-matching records can never produce an identical ioFingerprint.
+        // Full SHA-256 RecipeSemanticKey is deferred to on-demand IndexedRecipeGraph.semanticKeyOf(r).
         final boolean jeiHasEmptyOut = anyJeiEmptyOut;
         final boolean nativeHasEmptyOut = anyNativeEmptyOut;
+        final boolean anyJeiCandidate = !jeiSingleIoSigs.isEmpty() || !jeiMultiOutKeys.isEmpty() || jeiHasEmptyOut;
         final int parallelThreshold = 4096;
         final int chunkSize = 2048;
         boolean useParallel = total >= parallelThreshold && Runtime.getRuntime().availableProcessors() > 1;
         RecipeSemanticKeyBuilder.SharedCache sharedKeyCache = useParallel ? new RecipeSemanticKeyBuilder.SharedCache() : null;
         ConcurrentLinkedQueue<RecipeSemanticKeyBuilder.BatchCache> keyCachePool = new ConcurrentLinkedQueue<>();
         RecipeSemanticKeyBuilder.BatchCache singleKeyCache = useParallel ? null : new RecipeSemanticKeyBuilder.BatchCache();
-        if (useParallel) {
-            int chunkCount = (total + chunkSize - 1) / chunkSize;
-            IntStream.range(0, chunkCount).parallel().forEach(chunkIdx -> {
-                int start = chunkIdx * chunkSize;
-                int end = Math.min(total, start + chunkSize);
-                RecipeSemanticKeyBuilder.BatchCache localKeyCache = keyCachePool.poll();
-                if (localKeyCache == null) {
-                    localKeyCache = new RecipeSemanticKeyBuilder.BatchCache(sharedKeyCache);
-                }
-                try {
-                    for (int idx = start; idx < end; idx++) {
-                        RawRecipeRecord cur = working[idx];
-                        semKeys[idx] = cur.semanticKey().isPresent()
-                                ? cur.semanticKey().get()
-                                : RecipeSemanticKeyBuilder.build(cur, true, localKeyCache);
-                        if (!isJeiFlags[idx]
-                                && !cur.canonicalTags().contains(CanonicalRecipeTag.junkOrDuplicate)
-                                && mayMatchIoFingerprint(cur, jeiSingleIoSigs, jeiMultiOutKeys, jeiHasEmptyOut)) {
-                            nativeFps[idx] = RecipeSemanticKeyBuilder.ioFingerprint(cur, localKeyCache);
-                        }
+        if (anyJeiCandidate) {
+            if (useParallel) {
+                int chunkCount = (total + chunkSize - 1) / chunkSize;
+                IntStream.range(0, chunkCount).parallel().forEach(chunkIdx -> {
+                    int start = chunkIdx * chunkSize;
+                    int end = Math.min(total, start + chunkSize);
+                    RecipeSemanticKeyBuilder.BatchCache localKeyCache = keyCachePool.poll();
+                    if (localKeyCache == null) {
+                        localKeyCache = new RecipeSemanticKeyBuilder.BatchCache(sharedKeyCache);
                     }
-                } finally {
-                    keyCachePool.offer(localKeyCache);
-                }
-            });
-        } else {
-            for (int idx = 0; idx < total; idx++) {
-                RawRecipeRecord cur = working[idx];
-                semKeys[idx] = cur.semanticKey().isPresent()
-                        ? cur.semanticKey().get()
-                        : RecipeSemanticKeyBuilder.build(cur, true, singleKeyCache);
-                if (!isJeiFlags[idx]
-                        && !cur.canonicalTags().contains(CanonicalRecipeTag.junkOrDuplicate)
-                        && mayMatchIoFingerprint(cur, jeiSingleIoSigs, jeiMultiOutKeys, jeiHasEmptyOut)) {
-                    nativeFps[idx] = RecipeSemanticKeyBuilder.ioFingerprint(cur, singleKeyCache);
+                    try {
+                        for (int idx = start; idx < end; idx++) {
+                            RawRecipeRecord cur = working[idx];
+                            if (!isJeiFlags[idx]
+                                    && !cur.canonicalTags().contains(CanonicalRecipeTag.junkOrDuplicate)
+                                    && mayMatchIoFingerprint(cur, jeiSingleIoSigs, jeiMultiOutKeys, jeiHasEmptyOut)) {
+                                nativeFps[idx] = RecipeSemanticKeyBuilder.ioFingerprint(cur, localKeyCache);
+                            }
+                        }
+                    } finally {
+                        keyCachePool.offer(localKeyCache);
+                    }
+                });
+            } else {
+                for (int idx = 0; idx < total; idx++) {
+                    RawRecipeRecord cur = working[idx];
+                    if (!isJeiFlags[idx]
+                            && !cur.canonicalTags().contains(CanonicalRecipeTag.junkOrDuplicate)
+                            && mayMatchIoFingerprint(cur, jeiSingleIoSigs, jeiMultiOutKeys, jeiHasEmptyOut)) {
+                        nativeFps[idx] = RecipeSemanticKeyBuilder.ioFingerprint(cur, singleKeyCache);
+                    }
                 }
             }
         }
@@ -222,6 +217,9 @@ public final class JeiRecipeNormalizer {
         Long2IntOpenHashMap massSinkCounts = new Long2IntOpenHashMap(Math.max(256, total / 2));
         boolean anyMassSinkCandidate = false;
         ObjectOpenHashSet<PackingPair> singlePairs = new ObjectOpenHashSet<>(Math.max(256, total / 8));
+        RecipeSemanticKeyBuilder.BatchCache lineageCache = singleKeyCache != null
+                ? singleKeyCache
+                : new RecipeSemanticKeyBuilder.BatchCache(sharedKeyCache);
 
         for (int idx = 0; idx < total; idx++) {
             RawRecipeRecord cur = working[idx];
@@ -270,7 +268,9 @@ public final class JeiRecipeNormalizer {
                     anyMassSinkCandidate = true;
                 }
             }
-            RecipeSemanticKey semKey = semKeys[idx];
+            String lineageGroup = (isAnchorTier && curOutSz > 0)
+                    ? RecipeSemanticKeyBuilder.lineageGroup(cur, lineageCache)
+                    : "";
             for (int oi = 0; oi < curOutSz; oi++) {
                 RawOutputSlot out = curOutputs.get(oi);
                 ComponentStackKey outRes = out.resource();
@@ -281,7 +281,7 @@ public final class JeiRecipeNormalizer {
                 if (isAnchorTier) {
                     double normalizedOut = normalizedQuantity(outRes, out.amount());
                     FidelityScorer.SiblingSample sample = new FidelityScorer.SiblingSample(
-                        semKey.lineageGroup(),
+                        lineageGroup,
                         tier,
                         apparentUnitCost / Math.max(1e-6, normalizedOut),
                         feasibleAnchor
@@ -381,7 +381,6 @@ public final class JeiRecipeNormalizer {
                         start,
                         end,
                         working,
-                        semKeys,
                         apparentCosts,
                         isJeiFlags,
                         isColonyFlags,
@@ -423,7 +422,6 @@ public final class JeiRecipeNormalizer {
                 0,
                 total,
                 working,
-                semKeys,
                 apparentCosts,
                 isJeiFlags,
                 isColonyFlags,
@@ -483,7 +481,6 @@ public final class JeiRecipeNormalizer {
         int start,
         int end,
         RawRecipeRecord[] working,
-        RecipeSemanticKey[] semKeys,
         double[] apparentCosts,
         boolean[] isJeiFlags,
         boolean[] isColonyFlags,
@@ -648,7 +645,7 @@ public final class JeiRecipeNormalizer {
                 DualTagClassifier.maskToTagSet(tagMask),
                 tier,
                 finalPhi,
-                Optional.of(semKeys[idx]),
+                cur.semanticKey(),
                 hasOpaque
             );
         }

@@ -9,7 +9,6 @@ import dev.vfyjxf.cirrus.api.recipe.content.ConcreteCandidateLookup;
 import dev.vfyjxf.cirrus.api.recipe.content.ContentDomain;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.internal.integration.jei.CirrusJeiPlugin;
-import dev.vfyjxf.cirrus.recipe.system.jei.JeiTypedItemAccess;
 import dev.vfyjxf.cloudlib.api.util.Games;
 import mezz.jei.api.constants.VanillaTypes;
 import mezz.jei.api.neoforge.NeoForgeTypes;
@@ -358,12 +357,10 @@ public final class ConcreteStackIndex implements ConcreteCandidateLookup {
                 if (manager == null) {
                     return this;
                 }
-                for (var typed : manager.getAllTypedIngredients(VanillaTypes.ITEM_STACK)) {
-                    if (typed != null) {
-                        ContentStack<Item, ItemStack> cs = JeiTypedItemAccess.toItemContentStack(typed, true);
-                        if (!cs.isEmpty()) {
-                            add(cs);
-                        }
+                for (ItemStack stack : manager.getAllIngredients(VanillaTypes.ITEM_STACK)) {
+                    if (stack != null && !stack.isEmpty()) {
+                        ItemStack unit = stack.getCount() == 1 ? stack : stack.copyWithCount(1);
+                        add(ContentStack.fromStack(unit));
                     }
                 }
                 for (FluidStack fluid : manager.getAllIngredients(NeoForgeTypes.FLUID_STACK)) {

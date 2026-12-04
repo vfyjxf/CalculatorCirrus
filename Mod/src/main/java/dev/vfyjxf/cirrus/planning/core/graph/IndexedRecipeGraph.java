@@ -23,6 +23,7 @@ import dev.vfyjxf.cirrus.api.planning.tag.CanonicalRecipeTag;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeSemanticKey;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.planning.core.trust.RecipeSemanticKeyBuilder;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
@@ -367,7 +368,12 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
     }
 
     public Optional<RecipeSemanticKey> semanticKeyOf(int r) {
-        return Optional.ofNullable(semanticKeys[r]);
+        RecipeSemanticKey cached = semanticKeys[r];
+        if (cached == null) {
+            cached = RecipeSemanticKeyBuilder.buildFromCompiled(this, r);
+            semanticKeys[r] = cached;
+        }
+        return Optional.of(cached);
     }
 
     public int inStart(int r) {
@@ -398,6 +404,10 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
         return inTag[idx];
     }
 
+    public @Nullable SlotResourcePredicate inPredicate(int idx) {
+        return inPredicate[idx];
+    }
+
     public int catStart(int r) {
         return catStart[r];
     }
@@ -420,6 +430,10 @@ public final class IndexedRecipeGraph implements CompiledRecipeGraph {
 
     public int catMaxDur(int idx) {
         return catMaxDur[idx];
+    }
+
+    public @Nullable SlotResourcePredicate catPredicate(int idx) {
+        return catPredicate[idx];
     }
 
     public int outStart(int r) {

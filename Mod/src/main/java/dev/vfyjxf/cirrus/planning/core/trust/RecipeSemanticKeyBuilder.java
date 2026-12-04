@@ -6,8 +6,10 @@ import dev.vfyjxf.cirrus.api.planning.graph.RawOutputSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawRecipeRecord;
 import dev.vfyjxf.cirrus.api.planning.model.PlanningTagKeys;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
+import dev.vfyjxf.cirrus.api.planning.model.SlotResourcePredicate;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeSemanticKey;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.planning.core.graph.IndexedRecipeGraph;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.tags.TagKey;
 import org.jspecify.annotations.Nullable;
@@ -178,6 +180,163 @@ public final class RecipeSemanticKeyBuilder {
         return RecipeSemanticKey.ofDigest(record.systemId(), hex, lineage);
     }
 
+    /**
+     * Computes the lightweight sibling-anchor lineage group string without running SHA-256
+     * over candidate lists.
+     */
+    public static String lineageGroup(RawRecipeRecord record, @Nullable BatchCache cache) {
+        Objects.requireNonNull(record, "record");
+        if (record.semanticKey().isPresent()) {
+            return record.semanticKey().get().lineageGroup();
+        }
+        BatchCache c = cache;
+        String sysStr = c != null ? c.namespaceString(record.systemId()) : record.systemId().toString();
+        List<MachineEntry> rawMachines = record.machines();
+        int machCount = rawMachines.size();
+        String firstMach = "none";
+        if (machCount == 1) {
+            firstMach = c != null ? c.machineKey(rawMachines.get(0)) : rawMachines.get(0).canonicalKey();
+        } else if (machCount > 1) {
+            firstMach = c != null ? c.machineKey(rawMachines.get(0)) : rawMachines.get(0).canonicalKey();
+            for (int i = 1; i < machCount; i++) {
+                String mk = c != null ? c.machineKey(rawMachines.get(i)) : rawMachines.get(i).canonicalKey();
+                if (mk.compareTo(firstMach) < 0) {
+                    firstMach = mk;
+                }
+            }
+        }
+        int inCount = record.inputs().size();
+        int outCount = record.outputs().size();
+        return c != null
+                ? c.lineageString(sysStr, inCount, outCount, firstMach)
+                : (sysStr + "|inCount=" + inCount + "|outCount=" + outCount + "|mach=" + firstMach);
+    }
+
+    /**
+     * Lazily computes a deterministic SHA-256 {@link RecipeSemanticKey} on demand from a
+     * compiled recipe in {@link IndexedRecipeGraph}.
+     */
+    public static RecipeSemanticKey buildFromCompiled(IndexedRecipeGraph graph, int r) {
+        Objects.requireNonNull(graph, "graph");
+        DigestWriter dw = new DigestWriter();
+        dw.reset(RecipeSemanticKey.threadLocalSha256());
+
+        Namespace systemId = graph.recipeKeyOf(r).systemId();
+        String sysStr = systemId.toString();
+        dw.writeBytes(bytesSysPrefix);
+        dw.writeString(sysStr);
+
+        List<MachineEntry> rawMachines = graph.compatMachinesOf(r);
+        int machCount = rawMachines.size();
+        String firstMach = "none";
+        dw.writeBytes(bytesMachPrefix);
+        if (machCount == 1) {
+            firstMach = rawMachines.get(0).canonicalKey();
+            dw.writeString(firstMach);
+        } else if (machCount > 1) {
+            String[] machines = new String[machCount];
+            for (int i = 0; i < machCount; i++) {
+                machines[i] = rawMachines.get(i).canonicalKey();
+            }
+            Arrays.sort(machines);
+            firstMach = machines[0];
+            for (int i = 0; i < machCount; i++) {
+                if (i > 0) dw.writeByte((byte) ',');
+                dw.writeString(machines[i]);
+            }
+        }
+
+        dw.writeBytes(bytesOpaque0);
+
+        int inS = graph.inStart(r);
+        int inE = graph.inEnd(r);
+        int catS = graph.catStart(r);
+        int catE = graph.catEnd(r);
+        int inCount = (inE - inS) + (catE - catS);
+        if (inCount == 1) {
+            if (inE > inS) {
+                updateBuildSlotParts(
+                    dw,
+                    false,
+                    graph.inAmount(inS),
+                    graph.inMatchMode(inS),
+                    graph.inTag(inS),
+                    graph.candidateTable().viewOf(graph.inCandList(inS)),
+                    graph.inPredicate(inS),
+                    null
+                );
+            } else {
+                updateBuildSlotParts(
+                    dw,
+                    true,
+                    0L,
+                    SlotMatchMode.identity,
+                    null,
+                    graph.candidateTable().viewOf(graph.catCandList(catS)),
+                    graph.catPredicate(catS),
+                    null
+                );
+            }
+        } else if (inCount > 1) {
+            SlotToken[] tokens = new SlotToken[inCount];
+            int p = 0;
+            for (int i = inS; i < inE; i++) {
+                tokens[p++] = buildSlotTokenParts(
+                    false,
+                    graph.inAmount(i),
+                    graph.inMatchMode(i),
+                    graph.inTag(i),
+                    graph.candidateTable().viewOf(graph.inCandList(i)),
+                    graph.inPredicate(i),
+                    null
+                );
+            }
+            for (int i = catS; i < catE; i++) {
+                tokens[p++] = buildSlotTokenParts(
+                    true,
+                    0L,
+                    SlotMatchMode.identity,
+                    null,
+                    graph.candidateTable().viewOf(graph.catCandList(i)),
+                    graph.catPredicate(i),
+                    null
+                );
+            }
+            Arrays.sort(tokens);
+            for (int i = 0; i < inCount; i++) {
+                if (i > 0) dw.writeByte((byte) ';');
+                tokens[i].writeTo(dw);
+            }
+        }
+
+        dw.writeBytes(bytesOutBracket);
+        int outS = graph.outStart(r);
+        int outE = graph.outEnd(r);
+        int outCount = outE - outS;
+        if (outCount == 1) {
+            dw.writeBytes(bytesOutPrefix);
+            dw.writeLong(graph.outAmount(outS));
+            dw.writeByte((byte) ':');
+            dw.writeString(graph.resourceDict().keyOf(graph.outRes(outS)).canonicalKey());
+        } else if (outCount > 1) {
+            String[] outputTokens = new String[outCount];
+            for (int i = 0; i < outCount; i++) {
+                int oi = outS + i;
+                outputTokens[i] = "OUT:" + graph.outAmount(oi) + ":" + graph.resourceDict().keyOf(graph.outRes(oi)).canonicalKey();
+            }
+            Arrays.sort(outputTokens);
+            for (int i = 0; i < outCount; i++) {
+                if (i > 0) dw.writeByte((byte) ';');
+                dw.writeString(outputTokens[i]);
+            }
+        }
+        dw.writeByte((byte) ']');
+
+        String hex = dw.digestHex();
+        String lineage = sysStr + "|inCount=" + inCount + "|outCount=" + outCount + "|mach=" + firstMach;
+        return RecipeSemanticKey.ofDigest(systemId, hex, lineage);
+    }
+
     /** Cross-system I/O fingerprint (ignores systemId so JEI mirrors of native systems deduplicate). */
     public static String ioFingerprint(RawRecipeRecord record) {
         return ioFingerprint(record, null);
@@ -194,7 +353,7 @@ public final class RecipeSemanticKeyBuilder {
         if (inCount == 1) {
             updateIoInputSlot(dw, rawInputs.get(0), c);
         } else if (inCount > 1) {
-            SlotToken[] tokens = new SlotToken[inCount];
+            IoSlotToken[] tokens = new IoSlotToken[inCount];
             for (int i = 0; i < inCount; i++) {
                 tokens[i] = ioSlotToken(rawInputs.get(i), c);
             }
@@ -235,17 +394,39 @@ public final class RecipeSemanticKeyBuilder {
         RawIngredientSlot in,
         @Nullable BatchCache cache
     ) {
-        dw.writeBytes(in.catalyst() ? bytesCatPrefix : bytesInPrefix);
-        dw.writeLong(in.amount());
+        updateBuildSlotParts(
+            dw,
+            in.catalyst(),
+            in.amount(),
+            in.matchMode(),
+            in.tagKey().orElse(null),
+            in.candidates(),
+            in.predicate().orElse(null),
+            cache
+        );
+    }
+
+    private static void updateBuildSlotParts(
+        DigestWriter dw,
+        boolean catalyst,
+        long amount,
+        SlotMatchMode matchMode,
+        @Nullable TagKey<?> tagKey,
+        List<ComponentStackKey> candidates,
+        @Nullable SlotResourcePredicate predicate,
+        @Nullable BatchCache cache
+    ) {
+        dw.writeBytes(catalyst ? bytesCatPrefix : bytesInPrefix);
+        dw.writeLong(amount);
         dw.writeByte((byte) ':');
-        dw.writeString(in.matchMode().name());
+        dw.writeString(matchMode.name());
         dw.writeByte((byte) ':');
-        dw.writeString(tagTokenOf(in, cache));
+        dw.writeString(tagTokenOf(tagKey, cache));
         dw.writeByte((byte) ':');
-        writeCandidates(dw, in.candidates(), cache);
-        if (in.predicate().isPresent()) {
+        writeCandidates(dw, candidates, cache);
+        if (predicate != null) {
             dw.writeBytes(bytesPredPrefix);
-            dw.writeString(in.predicate().get().semanticSignature());
+            dw.writeString(predicate.semanticSignature());
         }
     }
 
@@ -257,7 +438,7 @@ public final class RecipeSemanticKeyBuilder {
         dw.writeBytes(in.catalyst() ? bytesShortCatPrefix : bytesShortInPrefix);
         dw.writeLong(in.amount());
         dw.writeByte((byte) ':');
-        writeCandidates(dw, in.candidates(), cache);
+        writeIoCandidates(dw, in.candidates(), cache);
         if (in.predicate().isPresent()) {
             dw.writeBytes(bytesShortPredPrefix);
             dw.writeString(in.predicate().get().semanticSignature());
@@ -265,19 +446,37 @@ public final class RecipeSemanticKeyBuilder {
     }
 
     private static SlotToken buildSlotToken(RawIngredientSlot in, @Nullable BatchCache cache) {
-        long amt = in.amount();
+        return buildSlotTokenParts(
+            in.catalyst(),
+            in.amount(),
+            in.matchMode(),
+            in.tagKey().orElse(null),
+            in.candidates(),
+            in.predicate().orElse(null),
+            cache
+        );
+    }
+
+    private static SlotToken buildSlotTokenParts(
+        boolean catalyst,
+        long amt,
+        SlotMatchMode matchMode,
+        @Nullable TagKey<?> tagKey,
+        List<ComponentStackKey> cands,
+        @Nullable SlotResourcePredicate predicate,
+        @Nullable BatchCache cache
+    ) {
         String prefix;
-        if (in.tagKey().isEmpty() && amt >= 0L && amt <= commonPrefixLimit) {
-            prefix = commonBuildPrefixes[in.catalyst() ? 1 : 0][in.matchMode().ordinal()][(int) amt];
+        if (tagKey == null && amt >= 0L && amt <= commonPrefixLimit) {
+            prefix = commonBuildPrefixes[catalyst ? 1 : 0][matchMode.ordinal()][(int) amt];
         } else {
-            prefix = (in.catalyst() ? "CAT:" : "IN:")
+            prefix = (catalyst ? "CAT:" : "IN:")
                     + amt
-                    + ":" + in.matchMode().name()
-                    + ":" + tagTokenOf(in, cache)
+                    + ":" + matchMode.name()
+                    + ":" + tagTokenOf(tagKey, cache)
                     + ":";
         }
-        String suffix = in.predicate().isPresent() ? "|pred=" + in.predicate().get().semanticSignature() : "";
-        List<ComponentStackKey> cands = in.candidates();
+        String suffix = predicate != null ? "|pred=" + predicate.semanticSignature() : "";
         int csz = cands.size();
         if (csz == 0) {
             return new SlotToken(prefix, "", null, suffix);
@@ -288,7 +487,7 @@ public final class RecipeSemanticKeyBuilder {
         return new SlotToken(prefix, null, resolveCandBytes(cands, cache), suffix);
     }
 
-    private static SlotToken ioSlotToken(RawIngredientSlot in, @Nullable BatchCache cache) {
+    private static IoSlotToken ioSlotToken(RawIngredientSlot in, @Nullable BatchCache cache) {
         long amt = in.amount();
         String prefix = (amt >= 0L && amt <= commonPrefixLimit)
                 ? commonIoPrefixes[in.catalyst() ? 1 : 0][(int) amt]
@@ -297,19 +496,18 @@ public final class RecipeSemanticKeyBuilder {
         List<ComponentStackKey> cands = in.candidates();
         int csz = cands.size();
         if (csz == 0) {
-            return new SlotToken(prefix, "", null, suffix);
+            return new IoSlotToken(prefix, "", null, suffix);
         }
         if (csz == 1) {
-            return new SlotToken(prefix, cands.get(0).canonicalKey(), null, suffix);
+            return new IoSlotToken(prefix, cands.get(0).canonicalKey(), null, suffix);
         }
-        return new SlotToken(prefix, null, resolveCandBytes(cands, cache), suffix);
+        return new IoSlotToken(prefix, null, resolveCandBytes(cands, cache).sha256Digest(), suffix);
     }
 
-    private static String tagTokenOf(RawIngredientSlot in, @Nullable BatchCache cache) {
-        if (in.tagKey().isEmpty()) {
+    private static String tagTokenOf(@Nullable TagKey<?> tk, @Nullable BatchCache cache) {
+        if (tk == null) {
             return "-";
         }
-        TagKey<?> tk = in.tagKey().get();
         return cache != null ? cache.tagString(tk) : PlanningTagKeys.canonicalString(tk);
     }
 
@@ -328,6 +526,23 @@ public final class RecipeSemanticKeyBuilder {
         }
         SortedCandBytes scb = resolveCandBytes(cands, cache);
         dw.writeBytes(scb.utf8);
+    }
+
+    private static void writeIoCandidates(
+        DigestWriter dw,
+        List<ComponentStackKey> cands,
+        @Nullable BatchCache cache
+    ) {
+        int sz = cands.size();
+        if (sz == 0) {
+            return;
+        }
+        if (sz == 1) {
+            dw.writeString(cands.get(0).canonicalKey());
+            return;
+        }
+        dw.writeByte((byte) '#');
+        dw.writeBytes(resolveCandBytes(cands, cache).sha256Digest());
     }
 
     private static SortedCandBytes resolveCandBytes(List<ComponentStackKey> cands, @Nullable BatchCache cache) {
@@ -533,13 +748,107 @@ public final class RecipeSemanticKeyBuilder {
         }
     }
 
-    private record SortedCandBytes(byte[] utf8, boolean asciiOnly, @Nullable String fallbackStr) {
+    private static final class SortedCandBytes {
+        final byte[] utf8;
+        final boolean asciiOnly;
+        final @Nullable String fallbackStr;
+        private volatile byte @Nullable [] sha256;
+
+        @SuppressWarnings("PMD.ArrayIsStoredDirectly")
+        SortedCandBytes(byte[] utf8, boolean asciiOnly, @Nullable String fallbackStr) {
+            this.utf8 = utf8;
+            this.asciiOnly = asciiOnly;
+            this.fallbackStr = fallbackStr;
+        }
+
         int charLength() {
             return asciiOnly ? utf8.length : Objects.requireNonNull(fallbackStr).length();
         }
 
         char charAt(int idx) {
             return asciiOnly ? (char) (utf8[idx] & 0xFF) : Objects.requireNonNull(fallbackStr).charAt(idx);
+        }
+
+        @SuppressWarnings("PMD.MethodReturnsInternalArray")
+        byte[] sha256Digest() {
+            byte[] cached = sha256;
+            if (cached != null) {
+                return cached;
+            }
+            MessageDigest md = RecipeSemanticKey.threadLocalSha256();
+            md.update(utf8, 0, utf8.length);
+            byte[] digest = md.digest();
+            sha256 = digest;
+            return digest;
+        }
+    }
+
+    private static final class IoSlotToken implements Comparable<IoSlotToken> {
+        private final String prefix;
+        private final @Nullable String singleCand;
+        private final byte @Nullable [] multiDigest;
+        private final String suffix;
+
+        @SuppressWarnings("PMD.ArrayIsStoredDirectly")
+        IoSlotToken(
+            String prefix,
+            @Nullable String singleCand,
+            byte @Nullable [] multiDigest,
+            String suffix
+        ) {
+            this.prefix = prefix;
+            this.singleCand = singleCand;
+            this.multiDigest = multiDigest;
+            this.suffix = suffix;
+        }
+
+        void writeTo(DigestWriter dw) {
+            dw.writeString(prefix);
+            if (singleCand != null) {
+                dw.writeString(singleCand);
+            } else if (multiDigest != null) {
+                dw.writeByte((byte) '#');
+                dw.writeBytes(multiDigest);
+            }
+            if (!suffix.isEmpty()) {
+                dw.writeString(suffix);
+            }
+        }
+
+        @Override
+        public int compareTo(IoSlotToken o) {
+            if (this == o) {
+                return 0;
+            }
+            int c = this.prefix.compareTo(o.prefix);
+            if (c != 0) {
+                return c;
+            }
+            int k1 = this.multiDigest != null ? 1 : 0;
+            int k2 = o.multiDigest != null ? 1 : 0;
+            if (k1 != k2) {
+                return k1 - k2;
+            }
+            if (this.multiDigest != null) {
+                c = Arrays.compareUnsigned(this.multiDigest, Objects.requireNonNull(o.multiDigest));
+            } else {
+                c = Objects.requireNonNull(this.singleCand).compareTo(Objects.requireNonNull(o.singleCand));
+            }
+            if (c != 0) {
+                return c;
+            }
+            return this.suffix.compareTo(o.suffix);
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            return this == obj || (obj instanceof IoSlotToken other && compareTo(other) == 0);
+        }
+
+        @Override
+        public int hashCode() {
+            int h = Objects.hash(prefix, singleCand, suffix);
+            return 31 * h + Arrays.hashCode(multiDigest);
         }
     }
 
