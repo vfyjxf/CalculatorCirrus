@@ -207,7 +207,9 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
                 return;
             }
             CirrusCatalogAdapter.CapturedCatalog captured = capturedOpt.get();
+            long tCompileStart = System.nanoTime();
             CompiledRecipeGraph graph = compiler.compile(captured.snapshot(), captured.policy());
+            long tCompileDone = System.nanoTime();
             if (isSuperseded(gen, plan.attachEpoch())) {
                 future.complete(Optional.empty());
                 return;
@@ -238,10 +240,14 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
             }
             published.set(snapshot);
             long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
+            long captureMs = (tCompileStart - t0) / 1_000_000L;
+            long compileMs = (tCompileDone - tCompileStart) / 1_000_000L;
             logger.info(
-                "Published planner graph v{} in {} ms (recipes={}, producible={}, macros={})",
+                "Published planner graph v{} in {} ms (capture={} ms, compile={} ms, recipes={}, producible={}, macros={})",
                 version,
                 elapsedMs,
+                captureMs,
+                compileMs,
                 graph.stats().compiledRecipes(),
                 graph.allProducibleResources().size(),
                 graph.stats().cycleMacrosMined()

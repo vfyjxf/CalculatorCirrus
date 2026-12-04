@@ -144,7 +144,7 @@ public final class FuelRecipeSystem extends BasicRecipeSystem<FuelRecipeSystem.V
             if (burnTicks <= 0) {
                 return;
             }
-            ItemStack remainder = stack.getCraftingRemainingItem();
+            ItemStack remainder = stack.copy().getCraftingRemainingItem();
             ResourceLocation id = VanillaWorldAccess.vanillaId(
                 "fueling",
                 VanillaWorldAccess.sanitizePathSegment(holder.key().location())

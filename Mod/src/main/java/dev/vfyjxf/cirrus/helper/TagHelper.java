@@ -78,7 +78,7 @@ public final class TagHelper {
             cached = buildTagMemberIndex(tagType, tagSet);
             tagMemberIndexCache.put(key, cached);
         }
-        return (TagKey<T>) cached.tagsByMembers.get(new TagMemberKey(memberCount, holders));
+        return (TagKey<T>) cached.tagsByMembers.get(TagMemberKey.forLookup(memberCount, holders));
     }
 
     private static <T> TagMemberIndexSnapshot buildTagMemberIndex(TagType<T> tagType, Object sourceTagSet) {
@@ -92,7 +92,7 @@ public final class TagHelper {
             for (var holder : tagSet) {
                 holders.add(holder);
             }
-            tagsByMembers.putIfAbsent(new TagMemberKey(tagSet.size(), holders), tag);
+            tagsByMembers.putIfAbsent(TagMemberKey.forIndex(tagSet.size(), holders), tag);
         }
         return new TagMemberIndexSnapshot(sourceTagSet, tagsByMembers);
     }
@@ -108,9 +108,37 @@ public final class TagHelper {
 
     private record TagMemberIndexSnapshot(Object sourceTagSet, Map<TagMemberKey, TagKey<?>> tagsByMembers) {}
 
-    private record TagMemberKey(int memberCount, Set<Holder<?>> holders) {
-        private TagMemberKey {
-            holders = Set.copyOf(holders);
+    private static final class TagMemberKey {
+        private final int memberCount;
+        private final Set<Holder<?>> holders;
+        private final int hash;
+
+        private TagMemberKey(int memberCount, Set<Holder<?>> holders) {
+            this.memberCount = memberCount;
+            this.holders = holders;
+            this.hash = 31 * memberCount + holders.hashCode();
+        }
+
+        static TagMemberKey forIndex(int memberCount, Set<Holder<?>> holders) {
+            return new TagMemberKey(memberCount, Set.copyOf(holders));
+        }
+
+        static TagMemberKey forLookup(int memberCount, Set<Holder<?>> holders) {
+            return new TagMemberKey(memberCount, holders);
+        }
+
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            return this == obj
+                    || (obj instanceof TagMemberKey other
+                            && this.memberCount == other.memberCount
+                            && this.hash == other.hash
+                            && this.holders.equals(other.holders));
         }
     }
 

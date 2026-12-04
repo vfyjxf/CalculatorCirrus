@@ -26,6 +26,8 @@ import net.minecraft.world.item.crafting.Ingredient;
 import net.minecraft.world.item.crafting.RecipeHolder;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Arrays;
+
 /**
  * Strongly-typed {@link BasicVanillaSystem} for Occultism Dimensional Mineshaft {@link MinerRecipe}s.
  * Excludes debug-only miner spirit entries directly via {@link OccultismItems#MINER_DEBUG_UNSPECIALIZED}.
@@ -45,11 +47,38 @@ public final class OccultismMinerRecipeSystem extends BasicVanillaSystem<MinerRe
         Item debugLamp = OccultismItems.MINER_DEBUG_UNSPECIALIZED.get();
         for (Ingredient ing : holder.value().getIngredients()) {
             ItemStack[] stacks = ing.getItems();
-            if (stacks.length == 1 && stacks[0].is(debugLamp)) {
+            if (stacks.length > 0 && hasOnlyExcludedItem(stacks, debugLamp)) {
                 return false;
             }
         }
         return true;
+    }
+
+    static boolean hasOnlyExcludedItem(ItemStack[] stacks, Item excluded) {
+        for (ItemStack stack : stacks) {
+            if (!stack.isEmpty() && !stack.is(excluded)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    static Ingredient stripExcludedItem(Ingredient ingredient, Item excluded) {
+        ItemStack[] stacks = ingredient.getItems();
+        boolean foundExcluded = false;
+        for (ItemStack stack : stacks) {
+            if (stack.is(excluded)) {
+                foundExcluded = true;
+                break;
+            }
+        }
+        if (!foundExcluded) {
+            return ingredient;
+        }
+        ItemStack[] filtered = Arrays.stream(stacks)
+                .filter(stack -> !stack.isEmpty() && !stack.is(excluded))
+                .toArray(ItemStack[]::new);
+        return filtered.length == 0 ? Ingredient.EMPTY : Ingredient.of(filtered);
     }
 
     @Override
@@ -67,10 +96,15 @@ public final class OccultismMinerRecipeSystem extends BasicVanillaSystem<MinerRe
         MinerRecipe recipe = holder.value();
         RecipeProjection.Builder builder = RecipeProjection.builder(RecipeEntry.of(this, holder));
 
+        Item debugLamp = OccultismItems.MINER_DEBUG_UNSPECIALIZED.get();
         int inputCount = 0;
         for (Ingredient ingredient : recipe.getIngredients()) {
             if (!ingredient.isEmpty()) {
-                InputContent content = InputContent.fromItemIngredient(ingredient);
+                Ingredient sanitized = stripExcludedItem(ingredient, debugLamp);
+                if (sanitized.isEmpty()) {
+                    return ResolveResult.failed(ResolveError.invalidRecipe);
+                }
+                InputContent content = InputContent.fromItemIngredient(sanitized);
                 if (!content.isEmpty()) {
                     builder.namedInput(
                         "miner_spirit_" + inputCount,

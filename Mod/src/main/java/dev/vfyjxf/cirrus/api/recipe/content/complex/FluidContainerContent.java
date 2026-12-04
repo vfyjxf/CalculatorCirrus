@@ -119,10 +119,15 @@ public final class FluidContainerContent implements ComplexContent {
         if (!(actual instanceof ContentStack<?, ?> stack) || !stack.isItem()) {
             return false;
         }
-        ItemStack itemStack = stack.<Item, ItemStack>cast().value().copy();
-        if (itemStack.isEmpty()) {
+        ItemStack rawStack = stack.<Item, ItemStack>cast().value();
+        if (rawStack.isEmpty()) {
             return false;
         }
+        // Fast capability probe before copying ItemStack: >99% of registered items have no fluid handler.
+        if (rawStack.getCapability(FluidHandler.ITEM) == null) {
+            return false;
+        }
+        ItemStack itemStack = rawStack.copy();
         var handler = itemStack.getCapability(FluidHandler.ITEM);
         if (handler == null) {
             return false;

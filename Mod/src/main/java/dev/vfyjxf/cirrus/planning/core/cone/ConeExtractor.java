@@ -1438,7 +1438,7 @@ public final class ConeExtractor {
                 : (unstockedReversible != null ? unstockedReversible : List.of());
 
         if (eligible.isEmpty()) {
-            if (anyBlockedBySystemOptIn && !anyBlockedByHuman) {
+            if (!isDirectTarget && anyBlockedBySystemOptIn && !anyBlockedByHuman) {
                 dormantResources.add(target);
             }
             return List.of();
@@ -1469,6 +1469,14 @@ public final class ConeExtractor {
             int sysA = SystemCostTiers.systemPriority(a.systemTags());
             int sysB = SystemCostTiers.systemPriority(b.systemTags());
             if (sysA != sysB) return Integer.compare(sysA, sysB);
+            if (intraA == 1 && intraB == 1 && targetSccId >= 0 && scc != null) {
+                int multiOutA = a.outputs().size() > 1 ? 1 : 0;
+                int multiOutB = b.outputs().size() > 1 ? 1 : 0;
+                if (multiOutA != multiOutB) return Integer.compare(multiOutA, multiOutB);
+                int sccInA = countIntraSccUnstockedInputs(a, scc, targetSccId, usableMap, linesByRes);
+                int sccInB = countIntraSccUnstockedInputs(b, scc, targetSccId, usableMap, linesByRes);
+                if (sccInA != sccInB) return Integer.compare(sccInA, sccInB);
+            }
             int easyA = hasDirectNaturalOrBaseInputs(a, ctx, usableMap, linesByRes) ? 0 : 1;
             int easyB = hasDirectNaturalOrBaseInputs(b, ctx, usableMap, linesByRes) ? 0 : 1;
             if (easyA != easyB) return Integer.compare(easyA, easyB);
@@ -1563,6 +1571,34 @@ public final class ConeExtractor {
      * recipes prevents hand-craftable deconstruction/brick loops from filling {@code maxProdPerRes}
      * and crowding out legitimate machine producers.
      */
+    private static int countIntraSccUnstockedInputs(
+        CompiledRecipe recipe,
+        SccTopology scc,
+        int targetSccId,
+        Map<ComponentStackKey, Long> usableMap,
+        Map<ComponentStackKey, List<AutomatedLine>> linesByRes
+    ) {
+        if (targetSccId < 0) {
+            return 0;
+        }
+        int count = 0;
+        for (InputSlot slot : recipe.inputs()) {
+            boolean allInTargetSccWithoutSupply = !slot.candidates().isEmpty();
+            for (ComponentStackKey cand : slot.candidates()) {
+                if (scc.sccIdOf(cand) != targetSccId
+                        || usableMap.getOrDefault(cand, 0L) > 0L
+                        || !linesByRes.getOrDefault(cand, List.of()).isEmpty()) {
+                    allInTargetSccWithoutSupply = false;
+                    break;
+                }
+            }
+            if (allInTargetSccWithoutSupply) {
+                count++;
+            }
+        }
+        return count;
+    }
+
     private static boolean isIntraSccCycleWithoutStock(
         CompiledRecipe r,
         @Nullable SccTopology scc,

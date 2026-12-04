@@ -80,6 +80,14 @@ public final class DefaultPlanVerifier implements PlanVerifier {
 
     @Override
     public VerificationCertificate verify(ProductionPlan plan, PlanningRequest request) {
+        return verify(plan, request, null);
+    }
+
+    public VerificationCertificate verify(
+        ProductionPlan plan,
+        PlanningRequest request,
+        @Nullable AcquisitionOracle oracleOverride
+    ) {
         if (plan == null || request == null) {
             return new VerificationCertificate(
                 false,
@@ -92,7 +100,7 @@ public final class DefaultPlanVerifier implements PlanVerifier {
             );
         }
         try {
-            return verifyInternal(plan, request);
+            return verifyInternal(plan, request, oracleOverride);
         } catch (RuntimeException ex) {
             return new VerificationCertificate(
                 false,
@@ -106,7 +114,11 @@ public final class DefaultPlanVerifier implements PlanVerifier {
         }
     }
 
-    private VerificationCertificate verifyInternal(ProductionPlan plan, PlanningRequest request) {
+    private VerificationCertificate verifyInternal(
+        ProductionPlan plan,
+        PlanningRequest request,
+        @Nullable AcquisitionOracle oracleOverride
+    ) {
         List<String> violations = new ArrayList<>();
         boolean[] flags = new boolean[]{true, true, true, true, true};
         // flags: 0=dag, 1=mass, 2=machines/catalysts, 3=batches, 4=surplus
@@ -143,7 +155,7 @@ public final class DefaultPlanVerifier implements PlanVerifier {
         PlanningContext ctx = request.context();
         FacilitySnapshot facilities = ctx.facilities();
         HumanGuidanceView guidance = ctx.guidance();
-        AcquisitionOracle oracle = ctx.acquisitionOracle();
+        AcquisitionOracle oracle = oracleOverride != null ? oracleOverride : ctx.acquisitionOracle();
         boolean ignoreStock = request.profile().modifiers().stockMode() == PreferenceModifiers.StockReferenceMode.ignore;
         boolean forbidTrips = request.profile().modifiers().forbidFieldTrips();
 

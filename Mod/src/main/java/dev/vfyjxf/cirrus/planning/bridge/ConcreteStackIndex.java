@@ -19,10 +19,12 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.material.Fluid;
 import net.neoforged.neoforge.fluids.FluidStack;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -30,8 +32,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
-import java.util.TreeSet;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
 
 /**
  * Finite, incrementally expandable index of real concrete {@link ContentStack}s seeded by simple
@@ -131,13 +133,58 @@ public final class ConcreteStackIndex implements ConcreteCandidateLookup {
         }
     }
 
+    @Override
+    public boolean anyInDomain(ContentDomain domain, Predicate<ContentStack<?, ?>> predicate) {
+        if (domain == null || domain.isEmpty() || allEntries.isEmpty()) {
+            return false;
+        }
+        if (domain instanceof ContentDomain.Unbounded) {
+            return anyInBucket(allEntries, predicate);
+        }
+        if (domain instanceof ContentDomain.ByType byTypeDomain) {
+            for (var entry : byTypeDomain.perType().entrySet()) {
+                ContentType<?> type = entry.getKey();
+                Set<Object> allowedObjects = entry.getValue();
+                if (allowedObjects == null) {
+                    if (anyInBucket(byType.get(type), predicate)) {
+                        return true;
+                    }
+                } else {
+                    Map<Object, List<Entry>> objMap = byTypeAndObject.get(type);
+                    if (objMap != null) {
+                        for (Object obj : allowedObjects) {
+                            if (anyInBucket(objMap.get(obj), predicate)) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean anyInBucket(@Nullable List<Entry> bucket, Predicate<ContentStack<?, ?>> predicate) {
+        if (bucket == null || bucket.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < bucket.size(); i++) {
+            try {
+                if (predicate.test(bucket.get(i).stack())) {
+                    return true;
+                }
+            } catch (RuntimeException | LinkageError ignored) {}
+        }
+        return false;
+    }
+
     private static void emitBucket(@Nullable List<Entry> bucket, Consumer<ContentStack<?, ?>> consumer) {
         if (bucket == null || bucket.isEmpty()) {
             return;
         }
-        for (Entry e : bucket) {
+        for (int i = 0; i < bucket.size(); i++) {
             try {
-                consumer.accept(e.stack());
+                consumer.accept(bucket.get(i).stack());
             } catch (RuntimeException | LinkageError ignored) {}
         }
     }
@@ -150,30 +197,48 @@ public final class ConcreteStackIndex implements ConcreteCandidateLookup {
         if (predicate == null || predicate.isEmpty() || allEntries.isEmpty()) {
             return List.of();
         }
-        TreeSet<ComponentStackKey> matched = new TreeSet<>();
+        // Fast path avoids HashSet/sorting allocations for 0- or 1-match predicates (common for DataComponentContent).
+        ComponentStackKey[] firstHolder = new ComponentStackKey[1];
+        @SuppressWarnings("unchecked")
+        HashSet<ComponentStackKey>[] setHolder = new HashSet[1];
         predicate.resolveAgainst(this, stack -> {
             if (stack != null && !stack.isEmpty()) {
-                matched.add(ComponentStackKey.ofNormalized(stack));
+                // Entries stored in ConcreteStackIndex are already normalized (amount == 1),
+                // so stack.componentKey() returns the cached key directly without re-normalizing.
+                ComponentStackKey key = stack.amount() == 1L
+                        ? stack.componentKey()
+                        : ComponentStackKey.ofNormalized(stack);
+                HashSet<ComponentStackKey> set = setHolder[0];
+                if (set != null) {
+                    set.add(key);
+                } else if (firstHolder[0] == null) {
+                    firstHolder[0] = key;
+                } else if (!firstHolder[0].equals(key)) {
+                    HashSet<ComponentStackKey> created = new HashSet<>(16);
+                    created.add(firstHolder[0]);
+                    created.add(key);
+                    setHolder[0] = created;
+                }
             }
         });
-        return matched.isEmpty() ? List.of() : List.copyOf(matched);
+        HashSet<ComponentStackKey> set = setHolder[0];
+        if (set == null) {
+            return firstHolder[0] == null ? List.of() : List.of(firstHolder[0]);
+        }
+        ComponentStackKey[] sorted = set.toArray(new ComponentStackKey[0]);
+        Arrays.sort(sorted);
+        return List.of(sorted);
     }
 
     /**
-     * Fast existence test used during fixed-point wave activation to avoid allocating candidate lists
-     * before the fixed point stabilizes.
+     * Short-circuiting existence test used during fixed-point wave activation to avoid scanning
+     * the entire universe once a single satisfying concrete stack is found.
      */
     public boolean hasAnySatisfying(InputContent predicate) {
         if (predicate == null || predicate.isEmpty() || allEntries.isEmpty()) {
             return false;
         }
-        boolean[] found = new boolean[1];
-        predicate.resolveAgainst(this, stack -> {
-            if (stack != null && !stack.isEmpty()) {
-                found[0] = true;
-            }
-        });
-        return found[0];
+        return predicate.hasAnyMatchAgainst(this);
     }
 
     public static Builder builder() {
@@ -267,6 +332,9 @@ public final class ConcreteStackIndex implements ConcreteCandidateLookup {
             StackType<T, S> stackType = (StackType<T, S>) contentApi.getStackType(contentType);
             for (T value : registry) {
                 if (value == null || contentType.isEmpty(value)) {
+                    continue;
+                }
+                if (value instanceof Fluid fluid && CirrusContentBridge.isNonSourceFlowingFluid(fluid)) {
                     continue;
                 }
                 ContentStack<T, S> stack = ContentStack.fromContent(stackType, value, 1L);

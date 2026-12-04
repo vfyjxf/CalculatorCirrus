@@ -94,8 +94,9 @@ public final class OccultismRitualRecipeSystem extends BasicVanillaSystem<Ritual
         }
 
         ItemStack output = RecipeHelper.getOutput(recipe);
-        if (output.isEmpty()) {
-            output = recipe.getRitualDummy();
+        ItemStack ritualDummy = recipe.getRitualDummy();
+        if (output.isEmpty() || (recipe.getEntityToSummon() != null && !ritualDummy.isEmpty())) {
+            output = ritualDummy;
         }
         if (inputCount == 0 || output.isEmpty()) {
             return ResolveResult.failed(ResolveError.invalidRecipe);

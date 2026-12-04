@@ -252,7 +252,7 @@ public final class BuiltinProjectionEffects {
                     }
 
                     // 3. Durability tool & electric tool variant candidates
-                    ItemStack remainder = stack.getCraftingRemainingItem();
+                    ItemStack remainder = stack.copy().getCraftingRemainingItem();
                     boolean selfRemainder = !remainder.isEmpty() && ItemStack.isSameItem(remainder, stack);
 
                     if (maxDamage > 0 && !sameItemInOutputs && !otherDamageableOutput) {
@@ -1273,7 +1273,7 @@ public final class BuiltinProjectionEffects {
                 return drainedContainer.copyWithCount(1);
             }
         }
-        ItemStack remainder = filled.getCraftingRemainingItem();
+        ItemStack remainder = filled.copy().getCraftingRemainingItem();
         if (!remainder.isEmpty()) {
             return remainder.copyWithCount(1);
         }

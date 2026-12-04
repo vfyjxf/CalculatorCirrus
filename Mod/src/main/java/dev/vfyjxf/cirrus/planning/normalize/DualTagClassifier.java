@@ -14,9 +14,13 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.EnumSet;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -300,11 +304,130 @@ public final class DualTagClassifier {
         return set;
     }
 
+    /**
+     * Fast allocation-light tag classification returning {@link EnumSet} directly using a
+     * per-normalization {@link LexicalCache}. Semantics are 100% identical to
+     * {@code EnumSet.copyOf(tagSet(classify(record, mirrorDuplicate, suspectJei, hasReversePackingPartner)))}.
+     */
+    static EnumSet<CanonicalRecipeTag> classifyTags(
+        RawRecipeRecord record,
+        boolean mirrorDuplicate,
+        boolean suspectJei,
+        boolean hasReversePackingPartner,
+        LexicalCache cache
+    ) {
+        EnumSet<CanonicalRecipeTag> tags = EnumSet.noneOf(CanonicalRecipeTag.class);
+        Set<Namespace> sysTags = record.systemTags();
+
+        if (mirrorDuplicate
+                || sysTags.contains(RecipeSystemTags.displayOnly)
+                || sysTags.contains(RecipeSystemTags.mirrorDuplicate)
+                || isDebugOrUnobtainableRecipe(record, cache)) {
+            tags.add(CanonicalRecipeTag.junkOrDuplicate);
+        }
+
+        if (suspectJei) {
+            tags.add(CanonicalRecipeTag.suspiciousJei);
+        }
+
+        if (sysTags.contains(RecipeSystemTags.resourceGen)) {
+            tags.add(CanonicalRecipeTag.resourceGeneration);
+        }
+
+        List<RawOutputSlot> outputs = record.outputs();
+        int outSize = outputs.size();
+        ComponentStackKey singleOutKey = outSize == 1 ? outputs.get(0).resource() : null;
+        Set<ComponentStackKey> outKeys = null;
+        if (outSize > 1) {
+            outKeys = new HashSet<>(outSize * 2);
+            for (int i = 0; i < outSize; i++) {
+                outKeys.add(outputs.get(i).resource());
+            }
+        }
+
+        boolean hasConsumed = false;
+        boolean catalyticOverlap = false;
+        boolean variantExchange = false;
+        List<RawIngredientSlot> inputs = record.inputs();
+        for (int i = 0; i < inputs.size(); i++) {
+            RawIngredientSlot in = inputs.get(i);
+            if (!in.catalyst()) {
+                hasConsumed = true;
+                List<ComponentStackKey> cands = in.candidates();
+                int csz = cands.size();
+                if (csz == 1) {
+                    ComponentStackKey only = cands.get(0);
+                    if (singleOutKey != null ? singleOutKey.equals(only) : (outKeys != null && outKeys.contains(only))) {
+                        catalyticOverlap = true;
+                    }
+                } else if (csz > 1 && !variantExchange) {
+                    if (singleOutKey != null) {
+                        if (cache.listContains(cands, singleOutKey)) {
+                            variantExchange = true;
+                        }
+                    } else if (outKeys != null) {
+                        for (int j = 0; j < csz; j++) {
+                            if (outKeys.contains(cands.get(j))) {
+                                variantExchange = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (catalyticOverlap) {
+            tags.add(CanonicalRecipeTag.catalyticLoop);
+        } else if (!hasConsumed && outSize > 0) {
+            tags.add(CanonicalRecipeTag.resourceGeneration);
+        }
+        if (variantExchange) {
+            tags.add(CanonicalRecipeTag.variantSwap);
+        }
+
+        if (hasConsumed && isRecolorRecipe(record, cache)) {
+            tags.add(CanonicalRecipeTag.recolor);
+        }
+
+        if (hasConsumed && isRecyclingRecipe(record, cache)) {
+            tags.add(CanonicalRecipeTag.recycling);
+        }
+
+        if (hasReversePackingPartner && inputs.size() == 1 && outSize == 1) {
+            RawIngredientSlot in = inputs.get(0);
+            RawOutputSlot o = outputs.get(0);
+            if (!in.catalyst()
+                    && in.candidates().size() == 1
+                    && !in.candidates().get(0).equals(o.resource())) {
+                long a = in.amount();
+                long b = o.amount();
+                if ((a == 9L && b == 1L) || (a == 1L && b == 9L) || (a == 4L && b == 1L) || (a == 1L && b == 4L)) {
+                    tags.add(CanonicalRecipeTag.packingUnpacking);
+                }
+            }
+        }
+
+        for (CanonicalRecipeTag existing : record.canonicalTags()) {
+            tags.add(existing);
+        }
+
+        if (tags.isEmpty() || (tags.size() == 1 && tags.contains(CanonicalRecipeTag.resourceGeneration))) {
+            tags.add(CanonicalRecipeTag.normalProduction);
+        }
+        return tags;
+    }
+
     //region lexical structural helpers
 
     private static boolean isRecolorRecipe(RawRecipeRecord record) {
+        return isRecolorRecipe(record, null);
+    }
+
+    private static boolean isRecolorRecipe(RawRecipeRecord record, @Nullable LexicalCache cache) {
         for (RawOutputSlot output : record.outputs()) {
-            ColoredPath outPath = ColoredPath.parse(output.resource().location());
+            ColoredPath outPath = cache != null
+                    ? cache.coloredPath(output.resource().location())
+                    : ColoredPath.parse(output.resource().location());
             if (outPath == null) {
                 continue;
             }
@@ -312,8 +435,17 @@ public final class DualTagClassifier {
                 if (input.catalyst()) {
                     continue;
                 }
-                for (ComponentStackKey candidate : input.candidates()) {
-                    ColoredPath inPath = ColoredPath.parse(candidate.location());
+                List<ComponentStackKey> cands = input.candidates();
+                if (cache != null && cands.size() > 1) {
+                    if (cache.listHasDifferentColorForBase(cands, outPath.base(), outPath.color())) {
+                        return true;
+                    }
+                    continue;
+                }
+                for (ComponentStackKey candidate : cands) {
+                    ColoredPath inPath = cache != null
+                            ? cache.coloredPath(candidate.location())
+                            : ColoredPath.parse(candidate.location());
                     if (inPath != null
                             && !inPath.color().equals(outPath.color())
                             && inPath.base().equals(outPath.base())) {
@@ -326,8 +458,14 @@ public final class DualTagClassifier {
     }
 
     private static boolean isRecyclingRecipe(RawRecipeRecord record) {
+        return isRecyclingRecipe(record, null);
+    }
+
+    private static boolean isRecyclingRecipe(RawRecipeRecord record, @Nullable LexicalCache cache) {
         for (RawOutputSlot output : record.outputs()) {
-            String material = baseMaterialOf(output.resource().location());
+            String material = cache != null
+                    ? cache.baseMaterial(output.resource().location())
+                    : baseMaterialOf(output.resource().location());
             if (material == null) {
                 continue;
             }
@@ -382,21 +520,31 @@ public final class DualTagClassifier {
     }
 
     private static boolean isDebugOrUnobtainableRecipe(RawRecipeRecord record) {
-        if (record.explicitId().filter(DualTagClassifier::hasStrictDebugMarker).isPresent()) {
-            return true;
+        return isDebugOrUnobtainableRecipe(record, null);
+    }
+
+    private static boolean isDebugOrUnobtainableRecipe(RawRecipeRecord record, @Nullable LexicalCache cache) {
+        if (record.explicitId().isPresent()) {
+            ResourceLocation id = record.explicitId().get();
+            if (cache != null ? cache.isDebug(id) : hasStrictDebugMarker(id)) {
+                return true;
+            }
         }
         for (RawOutputSlot output : record.outputs()) {
-            if (hasStrictDebugMarker(output.resource().location())) {
+            ResourceLocation loc = output.resource().location();
+            if (cache != null ? cache.isDebug(loc) : hasStrictDebugMarker(loc)) {
                 return true;
             }
         }
         for (RawIngredientSlot input : record.inputs()) {
-            if (input.candidates().isEmpty()) {
+            List<ComponentStackKey> cands = input.candidates();
+            if (cands.isEmpty()) {
                 continue;
             }
             boolean allCandidatesDebug = true;
-            for (ComponentStackKey candidate : input.candidates()) {
-                if (!hasStrictDebugMarker(candidate.location())) {
+            for (ComponentStackKey candidate : cands) {
+                ResourceLocation loc = candidate.location();
+                if (!(cache != null ? cache.isDebug(loc) : hasStrictDebugMarker(loc))) {
                     allCandidatesDebug = false;
                     break;
                 }
@@ -439,33 +587,60 @@ public final class DualTagClassifier {
             if (loc == null) {
                 return null;
             }
-            String[] tokens = loc.getPath().split("_");
+            String path = loc.getPath();
+            int len = path.length();
+            if (len == 0) {
+                return null;
+            }
+            // Fast zero-regex scan for '_' delimited tokens without String.split.
+            int tokenCount = 1;
+            for (int i = 0; i < len; i++) {
+                if (path.charAt(i) == '_') {
+                    tokenCount++;
+                }
+            }
+            int[] starts = new int[tokenCount];
+            int[] ends = new int[tokenCount];
+            int t = 0;
+            int s = 0;
             boolean maybeColored = false;
-            for (String token : tokens) {
-                if (dyeColorWords.contains(token)) {
-                    maybeColored = true;
-                    break;
+            for (int i = 0; i <= len; i++) {
+                if (i == len || path.charAt(i) == '_') {
+                    starts[t] = s;
+                    ends[t] = i;
+                    if (!maybeColored && isColorWord(path, s, i)) {
+                        maybeColored = true;
+                    }
+                    t++;
+                    s = i + 1;
                 }
             }
             if (!maybeColored) {
                 return null;
             }
+            // Match trailing empty-token stripping behavior of String.split("_")
+            int effectiveCount = tokenCount;
+            while (effectiveCount > 0 && starts[effectiveCount - 1] == ends[effectiveCount - 1]) {
+                effectiveCount--;
+            }
             for (int c = 0; c < dyeColors.size(); c++) {
                 String[] parts = dyeColorTokens.get(c);
-                int at = indexOfColor(tokens, parts);
+                int at = indexOfColor(path, starts, ends, effectiveCount, parts);
                 if (at < 0) {
                     continue;
                 }
-                StringBuilder base = new StringBuilder(loc.getNamespace()).append(':');
+                StringBuilder base = new StringBuilder(loc.getNamespace().length() + 1 + len)
+                        .append(loc.getNamespace())
+                        .append(':');
                 boolean first = true;
-                for (int i = 0; i < tokens.length; i++) {
+                for (int i = 0; i < effectiveCount; i++) {
                     if (i >= at && i < at + parts.length) {
                         continue;
                     }
                     if (!first) {
                         base.append('_');
                     }
-                    base.append(tokens[i]);
+                    base.append(path, starts[i], ends[i]);
                     first = false;
                 }
                 return new ColoredPath(dyeColors.get(c), base.toString());
@@ -473,16 +648,163 @@ public final class DualTagClassifier {
             return null;
         }
 
-        private static int indexOfColor(String[] tokens, String[] parts) {
-            outer : for (int i = 0; i + parts.length <= tokens.length; i++) {
+        private static boolean isColorWord(String path, int start, int end) {
+            int tokLen = end - start;
+            if (tokLen < 3 || tokLen > 7) {
+                return false;
+            }
+            for (String w : dyeColorWords) {
+                if (w.length() == tokLen && path.regionMatches(start, w, 0, tokLen)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        private static int indexOfColor(String path, int[] starts, int[] ends, int tokenCount, String[] parts) {
+            outer : for (int i = 0; i + parts.length <= tokenCount; i++) {
                 for (int j = 0; j < parts.length; j++) {
-                    if (!tokens[i + j].equals(parts[j])) {
+                    String p = parts[j];
+                    int s = starts[i + j];
+                    if (ends[i + j] - s != p.length() || !path.regionMatches(s, p, 0, p.length())) {
                         continue outer;
                     }
                 }
                 return i;
             }
             return -1;
+        }
+    }
+
+    static final class LexicalCache {
+        private static final ColoredPath noColor = new ColoredPath("", "");
+        private static final String noMaterial = "";
+        private static final String multiColor = "*";
+        private static final Object seenOnce = new Object();
+
+        private final Map<ResourceLocation, ColoredPath> colorByLoc = new HashMap<>(4096);
+        private final Map<ResourceLocation, String> materialByLoc = new HashMap<>(4096);
+        private final Map<ResourceLocation, Boolean> debugByLoc = new HashMap<>(4096);
+        private final IdentityHashMap<List<ComponentStackKey>, Object> listColorBases = new IdentityHashMap<>(512);
+        private final IdentityHashMap<List<ComponentStackKey>, Object> listMembershipSets = new IdentityHashMap<>(512);
+
+        @Nullable
+        ColoredPath coloredPath(@Nullable ResourceLocation loc) {
+            if (loc == null) {
+                return null;
+            }
+            ColoredPath cached = colorByLoc.get(loc);
+            if (cached != null) {
+                return cached == noColor ? null : cached;
+            }
+            ColoredPath parsed = ColoredPath.parse(loc);
+            colorByLoc.put(loc, parsed == null ? noColor : parsed);
+            return parsed;
+        }
+
+        @Nullable
+        String baseMaterial(@Nullable ResourceLocation loc) {
+            if (loc == null) {
+                return null;
+            }
+            String cached = materialByLoc.get(loc);
+            if (cached != null) {
+                return cached.isEmpty() ? null : cached;
+            }
+            String mat = baseMaterialOf(loc);
+            materialByLoc.put(loc, mat == null ? noMaterial : mat);
+            return mat;
+        }
+
+        boolean isDebug(@Nullable ResourceLocation loc) {
+            if (loc == null) {
+                return false;
+            }
+            Boolean cached = debugByLoc.get(loc);
+            if (cached != null) {
+                return cached;
+            }
+            boolean d = hasStrictDebugMarker(loc);
+            debugByLoc.put(loc, d);
+            return d;
+        }
+
+        @SuppressWarnings("unchecked")
+        boolean listContains(List<ComponentStackKey> list, ComponentStackKey key) {
+            int sz = list.size();
+            if (sz <= 16) {
+                for (int i = 0; i < sz; i++) {
+                    if (list.get(i).equals(key)) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            Object entry = listMembershipSets.get(list);
+            if (entry == null) {
+                // First encounter of this list instance: zero-allocation linear scan.
+                // Promote to a HashSet only if the same shared list instance is queried again.
+                listMembershipSets.put(list, seenOnce);
+                for (int i = 0; i < sz; i++) {
+                    if (list.get(i).equals(key)) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            Set<ComponentStackKey> set;
+            if (entry == seenOnce) {
+                set = new HashSet<>((int) (sz / 0.75f) + 1);
+                set.addAll(list);
+                listMembershipSets.put(list, set);
+            } else {
+                set = (Set<ComponentStackKey>) entry;
+            }
+            return set.contains(key);
+        }
+
+        @SuppressWarnings("unchecked")
+        boolean listHasDifferentColorForBase(List<ComponentStackKey> list, String base, String outColor) {
+            Object entry = listColorBases.get(list);
+            if (entry == null) {
+                // First encounter: scan linearly using cached coloredPath() with zero Map allocation.
+                listColorBases.put(list, seenOnce);
+                for (int i = 0; i < list.size(); i++) {
+                    ColoredPath cp = coloredPath(list.get(i).location());
+                    if (cp != null && !cp.color().equals(outColor) && cp.base().equals(base)) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            Map<String, String> byBase;
+            if (entry == seenOnce) {
+                Map<String, String> built = null;
+                for (int i = 0; i < list.size(); i++) {
+                    ColoredPath cp = coloredPath(list.get(i).location());
+                    if (cp == null) {
+                        continue;
+                    }
+                    if (built == null) {
+                        built = new HashMap<>(8);
+                    }
+                    String prev = built.get(cp.base());
+                    if (prev == null) {
+                        built.put(cp.base(), cp.color());
+                    } else if (!prev.equals(multiColor) && !prev.equals(cp.color())) {
+                        built.put(cp.base(), multiColor);
+                    }
+                }
+                byBase = built == null ? Collections.emptyMap() : built;
+                listColorBases.put(list, byBase);
+            } else {
+                byBase = (Map<String, String>) entry;
+            }
+            String color = byBase.get(base);
+            if (color == null) {
+                return false;
+            }
+            return color.equals(multiColor) || !color.equals(outColor);
         }
     }
     //endregion

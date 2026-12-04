@@ -87,6 +87,12 @@ public sealed abstract class Cirrus permits CirrusClient, CirrusServer {
                 tracker.phase("Registering Recipe System Tags")
             );
             plugins.dispatchLogged(
+                plugin -> plugin.registerIngredientResolver(recipeApiRegistry),
+                "Registering Ingredient Resolvers",
+                logger,
+                tracker.phase("Registering Ingredient Resolvers")
+            );
+            plugins.dispatchLogged(
                 plugin -> plugin.registerJeiRecipeTypeBridge(recipeApiRegistry),
                 "Registering JEI Recipe Type Bridges",
                 logger,

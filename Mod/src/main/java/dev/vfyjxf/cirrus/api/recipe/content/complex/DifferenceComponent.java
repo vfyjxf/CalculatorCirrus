@@ -119,6 +119,15 @@ public final class DifferenceComponent implements ComplexContent {
     }
 
     @Override
+    public boolean hasAnyMatchAgainst(ConcreteCandidateLookup lookup) {
+        ContentDomain domain = required.contentDomain();
+        if (domain.isEmpty()) {
+            return false;
+        }
+        return lookup.anyInDomain(domain, stack -> required.satisfy(stack) && !rejected.satisfy(stack));
+    }
+
+    @Override
     public RecipeContentType<? extends RecipeContent> recipeType() {
         return RecipeContentType.COMPLEX;
     }

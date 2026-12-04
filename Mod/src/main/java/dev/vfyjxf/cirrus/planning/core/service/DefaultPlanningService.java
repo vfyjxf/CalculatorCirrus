@@ -1,6 +1,7 @@
 package dev.vfyjxf.cirrus.planning.core.service;
 
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.planning.context.AcquisitionOracle;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.MachineReadiness;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningBudget;
@@ -291,10 +292,17 @@ public final class DefaultPlanningService implements PlanningService {
         List<ProductionPlan> conditionalPlans = new ArrayList<>();
         HumanGuidanceView guidance = request.context().guidance();
 
+        AcquisitionOracle verifierOracleOverride = null;
+        if (!cone.dormantResources.isEmpty()
+                && request.context().acquisitionOracle() instanceof DefaultAcquisitionOracle dao) {
+            verifierOracleOverride = dao.withDormantResources(cone.dormantResources);
+        }
         String firstVerifierViolation = null;
         List<String> verifierRejections = new ArrayList<>();
         for (ProductionPlan raw : rawCandidates) {
-            var cert = verifier.verify(raw, request);
+            var cert = (verifierOracleOverride != null && verifier instanceof DefaultPlanVerifier dpv)
+                    ? dpv.verify(raw, request, verifierOracleOverride)
+                    : verifier.verify(raw, request);
             if (!cert.valid()) {
                 if (firstVerifierViolation == null && !cert.violations().isEmpty()) {
                     firstVerifierViolation = cert.violations().get(0);

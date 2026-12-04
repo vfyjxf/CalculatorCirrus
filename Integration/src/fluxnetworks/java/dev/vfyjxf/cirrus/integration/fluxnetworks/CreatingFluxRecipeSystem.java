@@ -106,20 +106,23 @@ public final class CreatingFluxRecipeSystem extends BasicRecipeSystem<CreatingFl
         if (recipe.input().isEmpty() || recipe.output().isEmpty()) {
             return ResolveResult.failed(ResolveError.invalidRecipe);
         }
-        RecipeProjection projection = RecipeProjection.builder(RecipeEntry.of(this, recipe))
+        RecipeProjection.Builder builder = RecipeProjection.builder(RecipeEntry.of(this, recipe))
                 .input(InputContent.fromItemStack(recipe.input()))
                 .namedInput(
                     "crusher_block",
                     InputContent.fromItemStack(new ItemStack(recipe.crusherBlock()), 1, RecipeContent.MIN_CHANCE),
                     ProjectionAttributes.empty(),
                     ProjectionTags.of(ProjectionKeys.Tags.catalyst)
-                )
-                .namedInput(
-                    "base_block",
-                    InputContent.fromItemStack(new ItemStack(recipe.baseBlock()), 1, RecipeContent.MIN_CHANCE),
-                    ProjectionAttributes.empty(),
-                    ProjectionTags.of(ProjectionKeys.Tags.catalyst)
-                )
+                );
+        if (recipe.baseBlock() != Blocks.BEDROCK) {
+            builder.namedInput(
+                "base_block",
+                InputContent.fromItemStack(new ItemStack(recipe.baseBlock()), 1, RecipeContent.MIN_CHANCE),
+                ProjectionAttributes.empty(),
+                ProjectionTags.of(ProjectionKeys.Tags.catalyst)
+            );
+        }
+        RecipeProjection projection = builder
                 .output(OutputContent.fromItemStack(recipe.output()))
                 .build();
         return ResolveResult.resolved(projection);

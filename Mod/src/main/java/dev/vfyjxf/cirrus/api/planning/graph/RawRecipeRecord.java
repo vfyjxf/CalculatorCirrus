@@ -116,7 +116,13 @@ public record RawRecipeRecord(
             }
             recipeValues = Collections.unmodifiableMap(sorted);
         }
-        systemTags = systemTags.isEmpty() ? Set.of() : Collections.unmodifiableSet(new TreeSet<>(systemTags));
+        if (systemTags.isEmpty()) {
+            systemTags = Set.of();
+        } else if (systemTags.size() == 1) {
+            systemTags = Set.of(Objects.requireNonNull(systemTags.iterator().next()));
+        } else {
+            systemTags = Collections.unmodifiableSet(new TreeSet<>(systemTags));
+        }
         canonicalTags = canonicalTags.isEmpty()
                 ? Set.of()
                 : Collections.unmodifiableSet(EnumSet.copyOf(canonicalTags));

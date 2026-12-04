@@ -134,6 +134,16 @@ public final class CompoundContent implements ComplexContent {
     }
 
     @Override
+    public boolean hasAnyMatchAgainst(ConcreteCandidateLookup lookup) {
+        for (InputContent content : contents) {
+            if (content.hasAnyMatchAgainst(lookup)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Override
     public RecipeContentType<? extends RecipeContent> recipeType() {
         return RecipeContentType.COMPLEX;
     }

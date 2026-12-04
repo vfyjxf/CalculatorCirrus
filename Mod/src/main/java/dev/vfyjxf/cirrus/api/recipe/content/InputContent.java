@@ -494,6 +494,18 @@ public sealed interface InputContent extends RecipeContent permits EmptyRecipeCo
     }
 
     /**
+     * Short-circuiting existence check against {@code lookup}, semantically equivalent to
+     * testing whether {@link #resolveAgainst} would emit at least one concrete stack.
+     */
+    default boolean hasAnyMatchAgainst(ConcreteCandidateLookup lookup) {
+        ContentDomain domain = contentDomain();
+        if (domain.isEmpty()) {
+            return false;
+        }
+        return lookup.anyInDomain(domain, this::satisfy);
+    }
+
+    /**
      * Whether routing should preserve this input itself when reporting shortages or
      * generating execution-profile uncertain-stock fallback.
      *

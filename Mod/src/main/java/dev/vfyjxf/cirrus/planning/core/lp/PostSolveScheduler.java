@@ -3001,10 +3001,13 @@ public final class PostSolveScheduler {
                 if (catRoutes != null && !catRoutes.isEmpty()) {
                     catBinds[ci] = catRoutes.get(0).candRes;
                 } else {
-                    int cs = cone.lpCatCandStart[cpos], ce = cone.lpCatCandStart[cpos + 1];
-                    int pick = cone.lpCatCandRes[cs];
+                    int rcs = cone.catCandStart[cpos], rce = cone.catCandStart[cpos + 1];
+                    int[] candArr = rce > rcs ? cone.catCandRes : cone.lpCatCandRes;
+                    int cs = rce > rcs ? rcs : cone.lpCatCandStart[cpos];
+                    int ce = rce > rcs ? rce : cone.lpCatCandStart[cpos + 1];
+                    int pick = candArr[cs];
                     for (int i = cs; i < ce; i++) {
-                        int cu = cone.lpCatCandRes[i];
+                        int cu = candArr[i];
                         if (availStock[cu] > 0L) {
                             pick = cu;
                             break;

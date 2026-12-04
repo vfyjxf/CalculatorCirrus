@@ -7,7 +7,6 @@ import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -20,6 +19,10 @@ import java.util.Set;
  * concrete outputs into the universe until EVERY deferred predicate slot of that recipe is
  * satisfied by at least one real concrete stack in the current universe. Dead/unsatisfiable
  * complex recipes therefore cannot pollute downstream predicate recipes with phantom outputs.
+ *
+ * <p>Uses per-slot satisfaction tracking, Wave-0 predicate memoization, short-circuiting domain
+ * probes, and delta-only incremental testing in waves &ge; 1 so newly added stacks never trigger
+ * redundant full-universe rescans.
  */
 public final class PredicateUniversePropagator {
 
@@ -44,29 +47,43 @@ public final class PredicateUniversePropagator {
 
         boolean[] activated = new boolean[n];
         boolean[] impossible = new boolean[n];
+        int[] remainingUnsatisfied = new int[n];
 
-        // Inverted wakeup index: maps (ContentType, baseObject) / wildcard ContentType / unbounded -> waiting recipe indices.
-        Map<ContentType<?>, Map<Object, List<Integer>>> objWaiters = new HashMap<>();
-        Map<ContentType<?>, List<Integer>> typeWaiters = new HashMap<>();
-        List<Integer> unboundedWaiters = new ArrayList<>();
+        // Compute per-slot flat layout so waiters track individual unsatisfied slots (not whole recipes).
+        int totalSlots = 0;
+        for (int i = 0; i < n; i++) {
+            totalSlots += deferred.get(i).predicateInputs().size();
+        }
+        int[] slotRecipe = new int[totalSlots];
+        InputContent[] slotPredicate = new InputContent[totalSlots];
+        ContentDomain[] slotDomain = new ContentDomain[totalSlots];
+        boolean[] slotSatisfied = new boolean[totalSlots];
 
+        int flat = 0;
         for (int i = 0; i < n; i++) {
             DeferredEntry<T> entry = deferred.get(i);
-            ContentDomain combined = ContentDomain.empty();
-            boolean anyImpossibleSlot = false;
-            for (InputContent pred : entry.predicateInputs()) {
+            List<InputContent> preds = entry.predicateInputs();
+            boolean anyImpossible = false;
+            int slotStart = flat;
+            for (int s = 0; s < preds.size(); s++) {
+                InputContent pred = preds.get(s);
                 ContentDomain d = pred.contentDomain();
+                slotRecipe[flat] = i;
+                slotPredicate[flat] = pred;
+                slotDomain[flat] = d;
                 if (d.isEmpty()) {
-                    anyImpossibleSlot = true;
-                    break;
+                    anyImpossible = true;
                 }
-                combined = combined.union(d);
+                flat++;
             }
-            if (anyImpossibleSlot || combined.isEmpty()) {
+            if (anyImpossible) {
                 impossible[i] = true;
-                continue;
+                for (int k = slotStart; k < flat; k++) {
+                    slotSatisfied[k] = true;
+                }
+            } else {
+                remainingUnsatisfied[i] = preds.size();
             }
-            registerWaiter(i, combined, objWaiters, typeWaiters, unboundedWaiters);
         }
 
         int activatedCount = 0;
@@ -74,53 +91,135 @@ public final class PredicateUniversePropagator {
         int waves = 0;
         List<ContentStack<?, ?>> delta = new ArrayList<>();
 
-        // Wave 0: evaluate all non-impossible deferred recipes against the Simple-Seeded universe U0.
+        // Wave 0: evaluate all non-impossible deferred recipes against U0 using short-circuiting probes
+        // and predicate memoization. Only slots that remain UNSATISFIED register in the wakeup index.
         waves++;
+        Map<InputContent, Boolean> wave0Cache = new HashMap<>(Math.min(Math.max(64, totalSlots), 4096));
+        Map<ContentType<?>, Map<Object, List<Integer>>> objWaiters = new HashMap<>();
+        Map<ContentType<?>, List<Integer>> typeWaiters = new HashMap<>();
+        List<Integer> unboundedWaiters = new ArrayList<>();
+
+        int curSlot = 0;
         for (int i = 0; i < n; i++) {
+            DeferredEntry<T> entry = deferred.get(i);
+            int pCount = entry.predicateInputs().size();
             if (impossible[i]) {
+                curSlot += pCount;
                 continue;
             }
-            DeferredEntry<T> entry = deferred.get(i);
-            if (allSlotsSatisfied(entry.predicateInputs(), universe)) {
+            int unsat = 0;
+            for (int s = 0; s < pCount; s++) {
+                int slotId = curSlot + s;
+                InputContent pred = slotPredicate[slotId];
+                Boolean cached = wave0Cache.get(pred);
+                boolean matched;
+                if (cached != null) {
+                    matched = cached;
+                } else {
+                    matched = universe.hasAnySatisfying(pred);
+                    wave0Cache.put(pred, matched);
+                }
+                if (matched) {
+                    slotSatisfied[slotId] = true;
+                } else {
+                    unsat++;
+                }
+            }
+            remainingUnsatisfied[i] = unsat;
+            if (unsat == 0) {
                 activated[i] = true;
                 activatedCount++;
                 addedOutputs += releaseOutputs(entry.concreteOutputs(), universe, delta);
+            } else {
+                for (int s = 0; s < pCount; s++) {
+                    int slotId = curSlot + s;
+                    if (!slotSatisfied[slotId]) {
+                        registerWaiter(slotId, slotDomain[slotId], objWaiters, typeWaiters, unboundedWaiters);
+                    }
+                }
             }
+            curSlot += pCount;
         }
+        wave0Cache.clear();
 
-        // Incremental fixed-point loop: only wake pending recipes whose ContentDomain overlaps delta.
+        // Incremental fixed-point loop: since every unsatisfied slot already returned false on all of U_{k-1},
+        // it can ONLY become satisfied in wave k by a concrete stack newly introduced in delta.
         while (!delta.isEmpty()) {
             waves++;
-            Set<Integer> woken = new LinkedHashSet<>();
-            for (ContentStack<?, ?> stack : delta) {
+            List<ContentStack<?, ?>> nextDelta = new ArrayList<>();
+            Map<InputContent, Boolean> perStackCache = new HashMap<>(32);
+            for (int di = 0; di < delta.size(); di++) {
+                ContentStack<?, ?> stack = delta.get(di);
+                perStackCache.clear();
                 ContentType<?> type = stack.contentType();
                 Object baseObj = stack.content();
                 Map<Object, List<Integer>> byObj = objWaiters.get(type);
                 if (byObj != null && baseObj != null) {
                     List<Integer> list = byObj.get(baseObj);
                     if (list != null) {
-                        woken.addAll(list);
+                        for (int wi = 0; wi < list.size(); wi++) {
+                            int res = testWaitingSlot(
+                                list.get(wi),
+                                stack,
+                                deferred,
+                                slotRecipe,
+                                slotPredicate,
+                                slotSatisfied,
+                                remainingUnsatisfied,
+                                activated,
+                                perStackCache,
+                                universe,
+                                nextDelta
+                            );
+                            if (res >= 0) {
+                                activatedCount++;
+                                addedOutputs += res;
+                            }
+                        }
                     }
                 }
                 List<Integer> tw = typeWaiters.get(type);
                 if (tw != null) {
-                    woken.addAll(tw);
+                    for (int wi = 0; wi < tw.size(); wi++) {
+                        int res = testWaitingSlot(
+                            tw.get(wi),
+                            stack,
+                            deferred,
+                            slotRecipe,
+                            slotPredicate,
+                            slotSatisfied,
+                            remainingUnsatisfied,
+                            activated,
+                            perStackCache,
+                            universe,
+                            nextDelta
+                        );
+                        if (res >= 0) {
+                            activatedCount++;
+                            addedOutputs += res;
+                        }
+                    }
                 }
                 if (!unboundedWaiters.isEmpty()) {
-                    woken.addAll(unboundedWaiters);
-                }
-            }
-
-            List<ContentStack<?, ?>> nextDelta = new ArrayList<>();
-            for (int idx : woken) {
-                if (activated[idx] || impossible[idx]) {
-                    continue;
-                }
-                DeferredEntry<T> entry = deferred.get(idx);
-                if (allSlotsSatisfied(entry.predicateInputs(), universe)) {
-                    activated[idx] = true;
-                    activatedCount++;
-                    addedOutputs += releaseOutputs(entry.concreteOutputs(), universe, nextDelta);
+                    for (int wi = 0; wi < unboundedWaiters.size(); wi++) {
+                        int res = testWaitingSlot(
+                            unboundedWaiters.get(wi),
+                            stack,
+                            deferred,
+                            slotRecipe,
+                            slotPredicate,
+                            slotSatisfied,
+                            remainingUnsatisfied,
+                            activated,
+                            perStackCache,
+                            universe,
+                            nextDelta
+                        );
+                        if (res >= 0) {
+                            activatedCount++;
+                            addedOutputs += res;
+                        }
+                    }
                 }
             }
             delta = nextDelta;
@@ -129,15 +228,66 @@ public final class PredicateUniversePropagator {
         return new PropagationStats(n, activatedCount, waves, addedOutputs);
     }
 
+    /**
+     * Tests a single waiting unsatisfied slot against a single newly added concrete stack.
+     * Returns {@code -1} if the owning recipe did not activate on this step, or the number of
+     * newly released concrete outputs (&ge; 0) if this step activated the owning recipe.
+     */
+    private static <T> int testWaitingSlot(
+        int slotId,
+        ContentStack<?, ?> stack,
+        List<DeferredEntry<T>> deferred,
+        int[] slotRecipe,
+        InputContent[] slotPredicate,
+        boolean[] slotSatisfied,
+        int[] remainingUnsatisfied,
+        boolean[] activated,
+        Map<InputContent, Boolean> perStackCache,
+        ConcreteStackIndex universe,
+        List<ContentStack<?, ?>> nextDelta
+    ) {
+        if (slotSatisfied[slotId]) {
+            return -1;
+        }
+        int recipeIdx = slotRecipe[slotId];
+        if (activated[recipeIdx]) {
+            slotSatisfied[slotId] = true;
+            return -1;
+        }
+        InputContent pred = slotPredicate[slotId];
+        Boolean cached = perStackCache.get(pred);
+        boolean matched;
+        if (cached != null) {
+            matched = cached;
+        } else {
+            try {
+                matched = pred.satisfy(stack);
+            } catch (RuntimeException | LinkageError ignored) {
+                matched = false;
+            }
+            perStackCache.put(pred, matched);
+        }
+        if (!matched) {
+            return -1;
+        }
+        slotSatisfied[slotId] = true;
+        int rem = --remainingUnsatisfied[recipeIdx];
+        if (rem > 0) {
+            return -1;
+        }
+        activated[recipeIdx] = true;
+        return releaseOutputs(deferred.get(recipeIdx).concreteOutputs(), universe, nextDelta);
+    }
+
     private static void registerWaiter(
-        int recipeIdx,
+        int slotId,
         ContentDomain domain,
         Map<ContentType<?>, Map<Object, List<Integer>>> objWaiters,
         Map<ContentType<?>, List<Integer>> typeWaiters,
         List<Integer> unboundedWaiters
     ) {
         if (domain instanceof ContentDomain.Unbounded) {
-            unboundedWaiters.add(recipeIdx);
+            unboundedWaiters.add(slotId);
             return;
         }
         if (domain instanceof ContentDomain.ByType byType) {
@@ -145,24 +295,15 @@ public final class PredicateUniversePropagator {
                 ContentType<?> type = e.getKey();
                 Set<Object> objs = e.getValue();
                 if (objs == null) {
-                    typeWaiters.computeIfAbsent(type, k -> new ArrayList<>()).add(recipeIdx);
+                    typeWaiters.computeIfAbsent(type, k -> new ArrayList<>()).add(slotId);
                 } else {
                     Map<Object, List<Integer>> map = objWaiters.computeIfAbsent(type, k -> new HashMap<>());
                     for (Object obj : objs) {
-                        map.computeIfAbsent(obj, k -> new ArrayList<>(2)).add(recipeIdx);
+                        map.computeIfAbsent(obj, k -> new ArrayList<>(2)).add(slotId);
                     }
                 }
             }
         }
-    }
-
-    private static boolean allSlotsSatisfied(List<InputContent> predicateInputs, ConcreteStackIndex universe) {
-        for (InputContent pred : predicateInputs) {
-            if (!universe.hasAnySatisfying(pred)) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private static int releaseOutputs(
@@ -171,8 +312,8 @@ public final class PredicateUniversePropagator {
         List<ContentStack<?, ?>> delta
     ) {
         int added = 0;
-        for (ContentStack<?, ?> out : outputs) {
-            ContentStack<?, ?> inserted = universe.addIncremental(out);
+        for (int i = 0; i < outputs.size(); i++) {
+            ContentStack<?, ?> inserted = universe.addIncremental(outputs.get(i));
             if (inserted != null) {
                 delta.add(inserted);
                 added++;

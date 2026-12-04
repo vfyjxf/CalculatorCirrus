@@ -398,10 +398,10 @@ public final class ConeLpBuilder {
                     }
                     for (int cpos = cone.catStart[r]; cpos < cone.catStart[r + 1]; cpos++) {
                         if (cone.catDurCost[cpos] > 0 && cone.catMaxDur[cpos] > 0) {
-                            int cs = cone.lpCatCandStart[cpos];
-                            int ce = cone.lpCatCandStart[cpos + 1];
+                            int cs = cone.catCandStart[cpos];
+                            int ce = cone.catCandStart[cpos + 1];
                             for (int c = cs; c < ce; c++) {
-                                int cu = cone.lpCatCandRes[c];
+                                int cu = cone.catCandRes[c];
                                 if (!inSubRes[cu]) {
                                     inSubRes[cu] = true;
                                     rowNeeded[cu] = true;
@@ -514,14 +514,14 @@ public final class ConeLpBuilder {
             if (!slotsOk) continue;
 
             for (int cpos = cone.catStart[r]; cpos < cone.catStart[r + 1]; cpos++) {
-                int cs = cone.lpCatCandStart[cpos];
-                int ce = cone.lpCatCandStart[cpos + 1];
+                int cs = cone.catCandStart[cpos];
+                int ce = cone.catCandStart[cpos + 1];
                 if (ce <= cs) {
                     slotsOk = false;
                     break;
                 }
                 if (cone.catDurCost[cpos] > 0 && cone.catMaxDur[cpos] > 0 && ce - cs > 1) {
-                    int[] cands = Arrays.copyOfRange(cone.lpCatCandRes, cs, ce);
+                    int[] cands = Arrays.copyOfRange(cone.catCandRes, cs, ce);
                     Arrays.sort(cands);
                     int poolIdx = registerTagPool(null, cands, activeResCount, poolByKey, tagPoolsList);
                     catSlotToTagPool[cpos] = poolIdx;
@@ -627,12 +627,12 @@ public final class ConeLpBuilder {
             for (int cpos = cone.catStart[r]; cpos < cone.catStart[r + 1]; cpos++) {
                 int dur = cone.catDurCost[cpos];
                 int maxDur = cone.catMaxDur[cpos];
-                int cs = cone.lpCatCandStart[cpos];
-                int ce = cone.lpCatCandStart[cpos + 1];
+                int cs = cone.catCandStart[cpos];
+                int ce = cone.catCandStart[cpos + 1];
                 if (dur > 0 && maxDur > 0) {
                     double wear = (double) dur / (double) maxDur;
                     int poolIdx = catSlotToTagPool[cpos];
-                    int row = poolIdx >= 0 ? (activeResCount + poolIdx) : resToRow[cone.lpCatCandRes[cs]];
+                    int row = poolIdx >= 0 ? (activeResCount + poolIdx) : resToRow[cone.catCandRes[cs]];
                     if (row >= 0) {
                         if (rowMark[row] != markEpoch) {
                             if (accLen == accRows.length) {
@@ -650,9 +650,9 @@ public final class ConeLpBuilder {
                     }
                 } else {
                     boolean anyStocked = false;
-                    int bestCand = cone.lpCatCandRes[cs];
+                    int bestCand = cone.catCandRes[cs];
                     for (int i = cs; i < ce; i++) {
-                        int cu = cone.lpCatCandRes[i];
+                        int cu = cone.catCandRes[i];
                         if (effectiveStock[cu] > 0L) {
                             anyStocked = true;
                             break;
@@ -859,6 +859,7 @@ public final class ConeLpBuilder {
         double[] costs = new double[cols.length];
         double[] hpfScratch = new double[3];
         Map<MachineEntry, Optional<MachineEntry>> machOptCache = new HashMap<>(64);
+        boolean[] catalyticSccCarriers = computeCatalyticSccCarriers(cone);
 
         for (int j = 0; j < cols.length; j++) {
             ColumnMeta cm = cols[j];
@@ -890,10 +891,21 @@ public final class ConeLpBuilder {
                         stockMode,
                         irls,
                         demandScale,
-                        stockRow >= 0 && built.problem().rhs()[stockRow] > 0.0
+                        stockRow >= 0 && built.problem().rhs()[stockRow] > 0.0,
+                        catalyticSccCarriers[cm.primaryId()]
                     );
                 }
-                case acquire -> computeAcquireCost(cm.primaryId(), cone, guidance, weights, irls, delta, demandScale, isWarmRound);
+                case acquire -> computeAcquireCost(
+                    cm.primaryId(),
+                    cone,
+                    guidance,
+                    weights,
+                    irls,
+                    delta,
+                    demandScale,
+                    isWarmRound,
+                    catalyticSccCarriers[cm.primaryId()]
+                );
                 case lineBuffered -> computeLineCost(cm.primaryId(), true, cone, weights, irls, delta, demandScale, isWarmRound);
                 case lineStream -> computeLineCost(cm.primaryId(), false, cone, weights, irls, delta, demandScale, isWarmRound);
                 case tagRoute -> computeTagRouteCost(cm, cone, guidance);
@@ -1021,7 +1033,8 @@ public final class ConeLpBuilder {
         PreferenceModifiers.StockReferenceMode stockMode,
         IrlsState irls,
         long demandScale,
-        boolean isTargetResource
+        boolean isTargetResource,
+        boolean catalyticSccCarrier
     ) {
         ComponentStackKey rk = cone.resKeys[u];
         boolean isProtected = inv.isProtectedFromGenericTag(rk);
@@ -1032,7 +1045,7 @@ public final class ConeLpBuilder {
 
         double refUnit = 0.0;
         AcquisitionOption opt = cone.acquireOption[u];
-        if (!isTargetResource && isCatalyticSccCarrier(cone, u)) {
+        if (!isTargetResource && catalyticSccCarrier) {
             // Preserve non-target catalytic loop carriers in stock so the LP closes long regeneration cycles
             // (e.g. 5-step to 12+ step acid loops) cleanly instead of destroying the working seed.
             return 5_000.0 / StepCosts.unitScale(rk);
@@ -1058,27 +1071,34 @@ public final class ConeLpBuilder {
         return Math.max(5e-5 / StepCosts.unitScale(rk), cost);
     }
 
-    private static boolean isCatalyticSccCarrier(ConeModel cone, int u) {
-        if (cone.bestLine[u] != null || cone.freeBase[u]) {
-            return false;
-        }
-        AcquisitionOption opt = cone.acquireOption[u];
-        if (opt != null && !DefaultAcquisitionOracle.keyNaturalLeaf.equals(opt.translationKey())) {
-            return false;
-        }
+    private static boolean[] computeCatalyticSccCarriers(ConeModel cone) {
+        boolean[] carriers = new boolean[cone.nodeCount];
         var scc = cone.graph.sccTopology();
-        if (scc == null || !scc.isInNonTrivialScc(cone.resKeys[u])) {
-            return false;
+        if (scc == null) {
+            return carriers;
         }
+        boolean[] hasNonReversibleProd = new boolean[cone.nodeCount];
         for (int r = 0; r < cone.recipeCount; r++) {
-            if (!cone.lpRecActive[r] || cone.recObjects[r].isReversibleConversion()) continue;
+            if (!cone.lpRecActive[r] || cone.recObjects[r].isReversibleConversion()) {
+                continue;
+            }
             for (int oi = cone.outStart[r]; oi < cone.outStart[r + 1]; oi++) {
-                if (cone.outRes[oi] == u) {
-                    return true;
-                }
+                hasNonReversibleProd[cone.outRes[oi]] = true;
             }
         }
-        return false;
+        for (int u = 0; u < cone.nodeCount; u++) {
+            if (!hasNonReversibleProd[u] || cone.bestLine[u] != null || cone.freeBase[u]) {
+                continue;
+            }
+            AcquisitionOption opt = cone.acquireOption[u];
+            if (opt != null && !DefaultAcquisitionOracle.keyNaturalLeaf.equals(opt.translationKey())) {
+                continue;
+            }
+            if (scc.isInNonTrivialScc(cone.resKeys[u])) {
+                carriers[u] = true;
+            }
+        }
+        return carriers;
     }
 
     private static double computeAcquireCost(
@@ -1089,7 +1109,8 @@ public final class ConeLpBuilder {
         IrlsState irls,
         double delta,
         long demandScale,
-        boolean isWarmRound
+        boolean isWarmRound,
+        boolean catalyticSccCarrier
     ) {
         ComponentStackKey rk = cone.resKeys[u];
         double invScale = 1.0 / StepCosts.unitScale(rk);
@@ -1129,7 +1150,7 @@ public final class ConeLpBuilder {
         }
         double amortizedTrip = (fixedTripScalar / tripDenom) * invScale;
         double total = (varScalar + amortizedTrip) * guidance.resourceSoftMultiplier(rk);
-        if (DefaultAcquisitionOracle.keyNaturalLeaf.equals(opt.translationKey()) && isCatalyticSccCarrier(cone, u)) {
+        if (DefaultAcquisitionOracle.keyNaturalLeaf.equals(opt.translationKey()) && catalyticSccCarrier) {
             // Topology-fallback leaf gather on a non-reversible SCC carrier should not undercut
             // regenerating the catalytic cycle; it remains available for one-time seed bootstrap.
             total += 500.0 * invScale;

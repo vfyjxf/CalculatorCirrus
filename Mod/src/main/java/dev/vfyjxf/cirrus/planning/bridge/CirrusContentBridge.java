@@ -38,7 +38,9 @@ import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.material.Fluid;
+import net.minecraft.world.level.material.Fluids;
 import net.neoforged.neoforge.fluids.FluidStack;
 import org.jspecify.annotations.Nullable;
 
@@ -53,6 +55,49 @@ import java.util.function.Consumer;
 public final class CirrusContentBridge {
 
     private CirrusContentBridge() {}
+
+    /**
+     * Thread-safe per-capture interner that deduplicates tag expansions, deferred predicate
+     * candidate lists, and predicate wrappers across all parallel capture chunks so downstream
+     * normalizer and compiler stages receive shared immutable list instances.
+     */
+    public static final class CaptureInterner {
+        private static final List<ComponentStackKey> emptyTagSentinel = List.of();
+        private final ConcurrentHashMap<TagKey<?>, List<ComponentStackKey>> tagCandidates = new ConcurrentHashMap<>(512);
+        private final ConcurrentHashMap<InputContent, List<ComponentStackKey>> predicateCandidates = new ConcurrentHashMap<>(256);
+        private final ConcurrentHashMap<InputContent, SlotResourcePredicate> slotPredicates = new ConcurrentHashMap<>(256);
+
+        @Nullable
+        List<ComponentStackKey> getTagCandidates(TagKey<?> tagKey) {
+            return tagCandidates.get(tagKey);
+        }
+
+        List<ComponentStackKey> putTagCandidates(TagKey<?> tagKey, List<ComponentStackKey> candidates) {
+            List<ComponentStackKey> val = candidates.isEmpty() ? emptyTagSentinel : candidates;
+            List<ComponentStackKey> prev = tagCandidates.putIfAbsent(tagKey, val);
+            return prev != null ? prev : val;
+        }
+
+        List<ComponentStackKey> resolveCandidates(InputContent predicate, ConcreteStackIndex universe) {
+            List<ComponentStackKey> cached = predicateCandidates.get(predicate);
+            if (cached != null) {
+                return cached;
+            }
+            List<ComponentStackKey> computed = universe.findSatisfying(predicate);
+            List<ComponentStackKey> prev = predicateCandidates.putIfAbsent(predicate, computed);
+            return prev != null ? prev : computed;
+        }
+
+        SlotResourcePredicate internSlotPredicate(InputContent predicate) {
+            SlotResourcePredicate cached = slotPredicates.get(predicate);
+            if (cached != null) {
+                return cached;
+            }
+            SlotResourcePredicate created = asSlotPredicate(predicate);
+            SlotResourcePredicate prev = slotPredicates.putIfAbsent(predicate, created);
+            return prev != null ? prev : created;
+        }
+    }
 
     public record DeferredPredicateSlot(
         InputContent predicateInput,
@@ -118,6 +163,18 @@ public final class CirrusContentBridge {
         if (stack == null || stack.isEmpty()) {
             return Optional.empty();
         }
+        if (stack.content() instanceof Fluid fluid) {
+            Fluid source = canonicalSourceFluid(fluid);
+            if (source == null) {
+                return Optional.empty();
+            }
+            if (source != fluid) {
+                if (stack.value() instanceof FluidStack fs) {
+                    return toKey(fs);
+                }
+                return Optional.of(ComponentStackKey.ofFluid(source));
+            }
+        }
         return Optional.of(ComponentStackKey.ofNormalized(stack));
     }
 
@@ -126,10 +183,48 @@ public final class CirrusContentBridge {
     }
 
     public static Optional<ComponentStackKey> toKey(@Nullable FluidStack stack) {
+        if (stack == null || stack.isEmpty()) {
+            return Optional.empty();
+        }
+        Fluid fluid = stack.getFluid();
+        Fluid source = canonicalSourceFluid(fluid);
+        if (source == null) {
+            return Optional.empty();
+        }
+        if (source != fluid) {
+            FluidStack normalized = new FluidStack(source.builtInRegistryHolder(), 1, stack.getComponentsPatch());
+            return ComponentStackKey.fromFluidStack(normalized);
+        }
         return ComponentStackKey.fromFluidStack(stack);
     }
 
+    static boolean isNonSourceFlowingFluid(@Nullable Fluid fluid) {
+        return fluid instanceof FlowingFluid flowing && !flowing.isSource(flowing.defaultFluidState());
+    }
+
+    static @Nullable Fluid canonicalSourceFluid(@Nullable Fluid fluid) {
+        if (fluid == null || fluid == Fluids.EMPTY) {
+            return null;
+        }
+        if (fluid instanceof FlowingFluid flowing && !flowing.isSource(flowing.defaultFluidState())) {
+            Fluid source = flowing.getSource();
+            if (source == null || source == Fluids.EMPTY) {
+                return null;
+            }
+            return source;
+        }
+        return fluid;
+    }
+
     public static InputMapping mapInput(@Nullable InputContent input, int durabilityCost) {
+        return mapInput(input, durabilityCost, (CaptureInterner) null);
+    }
+
+    public static InputMapping mapInput(
+        @Nullable InputContent input,
+        int durabilityCost,
+        @Nullable CaptureInterner interner
+    ) {
         if (input == null || input.isEmpty() || input instanceof EmptyRecipeContent) {
             return InputMapping.empty();
         }
@@ -150,7 +245,7 @@ public final class CirrusContentBridge {
 
         if (input instanceof DurabilityContent durabilityContent) {
             int effectiveCost = Math.max(durabilityCost, durabilityContent.durabilityCost());
-            InputMapping base = mapInput(durabilityContent.ingredient(), 0);
+            InputMapping base = mapInput(durabilityContent.ingredient(), 0, interner);
             if (base.dropReason() != null) {
                 return base;
             }
@@ -195,7 +290,7 @@ public final class CirrusContentBridge {
         }
 
         if (input instanceof EnergyToolContent energyTool) {
-            InputMapping base = mapInput(energyTool.ingredient(), 0);
+            InputMapping base = mapInput(energyTool.ingredient(), 0, interner);
             if (base.dropReason() != null) {
                 return base;
             }
@@ -259,7 +354,11 @@ public final class CirrusContentBridge {
                 return InputMapping.dropped(DropReason.invalidStack);
             }
             SlotMatchMode mode = modeOpt.get();
-            ComponentStackKey key = ComponentStackKey.ofNormalized(rawStack);
+            Optional<ComponentStackKey> keyOpt = toConcreteKey(rawStack);
+            if (keyOpt.isEmpty()) {
+                return InputMapping.dropped(DropReason.invalidStack);
+            }
+            ComponentStackKey key = keyOpt.get();
             if (mode == SlotMatchMode.identity) {
                 key = key.withoutComponents();
             }
@@ -284,7 +383,7 @@ public final class CirrusContentBridge {
         }
 
         if (input instanceof TagStackContent<?> tagContent) {
-            return mapTagInput(tagContent, amount, catalyst);
+            return mapTagInput(tagContent, amount, catalyst, interner);
         }
 
         if (input instanceof StackListContent listContent) {
@@ -343,10 +442,23 @@ public final class CirrusContentBridge {
         DeferredPredicateSlot deferred,
         ConcreteStackIndex universe
     ) {
+        return resolveDeferredPredicate(deferred, universe, null);
+    }
+
+    public static InputMapping resolveDeferredPredicate(
+        DeferredPredicateSlot deferred,
+        ConcreteStackIndex universe,
+        @Nullable CaptureInterner interner
+    ) {
         Objects.requireNonNull(deferred, "deferred");
         Objects.requireNonNull(universe, "universe");
-        List<ComponentStackKey> candidates = universe.findSatisfying(deferred.predicateInput());
-        SlotResourcePredicate predicate = asSlotPredicate(deferred.predicateInput());
+        InputContent predInput = deferred.predicateInput();
+        List<ComponentStackKey> candidates = interner != null
+                ? interner.resolveCandidates(predInput, universe)
+                : universe.findSatisfying(predInput);
+        SlotResourcePredicate predicate = interner != null
+                ? interner.internSlotPredicate(predInput)
+                : asSlotPredicate(predInput);
         return buildPredicateInput(
             candidates,
             deferred.amount(),
@@ -634,9 +746,12 @@ public final class CirrusContentBridge {
             if (value == null || contentType.isEmpty(value)) {
                 continue;
             }
+            if (value instanceof FlowingFluid flowing && !flowing.isSource(flowing.defaultFluidState())) {
+                continue;
+            }
             ContentStack<T, S> stack = ContentStack.fromContent(stackType, value, 1L);
             if (!stack.isEmpty()) {
-                out.add(ComponentStackKey.ofNormalized(stack));
+                toConcreteKey(stack).ifPresent(out::add);
             }
         }
     }
@@ -679,8 +794,22 @@ public final class CirrusContentBridge {
     }
 
     @SuppressWarnings("unchecked")
-    private static <T, S> InputMapping mapTagInput(TagStackContent<T> tag, long amount, boolean catalyst) {
+    private static <T, S> InputMapping mapTagInput(
+        TagStackContent<T> tag,
+        long amount,
+        boolean catalyst,
+        @Nullable CaptureInterner interner
+    ) {
         TagKey<T> tagKey = tag.tagKey();
+        if (interner != null) {
+            List<ComponentStackKey> cached = interner.getTagCandidates(tagKey);
+            if (cached != null) {
+                if (cached.isEmpty()) {
+                    return InputMapping.dropped(DropReason.emptySlotCandidates);
+                }
+                return buildListInput(Optional.of(tagKey), cached, amount, catalyst);
+            }
+        }
         ContentType<T> contentType = tag.contentType();
         @Nullable
         StackType<T, S> stackType = null;
@@ -696,10 +825,17 @@ public final class CirrusContentBridge {
             if (value == null || contentType.isEmpty(value)) {
                 continue;
             }
+            if (value instanceof Fluid fluid) {
+                Fluid source = canonicalSourceFluid(fluid);
+                if (source == null) {
+                    continue;
+                }
+                value = (T) source;
+            }
             if (stackType != null) {
                 ContentStack<T, S> stack = ContentStack.fromContent(stackType, value, 1L);
                 if (!stack.isEmpty()) {
-                    candidates.add(ComponentStackKey.ofNormalized(stack));
+                    toConcreteKey(stack).ifPresent(candidates::add);
                 }
             } else if (value instanceof Item item && !item.getDefaultInstance().isEmpty()) {
                 candidates.add(ComponentStackKey.ofItem(item));
@@ -707,10 +843,14 @@ public final class CirrusContentBridge {
                 candidates.add(ComponentStackKey.ofFluid(fluid));
             }
         }
-        if (candidates.isEmpty()) {
+        List<ComponentStackKey> frozen = candidates.isEmpty() ? List.of() : List.copyOf(candidates);
+        if (interner != null) {
+            frozen = interner.putTagCandidates(tagKey, frozen);
+        }
+        if (frozen.isEmpty()) {
             return InputMapping.dropped(DropReason.emptySlotCandidates);
         }
-        return buildListInput(Optional.of(tagKey), List.copyOf(candidates), amount, catalyst);
+        return buildListInput(Optional.of(tagKey), frozen, amount, catalyst);
     }
 
     private static <T, S> InputMapping mapTypedStackListInput(

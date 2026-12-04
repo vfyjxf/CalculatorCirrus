@@ -117,12 +117,12 @@ public class CraftingRecipeSystem extends BasicVanillaSystem<CraftingRecipe> {
         if (items.length == 0) {
             return ItemStack.EMPTY;
         }
-        ItemStack firstRemainder = items[0].getCraftingRemainingItem();
+        ItemStack firstRemainder = safeContainerRemainder(items[0]);
         if (firstRemainder.isEmpty()) {
             return ItemStack.EMPTY;
         }
         for (int i = 1; i < items.length; i++) {
-            ItemStack nextRemainder = items[i].getCraftingRemainingItem();
+            ItemStack nextRemainder = safeContainerRemainder(items[i]);
             if (nextRemainder.isEmpty()
                     || !ItemStack.isSameItemSameComponents(firstRemainder, nextRemainder)
                     || firstRemainder.getCount() != nextRemainder.getCount()) {
@@ -130,6 +130,28 @@ public class CraftingRecipeSystem extends BasicVanillaSystem<CraftingRecipe> {
             }
         }
         return firstRemainder.copy();
+    }
+
+    static ItemStack safeContainerRemainder(ItemStack source) {
+        if (source.isEmpty()) {
+            return ItemStack.EMPTY;
+        }
+        ItemStack probe = source.copy();
+        ItemStack remainder;
+        try {
+            remainder = probe.getCraftingRemainingItem();
+        } catch (RuntimeException ignored) {
+            return ItemStack.EMPTY;
+        }
+        if (remainder.isEmpty()) {
+            return ItemStack.EMPTY;
+        }
+        if (ItemStack.isSameItem(remainder, source)
+                && source.isDamageableItem()
+                && remainder.getDamageValue() != source.getDamageValue()) {
+            return ItemStack.EMPTY;
+        }
+        return remainder;
     }
 
     private static void addMerged(List<ItemStack> merged, ItemStack addition) {

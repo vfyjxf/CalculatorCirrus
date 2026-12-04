@@ -84,6 +84,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
     private final Set<ComponentStackKey> unresolvedOutputs;
     private final Set<ComponentStackKey> dormantResources;
     private final Map<ComponentStackKey, Long> uncertifiedHandYield;
+    private final Set<ComponentStackKey> orphanedTagDuplicates;
     private final BaseBoundarySnapshot baseBoundary;
     private final @Nullable HumanGuidanceView guidance;
     private final List<AcquisitionEstimatorSpi> estimatorSpis;
@@ -127,9 +128,19 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         this.producibleResources = graph.allProducibleResources();
         this.unresolvedOutputs = graph.unresolvedOutputs();
         this.baseBoundary = baseBoundary == null ? BaseBoundarySnapshot.empty : baseBoundary;
-        this.sourcePackingLeaves = allowFallbackLeafGather
-                ? computeClosedSourceSccLeaves(graph, this.baseBoundary, this.unresolvedOutputs)
-                : Set.of();
+        if (allowFallbackLeafGather) {
+            Set<ComponentStackKey> verifiedOrphans = new HashSet<>();
+            this.sourcePackingLeaves = computeClosedSourceSccLeaves(
+                graph,
+                this.baseBoundary,
+                this.unresolvedOutputs,
+                verifiedOrphans
+            );
+            this.orphanedTagDuplicates = verifiedOrphans.isEmpty() ? Set.of() : Set.copyOf(verifiedOrphans);
+        } else {
+            this.sourcePackingLeaves = Set.of();
+            this.orphanedTagDuplicates = Set.of();
+        }
         this.uncertifiedHandYield = allowFallbackLeafGather && !this.baseBoundary.certifiedNaturalResources().isEmpty()
                 ? computeUncertifiedHandYield(graph, this.baseBoundary, this.producibleResources)
                 : Map.of();
@@ -146,6 +157,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         this.unresolvedOutputs = Set.of();
         this.dormantResources = Set.of();
         this.uncertifiedHandYield = Map.of();
+        this.orphanedTagDuplicates = Set.of();
         this.baseBoundary = BaseBoundarySnapshot.empty;
         this.guidance = null;
         this.estimatorSpis = List.of();
@@ -159,6 +171,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         Set<ComponentStackKey> unresolvedOutputs,
         Set<ComponentStackKey> dormantResources,
         Map<ComponentStackKey, Long> uncertifiedHandYield,
+        Set<ComponentStackKey> orphanedTagDuplicates,
         BaseBoundarySnapshot baseBoundary,
         @Nullable HumanGuidanceView guidance,
         List<AcquisitionEstimatorSpi> estimatorSpis,
@@ -170,6 +183,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         this.unresolvedOutputs = unresolvedOutputs;
         this.dormantResources = dormantResources;
         this.uncertifiedHandYield = uncertifiedHandYield;
+        this.orphanedTagDuplicates = orphanedTagDuplicates;
         this.baseBoundary = baseBoundary;
         this.guidance = guidance;
         this.estimatorSpis = estimatorSpis;
@@ -252,15 +266,80 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
      * acquired externally. Single-node self-duplicating loops (e.g., smithing templates) and
      * downstream target SCCs (e.g., {@code atm_star}) are never admitted.
      */
+    private static Map<ComponentStackKey, Set<ComponentStackKey>> computeCandidateOrphanTagSiblings(
+        CompiledRecipeGraph graph,
+        BaseBoundarySnapshot boundary,
+        Set<ComponentStackKey> producible
+    ) {
+        if (boundary.certifiedNaturalResources().isEmpty()) {
+            return Map.of();
+        }
+        Map<ComponentStackKey, Set<ComponentStackKey>> orphanToSiblings = new HashMap<>();
+        int count = graph.stats().compiledRecipes();
+        for (int cid = 0; cid < count; cid++) {
+            CompiledRecipe r = graph.recipeByCompactId(cid).orElse(null);
+            if (r == null || graph.admissionOf(r.key().systemId()) == SystemAdmission.optInOnly) {
+                continue;
+            }
+            for (InputSlot slot : r.inputs()) {
+                if (slot.tagKey().isEmpty() || slot.candidates().size() < 2) {
+                    continue;
+                }
+                String tagPath = slot.tagKey().get().location().getPath();
+                if (!isCraftedUnificationTagPath(tagPath)) {
+                    continue;
+                }
+                List<ComponentStackKey> prodSiblings = null;
+                for (ComponentStackKey cand : slot.candidates()) {
+                    if (producible.contains(cand)) {
+                        if (prodSiblings == null) {
+                            prodSiblings = new ArrayList<>(2);
+                        }
+                        prodSiblings.add(cand);
+                    }
+                }
+                if (prodSiblings == null) {
+                    continue;
+                }
+                for (ComponentStackKey cand : slot.candidates()) {
+                    if (!producible.contains(cand)
+                            && !boundary.isCertifiedNatural(cand)
+                            && boundary.activeContractFor(cand).filter(c -> c.capacityLimit() > 0L).isEmpty()) {
+                        orphanToSiblings.computeIfAbsent(cand, ignored -> new HashSet<>()).addAll(prodSiblings);
+                    }
+                }
+            }
+        }
+        return orphanToSiblings;
+    }
+
+    private static boolean isCraftedUnificationTagPath(String path) {
+        return path.startsWith("storage_blocks/")
+                || path.startsWith("gears/")
+                || path.startsWith("ingots/")
+                || path.startsWith("plates/")
+                || path.startsWith("dusts/")
+                || path.startsWith("nuggets/")
+                || path.startsWith("rods/")
+                || path.startsWith("wires/")
+                || path.startsWith("alloys/");
+    }
+
     private static Set<ComponentStackKey> computeClosedSourceSccLeaves(
         CompiledRecipeGraph graph,
         BaseBoundarySnapshot boundary,
-        Set<ComponentStackKey> unresolvedOutputs
+        Set<ComponentStackKey> unresolvedOutputs,
+        Set<ComponentStackKey> verifiedOrphansOut
     ) {
         Set<ComponentStackKey> producible = graph.allProducibleResources();
         if (producible.isEmpty()) {
             return Set.of();
         }
+        Map<ComponentStackKey, Set<ComponentStackKey>> candidateOrphans = computeCandidateOrphanTagSiblings(
+            graph,
+            boundary,
+            producible
+        );
 
         // 1. Collect all unique enabled recipes and index all referenced resources.
         Map<Integer, CompiledRecipe> enabledById = new HashMap<>();
@@ -319,7 +398,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
             }
             boolean isContract = boundary.activeContractFor(k).filter(c -> c.capacityLimit() > 0L).isPresent();
             boolean isNatural = boundary.isCertifiedNatural(k);
-            boolean isZeroProdLeaf = !producible.contains(k) && !boundary.isProtectedRare(k);
+            boolean isZeroProdLeaf = !producible.contains(k) && !boundary.isProtectedRare(k) && !candidateOrphans.containsKey(k);
             if (isContract || isNatural || isZeroProdLeaf) {
                 reachable[u] = true;
                 queue.add(u);
@@ -411,6 +490,58 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
                             if (!reachable[v]) {
                                 reachable[v] = true;
                                 queue.add(v);
+                            }
+                        }
+                    }
+                }
+            }
+
+            // On pass 0, verify candidate orphaned tag duplicates: only block those whose tag already has
+            // at least one Horn-SAT-reachable producible sibling; release any unverified candidates as leaves.
+            if (pass == 0 && !candidateOrphans.isEmpty()) {
+                boolean releasedAny = false;
+                for (var entry : candidateOrphans.entrySet()) {
+                    boolean siblingReachable = false;
+                    for (ComponentStackKey sib : entry.getValue()) {
+                        Integer sibId = resToId.get(sib);
+                        if (sibId != null && reachable[sibId]) {
+                            siblingReachable = true;
+                            break;
+                        }
+                    }
+                    if (siblingReachable) {
+                        verifiedOrphansOut.add(entry.getKey());
+                    } else {
+                        Integer candId = resToId.get(entry.getKey());
+                        if (candId != null && !reachable[candId]) {
+                            reachable[candId] = true;
+                            queue.add(candId);
+                            releasedAny = true;
+                        }
+                    }
+                }
+                if (releasedAny) {
+                    while (!queue.isEmpty()) {
+                        int u = queue.poll();
+                        List<Integer> slots = resToSlots.get(u);
+                        if (slots == null) {
+                            continue;
+                        }
+                        for (int sIdx : slots) {
+                            if (slotSatisfied[sIdx]) {
+                                continue;
+                            }
+                            slotSatisfied[sIdx] = true;
+                            int r = slotToRec[sIdx];
+                            if (--unmetSlots[r] == 0) {
+                                CompiledRecipe rec = recipes.get(r);
+                                for (var out : rec.outputs()) {
+                                    int v = Objects.requireNonNull(resToId.get(out.resource()));
+                                    if (!reachable[v]) {
+                                        reachable[v] = true;
+                                        queue.add(v);
+                                    }
+                                }
                             }
                         }
                     }
@@ -819,6 +950,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
             unresolvedOutputs,
             dormantResources,
             uncertifiedHandYield,
+            orphanedTagDuplicates,
             baseBoundary,
             newGuidance,
             estimatorSpis,
@@ -835,6 +967,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
             unresolvedOutputs,
             copy,
             uncertifiedHandYield,
+            orphanedTagDuplicates,
             baseBoundary,
             guidance,
             estimatorSpis,
@@ -850,6 +983,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
             unresolvedOutputs,
             dormantResources,
             uncertifiedHandYield,
+            orphanedTagDuplicates,
             baseBoundary,
             guidance,
             estimatorSpis,
@@ -876,6 +1010,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
             unresolvedOutputs,
             dormantResources,
             uncertifiedHandYield,
+            orphanedTagDuplicates,
             baseBoundary,
             newGuidance,
             sorted,
@@ -1001,6 +1136,19 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         // direct hand-craftable unpacking blocks/tokens like block_steel -> 9 steel_ingot or
         // overworld_prediction -> 8 iron_ingot so they never undercut genuine multi-step crafting).
         if (!baseBoundary.certifiedNaturalResources().isEmpty()) {
+            if (orphanedTagDuplicates.contains(key)) {
+                long yield = Math.max(1L, uncertifiedHandYield.getOrDefault(key, 1L));
+                return Optional.of(
+                    new AcquisitionOption(
+                        AcquisitionKind.manualGather,
+                        600.0 * yield,
+                        0.0,
+                        1_200.0,
+                        600.0 * yield,
+                        keyNaturalLeaf
+                    )
+                );
+            }
             long yield = uncertifiedHandYield.getOrDefault(key, 1L);
             if (yield >= 2L) {
                 return Optional.of(
