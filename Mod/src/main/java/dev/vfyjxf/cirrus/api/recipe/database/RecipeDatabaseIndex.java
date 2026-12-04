@@ -804,6 +804,7 @@ public final class RecipeDatabaseIndex {
         long resolveStartNanos = System.nanoTime();
         progress.update(BuildPhase.resolvingRecords, 0, items.size());
         StackSearchCache stackSearchCache = new StackSearchCache(stackSearchCacheLimit);
+        ConcurrentHashMap<Namespace, String> namespaceStringCache = new ConcurrentHashMap<>(1024);
         List<JeiNormalizationPatch> activePatches = ModpackGovernanceRegistry.instance().activePatches();
         parallelChunks(items.size(), recordBuildChunk, "cirrus-database-record-", (from, to) -> {
             ArrayList<RecipeDatabaseFailureRegistry.Failure> capturedFailures = new ArrayList<>(1);
@@ -837,6 +838,7 @@ public final class RecipeDatabaseIndex {
                             item.entry(),
                             item.tags(),
                             stackSearchCache,
+                            namespaceStringCache,
                             normalizedTexts,
                             activePatches
                         );
@@ -1161,6 +1163,7 @@ public final class RecipeDatabaseIndex {
         RecipeEntry<?> entry,
         List<Namespace> systemTags,
         StackSearchCache cache,
+        ConcurrentHashMap<Namespace, String> namespaceStringCache,
         NormalizedTextDictionary normalizedTexts,
         List<JeiNormalizationPatch> activePatches
     ) {
@@ -1179,11 +1182,22 @@ public final class RecipeDatabaseIndex {
             systemTags,
             projection,
             cache,
+            namespaceStringCache,
             normalizedTexts,
             activePatches
         );
         return RecordBuildResult
                 .resolved(new RecipeDatabaseRecord(entry, database, searchDocument, projection, systemTags));
+    }
+
+    private static String namespaceString(ConcurrentHashMap<Namespace, String> cache, Namespace namespace) {
+        String cached = cache.get(namespace);
+        if (cached != null) {
+            return cached;
+        }
+        String computed = namespace.toString();
+        String prev = cache.putIfAbsent(namespace, computed);
+        return prev != null ? prev : computed;
     }
 
     private static void recordEmpty(@Nullable ResolveStats stats, WorkItem item, @Nullable ResolveError error) {
@@ -1282,17 +1296,19 @@ public final class RecipeDatabaseIndex {
         List<Namespace> systemTags,
         @Nullable RecipeProjection projection,
         StackSearchCache cache,
+        ConcurrentHashMap<Namespace, String> namespaceStringCache,
         NormalizedTextDictionary normalizedTexts,
         List<JeiNormalizationPatch> activePatches
     ) {
         RecipeDatabaseSearchDocument.Builder builder = RecipeDatabaseSearchDocument.builder(normalizedTexts);
         ResourceLocation id = entry.id();
-        builder.searchableText(CirrusSearchFields.id, id == null ? entry.toString() : id.toString());
+        String idStr = id == null ? null : id.toString();
+        builder.searchableText(CirrusSearchFields.id, idStr == null ? entry.toString() : idStr);
         if (id != null) {
             builder.searchableText(CirrusSearchFields.name, id.getPath());
             builder.text(CirrusSearchFields.mod, id.getNamespace());
         }
-        String systemIdStr = entry.systemId().toString();
+        String systemIdStr = namespaceString(namespaceStringCache, entry.systemId());
         builder.searchableText(CirrusSearchFields.system, systemIdStr);
         builder.text(CirrusSearchFields.db, database.id());
         builder.searchableText(CirrusSearchFields.db, database.name());
@@ -1301,10 +1317,11 @@ public final class RecipeDatabaseIndex {
         builder.text(CirrusSearchFields.context, systemIdStr);
         builder.text(CirrusSearchFields.context, database.kind().name());
         for (Namespace tag : systemTags) {
-            builder.searchableText(CirrusSearchFields.system, tag.toString());
-            builder.text(CirrusSearchFields.tag, tag.toString());
-            builder.text(CirrusSearchFields.profile, tag.toString());
-            builder.text(CirrusSearchFields.context, tag.toString());
+            String tagStr = namespaceString(namespaceStringCache, tag);
+            builder.searchableText(CirrusSearchFields.system, tagStr);
+            builder.text(CirrusSearchFields.tag, tagStr);
+            builder.text(CirrusSearchFields.profile, tagStr);
+            builder.text(CirrusSearchFields.context, tagStr);
         }
         // Canonical governance tags (displayOnly / mirrorDuplicate / active ModpackGovernance patches):
         // filtered recipes stay browsable here while carrying their canonical tag marker.
@@ -1312,13 +1329,13 @@ public final class RecipeDatabaseIndex {
             builder.text(CirrusSearchFields.tag, CanonicalRecipeTag.junkOrDuplicate.id());
         }
         if (!activePatches.isEmpty()) {
-            String recipeIdStr = id == null ? "" : id.toString();
+            String recipeIdStr = idStr == null ? "" : idStr;
             for (JeiNormalizationPatch patch : activePatches) {
                 boolean sysMatch = patch.matchSystemIds().isEmpty() || patch.matchSystemIds().contains(entry.systemId());
                 boolean idMatch = patch.matchRecipeIdSubstring().isEmpty() || recipeIdStr.contains(patch.matchRecipeIdSubstring());
                 if (sysMatch && idMatch && (!patch.matchSystemIds().isEmpty() || !patch.matchRecipeIdSubstring().isEmpty())) {
                     for (Namespace addedSysTag : patch.systemTagsToAdd()) {
-                        builder.text(CirrusSearchFields.tag, addedSysTag.toString());
+                        builder.text(CirrusSearchFields.tag, namespaceString(namespaceStringCache, addedSysTag));
                         if (RecipeSystemTags.displayOnly.equals(addedSysTag) || RecipeSystemTags.mirrorDuplicate.equals(addedSysTag)) {
                             builder.text(CirrusSearchFields.tag, CanonicalRecipeTag.junkOrDuplicate.id());
                         }

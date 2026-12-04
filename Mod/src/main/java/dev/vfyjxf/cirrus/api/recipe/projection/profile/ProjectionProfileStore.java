@@ -667,14 +667,15 @@ public final class ProjectionProfileStore {
         public boolean hasExplicitBinding(@Nullable Namespace systemId, @Nullable ResourceLocation recipeId) {
             if (systemId != null
                     && recipeId != null
+                    && !recipeDefaultProfiles.isEmpty()
                     && recipeDefaultProfiles.containsKey(recipeBindingKey(systemId, recipeId))) {
                 return true;
             }
-            return systemId != null && systemDefaultProfiles.containsKey(systemId);
+            return systemId != null && !systemDefaultProfiles.isEmpty() && systemDefaultProfiles.containsKey(systemId);
         }
 
         public ExecutionContext contextFor(@Nullable Namespace systemId, @Nullable ResourceLocation recipeId) {
-            if (systemId != null && recipeId != null) {
+            if (systemId != null && recipeId != null && !recipeDefaultProfiles.isEmpty()) {
                 String recPid = recipeDefaultProfiles.get(recipeBindingKey(systemId, recipeId));
                 if (recPid != null) {
                     ExecutionContext ctx = contextsById.get(recPid);
@@ -683,7 +684,7 @@ public final class ProjectionProfileStore {
                     }
                 }
             }
-            if (systemId != null) {
+            if (systemId != null && !systemDefaultProfiles.isEmpty()) {
                 String sysPid = systemDefaultProfiles.get(systemId);
                 if (sysPid != null) {
                     ExecutionContext ctx = contextsById.get(sysPid);
