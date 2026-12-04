@@ -201,6 +201,7 @@ public final class CirrusCatalogAdapter {
         int systemsFailed = 0;
         List<CaptureChunkTask> tasks = new ArrayList<>();
         List<CaptureChunkResult> precomputedResults = new ArrayList<>();
+        ObservedStackSink probeObservedSink = new ObservedStackSink();
         int totalQueuedRecipes = 0;
 
         for (SystemSnapshot sysSnap : plan.systems()) {
@@ -280,7 +281,8 @@ public final class CirrusCatalogAdapter {
                     cancelled,
                     pipeline,
                     projectionContexts,
-                    interner
+                    interner,
+                    probeObservedSink
                 );
                 if (probeRes == null) {
                     return Optional.empty();
@@ -326,6 +328,8 @@ public final class CirrusCatalogAdapter {
             }
         }
 
+        List<ObservedStackSink> workerSinks = Collections.synchronizedList(new ArrayList<>(sharedCaptureWorkers + 1));
+        workerSinks.add(probeObservedSink);
         CaptureChunkResult[] parallelResults = executeCaptureTasks(
             tasks,
             totalQueuedRecipes,
@@ -333,7 +337,8 @@ public final class CirrusCatalogAdapter {
             cancelled,
             pipeline,
             projectionContexts,
-            interner
+            interner,
+            workerSinks
         );
         if (parallelResults == null) {
             return Optional.empty();
@@ -384,24 +389,7 @@ public final class CirrusCatalogAdapter {
             }
             for (KeptAdapted kept : chunk.kept) {
                 long sourceRef = entriesByRef.size() + 1L;
-                RawRecipeRecord r = kept.record;
-                RawRecipeRecord finalized = new RawRecipeRecord(
-                    r.systemId(),
-                    r.sourceKind(),
-                    r.explicitId(),
-                    r.machines(),
-                    r.inputs(),
-                    r.outputs(),
-                    r.recipeValues(),
-                    sourceRef,
-                    r.systemTags(),
-                    r.canonicalTags(),
-                    r.evidenceTier(),
-                    r.structuralFidelity(),
-                    r.semanticKey(),
-                    r.hasOpaqueConstraint()
-                );
-                records.add(finalized);
+                records.add(kept.record.materialize(sourceRef));
                 entriesByRef.add(kept.entry);
                 if (kept.hintPolicy != null) {
                     systemHintPolicies.put(sourceRef, kept.hintPolicy);
@@ -420,13 +408,15 @@ public final class CirrusCatalogAdapter {
         int universeSize = 0;
         int propWaves = 0;
         if (deferredRecipes != null && !deferredRecipes.isEmpty()) {
+            allChunkResults.clear();
             ConcreteStackIndex.Builder indexBuilder = ConcreteStackIndex.builder();
-            for (CaptureChunkResult chunk : allChunkResults) {
-                if (chunk != null && chunk.observedStacks != null) {
-                    indexBuilder.addAll(chunk.observedStacks);
+            for (ObservedStackSink sink : workerSinks) {
+                List<ContentStack<?, ?>> stacks = sink.finish();
+                if (!stacks.isEmpty()) {
+                    indexBuilder.addAll(stacks);
                 }
             }
-            allChunkResults.clear();
+            workerSinks.clear();
             indexBuilder.addRegisteredResources();
             indexBuilder.addJeiRegisteredVariants();
             ConcreteStackIndex universe = indexBuilder.build();
@@ -781,9 +771,13 @@ public final class CirrusCatalogAdapter {
             return AdaptOutcome.dropped(DropReason.noInputAfterValues);
         }
 
-        List<ContentStack<?, ?>> recipeOutputStacks = new ArrayList<>(source.outputs().size());
+        List<ContentStack<?, ?>> deferredOutputStacks = deferredInputs != null
+                ? new ArrayList<>(source.outputs().size())
+                : null;
         for (OutputContent out : source.outputs()) {
-            CirrusContentBridge.collectConcreteOutputStacks(out, recipeOutputStacks::add);
+            if (deferredOutputStacks != null) {
+                CirrusContentBridge.collectConcreteOutputStacks(out, deferredOutputStacks::add);
+            }
             CirrusContentBridge.OutputMapping mapped = CirrusContentBridge.mapOutput(out);
             if (mapped.dropReason() != null) {
                 return AdaptOutcome.dropped(mapped.dropReason());
@@ -822,7 +816,7 @@ public final class CirrusCatalogAdapter {
                 inputs,
                 deferredInputs,
                 outputs,
-                List.copyOf(recipeOutputStacks),
+                List.copyOf(deferredOutputStacks),
                 recipeValues == null ? Map.of() : recipeValues,
                 systemTags,
                 evidenceTier,
@@ -832,13 +826,13 @@ public final class CirrusCatalogAdapter {
             return AdaptOutcome.deferred(deferred);
         }
 
-        if (observedStacks != null && !recipeOutputStacks.isEmpty()) {
-            for (ContentStack<?, ?> st : recipeOutputStacks) {
-                observedStacks.add(st);
+        if (observedStacks != null) {
+            for (OutputContent out : source.outputs()) {
+                CirrusContentBridge.collectConcreteOutputStacks(out, observedStacks::add);
             }
         }
 
-        RawRecipeRecord record = new RawRecipeRecord(
+        PendingRecord record = new PendingRecord(
             systemId,
             sourceKind,
             Optional.ofNullable(rawId),
@@ -846,12 +840,9 @@ public final class CirrusCatalogAdapter {
             inputs,
             outputs,
             recipeValues == null ? Map.of() : recipeValues,
-            sourceRef,
             systemTags,
-            Set.of(),
             evidenceTier,
             initialFidelity,
-            Optional.empty(),
             opaqueConstraint
         );
         return AdaptOutcome.kept(record);
@@ -1064,9 +1055,10 @@ public final class CirrusCatalogAdapter {
         return entry.routingHints();
     }
 
+    @SuppressWarnings("unchecked")
     private static <T> List<T> toList(Iterable<? extends T> iterable) {
         if (iterable instanceof List<? extends T> list) {
-            return List.copyOf(list);
+            return (List<T>) list;
         }
         List<T> out = new ArrayList<>();
         for (T elem : iterable) {
@@ -1093,12 +1085,45 @@ public final class CirrusCatalogAdapter {
         boolean opaqueConstraint
     ) {}
 
+    private record PendingRecord(
+        Namespace systemId,
+        String sourceKind,
+        Optional<ResourceLocation> explicitId,
+        List<MachineEntry> machines,
+        List<RawIngredientSlot> inputs,
+        List<RawOutputSlot> outputs,
+        Map<Namespace, Double> recipeValues,
+        Set<Namespace> systemTags,
+        RecipeEvidenceTier evidenceTier,
+        double initialFidelity,
+        boolean opaqueConstraint
+    ) {
+        RawRecipeRecord materialize(long sourceRef) {
+            return new RawRecipeRecord(
+                systemId,
+                sourceKind,
+                explicitId,
+                machines,
+                inputs,
+                outputs,
+                recipeValues,
+                sourceRef,
+                systemTags,
+                Set.of(),
+                evidenceTier,
+                initialFidelity,
+                Optional.empty(),
+                opaqueConstraint
+            );
+        }
+    }
+
     private record AdaptOutcome(
-        @Nullable RawRecipeRecord record,
+        @Nullable PendingRecord record,
         @Nullable DeferredRecord deferred,
         @Nullable DropReason dropReason
     ) {
-        static AdaptOutcome kept(RawRecipeRecord record) {
+        static AdaptOutcome kept(PendingRecord record) {
             return new AdaptOutcome(record, null, null);
         }
 
@@ -1118,7 +1143,8 @@ public final class CirrusCatalogAdapter {
         BooleanSupplier cancelled,
         ProjectionPipeline pipeline,
         ProjectionProfileStore.CompiledContexts projectionContexts,
-        CirrusContentBridge.CaptureInterner interner
+        CirrusContentBridge.CaptureInterner interner,
+        List<ObservedStackSink> workerSinks
     ) {
         if (tasks.isEmpty()) {
             return new CaptureChunkResult[0];
@@ -1126,6 +1152,8 @@ public final class CirrusCatalogAdapter {
         CaptureChunkResult[] results = new CaptureChunkResult[tasks.size()];
         int workers = Math.min(tasks.size(), sharedCaptureWorkers);
         if (totalRecipes < parallelCaptureThreshold || workers <= 1) {
+            ObservedStackSink localSink = new ObservedStackSink();
+            workerSinks.add(localSink);
             for (int i = 0; i < tasks.size(); i++) {
                 if (cancelled.getAsBoolean() || RecipeApiImpl.attachEpoch() != attachEpoch) {
                     return null;
@@ -1136,7 +1164,8 @@ public final class CirrusCatalogAdapter {
                     cancelled,
                     pipeline,
                     projectionContexts,
-                    interner
+                    interner,
+                    localSink
                 );
                 if (res == null) {
                     return null;
@@ -1150,6 +1179,8 @@ public final class CirrusCatalogAdapter {
             ArrayList<Future<Boolean>> futures = new ArrayList<>(workers);
             for (int w = 0; w < workers; w++) {
                 futures.add(sharedCapturePool.submit(() -> {
+                    ObservedStackSink localSink = new ObservedStackSink();
+                    workerSinks.add(localSink);
                     while (true) {
                         int idx = nextTask.getAndIncrement();
                         if (idx >= tasks.size()) {
@@ -1164,7 +1195,8 @@ public final class CirrusCatalogAdapter {
                             cancelled,
                             pipeline,
                             projectionContexts,
-                            interner
+                            interner,
+                            localSink
                         );
                         if (res == null) {
                             return false;
@@ -1189,8 +1221,8 @@ public final class CirrusCatalogAdapter {
     }
 
     private static final class ObservedStackSink {
-        private final HashSet<ComponentStackKey> seen = new HashSet<>(256);
-        private final ArrayList<ContentStack<?, ?>> unique = new ArrayList<>(256);
+        private final HashSet<ComponentStackKey> seen = new HashSet<>(1024);
+        private final ArrayList<ContentStack<?, ?>> unique = new ArrayList<>(1024);
 
         void add(@Nullable ContentStack<?, ?> rawStack) {
             if (rawStack == null || rawStack.isEmpty()) {
@@ -1216,12 +1248,12 @@ public final class CirrusCatalogAdapter {
         BooleanSupplier cancelled,
         ProjectionPipeline pipeline,
         ProjectionProfileStore.CompiledContexts projectionContexts,
-        CirrusContentBridge.CaptureInterner interner
+        CirrusContentBridge.CaptureInterner interner,
+        ObservedStackSink observedStacks
     ) {
         int count = task.to - task.from;
         ArrayList<KeptAdapted> kept = new ArrayList<>(Math.min(count, 256));
         ArrayList<DeferredAdapted> deferred = null;
-        ObservedStackSink observedStacks = new ObservedStackSink();
         Set<ComponentStackKey> unresolvedOutputs = null;
         EnumMap<DropReason, Integer> drops = null;
         int recipesVisited = 0;
@@ -1308,7 +1340,6 @@ public final class CirrusCatalogAdapter {
         return new CaptureChunkResult(
             kept,
             deferred,
-            observedStacks.finish(),
             unresolvedOutputs,
             drops,
             recipesVisited,
@@ -1331,7 +1362,7 @@ public final class CirrusCatalogAdapter {
         int to
     ) {}
 
-    private record KeptAdapted(RawRecipeRecord record, RecipeEntry<?> entry, @Nullable RecipeUsePolicy hintPolicy) {}
+    private record KeptAdapted(PendingRecord record, RecipeEntry<?> entry, @Nullable RecipeUsePolicy hintPolicy) {}
 
     private record DeferredAdapted(
         DeferredRecord record,
@@ -1342,7 +1373,6 @@ public final class CirrusCatalogAdapter {
     private record CaptureChunkResult(
         List<KeptAdapted> kept,
         @Nullable List<DeferredAdapted> deferred,
-        @Nullable List<ContentStack<?, ?>> observedStacks,
         @Nullable Set<ComponentStackKey> unresolvedOutputs,
         @Nullable EnumMap<DropReason, Integer> drops,
         int recipesVisited,

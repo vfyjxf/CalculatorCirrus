@@ -45,6 +45,7 @@ import net.neoforged.neoforge.fluids.FluidStack;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
@@ -180,22 +181,26 @@ public final class CirrusContentBridge {
     }
 
     public static Optional<ComponentStackKey> toConcreteKey(@Nullable ContentStack<?, ?> stack) {
+        return Optional.ofNullable(toConcreteKeyOrNull(stack));
+    }
+
+    private static @Nullable ComponentStackKey toConcreteKeyOrNull(@Nullable ContentStack<?, ?> stack) {
         if (stack == null || stack.isEmpty()) {
-            return Optional.empty();
+            return null;
         }
         if (stack.content() instanceof Fluid fluid) {
             Fluid source = canonicalSourceFluid(fluid);
             if (source == null) {
-                return Optional.empty();
+                return null;
             }
             if (source != fluid) {
                 if (stack.value() instanceof FluidStack fs) {
-                    return toKey(fs);
+                    return toKey(fs).orElse(null);
                 }
-                return Optional.of(ComponentStackKey.ofFluid(source));
+                return ComponentStackKey.ofFluid(source);
             }
         }
-        return Optional.of(ComponentStackKey.ofNormalized(stack));
+        return ComponentStackKey.ofNormalized(stack);
     }
 
     public static Optional<ComponentStackKey> toKey(@Nullable ItemStack stack) {
@@ -365,20 +370,18 @@ public final class CirrusContentBridge {
         }
 
         if (input instanceof StackContent<?, ?> stackContent) {
-            Optional<SlotMatchMode> modeOpt = toSlotMatchMode(stackContent.matchStrategy());
-            if (modeOpt.isEmpty()) {
+            SlotMatchMode mode = toSlotMatchModeOrNull(stackContent.matchStrategy());
+            if (mode == null) {
                 return InputMapping.dropped(DropReason.unsupportedMatchStrategy);
             }
             ContentStack<?, ?> rawStack = stackContent.content();
             if (rawStack == null || rawStack.isEmpty()) {
                 return InputMapping.dropped(DropReason.invalidStack);
             }
-            SlotMatchMode mode = modeOpt.get();
-            Optional<ComponentStackKey> keyOpt = toConcreteKey(rawStack);
-            if (keyOpt.isEmpty()) {
+            ComponentStackKey key = toConcreteKeyOrNull(rawStack);
+            if (key == null) {
                 return InputMapping.dropped(DropReason.invalidStack);
             }
-            ComponentStackKey key = keyOpt.get();
             if (mode == SlotMatchMode.identity) {
                 key = key.withoutComponents();
             }
@@ -717,11 +720,11 @@ public final class CirrusContentBridge {
             if (amount <= 0L) {
                 return OutputMapping.dropped(DropReason.invalidAmount);
             }
-            Optional<ComponentStackKey> keyOpt = toConcreteKey(stackContent.content());
-            if (keyOpt.isEmpty()) {
+            ComponentStackKey key = toConcreteKeyOrNull(stackContent.content());
+            if (key == null) {
                 return OutputMapping.dropped(DropReason.invalidStack);
             }
-            return OutputMapping.slot(new RawOutputSlot(keyOpt.get(), amount));
+            return OutputMapping.slot(new RawOutputSlot(key, amount));
         }
         return OutputMapping.dropped(DropReason.unknownKind);
     }
@@ -800,17 +803,17 @@ public final class CirrusContentBridge {
         return null;
     }
 
-    private static Optional<SlotMatchMode> toSlotMatchMode(@Nullable MatchStrategy strategy) {
+    private static @Nullable SlotMatchMode toSlotMatchModeOrNull(@Nullable MatchStrategy strategy) {
         if (strategy == null) {
-            return Optional.of(SlotMatchMode.identityAndComponent);
+            return SlotMatchMode.identityAndComponent;
         }
         if (!strategy.withIdentity()) {
-            return Optional.empty();
+            return null;
         }
         if (!strategy.withComponent()) {
-            return Optional.of(SlotMatchMode.identity);
+            return SlotMatchMode.identity;
         }
-        return Optional.of(SlotMatchMode.identityAndComponent);
+        return SlotMatchMode.identityAndComponent;
     }
 
     @SuppressWarnings("unchecked")
@@ -941,11 +944,29 @@ public final class CirrusContentBridge {
     }
 
     private static List<ComponentStackKey> extractStackListCandidates(Iterable<? extends ContentStack<?, ?>> stacks) {
+        if (stacks instanceof Collection<? extends ContentStack<?, ?>> col) {
+            int size = col.size();
+            if (size == 0) {
+                return List.of();
+            }
+            if (size == 1) {
+                ComponentStackKey key = toConcreteKeyOrNull(col.iterator().next());
+                return key == null ? List.of() : List.of(key);
+            }
+            LinkedHashSet<ComponentStackKey> candidates = new LinkedHashSet<>((int) (size / 0.75f) + 2);
+            for (ContentStack<?, ?> stack : col) {
+                ComponentStackKey key = toConcreteKeyOrNull(stack);
+                if (key != null) {
+                    candidates.add(key);
+                }
+            }
+            return candidates.isEmpty() ? List.of() : List.copyOf(candidates);
+        }
         LinkedHashSet<ComponentStackKey> candidates = new LinkedHashSet<>();
         for (ContentStack<?, ?> stack : stacks) {
-            Optional<ComponentStackKey> key = toConcreteKey(stack);
-            if (key.isPresent()) {
-                candidates.add(key.get());
+            ComponentStackKey key = toConcreteKeyOrNull(stack);
+            if (key != null) {
+                candidates.add(key);
             }
         }
         return candidates.isEmpty() ? List.of() : List.copyOf(candidates);
