@@ -13,6 +13,9 @@ import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystemTags;
 import dev.vfyjxf.cirrus.planning.core.trust.FidelityScorer;
 import dev.vfyjxf.cirrus.planning.core.trust.RecipeSemanticKeyBuilder;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -54,8 +57,6 @@ public final class JeiRecipeNormalizer {
 
     private record PackingPair(ComponentStackKey in, long inAmt, ComponentStackKey out, long outAmt) {}
 
-    private record MassSinkGroupKey(Namespace systemId, ComponentStackKey primaryOutput) {}
-
     private JeiRecipeNormalizer() {}
 
     public static NormalizationResult normalize(
@@ -81,6 +82,10 @@ public final class JeiRecipeNormalizer {
         boolean hasPatches = !activePatches.isEmpty();
         boolean hasEnrichers = !activeEnrichers.isEmpty();
         int patchesApplied = 0;
+        Set<String> jeiOutputKeys = new HashSet<>(Math.max(256, total / 4));
+        Set<String> nativeOutputKeys = new HashSet<>(Math.max(256, total / 4));
+        boolean anyJeiEmptyOut = false;
+        boolean anyNativeEmptyOut = false;
 
         for (int idx = 0; idx < total; idx++) {
             RawRecipeRecord cur = rawRecords.get(idx);
@@ -111,9 +116,31 @@ public final class JeiRecipeNormalizer {
             isJeiFlags[idx] = isJei;
             isColonyFlags[idx] = isColonyViewSystem(cur.systemId());
             apparentCosts[idx] = estimateApparentUnitCost(cur);
+            List<RawOutputSlot> outs = cur.outputs();
+            if (isJei) {
+                if (outs.isEmpty()) {
+                    anyJeiEmptyOut = true;
+                } else {
+                    for (int oi = 0; oi < outs.size(); oi++) {
+                        jeiOutputKeys.add(outs.get(oi).resource().canonicalKey());
+                    }
+                }
+            } else if (!cur.canonicalTags().contains(CanonicalRecipeTag.junkOrDuplicate)) {
+                if (outs.isEmpty()) {
+                    anyNativeEmptyOut = true;
+                } else {
+                    for (int oi = 0; oi < outs.size(); oi++) {
+                        nativeOutputKeys.add(outs.get(oi).resource().canonicalKey());
+                    }
+                }
+            }
         }
 
         // Parallel chunked SHA-256 semantic key + native I/O fingerprint computation (stateless per recipe, deterministic).
+        // Only compute native ioFingerprint when every output also appears in at least one JEI record;
+        // non-overlapping outputs can never produce an identical ioFingerprint.
+        final boolean jeiHasEmptyOut = anyJeiEmptyOut;
+        final boolean nativeHasEmptyOut = anyNativeEmptyOut;
         final int parallelThreshold = 4096;
         final int chunkSize = 2048;
         boolean useParallel = total >= parallelThreshold && Runtime.getRuntime().availableProcessors() > 1;
@@ -130,7 +157,9 @@ public final class JeiRecipeNormalizer {
                     semKeys[idx] = cur.semanticKey().isPresent()
                             ? cur.semanticKey().get()
                             : RecipeSemanticKeyBuilder.build(cur, true, localKeyCache);
-                    if (!isJeiFlags[idx] && !cur.canonicalTags().contains(CanonicalRecipeTag.junkOrDuplicate)) {
+                    if (!isJeiFlags[idx]
+                            && !cur.canonicalTags().contains(CanonicalRecipeTag.junkOrDuplicate)
+                            && allOutputsInSet(cur, jeiOutputKeys, jeiHasEmptyOut)) {
                         nativeFps[idx] = RecipeSemanticKeyBuilder.ioFingerprint(cur, localKeyCache);
                     }
                 }
@@ -141,19 +170,28 @@ public final class JeiRecipeNormalizer {
                 semKeys[idx] = cur.semanticKey().isPresent()
                         ? cur.semanticKey().get()
                         : RecipeSemanticKeyBuilder.build(cur, true, singleKeyCache);
-                if (!isJeiFlags[idx] && !cur.canonicalTags().contains(CanonicalRecipeTag.junkOrDuplicate)) {
+                if (!isJeiFlags[idx]
+                        && !cur.canonicalTags().contains(CanonicalRecipeTag.junkOrDuplicate)
+                        && allOutputsInSet(cur, jeiOutputKeys, jeiHasEmptyOut)) {
                     nativeFps[idx] = RecipeSemanticKeyBuilder.ioFingerprint(cur, singleKeyCache);
                 }
             }
         }
+        jeiOutputKeys.clear();
 
-        Set<String> nativeIoFingerprints = new HashSet<>(Math.max(64, total / 2));
+        Set<String> nativeIoFingerprints = new HashSet<>(Math.max(64, total / 8));
         Map<Namespace, Integer> systemRecipeCount = new HashMap<>(512);
         Map<Namespace, Integer> systemMissingIdCount = new HashMap<>(512);
         Map<ComponentStackKey, List<FidelityScorer.SiblingSample>> siblingSamplesByOut = new HashMap<>(Math.max(256, total / 4));
         Map<ComponentStackKey, Integer> producerCountByOut = new HashMap<>(Math.max(256, total / 4));
         Map<ComponentStackKey, Integer> nonColonyProducerCountByOut = new HashMap<>(Math.max(256, total / 4));
-        Map<MassSinkGroupKey, int[]> massSinkCounts = new HashMap<>(Math.max(256, total / 2));
+        Object2IntOpenHashMap<Namespace> massSinkSysIds = new Object2IntOpenHashMap<>(256);
+        massSinkSysIds.defaultReturnValue(-1);
+        int nextMassSinkSysId = 0;
+        Object2IntOpenHashMap<ComponentStackKey> massSinkOutIds = new Object2IntOpenHashMap<>(Math.max(256, total / 4));
+        massSinkOutIds.defaultReturnValue(-1);
+        int nextMassSinkOutId = 0;
+        Long2IntOpenHashMap massSinkCounts = new Long2IntOpenHashMap(Math.max(256, total / 2));
         boolean anyMassSinkCandidate = false;
         Set<PackingPair> singlePairs = new HashSet<>(Math.max(256, total / 8));
 
@@ -182,11 +220,20 @@ public final class JeiRecipeNormalizer {
                     && !cur.systemTags().contains(RecipeSystemTags.displayOnly);
             boolean isColonyView = isColonyFlags[idx];
             if (!cur.outputs().isEmpty() && !cur.inputs().isEmpty()) {
-                MassSinkGroupKey msk = new MassSinkGroupKey(cur.systemId(), cur.outputs().get(0).resource());
-                int[] cnt = massSinkCounts.get(msk);
-                if (cnt == null) {
-                    massSinkCounts.put(msk, new int[]{1});
-                } else if (++cnt[0] == massSinkMinGroupSize) {
+                Namespace sys = cur.systemId();
+                int sysId = massSinkSysIds.getInt(sys);
+                if (sysId < 0) {
+                    sysId = nextMassSinkSysId++;
+                    massSinkSysIds.put(sys, sysId);
+                }
+                ComponentStackKey outKey = cur.outputs().get(0).resource();
+                int outId = massSinkOutIds.getInt(outKey);
+                if (outId < 0) {
+                    outId = nextMassSinkOutId++;
+                    massSinkOutIds.put(outKey, outId);
+                }
+                long packed = ((long) sysId << 32) | (outId & 0xFFFFFFFFL);
+                if (massSinkCounts.addTo(packed, 1) + 1 == massSinkMinGroupSize) {
                     anyMassSinkCandidate = true;
                 }
             }
@@ -212,14 +259,21 @@ public final class JeiRecipeNormalizer {
         // Precompute global mass-sink recipe indices only when at least one group reached threshold.
         boolean[] massSinkFlags;
         if (anyMassSinkCandidate) {
-            Map<MassSinkGroupKey, List<Integer>> massSinkGroups = new HashMap<>(16);
+            Long2ObjectOpenHashMap<List<Integer>> massSinkGroups = new Long2ObjectOpenHashMap<>(16);
             for (int idx = 0; idx < total; idx++) {
                 RawRecipeRecord cur = working[idx];
                 if (!cur.outputs().isEmpty() && !cur.inputs().isEmpty()) {
-                    MassSinkGroupKey msk = new MassSinkGroupKey(cur.systemId(), cur.outputs().get(0).resource());
-                    int[] cnt = massSinkCounts.get(msk);
-                    if (cnt != null && cnt[0] >= massSinkMinGroupSize) {
-                        massSinkGroups.computeIfAbsent(msk, k -> new ArrayList<>(cnt[0])).add(idx);
+                    int sysId = massSinkSysIds.getInt(cur.systemId());
+                    int outId = massSinkOutIds.getInt(cur.outputs().get(0).resource());
+                    long packed = ((long) sysId << 32) | (outId & 0xFFFFFFFFL);
+                    int cnt = massSinkCounts.get(packed);
+                    if (cnt >= massSinkMinGroupSize) {
+                        List<Integer> list = massSinkGroups.get(packed);
+                        if (list == null) {
+                            list = new ArrayList<>(cnt);
+                            massSinkGroups.put(packed, list);
+                        }
+                        list.add(idx);
                     }
                 }
             }
@@ -228,6 +282,8 @@ public final class JeiRecipeNormalizer {
             massSinkFlags = new boolean[total];
         }
         massSinkCounts.clear();
+        massSinkSysIds.clear();
+        massSinkOutIds.clear();
 
         // Precompute contamination-proof sibling anchors per output.
         Map<ComponentStackKey, FidelityScorer.SiblingAnchor> anchorByOut = new HashMap<>(siblingSamplesByOut.size() * 2);
@@ -265,6 +321,8 @@ public final class JeiRecipeNormalizer {
                     massSinkFlags,
                     hasNativeFingerprints,
                     nativeIoFingerprints,
+                    nativeOutputKeys,
+                    nativeHasEmptyOut,
                     systemRecipeCount,
                     systemMissingIdCount,
                     producerCountByOut,
@@ -300,6 +358,8 @@ public final class JeiRecipeNormalizer {
                 massSinkFlags,
                 hasNativeFingerprints,
                 nativeIoFingerprints,
+                nativeOutputKeys,
+                nativeHasEmptyOut,
                 systemRecipeCount,
                 systemMissingIdCount,
                 producerCountByOut,
@@ -322,6 +382,20 @@ public final class JeiRecipeNormalizer {
         );
     }
 
+    private static boolean allOutputsInSet(RawRecipeRecord rec, Set<String> keys, boolean allowEmpty) {
+        List<RawOutputSlot> outs = rec.outputs();
+        int sz = outs.size();
+        if (sz == 0) {
+            return allowEmpty;
+        }
+        for (int i = 0; i < sz; i++) {
+            if (!keys.contains(outs.get(i).resource().canonicalKey())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static void normalizePass2Range(
         int start,
         int end,
@@ -334,6 +408,8 @@ public final class JeiRecipeNormalizer {
         boolean[] massSinkFlags,
         boolean hasNativeFingerprints,
         Set<String> nativeIoFingerprints,
+        Set<String> nativeOutputKeys,
+        boolean nativeHasEmptyOut,
         Map<Namespace, Integer> systemRecipeCount,
         Map<Namespace, Integer> systemMissingIdCount,
         Map<ComponentStackKey, Integer> producerCountByOut,
@@ -354,6 +430,7 @@ public final class JeiRecipeNormalizer {
             boolean isJei = isJeiFlags[idx];
             boolean mirrorDup = isJei
                     && hasNativeFingerprints
+                    && allOutputsInSet(cur, nativeOutputKeys, nativeHasEmptyOut)
                     && nativeIoFingerprints.contains(RecipeSemanticKeyBuilder.ioFingerprint(cur, keyCache));
 
             int sysTotal = systemRecipeCount.getOrDefault(cur.systemId(), 1);
@@ -498,7 +575,7 @@ public final class JeiRecipeNormalizer {
 
     private static boolean[] detectMassSinks(
         RawRecipeRecord[] staged,
-        Map<MassSinkGroupKey, List<Integer>> groups
+        Long2ObjectOpenHashMap<List<Integer>> groups
     ) {
         boolean[] flags = new boolean[staged.length];
         for (List<Integer> group : groups.values()) {

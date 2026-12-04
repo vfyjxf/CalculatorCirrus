@@ -66,6 +66,26 @@ public final class CirrusContentBridge {
         private final ConcurrentHashMap<TagKey<?>, List<ComponentStackKey>> tagCandidates = new ConcurrentHashMap<>(512);
         private final ConcurrentHashMap<InputContent, List<ComponentStackKey>> predicateCandidates = new ConcurrentHashMap<>(256);
         private final ConcurrentHashMap<InputContent, SlotResourcePredicate> slotPredicates = new ConcurrentHashMap<>(256);
+        private final ConcurrentHashMap<StackListCacheKey, InternedStackList> stackLists = new ConcurrentHashMap<>(1024);
+
+        private record StackListCacheKey(@Nullable ContentType<?> homogeneousType, List<ComponentStackKey> candidates) {}
+
+        record InternedStackList(Optional<TagKey<?>> tag, List<ComponentStackKey> candidates) {}
+
+        @Nullable
+        InternedStackList getStackList(@Nullable ContentType<?> homogeneousType, List<ComponentStackKey> candidates) {
+            return stackLists.get(new StackListCacheKey(homogeneousType, candidates));
+        }
+
+        InternedStackList putStackList(
+            @Nullable ContentType<?> homogeneousType,
+            Optional<TagKey<?>> tag,
+            List<ComponentStackKey> candidates
+        ) {
+            InternedStackList entry = new InternedStackList(tag, candidates);
+            InternedStackList prev = stackLists.putIfAbsent(new StackListCacheKey(homogeneousType, candidates), entry);
+            return prev != null ? prev : entry;
+        }
 
         @Nullable
         List<ComponentStackKey> getTagCandidates(TagKey<?> tagKey) {
@@ -387,11 +407,11 @@ public final class CirrusContentBridge {
         }
 
         if (input instanceof StackListContent listContent) {
-            return mapUntypedStackListInput(listContent, amount, catalyst);
+            return mapUntypedStackListInput(listContent, amount, catalyst, interner);
         }
 
         if (input instanceof TypedStackListContent<?, ?> typedList) {
-            return mapTypedStackListInput(typedList, amount, catalyst);
+            return mapTypedStackListInput(typedList, amount, catalyst, interner);
         }
 
         if (input instanceof ComplexContent complex) {
@@ -856,18 +876,41 @@ public final class CirrusContentBridge {
     private static <T, S> InputMapping mapTypedStackListInput(
         TypedStackListContent<T, S> typedList,
         long amount,
-        boolean catalyst
+        boolean catalyst,
+        @Nullable CaptureInterner interner
     ) {
-        Optional<TagKey<?>> matchedTag = resolveTagForStacks(
-            typedList.type().contentType(),
-            typedList.stacks().castToList()
-        );
-        return mapStackListInput(matchedTag, typedList.stacks(), amount, catalyst);
+        List<ComponentStackKey> candidates = extractStackListCandidates(typedList.stacks());
+        if (candidates.isEmpty()) {
+            return InputMapping.dropped(DropReason.emptySlotCandidates);
+        }
+        ContentType<T> contentType = typedList.type().contentType();
+        if (interner != null) {
+            CaptureInterner.InternedStackList cached = interner.getStackList(contentType, candidates);
+            if (cached != null) {
+                return buildListInput(cached.tag(), cached.candidates(), amount, catalyst);
+            }
+        }
+        Optional<TagKey<?>> matchedTag = resolveTagForStacks(contentType, typedList.stacks().castToList());
+        if (interner != null) {
+            CaptureInterner.InternedStackList interned = interner.putStackList(contentType, matchedTag, candidates);
+            return buildListInput(interned.tag(), interned.candidates(), amount, catalyst);
+        }
+        return buildListInput(matchedTag, candidates, amount, catalyst);
     }
 
     @SuppressWarnings("unchecked")
-    private static InputMapping mapUntypedStackListInput(StackListContent listContent, long amount, boolean catalyst) {
-        Optional<TagKey<?>> matchedTag = Optional.empty();
+    private static InputMapping mapUntypedStackListInput(
+        StackListContent listContent,
+        long amount,
+        boolean catalyst,
+        @Nullable CaptureInterner interner
+    ) {
+        List<ComponentStackKey> candidates = extractStackListCandidates(listContent.stacks());
+        if (candidates.isEmpty()) {
+            return InputMapping.dropped(DropReason.emptySlotCandidates);
+        }
+        @Nullable
+        ContentType<?> homogeneousType = null;
         if (!listContent.stacks().isEmpty()) {
             ContentType<?> firstType = listContent.stacks().get(0).contentType();
             boolean homogeneous = true;
@@ -878,10 +921,34 @@ public final class CirrusContentBridge {
                 }
             }
             if (homogeneous) {
-                matchedTag = resolveTagForUntypedStacks(firstType, listContent.stacks());
+                homogeneousType = firstType;
             }
         }
-        return mapStackListInput(matchedTag, listContent.stacks(), amount, catalyst);
+        if (interner != null) {
+            CaptureInterner.InternedStackList cached = interner.getStackList(homogeneousType, candidates);
+            if (cached != null) {
+                return buildListInput(cached.tag(), cached.candidates(), amount, catalyst);
+            }
+        }
+        Optional<TagKey<?>> matchedTag = homogeneousType != null
+                ? resolveTagForUntypedStacks(homogeneousType, listContent.stacks())
+                : Optional.empty();
+        if (interner != null) {
+            CaptureInterner.InternedStackList interned = interner.putStackList(homogeneousType, matchedTag, candidates);
+            return buildListInput(interned.tag(), interned.candidates(), amount, catalyst);
+        }
+        return buildListInput(matchedTag, candidates, amount, catalyst);
+    }
+
+    private static List<ComponentStackKey> extractStackListCandidates(Iterable<? extends ContentStack<?, ?>> stacks) {
+        LinkedHashSet<ComponentStackKey> candidates = new LinkedHashSet<>();
+        for (ContentStack<?, ?> stack : stacks) {
+            Optional<ComponentStackKey> key = toConcreteKey(stack);
+            if (key.isPresent()) {
+                candidates.add(key.get());
+            }
+        }
+        return candidates.isEmpty() ? List.of() : List.copyOf(candidates);
     }
 
     @SuppressWarnings("unchecked")
@@ -914,25 +981,6 @@ public final class CirrusContentBridge {
         } catch (RuntimeException ignored) {
             return Optional.empty();
         }
-    }
-
-    private static InputMapping mapStackListInput(
-        Optional<TagKey<?>> tag,
-        Iterable<? extends ContentStack<?, ?>> stacks,
-        long amount,
-        boolean catalyst
-    ) {
-        LinkedHashSet<ComponentStackKey> candidates = new LinkedHashSet<>();
-        for (ContentStack<?, ?> stack : stacks) {
-            Optional<ComponentStackKey> key = toConcreteKey(stack);
-            if (key.isPresent()) {
-                candidates.add(key.get());
-            }
-        }
-        if (candidates.isEmpty()) {
-            return InputMapping.dropped(DropReason.emptySlotCandidates);
-        }
-        return buildListInput(tag, List.copyOf(candidates), amount, catalyst);
     }
 
     private static InputMapping buildListInput(

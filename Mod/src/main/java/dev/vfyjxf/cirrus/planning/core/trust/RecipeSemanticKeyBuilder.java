@@ -26,9 +26,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * invariant to JEI page enumeration order and commutative slot permutation,
  * while strictly distinguishing machines, gates, opaque constraints, and slot match semantics.
  *
- * <p>Streams UTF-8 bytes directly into a thread-local SHA-256 digest and caches sorted
- * candidate-list encodings across recipes to avoid multi-gigabyte string allocations on
- * large modpacks.
+ * <p>Streams UTF-8 bytes through a reusable 4 KB digest buffer into a thread-local SHA-256
+ * digest and caches sorted candidate-list encodings across recipes to avoid multi-gigabyte
+ * string allocations and redundant per-token MessageDigest JNI/intrinsic calls.
  */
 public final class RecipeSemanticKeyBuilder {
 
@@ -41,6 +41,12 @@ public final class RecipeSemanticKeyBuilder {
     private static final byte[] bytesIoMid = "]|O=[".getBytes(StandardCharsets.UTF_8);
     private static final byte[] bytesOutPrefix = "OUT:".getBytes(StandardCharsets.UTF_8);
     private static final byte[] bytesShortOutPrefix = "O:".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] bytesCatPrefix = "CAT:".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] bytesInPrefix = "IN:".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] bytesPredPrefix = "|pred=".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] bytesShortCatPrefix = "C:".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] bytesShortInPrefix = "I:".getBytes(StandardCharsets.UTF_8);
+    private static final byte[] bytesShortPredPrefix = "|p=".getBytes(StandardCharsets.UTF_8);
 
     private static final SortedCandBytes emptyCands = new SortedCandBytes(new byte[0], true, "");
 
@@ -61,20 +67,20 @@ public final class RecipeSemanticKeyBuilder {
     ) {
         Objects.requireNonNull(record, "record");
         BatchCache c = cache;
-        MessageDigest md = RecipeSemanticKey.threadLocalSha256();
-        byte[] scratch = c != null ? c.scratch : new byte[256];
+        DigestWriter dw = c != null ? c.digestWriter : new DigestWriter();
+        dw.reset(RecipeSemanticKey.threadLocalSha256());
 
         String sysStr = c != null ? c.namespaceString(record.systemId()) : record.systemId().toString();
-        md.update(bytesSysPrefix);
-        updateString(md, sysStr, scratch);
+        dw.writeBytes(bytesSysPrefix);
+        dw.writeString(sysStr);
 
         List<MachineEntry> rawMachines = record.machines();
         int machCount = rawMachines.size();
         String firstMach = "none";
-        md.update(bytesMachPrefix);
+        dw.writeBytes(bytesMachPrefix);
         if (machCount == 1) {
             firstMach = rawMachines.get(0).canonicalKey();
-            updateString(md, firstMach, scratch);
+            dw.writeString(firstMach);
         } else if (machCount > 1) {
             String[] machines = new String[machCount];
             for (int i = 0; i < machCount; i++) {
@@ -83,22 +89,22 @@ public final class RecipeSemanticKeyBuilder {
             Arrays.sort(machines);
             firstMach = machines[0];
             for (int i = 0; i < machCount; i++) {
-                if (i > 0) md.update((byte) ',');
-                updateString(md, machines[i], scratch);
+                if (i > 0) dw.writeByte((byte) ',');
+                dw.writeString(machines[i]);
             }
         }
 
-        md.update(record.hasOpaqueConstraint() ? bytesOpaque1 : bytesOpaque0);
+        dw.writeBytes(record.hasOpaqueConstraint() ? bytesOpaque1 : bytesOpaque0);
 
         List<RawIngredientSlot> rawInputs = record.inputs();
         int inCount = rawInputs.size();
         if (inCount == 1) {
-            updateBuildInputSlot(md, rawInputs.get(0), c, scratch);
+            updateBuildInputSlot(dw, rawInputs.get(0), c);
         } else if (inCount > 1) {
             if (!commutativeInputSlots) {
                 for (int i = 0; i < inCount; i++) {
-                    if (i > 0) md.update((byte) ';');
-                    updateBuildInputSlot(md, rawInputs.get(i), c, scratch);
+                    if (i > 0) dw.writeByte((byte) ';');
+                    updateBuildInputSlot(dw, rawInputs.get(i), c);
                 }
             } else {
                 SlotToken[] tokens = new SlotToken[inCount];
@@ -107,21 +113,21 @@ public final class RecipeSemanticKeyBuilder {
                 }
                 Arrays.sort(tokens);
                 for (int i = 0; i < inCount; i++) {
-                    if (i > 0) md.update((byte) ';');
-                    tokens[i].writeTo(md, scratch);
+                    if (i > 0) dw.writeByte((byte) ';');
+                    tokens[i].writeTo(dw);
                 }
             }
         }
 
-        md.update(bytesOutBracket);
+        dw.writeBytes(bytesOutBracket);
         List<RawOutputSlot> rawOutputs = record.outputs();
         int outCount = rawOutputs.size();
         if (outCount == 1) {
             RawOutputSlot out = rawOutputs.get(0);
-            md.update(bytesOutPrefix);
-            updateLong(md, out.amount(), scratch);
-            md.update((byte) ':');
-            updateString(md, out.resource().canonicalKey(), scratch);
+            dw.writeBytes(bytesOutPrefix);
+            dw.writeLong(out.amount());
+            dw.writeByte((byte) ':');
+            dw.writeString(out.resource().canonicalKey());
         } else if (outCount > 1) {
             String[] outputTokens = new String[outCount];
             for (int i = 0; i < outCount; i++) {
@@ -130,13 +136,13 @@ public final class RecipeSemanticKeyBuilder {
             }
             Arrays.sort(outputTokens);
             for (int i = 0; i < outCount; i++) {
-                if (i > 0) md.update((byte) ';');
-                updateString(md, outputTokens[i], scratch);
+                if (i > 0) dw.writeByte((byte) ';');
+                dw.writeString(outputTokens[i]);
             }
         }
-        md.update((byte) ']');
+        dw.writeByte((byte) ']');
 
-        String hex = RecipeSemanticKey.toHex(md.digest());
+        String hex = RecipeSemanticKey.toHex(dw.digest());
         String lineage = sysStr + "|inCount=" + inCount + "|outCount=" + outCount + "|mach=" + firstMach;
         if (c != null) {
             lineage = c.internLineage(lineage);
@@ -151,14 +157,14 @@ public final class RecipeSemanticKeyBuilder {
 
     public static String ioFingerprint(RawRecipeRecord record, @Nullable BatchCache cache) {
         BatchCache c = cache;
-        MessageDigest md = RecipeSemanticKey.threadLocalSha256();
-        byte[] scratch = c != null ? c.scratch : new byte[256];
+        DigestWriter dw = c != null ? c.digestWriter : new DigestWriter();
+        dw.reset(RecipeSemanticKey.threadLocalSha256());
 
-        md.update(bytesIoStart);
+        dw.writeBytes(bytesIoStart);
         List<RawIngredientSlot> rawInputs = record.inputs();
         int inCount = rawInputs.size();
         if (inCount == 1) {
-            updateIoInputSlot(md, rawInputs.get(0), c, scratch);
+            updateIoInputSlot(dw, rawInputs.get(0), c);
         } else if (inCount > 1) {
             SlotToken[] tokens = new SlotToken[inCount];
             for (int i = 0; i < inCount; i++) {
@@ -166,20 +172,20 @@ public final class RecipeSemanticKeyBuilder {
             }
             Arrays.sort(tokens);
             for (int i = 0; i < inCount; i++) {
-                if (i > 0) md.update((byte) ';');
-                tokens[i].writeTo(md, scratch);
+                if (i > 0) dw.writeByte((byte) ';');
+                tokens[i].writeTo(dw);
             }
         }
 
-        md.update(bytesIoMid);
+        dw.writeBytes(bytesIoMid);
         List<RawOutputSlot> rawOutputs = record.outputs();
         int outCount = rawOutputs.size();
         if (outCount == 1) {
             RawOutputSlot out = rawOutputs.get(0);
-            md.update(bytesShortOutPrefix);
-            updateLong(md, out.amount(), scratch);
-            md.update((byte) ':');
-            updateString(md, out.resource().canonicalKey(), scratch);
+            dw.writeBytes(bytesShortOutPrefix);
+            dw.writeLong(out.amount());
+            dw.writeByte((byte) ':');
+            dw.writeString(out.resource().canonicalKey());
         } else if (outCount > 1) {
             String[] outs = new String[outCount];
             for (int i = 0; i < outCount; i++) {
@@ -188,48 +194,45 @@ public final class RecipeSemanticKeyBuilder {
             }
             Arrays.sort(outs);
             for (int i = 0; i < outCount; i++) {
-                if (i > 0) md.update((byte) ';');
-                updateString(md, outs[i], scratch);
+                if (i > 0) dw.writeByte((byte) ';');
+                dw.writeString(outs[i]);
             }
         }
-        md.update((byte) ']');
-        return RecipeSemanticKey.toHex(md.digest());
+        dw.writeByte((byte) ']');
+        return RecipeSemanticKey.toHex(dw.digest());
     }
 
     private static void updateBuildInputSlot(
-        MessageDigest md,
+        DigestWriter dw,
         RawIngredientSlot in,
-        @Nullable BatchCache cache,
-        byte[] scratch
+        @Nullable BatchCache cache
     ) {
-        updateString(md, in.catalyst() ? "CAT:" : "IN:", scratch);
-        updateLong(md, in.amount(), scratch);
-        md.update((byte) ':');
-        updateString(md, in.matchMode().name(), scratch);
-        md.update((byte) ':');
-        String tagToken = tagTokenOf(in, cache);
-        updateString(md, tagToken, scratch);
-        md.update((byte) ':');
-        writeCandidates(md, in.candidates(), cache, scratch);
+        dw.writeBytes(in.catalyst() ? bytesCatPrefix : bytesInPrefix);
+        dw.writeLong(in.amount());
+        dw.writeByte((byte) ':');
+        dw.writeString(in.matchMode().name());
+        dw.writeByte((byte) ':');
+        dw.writeString(tagTokenOf(in, cache));
+        dw.writeByte((byte) ':');
+        writeCandidates(dw, in.candidates(), cache);
         if (in.predicate().isPresent()) {
-            updateString(md, "|pred=", scratch);
-            updateString(md, in.predicate().get().semanticSignature(), scratch);
+            dw.writeBytes(bytesPredPrefix);
+            dw.writeString(in.predicate().get().semanticSignature());
         }
     }
 
     private static void updateIoInputSlot(
-        MessageDigest md,
+        DigestWriter dw,
         RawIngredientSlot in,
-        @Nullable BatchCache cache,
-        byte[] scratch
+        @Nullable BatchCache cache
     ) {
-        updateString(md, in.catalyst() ? "C:" : "I:", scratch);
-        updateLong(md, in.amount(), scratch);
-        md.update((byte) ':');
-        writeCandidates(md, in.candidates(), cache, scratch);
+        dw.writeBytes(in.catalyst() ? bytesShortCatPrefix : bytesShortInPrefix);
+        dw.writeLong(in.amount());
+        dw.writeByte((byte) ':');
+        writeCandidates(dw, in.candidates(), cache);
         if (in.predicate().isPresent()) {
-            updateString(md, "|p=", scratch);
-            updateString(md, in.predicate().get().semanticSignature(), scratch);
+            dw.writeBytes(bytesShortPredPrefix);
+            dw.writeString(in.predicate().get().semanticSignature());
         }
     }
 
@@ -272,21 +275,20 @@ public final class RecipeSemanticKeyBuilder {
     }
 
     private static void writeCandidates(
-        MessageDigest md,
+        DigestWriter dw,
         List<ComponentStackKey> cands,
-        @Nullable BatchCache cache,
-        byte[] scratch
+        @Nullable BatchCache cache
     ) {
         int sz = cands.size();
         if (sz == 0) {
             return;
         }
         if (sz == 1) {
-            updateString(md, cands.get(0).canonicalKey(), scratch);
+            dw.writeString(cands.get(0).canonicalKey());
             return;
         }
         SortedCandBytes scb = resolveCandBytes(cands, cache);
-        md.update(scb.utf8);
+        dw.writeBytes(scb.utf8);
     }
 
     private static SortedCandBytes resolveCandBytes(List<ComponentStackKey> cands, @Nullable BatchCache cache) {
@@ -338,54 +340,108 @@ public final class RecipeSemanticKeyBuilder {
         return new SortedCandBytes(joined.getBytes(StandardCharsets.UTF_8), false, joined);
     }
 
-    private static void updateString(MessageDigest md, String s, byte[] scratch) {
-        int len = s.length();
-        if (len == 0) {
-            return;
+    /**
+     * Reusable 4 KB buffered writer over {@link MessageDigest} that batches small ASCII tokens
+     * and avoids per-character/per-token digest update overhead while emitting the exact same
+     * byte stream.
+     */
+    private static final class DigestWriter {
+        private static final int capacity = 4096;
+        private final byte[] buf = new byte[capacity];
+        private final byte[] numBuf = new byte[24];
+        private @Nullable MessageDigest md;
+        private int pos;
+
+        void reset(MessageDigest digest) {
+            this.md = digest;
+            this.pos = 0;
         }
-        int pos = 0;
-        int cap = scratch.length;
-        for (int i = 0; i < len; i++) {
-            char ch = s.charAt(i);
-            if (ch >= 0x80) {
-                if (pos > 0) {
-                    md.update(scratch, 0, pos);
-                }
-                md.update(s.substring(i).getBytes(StandardCharsets.UTF_8));
-                return;
-            }
-            if (pos == cap) {
-                md.update(scratch, 0, pos);
+
+        private void flush() {
+            if (pos > 0) {
+                Objects.requireNonNull(md).update(buf, 0, pos);
                 pos = 0;
             }
-            scratch[pos++] = (byte) ch;
         }
-        if (pos > 0) {
-            md.update(scratch, 0, pos);
-        }
-    }
 
-    private static void updateLong(MessageDigest md, long v, byte[] scratch) {
-        if (v == 0L) {
-            md.update((byte) '0');
-            return;
+        void writeByte(byte b) {
+            if (pos == capacity) {
+                flush();
+            }
+            buf[pos++] = b;
         }
-        if (v == Long.MIN_VALUE) {
-            updateString(md, "-9223372036854775808", scratch);
-            return;
+
+        void writeBytes(byte[] data) {
+            int len = data.length;
+            if (len == 0) {
+                return;
+            }
+            if (len <= capacity - pos) {
+                System.arraycopy(data, 0, buf, pos, len);
+                pos += len;
+                return;
+            }
+            flush();
+            if (len < capacity) {
+                System.arraycopy(data, 0, buf, 0, len);
+                pos = len;
+            } else {
+                Objects.requireNonNull(md).update(data, 0, len);
+            }
         }
-        int pos = 24;
-        boolean neg = v < 0L;
-        long val = neg ? -v : v;
-        while (val > 0L) {
-            long q = val / 10L;
-            scratch[--pos] = (byte) ('0' + (val - q * 10L));
-            val = q;
+
+        void writeString(String s) {
+            int len = s.length();
+            if (len == 0) {
+                return;
+            }
+            for (int i = 0; i < len; i++) {
+                char ch = s.charAt(i);
+                if (ch >= 0x80) {
+                    flush();
+                    byte[] utf8 = s.substring(i).getBytes(StandardCharsets.UTF_8);
+                    Objects.requireNonNull(md).update(utf8, 0, utf8.length);
+                    return;
+                }
+                if (pos == capacity) {
+                    flush();
+                }
+                buf[pos++] = (byte) ch;
+            }
         }
-        if (neg) {
-            scratch[--pos] = (byte) '-';
+
+        void writeLong(long v) {
+            if (v == 0L) {
+                writeByte((byte) '0');
+                return;
+            }
+            if (v == Long.MIN_VALUE) {
+                writeString("-9223372036854775808");
+                return;
+            }
+            int p = 24;
+            boolean neg = v < 0L;
+            long val = neg ? -v : v;
+            while (val > 0L) {
+                long q = val / 10L;
+                numBuf[--p] = (byte) ('0' + (val - q * 10L));
+                val = q;
+            }
+            if (neg) {
+                numBuf[--p] = (byte) '-';
+            }
+            int len = 24 - p;
+            if (len > capacity - pos) {
+                flush();
+            }
+            System.arraycopy(numBuf, p, buf, pos, len);
+            pos += len;
         }
-        md.update(scratch, pos, 24 - pos);
+
+        byte[] digest() {
+            flush();
+            return Objects.requireNonNull(md).digest();
+        }
     }
 
     private record SortedCandBytes(byte[] utf8, boolean asciiOnly, @Nullable String fallbackStr) {
@@ -419,15 +475,15 @@ public final class RecipeSemanticKeyBuilder {
             this.totalLength = prefix.length() + midLen + suffix.length();
         }
 
-        void writeTo(MessageDigest md, byte[] scratch) {
-            updateString(md, prefix, scratch);
+        void writeTo(DigestWriter dw) {
+            dw.writeString(prefix);
             if (singleCand != null) {
-                updateString(md, singleCand, scratch);
+                dw.writeString(singleCand);
             } else if (multiCands != null) {
-                md.update(multiCands.utf8);
+                dw.writeBytes(multiCands.utf8);
             }
             if (!suffix.isEmpty()) {
-                updateString(md, suffix, scratch);
+                dw.writeString(suffix);
             }
         }
 
@@ -451,8 +507,35 @@ public final class RecipeSemanticKeyBuilder {
             if (this == o) {
                 return 0;
             }
+            int pLen1 = this.prefix.length();
+            int pLen2 = o.prefix.length();
+            int minPrefix = Math.min(pLen1, pLen2);
+            for (int i = 0; i < minPrefix; i++) {
+                char c1 = this.prefix.charAt(i);
+                char c2 = o.prefix.charAt(i);
+                if (c1 != c2) {
+                    return c1 - c2;
+                }
+            }
+            if (pLen1 == pLen2) {
+                // Prefixes are identical; fast-path the middle candidate segment.
+                if (this.multiCands != null && this.multiCands == o.multiCands) {
+                    return this.suffix.compareTo(o.suffix);
+                }
+                if (this.suffix.isEmpty() && o.suffix.isEmpty()) {
+                    if (this.singleCand != null && o.singleCand != null) {
+                        return this.singleCand.compareTo(o.singleCand);
+                    }
+                    if (this.multiCands != null
+                            && o.multiCands != null
+                            && this.multiCands.asciiOnly
+                            && o.multiCands.asciiOnly) {
+                        return Arrays.compareUnsigned(this.multiCands.utf8, o.multiCands.utf8);
+                    }
+                }
+            }
             int lim = Math.min(this.totalLength, o.totalLength);
-            for (int i = 0; i < lim; i++) {
+            for (int i = minPrefix; i < lim; i++) {
                 char c1 = this.charAtVirtual(i);
                 char c2 = o.charAtVirtual(i);
                 if (c1 != c2) {
@@ -513,7 +596,7 @@ public final class RecipeSemanticKeyBuilder {
      * redundant candidate-list sorting, string joining, namespace stringification, and lineage allocation.
      */
     public static final class BatchCache {
-        final byte[] scratch = new byte[256];
+        final DigestWriter digestWriter = new DigestWriter();
         private final @Nullable SharedCache shared;
         private final IdentityHashMap<List<ComponentStackKey>, SortedCandBytes> byIdentity = new IdentityHashMap<>(512);
         private final @Nullable Map<CandListKey, SortedCandBytes> byContent;

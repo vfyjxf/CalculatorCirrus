@@ -69,6 +69,7 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
 
         Map<Namespace, SystemAdmission> admissionCache = new HashMap<>(512);
         Map<Namespace, MachineCapabilityId> capabilityCache = new HashMap<>(512);
+        Map<Namespace, Map<List<MachineEntry>, List<MachineEntry>>> orderedMachineCache = new HashMap<>(256);
         Map<Namespace, String> nsStringCache = new HashMap<>(512);
         Map<TagKey<?>, String> tagStringCache = new HashMap<>(512);
         ResourceDictionary.Builder dictBuilder = new ResourceDictionary.Builder();
@@ -260,7 +261,9 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
 
             RecipeAdvisory baseAdvisory = policy.advisoryOf(raw);
             MachineCapabilityId cap = capabilityCache.computeIfAbsent(raw.systemId(), policy::capabilityOf);
-            List<MachineEntry> orderedMachines = policy.orderMachinesForCapability(raw.systemId(), raw.machines());
+            List<MachineEntry> orderedMachines = orderedMachineCache
+                    .computeIfAbsent(raw.systemId(), ignored -> new HashMap<>(4))
+                    .computeIfAbsent(raw.machines(), m -> policy.orderMachinesForCapability(raw.systemId(), m));
             boolean hand = MachineCapabilityGroups
                     .isHandCraftable(raw.systemId(), raw.systemTags(), orderedMachines, parsedInputs.size());
             @Nullable
@@ -329,6 +332,7 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
         }
         rawCandListCache.clear();
         rawCandByContent.clear();
+        orderedMachineCache.clear();
 
         Set<ComponentStackKey> normalizedUnresolved = new TreeSet<>(rawCatalog.unresolvedOutputs());
 
@@ -364,15 +368,21 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
         tagStringCache.clear();
 
         // Deterministic sort and deduplication (pure function of the input record set).
-        canonicalRecords.sort(CanonicalRecord::compareCanonical);
+        CanonicalRecord[] sortedRecords = canonicalRecords.toArray(new CanonicalRecord[0]);
+        canonicalRecords.clear();
+        if (sortedRecords.length >= 8192) {
+            Arrays.parallelSort(sortedRecords, CanonicalRecord::compareCanonical);
+        } else {
+            Arrays.sort(sortedRecords, CanonicalRecord::compareCanonical);
+        }
 
-        List<CanonicalRecord> deduped = new ArrayList<>(canonicalRecords.size());
+        List<CanonicalRecord> deduped = new ArrayList<>(sortedRecords.length);
         int deduplicated = 0;
         boolean anyHashSalted = false;
         Map<Namespace, Long2ObjectOpenHashMap<Object>> hashBucketsBySystem = new HashMap<>(Math.max(16, admissionCache.size() * 2));
 
-        for (int i = 0; i < canonicalRecords.size(); i++) {
-            CanonicalRecord cr = canonicalRecords.get(i);
+        for (int i = 0; i < sortedRecords.length; i++) {
+            CanonicalRecord cr = sortedRecords[i];
             Long2ObjectOpenHashMap<Object> byHash = hashBucketsBySystem
                     .computeIfAbsent(cr.systemId, ignored -> new Long2ObjectOpenHashMap<>(64));
             Object bucket = byHash.get(cr.structuralHash64);
@@ -412,7 +422,6 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
             addToHashBucket(byHash, finalHash, cr);
             deduped.add(cr);
         }
-        canonicalRecords.clear();
         hashBucketsBySystem.clear();
 
         // Final sort by CompiledRecipeKey for deterministic compactId assignment.
@@ -1528,8 +1537,10 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
                 c = PlanningTagKeys.comparator.compare(a.tag, b.tag);
             }
             if (c != 0) return c;
-            c = Arrays.compare(a.members, b.members);
-            if (c != 0) return c;
+            if (a.listId != b.listId) {
+                c = Arrays.compare(a.members, b.members);
+                if (c != 0) return c;
+            }
             c = Integer.compare(a.matchMode.ordinal(), b.matchMode.ordinal());
             if (c != 0) return c;
             String pA = a.predicate == null ? "" : a.predicate.semanticSignature();
@@ -1548,8 +1559,11 @@ public final class DefaultRecipeGraphCompiler implements RecipeGraphCompiler {
 
         @Override
         public int compareTo(CanonCat o) {
-            int c = Arrays.compare(members, o.members);
-            if (c != 0) return c;
+            int c;
+            if (listId != o.listId) {
+                c = Arrays.compare(members, o.members);
+                if (c != 0) return c;
+            }
             c = Integer.compare(durCost, o.durCost);
             if (c != 0) return c;
             c = Integer.compare(maxDur, o.maxDur);

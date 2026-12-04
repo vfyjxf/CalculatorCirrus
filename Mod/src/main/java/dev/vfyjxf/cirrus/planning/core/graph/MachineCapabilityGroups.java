@@ -1,6 +1,5 @@
 package dev.vfyjxf.cirrus.planning.core.graph;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.machine.WorldInteractionMachineEntry;
@@ -88,42 +87,43 @@ public final class MachineCapabilityGroups {
     }
 
     private static boolean isDummyOrDebugMachine(MachineEntry machine) {
-        return machine.contentKey()
-                .map(ComponentStackKey::location)
-                .map(loc -> {
-                    String path = loc.getPath();
-                    if (path.contains("ritual_dummy") || path.contains("spawn_egg")) {
-                        return true;
-                    }
-                    int start = 0;
-                    int len = path.length();
-                    for (int i = 0; i <= len; i++) {
-                        if (i == len
-                                || path.charAt(i) == '/'
-                                || path.charAt(i) == '_'
-                                || path.charAt(i) == '-'
-                                || path.charAt(i) == '.') {
-                            int tokLen = i - start;
-                            if ((tokLen == 5 && path.regionMatches(start, "debug", 0, 5))
-                                    || (tokLen == 5 && path.regionMatches(start, "dummy", 0, 5))) {
-                                return true;
-                            }
-                            start = i + 1;
-                        }
-                    }
-                    return false;
-                })
-                .orElse(false);
+        var optKey = machine.contentKey();
+        if (optKey.isEmpty()) {
+            return false;
+        }
+        var loc = optKey.get().location();
+        if (loc == null) {
+            return false;
+        }
+        String path = loc.getPath();
+        if (path.contains("ritual_dummy") || path.contains("spawn_egg")) {
+            return true;
+        }
+        int start = 0;
+        int len = path.length();
+        for (int i = 0; i <= len; i++) {
+            if (i == len
+                    || path.charAt(i) == '/'
+                    || path.charAt(i) == '_'
+                    || path.charAt(i) == '-'
+                    || path.charAt(i) == '.') {
+                int tokLen = i - start;
+                if ((tokLen == 5 && path.regionMatches(start, "debug", 0, 5))
+                        || (tokLen == 5 && path.regionMatches(start, "dummy", 0, 5))) {
+                    return true;
+                }
+                start = i + 1;
+            }
+        }
+        return false;
     }
 
     private static int machineOrderRank(MachineEntry machine, @Nullable String ownerMod) {
         if (ownerMod == null) {
             return 1;
         }
-        return machine.contentKey()
-                .map(ComponentStackKey::namespace)
-                .filter(ownerMod::equals)
-                .isPresent() ? 0 : 1;
+        var optKey = machine.contentKey();
+        return optKey.isPresent() && ownerMod.equals(optKey.get().namespace()) ? 0 : 1;
     }
 
     private static @Nullable String extractSystemOwnerMod(@Nullable Namespace systemId) {
