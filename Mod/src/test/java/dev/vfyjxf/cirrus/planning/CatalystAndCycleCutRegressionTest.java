@@ -34,6 +34,7 @@ import dev.vfyjxf.cirrus.planning.normalize.JeiRecipeNormalizer;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -459,6 +460,294 @@ class CatalystAndCycleCutRegressionTest {
             outSynthetic.canonicalTags().contains(CanonicalRecipeTag.suspiciousJei),
             () -> "Synthetic ID-less JEI display undercutting anchor must remain suspiciousJei, phi="
                     + outSynthetic.structuralFidelity()
+        );
+    }
+
+    @Test
+    void crossPhaseMachineProvisioningRespectsMainPhaseProducerWithoutNegativeStock() {
+        ComponentStackKey rawCrystal = item("mod:raw_crystal");
+        ComponentStackKey chargedCrystal = item("mod:charged_crystal");
+        ComponentStackKey pressMachine = item("mod:press");
+        ComponentStackKey widget = item("mod:widget");
+
+        CompiledRecipeGraph graph = PlanningTestSupport.compile(
+            List.of(
+                // Batch-2 producer in main phase (creates surplus chargedCrystal needed by machine provisioning)
+                rec(
+                    "minecraft:crafting",
+                    "charge_crystal_pair",
+                    List.of("minecraft:crafting_table"),
+                    List.of(slot(rawCrystal, 2)),
+                    List.of(out(chargedCrystal, 2))
+                ),
+                // Machine item crafted from chargedCrystal (provisioned in a child phase)
+                rec(
+                    "minecraft:crafting",
+                    "craft_press",
+                    List.of("minecraft:crafting_table"),
+                    List.of(slot(chargedCrystal, 1)),
+                    List.of(out(pressMachine, 1))
+                ),
+                // Main target crafted in unowned pressMachine, also consuming chargedCrystal
+                rec(
+                    "mod:pressing",
+                    "press_widget",
+                    List.of("mod:press"),
+                    List.of(slot(chargedCrystal, 1)),
+                    List.of(out(widget, 1))
+                )
+            )
+        );
+
+        PlanningRequest req = makeRequest(graph, widget, 1L, InventorySnapshot.empty);
+        UnifiedConePlanner.PortfolioOutcome outcome = solvePortfolio(
+            graph,
+            req,
+            new ObjectivePreset[]{ObjectivePreset.autoSmart}
+        );
+
+        assertFalse(outcome.candidates().isEmpty(), () -> "Expected feasible plan, unmet=" + outcome.unmetReasons());
+        ProductionPlan plan = outcome.candidates().get(0);
+        VerificationCertificate cert = new DefaultPlanVerifier(graph).verify(plan, req);
+        assertTrue(cert.valid(), () -> "Verifier failed (expected no ERR_NEGATIVE_STOCK): " + cert.violations());
+    }
+
+    @Test
+    void blockedCatalystPropagatesIntoMachineProvisioningSubLp() {
+        ComponentStackKey cobble = item("minecraft:cobblestone");
+        ComponentStackKey iron = item("minecraft:iron_ingot");
+        ComponentStackKey emptyVessel = item("mod:empty_vessel");
+        ComponentStackKey fullVessel = item("mod:full_vessel");
+        ComponentStackKey brokenCat = item("mod:broken_cat");
+        ComponentStackKey specialBench = item("mod:special_bench");
+        ComponentStackKey widget = item("mod:widget");
+
+        CompiledRecipeGraph graph = PlanningTestSupport.compile(
+            List.of(
+                // Unbootstrappable catalyst (strict mode rejects conserved container loop)
+                rec(
+                    "minecraft:crafting",
+                    "fill_vessel",
+                    List.of("minecraft:crafting_table"),
+                    List.of(slot(emptyVessel, 1)),
+                    List.of(out(fullVessel, 1))
+                ),
+                rec(
+                    "minecraft:crafting",
+                    "drain_vessel_for_cat",
+                    List.of("minecraft:crafting_table"),
+                    List.of(slot(fullVessel, 1)),
+                    List.of(out(emptyVessel, 1), out(brokenCat, 1))
+                ),
+                // Cheap widget route uses brokenCat directly (triggers first cut_missing_catalyst)
+                rec(
+                    "minecraft:crafting",
+                    "widget_via_broken_cat",
+                    List.of("minecraft:crafting_table"),
+                    List.of(slot(cobble, 1), catalystSlot(brokenCat)),
+                    List.of(out(widget, 1))
+                ),
+                // Alt widget route requires unowned specialBench
+                rec(
+                    "mod:special",
+                    "widget_via_special_bench",
+                    List.of("mod:special_bench"),
+                    List.of(slot(cobble, 4)),
+                    List.of(out(widget, 1))
+                ),
+                // Cheap specialBench craft also uses brokenCat (must be blocked inside provisionAllMachines sub-LP!)
+                rec(
+                    "minecraft:crafting",
+                    "bench_via_broken_cat",
+                    List.of("minecraft:crafting_table"),
+                    List.of(slot(iron, 1), catalystSlot(brokenCat)),
+                    List.of(out(specialBench, 1))
+                ),
+                // Real specialBench craft without brokenCat
+                rec(
+                    "minecraft:crafting",
+                    "bench_real",
+                    List.of("minecraft:crafting_table"),
+                    List.of(slot(iron, 8)),
+                    List.of(out(specialBench, 1))
+                )
+            )
+        );
+
+        InventorySnapshot withVessel = new InventorySnapshot(new StockLedger(Map.of(emptyVessel, 1L)), StockLedger.empty);
+        PlanningRequest req = makeRequest(graph, widget, 2L, withVessel);
+        UnifiedConePlanner.PortfolioOutcome outcome = solvePortfolio(
+            graph,
+            req,
+            new ObjectivePreset[]{ObjectivePreset.autoSmart}
+        );
+
+        assertFalse(outcome.candidates().isEmpty(), () -> "Expected feasible plan, unmet=" + outcome.unmetReasons());
+        ProductionPlan plan = outcome.candidates().get(0);
+        VerificationCertificate cert = new DefaultPlanVerifier(graph).verify(plan, req);
+        assertTrue(cert.valid(), () -> "Verifier failed: " + cert.violations());
+        long missingCatCuts = outcome.attemptDiagnostics().stream()
+                .filter(d -> "cut_missing_catalyst".equals(d.schedOutcome()))
+                .count();
+        assertEquals(
+            1L,
+            missingCatCuts,
+            () -> "Expected exactly 1 cut_missing_catalyst (blockedCatalysts propagated into sub-LP), got "
+                    + outcome.attemptDiagnostics()
+        );
+        assertEquals(8L, plan.preparation().toAcquireFromWorld().amountOf(iron));
+    }
+
+    @Test
+    void satisfyAllCatalystsBatchCollectsMultipleUnbootstrappableCatalystsInSingleCutRound() {
+        ComponentStackKey cobble = item("minecraft:cobblestone");
+        ComponentStackKey vesselA = item("mod:vessel_a");
+        ComponentStackKey fullVesselA = item("mod:full_vessel_a");
+        ComponentStackKey vesselB = item("mod:vessel_b");
+        ComponentStackKey fullVesselB = item("mod:full_vessel_b");
+        ComponentStackKey catA = item("mod:cat_a");
+        ComponentStackKey catB = item("mod:cat_b");
+        ComponentStackKey widget = item("mod:widget");
+
+        CompiledRecipeGraph graph = PlanningTestSupport.compile(
+            List.of(
+                rec(
+                    "minecraft:crafting",
+                    "fill_a",
+                    List.of("minecraft:crafting_table"),
+                    List.of(slot(vesselA, 1)),
+                    List.of(out(fullVesselA, 1))
+                ),
+                rec(
+                    "minecraft:crafting",
+                    "drain_a",
+                    List.of("minecraft:crafting_table"),
+                    List.of(slot(fullVesselA, 1)),
+                    List.of(out(vesselA, 1), out(catA, 1))
+                ),
+                rec(
+                    "minecraft:crafting",
+                    "fill_b",
+                    List.of("minecraft:crafting_table"),
+                    List.of(slot(vesselB, 1)),
+                    List.of(out(fullVesselB, 1))
+                ),
+                rec(
+                    "minecraft:crafting",
+                    "drain_b",
+                    List.of("minecraft:crafting_table"),
+                    List.of(slot(fullVesselB, 1)),
+                    List.of(out(vesselB, 1), out(catB, 1))
+                ),
+                // Cheapest route needs BOTH catA and catB
+                rec(
+                    "minecraft:crafting",
+                    "widget_both_cats",
+                    List.of("minecraft:crafting_table"),
+                    List.of(slot(cobble, 1), catalystSlot(catA), catalystSlot(catB)),
+                    List.of(out(widget, 1))
+                ),
+                // Second cheapest route needs only catB (must be skipped in round 2 if round 1 batch-blocked both!)
+                rec(
+                    "minecraft:crafting",
+                    "widget_cat_b_only",
+                    List.of("minecraft:crafting_table"),
+                    List.of(slot(cobble, 4), catalystSlot(catB)),
+                    List.of(out(widget, 1))
+                ),
+                // Valid route needs no catalyst
+                rec(
+                    "minecraft:crafting",
+                    "widget_valid",
+                    List.of("minecraft:crafting_table"),
+                    List.of(slot(cobble, 16)),
+                    List.of(out(widget, 1))
+                )
+            )
+        );
+
+        InventorySnapshot withVessels = new InventorySnapshot(
+            new StockLedger(Map.of(vesselA, 1L, vesselB, 1L)),
+            StockLedger.empty
+        );
+        PlanningRequest req = makeRequest(graph, widget, 2L, withVessels);
+        UnifiedConePlanner.PortfolioOutcome outcome = solvePortfolio(
+            graph,
+            req,
+            new ObjectivePreset[]{ObjectivePreset.autoSmart}
+        );
+
+        assertFalse(outcome.candidates().isEmpty(), () -> "Expected feasible plan, unmet=" + outcome.unmetReasons());
+        VerificationCertificate cert = new DefaultPlanVerifier(graph).verify(outcome.candidates().get(0), req);
+        assertTrue(cert.valid(), () -> "Verifier failed: " + cert.violations());
+        long missingCatCuts = outcome.attemptDiagnostics().stream()
+                .filter(d -> "cut_missing_catalyst".equals(d.schedOutcome()))
+                .count();
+        assertEquals(
+            1L,
+            missingCatCuts,
+            () -> "Expected 1 batch cut_missing_catalyst blocking both catA and catB, got " + outcome.attemptDiagnostics()
+        );
+    }
+
+    @Test
+    void unseedableCatalystCycleBlocksCatalystInOneCutInsteadOfCuttingEachVariant() {
+        ComponentStackKey cobble = item("minecraft:cobblestone");
+        ComponentStackKey unseedableCat = item("mod:unseedable_resonator");
+        ComponentStackKey shard = item("mod:resonator_shard");
+        ComponentStackKey widget = item("mod:widget");
+
+        List<RawRecipeRecord> recipes = new ArrayList<>();
+        // Cycle producing unseedableCat from shard, and shard from 5 variant recipes that all require unseedableCat as catalyst.
+        recipes.add(
+            rec(
+                "minecraft:crafting",
+                "assemble_resonator",
+                List.of("minecraft:crafting_table"),
+                List.of(slot(shard, 1)),
+                List.of(out(unseedableCat, 1))
+            )
+        );
+        for (int i = 0; i < 5; i++) {
+            recipes.add(
+                rec(
+                    "minecraft:crafting",
+                    "resonator_variant_" + i,
+                    List.of("minecraft:crafting_table"),
+                    List.of(slot(cobble, 1), catalystSlot(unseedableCat)),
+                    List.of(out(shard, 1), out(widget, 1))
+                )
+            );
+        }
+        // Legitimate alternative without unseedableCat
+        recipes.add(
+            rec(
+                "minecraft:crafting",
+                "widget_legit",
+                List.of("minecraft:crafting_table"),
+                List.of(slot(cobble, 20)),
+                List.of(out(widget, 1))
+            )
+        );
+
+        CompiledRecipeGraph graph = PlanningTestSupport.compile(recipes);
+        PlanningRequest req = makeRequest(graph, widget, 2L, InventorySnapshot.empty);
+        UnifiedConePlanner.PortfolioOutcome outcome = solvePortfolio(
+            graph,
+            req,
+            new ObjectivePreset[]{ObjectivePreset.autoSmart}
+        );
+
+        assertFalse(outcome.candidates().isEmpty(), () -> "Expected feasible plan, unmet=" + outcome.unmetReasons());
+        VerificationCertificate cert = new DefaultPlanVerifier(graph).verify(outcome.candidates().get(0), req);
+        assertTrue(cert.valid(), () -> "Verifier failed: " + cert.violations());
+        long totalCuts = outcome.attemptDiagnostics().stream()
+                .filter(d -> d.schedOutcome().startsWith("cut_"))
+                .count();
+        assertTrue(
+            totalCuts <= 2L,
+            () -> "Expected <= 2 cuts by blocking unseedable catalyst instead of 5 variant cuts, got "
+                    + outcome.attemptDiagnostics()
         );
     }
 

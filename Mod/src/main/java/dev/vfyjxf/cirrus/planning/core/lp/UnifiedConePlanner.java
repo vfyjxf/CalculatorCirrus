@@ -321,7 +321,7 @@ public final class UnifiedConePlanner {
                 externalMaskedRecipes,
                 false,
                 true,
-                null,
+                warmState,
                 maxIrlsRounds,
                 allowPostAutomationBranch,
                 workBudget

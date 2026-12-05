@@ -341,6 +341,14 @@ public final class PostSolveScheduler {
             return ScheduleOutcome.dupe(sub.dupeRecipes, sub.dupeConservedContainer);
         }
         if (!sub.ok) {
+            if (!ws.failedCatalystResources.isEmpty()) {
+                return ScheduleOutcome.missingCatalyst(
+                    sub.failureReasons,
+                    ws.failedCatalystResources,
+                    ws.failedCatalystRecipes,
+                    ws.sawConservedContainerCut
+                );
+            }
             if (!sub.unseedableRecipes.isEmpty()) {
                 return ScheduleOutcome.unseedable(sub.failureReasons, sub.unseedableRecipes);
             }
@@ -1155,7 +1163,7 @@ public final class PostSolveScheduler {
         // Edge case: delivery-includes-seed mode where demand <= workingSeed => no CycleLoopStep needed!
         if (iters <= 0L) {
             if (depth >= maxBootstrapDepth) {
-                return missingSeedFailure(cone, analysis.workingSeeds(), effectiveExports, sccRecipes);
+                return missingSeedFailure(cone, analysis.workingSeeds(), effectiveExports, sccRecipes, cycUses, ws, depth);
             }
             Set<Integer> directMask = buildSeedBootstrapMask(cone, ig, sccRecipes, effectiveExports.keySet());
             SubSolveOutcome directOut = bootstrapExternally(built, directMask, effectiveExports, ws, budget, depth + 1);
@@ -1163,7 +1171,7 @@ public final class PostSolveScheduler {
                 if (!directOut.dupeRecipes.isEmpty()) {
                     return directOut;
                 }
-                return missingSeedFailure(cone, analysis.workingSeeds(), effectiveExports, sccRecipes);
+                return missingSeedFailure(cone, analysis.workingSeeds(), effectiveExports, sccRecipes, cycUses, ws, depth);
             }
             for (var e : effectiveExports.entrySet()) {
                 remDemand[e.getKey()] = Math.max(0L, remDemand[e.getKey()] - e.getValue());
@@ -1183,7 +1191,7 @@ public final class PostSolveScheduler {
         }
         if (!missingSeeds.isEmpty()) {
             if (depth >= maxBootstrapDepth) {
-                return missingSeedFailure(cone, missingSeeds, effectiveExports, sccRecipes);
+                return missingSeedFailure(cone, missingSeeds, effectiveExports, sccRecipes, cycUses, ws, depth);
             }
             Set<Integer> seedMask = buildSeedBootstrapMask(cone, ig, sccRecipes, missingSeeds.keySet());
             SubSolveOutcome boot = bootstrapExternally(built, seedMask, missingSeeds, ws, budget, depth + 1);
@@ -1191,7 +1199,7 @@ public final class PostSolveScheduler {
                 if (!boot.dupeRecipes.isEmpty()) {
                     return boot;
                 }
-                return missingSeedFailure(cone, missingSeeds, effectiveExports, sccRecipes);
+                return missingSeedFailure(cone, missingSeeds, effectiveExports, sccRecipes, cycUses, ws, depth);
             }
         }
 
@@ -1297,13 +1305,16 @@ public final class PostSolveScheduler {
         }
 
         Map<Integer, Long> remStock = collectFreeStockMap(ws);
+        Set<Integer> mergedBlockedCats = new HashSet<>(parentBuilt.options().blockedCatalysts());
+        mergedBlockedCats.addAll(ws.forbiddenCatalysts);
         ConeLpBuilder.BuildOptions subOpts = new ConeLpBuilder.BuildOptions(
             mergedMask,
             parentBuilt.options().allowLastResort(),
             parentBuilt.options().enforcePinnedPreference(),
             neededResources,
             remStock,
-            parentBuilt.options().irlsDelta()
+            parentBuilt.options().irlsDelta(),
+            mergedBlockedCats
         );
         SubLpCache.CachedSubLp solved = ws.subLpCache.buildAndSolve(
             parentBuilt.cone(),
@@ -1384,7 +1395,10 @@ public final class PostSolveScheduler {
         ConeModel cone,
         Map<Integer, Long> missingSeeds,
         Map<Integer, Long> fallbackRes,
-        Set<Integer> sccRecipes
+        Set<Integer> sccRecipes,
+        List<ActiveUse> cycUses,
+        AssemblyWorkspace ws,
+        int depth
     ) {
         Map<ComponentStackKey, String> reasons = new TreeMap<>();
         for (int u : missingSeeds.keySet()) {
@@ -1395,7 +1409,30 @@ public final class PostSolveScheduler {
                 reasons.put(cone.resKeys[u], ErrorCodes.errMissingCycleSeed);
             }
         }
-        List<Integer> sortedCycle = new ArrayList<>(sccRecipes);
+        Set<Integer> seedSet = missingSeeds.keySet();
+        Set<Integer> seedBearing = new HashSet<>();
+        for (ActiveUse au : cycUses) {
+            boolean touchesSeed = false;
+            for (int su : seedSet) {
+                if (au.inputsPerBatch.containsKey(su)) {
+                    touchesSeed = true;
+                    break;
+                }
+            }
+            for (int cu : au.catBindings) {
+                if (seedSet.contains(cu)) {
+                    touchesSeed = true;
+                    if (depth == 0 && ws.initialStock[cu] <= 0L) {
+                        ws.failedCatalystResources.add(cu);
+                        ws.failedCatalystRecipes.add(au.localRecipe);
+                    }
+                }
+            }
+            if (touchesSeed) {
+                seedBearing.add(au.localRecipe);
+            }
+        }
+        List<Integer> sortedCycle = new ArrayList<>(seedBearing.isEmpty() ? sccRecipes : seedBearing);
         Collections.sort(sortedCycle);
         return SubSolveOutcome.unseedable(reasons, sortedCycle);
     }
@@ -1623,13 +1660,16 @@ public final class PostSolveScheduler {
                     }
                 }
                 if (!batchDemands.isEmpty()) {
+                    Set<Integer> mergedBlockedCats = new HashSet<>(baseOpts.blockedCatalysts());
+                    mergedBlockedCats.addAll(ws.forbiddenCatalysts);
                     ConeLpBuilder.BuildOptions subOpts = new ConeLpBuilder.BuildOptions(
                         batchMask,
                         baseOpts.allowLastResort(),
                         baseOpts.enforcePinnedPreference(),
                         batchDemands,
                         remStock,
-                        baseOpts.irlsDelta()
+                        baseOpts.irlsDelta(),
+                        mergedBlockedCats
                     );
                     SubLpCache.CachedSubLp solved = ws.subLpCache.buildAndSolve(
                         cone,
@@ -1684,13 +1724,16 @@ public final class PostSolveScheduler {
                 }
                 Map<Integer, Long> mDemand = Map.of(mu, 1L);
                 Map<Integer, Long> remStock = collectFreeStockMap(ws);
+                Set<Integer> mergedBlockedCats = new HashSet<>(baseOpts.blockedCatalysts());
+                mergedBlockedCats.addAll(ws.forbiddenCatalysts);
                 ConeLpBuilder.BuildOptions subOpts = new ConeLpBuilder.BuildOptions(
                     machMask,
                     baseOpts.allowLastResort(),
                     baseOpts.enforcePinnedPreference(),
                     mDemand,
                     remStock,
-                    baseOpts.irlsDelta()
+                    baseOpts.irlsDelta(),
+                    mergedBlockedCats
                 );
                 SubLpCache.CachedSubLp solved = ws.subLpCache.buildAndSolve(
                     cone,
@@ -1885,6 +1928,7 @@ public final class PostSolveScheduler {
             minPresence.merge(cu, tools, Math::max);
         }
 
+        boolean allOk = true;
         for (var e : minPresence.entrySet()) {
             int cu = e.getKey();
             long req = e.getValue();
@@ -1893,10 +1937,10 @@ public final class PostSolveScheduler {
             if (have >= req) continue;
             long missing = req - have;
             if (!bootstrapCatalystDeficit(ws, baseOpts, budget, cu, missing)) {
-                return false;
+                allOk = false;
             }
         }
-        return true;
+        return allOk;
     }
 
     private static boolean bootstrapCatalystDeficit(
@@ -1939,10 +1983,21 @@ public final class PostSolveScheduler {
                 }
                 for (int cpos = cone.catStart[r]; cpos < cone.catStart[r + 1]; cpos++) {
                     boolean hasUnblockedCand = false;
-                    for (int i = cone.lpCatCandStart[cpos]; i < cone.lpCatCandStart[cpos + 1]; i++) {
-                        if (!mergedBlockedCats.contains(cone.lpCatCandRes[i])) {
-                            hasUnblockedCand = true;
-                            break;
+                    int cs = cone.catCandStart[cpos];
+                    int ce = cone.catCandStart[cpos + 1];
+                    if (cs < ce) {
+                        for (int i = cs; i < ce; i++) {
+                            if (!mergedBlockedCats.contains(cone.catCandRes[i])) {
+                                hasUnblockedCand = true;
+                                break;
+                            }
+                        }
+                    } else {
+                        for (int i = cone.lpCatCandStart[cpos]; i < cone.lpCatCandStart[cpos + 1]; i++) {
+                            if (!mergedBlockedCats.contains(cone.lpCatCandRes[i])) {
+                                hasUnblockedCand = true;
+                                break;
+                            }
                         }
                     }
                     if (!hasUnblockedCand) {
@@ -2293,7 +2348,6 @@ public final class PostSolveScheduler {
                 IntArrayList prods = e.getValue();
                 IntArrayList cons = consumersOf.get(resU);
                 if (cons == null) continue;
-                IntArrayList presenceWaiters = presenceNeedsOf.get(resU);
                 boolean hasExternalSupply = ws.initialStock[resU] > 0L
                         || ws.acquireAmounts[resU] > 0L
                         || ws.linePullAmounts[resU] > 0L;
@@ -2303,9 +2357,8 @@ public final class PostSolveScheduler {
                     int c = cons.getInt(ci);
                     if (detachedProvision[c]) continue;
                     FinalNode cn = nodes.get(c);
-                    boolean isPresence = presenceWaiters != null && presenceWaiters.contains(c);
                     boolean hasPhaseCompatibleProd = hasExternalSupply;
-                    if (!hasPhaseCompatibleProd && isPresence) {
+                    if (!hasPhaseCompatibleProd) {
                         for (int pi = 0; pi < pLen; pi++) {
                             int p = prods.getInt(pi);
                             if (p != c && canPhaseFeed(ws, nodes.get(p), cn)) {
@@ -2319,7 +2372,7 @@ public final class PostSolveScheduler {
                         if (p == c) continue;
                         FinalNode pn = nodes.get(p);
                         if (!canPhaseFeed(ws, pn, cn)) {
-                            if (!isPresence || hasPhaseCompatibleProd || nodeNeedsCatalyst(pn, resU)) {
+                            if (hasPhaseCompatibleProd || nodeNeedsCatalyst(pn, resU)) {
                                 continue;
                             }
                         }
@@ -2407,7 +2460,7 @@ public final class PostSolveScheduler {
                         if (pn.kind != NodeKind.craft && pn.kind != NodeKind.convert && pn.kind != NodeKind.cycleLoop) {
                             continue;
                         }
-                        boolean hasCycleConsumer = false;
+                        boolean hasBreakableCycleConsumer = false;
                         boolean feedsBootstrapFromMain = false;
                         int prodPhase = pn.craft != null ? pn.craft.phaseGroup : 0;
                         for (int ci = 0; ci < cLen; ci++) {
@@ -2416,7 +2469,20 @@ public final class PostSolveScheduler {
                                     && !detachedProvision[c]
                                     && cycleScc[c] == sccId
                                     && (!hasIgnored || !ignoredResEdges.contains(new IgnoredResEdge(resU, p, c)))) {
-                                hasCycleConsumer = true;
+                                boolean hasAltSupply = hasExternal;
+                                if (!hasAltSupply) {
+                                    for (int opi = 0; opi < pLen; opi++) {
+                                        int op = prods.getInt(opi);
+                                        if (op != p
+                                                && op != c
+                                                && (!hasIgnored || !ignoredResEdges.contains(new IgnoredResEdge(resU, op, c)))) {
+                                            hasAltSupply = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                if (!hasAltSupply) continue;
+                                hasBreakableCycleConsumer = true;
                                 FinalNode cn = nodes.get(c);
                                 int consPhase = cn.craft != null ? cn.craft.phaseGroup : 0;
                                 if (prodPhase == 0 && consPhase > 0) {
@@ -2424,7 +2490,7 @@ public final class PostSolveScheduler {
                                 }
                             }
                         }
-                        if (!hasCycleConsumer) continue;
+                        if (!hasBreakableCycleConsumer) continue;
                         boolean hasOutsideProd = hasExternal;
                         if (!hasOutsideProd) {
                             for (int opi = 0; opi < pLen; opi++) {
@@ -2453,7 +2519,6 @@ public final class PostSolveScheduler {
                     boolean brokeAny = false;
                     IntArrayList cons = consumersOf.get(bestRes);
                     if (cons != null) {
-                        IntArrayList waiters = presenceNeedsOf.get(bestRes);
                         IntArrayList resProds = producersOf.get(bestRes);
                         boolean noExt = ws.initialStock[bestRes] <= 0L
                                 && ws.acquireAmounts[bestRes] <= 0L
@@ -2461,8 +2526,8 @@ public final class PostSolveScheduler {
                         for (int ci = 0, cLen = cons.size(); ci < cLen; ci++) {
                             int c = cons.getInt(ci);
                             if (c != bestProd && !detachedProvision[c] && cycleScc[c] == sccId) {
-                                boolean soleCatalystEdge = false;
-                                if (noExt && waiters != null && waiters.contains(c) && resProds != null) {
+                                boolean soleRemainingProdEdge = false;
+                                if (noExt && resProds != null) {
                                     int otherProds = 0;
                                     for (int opi = 0, rpLen = resProds.size(); opi < rpLen; opi++) {
                                         int op = resProds.getInt(opi);
@@ -2472,9 +2537,9 @@ public final class PostSolveScheduler {
                                             otherProds++;
                                         }
                                     }
-                                    soleCatalystEdge = otherProds == 0;
+                                    soleRemainingProdEdge = otherProds == 0;
                                 }
-                                if (!soleCatalystEdge && ignoredResEdges.add(new IgnoredResEdge(bestRes, bestProd, c))) {
+                                if (!soleRemainingProdEdge && ignoredResEdges.add(new IgnoredResEdge(bestRes, bestProd, c))) {
                                     brokeAny = true;
                                 }
                             }
