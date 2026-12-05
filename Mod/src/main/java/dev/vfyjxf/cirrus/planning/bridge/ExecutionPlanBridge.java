@@ -24,6 +24,7 @@ import dev.vfyjxf.cirrus.api.recipe.content.ValueContent;
 import dev.vfyjxf.cirrus.api.recipe.execution.InputBinding;
 import dev.vfyjxf.cirrus.api.recipe.execution.OutputBinding;
 import dev.vfyjxf.cirrus.planning.core.lang.SafeMath;
+import net.minecraft.resources.ResourceLocation;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -111,16 +112,11 @@ public final class ExecutionPlanBridge {
         if (entry == null) {
             return Optional.empty();
         }
-        long targetRef = -1L;
-        if (entriesBySourceRef != null && !entriesBySourceRef.isEmpty()) {
-            for (int i = 0, len = entriesBySourceRef.size(); i < len; i++) {
-                if (Objects.equals(entriesBySourceRef.get(i), entry)) {
-                    targetRef = i + 1L;
-                    break;
-                }
-            }
-        }
-        Optional<CirrusCatalogAdapter.RecipeContentSource> contentSource = CirrusCatalogAdapter.contentSource(entry);
+        ResourceLocation safeId = safeRecipeId(entry);
+        List<RecipeEntry<?>> entries = entriesBySourceRef == null ? List.of() : entriesBySourceRef;
+
+        // Fast path: narrow via output producers first (O(producers) instead of O(all recipes)).
+        Optional<CirrusCatalogAdapter.RecipeContentSource> contentSource = safeContentSource(entry);
         if (contentSource.isPresent()) {
             for (OutputContent output : contentSource.get().outputs()) {
                 var mapped = CirrusContentBridge.mapOutput(output).slot();
@@ -128,20 +124,32 @@ public final class ExecutionPlanBridge {
                     continue;
                 }
                 List<CompiledRecipe> producers = graph.producersOf(mapped.resource());
-                if (targetRef > 0L) {
+                if (!entries.isEmpty()) {
                     for (CompiledRecipe rec : producers) {
-                        if (graph.sourceRefOf(rec.compactId()) == targetRef) {
+                        long ref = graph.sourceRefOf(rec.compactId());
+                        if (ref > 0L
+                                && ref <= entries.size()
+                                && safeEntryEquals(entries.get((int) (ref - 1L)), entry)) {
                             return Optional.of(rec.key());
                         }
                     }
                 }
-                if (entry.id() != null) {
+                if (safeId != null) {
                     for (CompiledRecipe rec : producers) {
-                        if (rec.key().explicitRecipeId().filter(entry.id()::equals).isPresent()) {
+                        if (rec.key().explicitRecipeId().filter(safeId::equals).isPresent()) {
                             return Optional.of(rec.key());
                         }
                     }
                 }
+            }
+        }
+
+        // Fallback: guarded linear scan if contentSource was empty or output mapping differed.
+        long targetRef = -1L;
+        for (int i = 0, len = entries.size(); i < len; i++) {
+            if (safeEntryEquals(entries.get(i), entry)) {
+                targetRef = i + 1L;
+                break;
             }
         }
         if (targetRef > 0L) {
@@ -155,16 +163,49 @@ public final class ExecutionPlanBridge {
                 }
             }
         }
-        if (entry.id() != null) {
+        if (safeId != null) {
             int total = graph.stats().compiledRecipes();
             for (int cid = 0; cid < total; cid++) {
                 Optional<CompiledRecipe> rec = graph.recipeByCompactId(cid);
-                if (rec.isPresent() && rec.get().key().explicitRecipeId().filter(entry.id()::equals).isPresent()) {
+                if (rec.isPresent() && rec.get().key().explicitRecipeId().filter(safeId::equals).isPresent()) {
                     return Optional.of(rec.get().key());
                 }
             }
         }
         return Optional.empty();
+    }
+
+    private static @Nullable ResourceLocation safeRecipeId(RecipeEntry<?> entry) {
+        try {
+            return entry.id();
+        } catch (RuntimeException | LinkageError ignored) {
+            return null;
+        }
+    }
+
+    private static Optional<CirrusCatalogAdapter.RecipeContentSource> safeContentSource(RecipeEntry<?> entry) {
+        try {
+            return CirrusCatalogAdapter.contentSource(entry);
+        } catch (RuntimeException | LinkageError ignored) {
+            return Optional.empty();
+        }
+    }
+
+    private static boolean safeEntryEquals(@Nullable RecipeEntry<?> left, @Nullable RecipeEntry<?> right) {
+        if (left == right) {
+            return true;
+        }
+        if (left == null || right == null) {
+            return false;
+        }
+        if (left.system() != right.system()) {
+            return false;
+        }
+        try {
+            return left.equals(right);
+        } catch (RuntimeException | LinkageError ignored) {
+            return left.recipe() == right.recipe();
+        }
     }
 
     public static ExecutionOutline buildOutline(

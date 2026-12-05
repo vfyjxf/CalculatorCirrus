@@ -7,7 +7,14 @@ import dev.vfyjxf.cirrus.api.planning.human.MachineRule;
 import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningStatus;
+import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
+import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystem;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
+import dev.vfyjxf.cloudlib.api.util.Namespace;
+import net.minecraft.resources.ResourceLocation;
+import org.eclipse.collections.api.RichIterable;
+import org.eclipse.collections.api.factory.Lists;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -191,6 +198,63 @@ class SessionTabManagerTest {
             OfflineContentTypes.machine("minecraft:furnace"),
             true
         );
+    }
+
+    @Test
+    void switchingPrimaryRecipeForSameTargetsUpdatesAndReplans() {
+        RecipeSystem<String> sys = new RecipeSystem<>() {
+            @Override
+            public Namespace systemId() {
+                return Namespace.parse("test:crafting");
+            }
+
+            @Override
+            public Class<?> basicType() {
+                return String.class;
+            }
+
+            @Override
+            public @Nullable ResourceLocation getId(String recipe) {
+                return ResourceLocation.parse("test:" + recipe);
+            }
+
+            @Override
+            public @Nullable String findRecipe(String uniqueId) {
+                return null;
+            }
+
+            @Override
+            public @Nullable String findRecipe(ResourceLocation registryName) {
+                return null;
+            }
+
+            @Override
+            public int hash(String recipe) {
+                return recipe.hashCode();
+            }
+
+            @Override
+            public boolean sameRecipe(String r1, String r2) {
+                return r1.equals(r2);
+            }
+
+            @Override
+            public RichIterable<String> allRecipes() {
+                return Lists.immutable.empty();
+            }
+        };
+        RecipeEntry<String> recipeA = RecipeEntry.of(sys, "recipe_a");
+        RecipeEntry<String> recipeB = RecipeEntry.of(sys, "recipe_b");
+
+        PlannerWorkbenchController tab = manager.openOrFocusTab(List.of(demand(ironIngot, 1L)), recipeA);
+        manager.onRuntimeGraphVersionChanged(1L);
+        assertEquals(1, backend.openCount());
+        assertSame(recipeA, tab.state().primaryRecipe());
+
+        PlannerWorkbenchController reused = manager.openOrFocusTab(List.of(demand(ironIngot, 1L)), recipeB);
+        assertSame(tab, reused);
+        assertSame(recipeB, tab.state().primaryRecipe());
+        assertEquals(2, backend.openCount(), "switching primaryRecipe on an existing tab must replan");
     }
 
     private static List<String> ruleIds(PlannerWorkbenchController controller) {

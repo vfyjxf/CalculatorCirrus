@@ -113,7 +113,16 @@ public final class JeiCategoryRecipeSystem<T> implements RecipeSystem<T> {
 
     @Override
     public @Nullable ResourceLocation getId(T recipe) {
-        return category().map(category -> category.getRegistryName(recipe)).orElse(null);
+        if (recipe == null) {
+            return null;
+        }
+        return category().map(category -> {
+            try {
+                return category.getRegistryName(recipe);
+            } catch (RuntimeException | LinkageError ignored) {
+                return null;
+            }
+        }).orElse(null);
     }
 
     @Override
@@ -133,11 +142,13 @@ public final class JeiCategoryRecipeSystem<T> implements RecipeSystem<T> {
     @Override
     public int hash(T recipe) {
         var id = getId(recipe);
-        return id == null ? recipe.hashCode() : id.hashCode();
+        return id == null ? Objects.hashCode(recipe) : id.hashCode();
     }
 
     @Override
     public boolean sameRecipe(T r1, T r2) {
+        if (r1 == r2) return true;
+        if (r1 == null || r2 == null) return false;
         var id1 = getId(r1);
         var id2 = getId(r2);
         if (id1 != null && id2 != null) return Objects.equals(id1, id2);

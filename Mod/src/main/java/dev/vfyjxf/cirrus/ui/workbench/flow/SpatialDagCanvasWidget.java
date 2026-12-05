@@ -2566,6 +2566,11 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         SpatialDagHost dagHost = host;
         if (dagHost != null) {
             WorkbenchUiSnapshot snapshot = dagHost.snapshot();
+            if (snapshot.result() == null
+                    && snapshot.lastErrorMessage() != null
+                    && !snapshot.lastErrorMessage().isBlank()) {
+                return Component.literal(snapshot.lastErrorMessage());
+            }
             boolean showUnmet = snapshot.phase() == WorkbenchPhase.unreachable
                     || (snapshot.phase() == WorkbenchPhase.readyBudgetHit && snapshot.selectedPlan().isEmpty());
             if (showUnmet && snapshot.result() != null) {

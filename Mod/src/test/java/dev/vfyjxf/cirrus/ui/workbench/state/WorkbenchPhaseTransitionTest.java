@@ -219,4 +219,28 @@ class WorkbenchPhaseTransitionTest {
         assertEquals(0, controller.openSessionCount());
         assertEquals(0, controller.closedSessionCount());
     }
+
+    @Test
+    void planningExceptionRecordsErrorMessageAndAvoidsIdleNoTarget() {
+        WorkbenchStateFixtures.FakeBackend backend = new WorkbenchStateFixtures.FakeBackend(
+            request -> result(PlanningStatus.feasible, List.of(singleStepPlan("plan-ok")))
+        );
+        PlannerWorkbenchController controller = new PlannerWorkbenchController(
+            state("tab-error", 1L, List.of()),
+            backend,
+            spec -> {
+                throw new IllegalStateException("broken recipe category");
+            },
+            sync()
+        );
+
+        controller.setTargets(List.of(demand(ironIngot, 1L)), null);
+
+        assertFalse(controller.snapshot().planningInFlight());
+        assertEquals(WorkbenchPhase.unreachable, controller.snapshot().phase());
+        assertTrue(
+            controller.snapshot().lastErrorMessage() != null
+                    && controller.snapshot().lastErrorMessage().contains("broken recipe category")
+        );
+    }
 }

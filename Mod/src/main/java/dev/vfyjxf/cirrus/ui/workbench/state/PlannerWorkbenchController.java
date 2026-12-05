@@ -165,6 +165,7 @@ public final class PlannerWorkbenchController implements AutoCloseable {
                 plan = false;
             } else {
                 planningInFlight = true;
+                lastErrorMessage = null;
                 plan = true;
                 gen = generation.get();
             }
@@ -193,6 +194,7 @@ public final class PlannerWorkbenchController implements AutoCloseable {
                 redoHistory.clear();
                 gen = generation.incrementAndGet();
                 planningInFlight = true;
+                lastErrorMessage = null;
                 plan = true;
             }
         }
@@ -664,6 +666,11 @@ public final class PlannerWorkbenchController implements AutoCloseable {
                 current = isCurrentLocked(gen);
                 if (current) {
                     planningInFlight = false;
+                    result = null;
+                    String detail = failure.getMessage();
+                    lastErrorMessage = (detail != null && !detail.isBlank())
+                            ? failure.getClass().getSimpleName() + ": " + detail
+                            : failure.getClass().getSimpleName();
                 }
             }
             if (current) {
@@ -1028,7 +1035,7 @@ public final class PlannerWorkbenchController implements AutoCloseable {
             return WorkbenchPhase.planning;
         }
         if (result == null) {
-            return WorkbenchPhase.idleNoTarget;
+            return lastErrorMessage != null ? WorkbenchPhase.unreachable : WorkbenchPhase.idleNoTarget;
         }
         return switch (result.status()) {
             case feasible -> WorkbenchPhase.readyPareto;

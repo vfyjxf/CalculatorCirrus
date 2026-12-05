@@ -84,10 +84,17 @@ public final class SessionTabManager implements AutoCloseable {
             }
             activeTabId = target.tabId();
         }
-        WorkbenchUiSnapshot snap = target.snapshot();
-        boolean needsInitialPlan = !copy.isEmpty() && snap.result() == null && !snap.planningInFlight();
-        if (fresh || target.state().staleGraph() || needsInitialPlan) {
-            target.replan();
+        boolean primaryChanged = !fresh
+                && primaryRecipe != null
+                && !safeSameRecipe(target.state().primaryRecipe(), primaryRecipe);
+        if (primaryChanged) {
+            target.setTargets(copy, primaryRecipe);
+        } else {
+            WorkbenchUiSnapshot snap = target.snapshot();
+            boolean needsInitialPlan = !copy.isEmpty() && snap.result() == null && !snap.planningInFlight();
+            if (fresh || target.state().staleGraph() || needsInitialPlan) {
+                target.replan();
+            }
         }
         notifyListeners();
         return target;
@@ -304,6 +311,23 @@ public final class SessionTabManager implements AutoCloseable {
             try {
                 listener.run();
             } catch (RuntimeException ignored) {}
+        }
+    }
+
+    private static boolean safeSameRecipe(@Nullable RecipeEntry<?> left, @Nullable RecipeEntry<?> right) {
+        if (left == right) {
+            return true;
+        }
+        if (left == null || right == null) {
+            return false;
+        }
+        if (left.system() != right.system()) {
+            return false;
+        }
+        try {
+            return left.equals(right);
+        } catch (RuntimeException | LinkageError ignored) {
+            return left.recipe() == right.recipe();
         }
     }
 

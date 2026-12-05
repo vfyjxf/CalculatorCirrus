@@ -15,11 +15,17 @@ import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
+import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
+import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystem;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
+import dev.vfyjxf.cirrus.planning.bridge.ExecutionPlanBridge;
 import dev.vfyjxf.cirrus.planning.core.graph.DefaultRecipeGraphCompiler;
 import dev.vfyjxf.cirrus.planning.core.graph.DefaultSystemAdmissionPolicy;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.resources.ResourceLocation;
+import org.eclipse.collections.api.RichIterable;
+import org.eclipse.collections.api.factory.Lists;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -49,7 +55,8 @@ class PrimaryRecipePinBridgeTest {
             List.of(OfflineContentTypes.machine("minecraft:crafting_table")),
             List.of(new RawIngredientSlot(Optional.empty(), List.of(ingA), 1L, SlotMatchMode.identity)),
             List.of(new RawOutputSlot(target, 1L)),
-            Map.of()
+            Map.of(),
+            1L
         );
         RawRecipeRecord r2 = new RawRecipeRecord(
             Namespace.parse("minecraft:crafting"),
@@ -58,7 +65,8 @@ class PrimaryRecipePinBridgeTest {
             List.of(OfflineContentTypes.machine("minecraft:crafting_table")),
             List.of(new RawIngredientSlot(Optional.empty(), List.of(ingB), 1L, SlotMatchMode.identity)),
             List.of(new RawOutputSlot(target, 1L)),
-            Map.of()
+            Map.of(),
+            2L
         );
         return new DefaultRecipeGraphCompiler().compile(
             new RawRecipeCatalogSnapshot(1L, List.of(r1, r2)),
@@ -160,5 +168,68 @@ class PrimaryRecipePinBridgeTest {
 
         assertEquals(1, rules.size(), "User's explicit hardPin on a competing recipe for the same output wins");
         assertEquals(shardKey, ((RecipeRule) rules.get(0)).recipeKey());
+    }
+
+    @Test
+    void resolveRecipeKeySurvivesThrowingRecipeSystemAndResolvesByIdentity() {
+        ComponentStackKey target = OfflineContentTypes.item("allthetweaks:atm_star");
+        CompiledRecipeGraph graph = buildTwoRecipeGraph(
+            target,
+            OfflineContentTypes.item("test:core_a"),
+            OfflineContentTypes.item("test:shard_b")
+        );
+        RecipeSystem<String> throwingSystem = new RecipeSystem<>() {
+            @Override
+            public Namespace systemId() {
+                return Namespace.parse("jei:category/broken_mod/category");
+            }
+
+            @Override
+            public Class<?> basicType() {
+                return String.class;
+            }
+
+            @Override
+            public @Nullable ResourceLocation getId(String recipe) {
+                throw new IllegalStateException("broken JEI getRegistryName");
+            }
+
+            @Override
+            public @Nullable String findRecipe(String uniqueId) {
+                return null;
+            }
+
+            @Override
+            public @Nullable String findRecipe(ResourceLocation registryName) {
+                return null;
+            }
+
+            @Override
+            public int hash(String recipe) {
+                return System.identityHashCode(recipe);
+            }
+
+            @Override
+            public boolean sameRecipe(String r1, String r2) {
+                throw new IllegalStateException("broken JEI sameRecipe");
+            }
+
+            @Override
+            public RichIterable<String> allRecipes() {
+                return Lists.immutable.empty();
+            }
+        };
+
+        RecipeEntry<String> entry1 = RecipeEntry.of(throwingSystem, "r1");
+        RecipeEntry<String> entry2 = RecipeEntry.of(throwingSystem, "r2");
+        RecipeEntry<String> missing = RecipeEntry.of(throwingSystem, "r3");
+
+        Optional<CompiledRecipeKey> resolved = ExecutionPlanBridge.resolveRecipeKey(
+            graph,
+            entry2,
+            List.of(entry1, entry2)
+        );
+        assertTrue(resolved.isPresent(), "Should resolve safely by identity even when getId/sameRecipe throw");
+        assertEquals(Optional.empty(), ExecutionPlanBridge.resolveRecipeKey(graph, missing, List.of(entry1, entry2)));
     }
 }
