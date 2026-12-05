@@ -103,23 +103,40 @@ public final class ConeLpBuilder {
         boolean enforcePinnedPreference,
         @Nullable Map<Integer, Long> overrideDemands,
         @Nullable Map<Integer, Long> overrideUsableStock,
-        double irlsDelta
+        double irlsDelta,
+        Set<Integer> blockedCatalysts
     ) {
-        public static final BuildOptions defaults = new BuildOptions(Set.of(), false, true, null, null, defaultIrlsDelta);
+        public static final BuildOptions defaults = new BuildOptions(Set.of(), false, true, null, null, defaultIrlsDelta, Set.of());
+
+        public BuildOptions(
+            Set<Integer> maskedLocalRecipes,
+            boolean allowLastResort,
+            boolean enforcePinnedPreference,
+            @Nullable Map<Integer, Long> overrideDemands,
+            @Nullable Map<Integer, Long> overrideUsableStock,
+            double irlsDelta
+        ) {
+            this(maskedLocalRecipes, allowLastResort, enforcePinnedPreference, overrideDemands, overrideUsableStock, irlsDelta, Set.of());
+        }
 
         public BuildOptions {
             maskedLocalRecipes = maskedLocalRecipes == null ? Set.of() : Set.copyOf(maskedLocalRecipes);
+            blockedCatalysts = blockedCatalysts == null ? Set.of() : Set.copyOf(blockedCatalysts);
             if (!Double.isFinite(irlsDelta) || irlsDelta <= 0.0) {
                 throw new IllegalArgumentException("irlsDelta must be > 0, got " + irlsDelta);
             }
         }
 
         public BuildOptions withMaskedRecipes(Set<Integer> masked) {
-            return new BuildOptions(masked, allowLastResort, enforcePinnedPreference, overrideDemands, overrideUsableStock, irlsDelta);
+            return new BuildOptions(masked, allowLastResort, enforcePinnedPreference, overrideDemands, overrideUsableStock, irlsDelta, blockedCatalysts);
         }
 
         public BuildOptions withAllowLastResort(boolean allow) {
-            return new BuildOptions(maskedLocalRecipes, allow, enforcePinnedPreference, overrideDemands, overrideUsableStock, irlsDelta);
+            return new BuildOptions(maskedLocalRecipes, allow, enforcePinnedPreference, overrideDemands, overrideUsableStock, irlsDelta, blockedCatalysts);
+        }
+
+        public BuildOptions withBlockedCatalysts(Set<Integer> blocked) {
+            return new BuildOptions(maskedLocalRecipes, allowLastResort, enforcePinnedPreference, overrideDemands, overrideUsableStock, irlsDelta, blocked);
         }
     }
 
@@ -342,6 +359,14 @@ public final class ConeLpBuilder {
                 maskedRec[mr] = true;
             }
         }
+        boolean[] blockedCat = new boolean[nodeCount];
+        boolean hasBlockedCat = false;
+        for (int bc : opts.blockedCatalysts()) {
+            if (bc >= 0 && bc < nodeCount) {
+                blockedCat[bc] = true;
+                hasBlockedCat = true;
+            }
+        }
         // Per-recipe owned/free machine check cache: 0=unknown, 1=false, 2=true.
         byte[] recOwnedState = new byte[recipeCount];
 
@@ -414,6 +439,7 @@ public final class ConeLpBuilder {
                             int ce = cone.catCandStart[cpos + 1];
                             for (int c = cs; c < ce; c++) {
                                 int cu = cone.catCandRes[c];
+                                if (hasBlockedCat && blockedCat[cu]) continue;
                                 if (!inSubRes[cu]) {
                                     inSubRes[cu] = true;
                                     rowNeeded[cu] = true;
@@ -535,8 +561,31 @@ public final class ConeLpBuilder {
                     slotsOk = false;
                     break;
                 }
-                if (cone.catDurCost[cpos] > 0 && cone.catMaxDur[cpos] > 0 && ce - cs > 1) {
-                    int[] cands = Arrays.copyOfRange(cone.catCandRes, cs, ce);
+                int eligibleCount = ce - cs;
+                if (hasBlockedCat) {
+                    eligibleCount = 0;
+                    for (int i = cs; i < ce; i++) {
+                        if (!blockedCat[cone.catCandRes[i]]) {
+                            eligibleCount++;
+                        }
+                    }
+                    if (eligibleCount == 0) {
+                        slotsOk = false;
+                        break;
+                    }
+                }
+                if (cone.catDurCost[cpos] > 0 && cone.catMaxDur[cpos] > 0 && eligibleCount > 1) {
+                    int[] cands;
+                    if (hasBlockedCat && eligibleCount < ce - cs) {
+                        cands = new int[eligibleCount];
+                        int w = 0;
+                        for (int i = cs; i < ce; i++) {
+                            int cu = cone.catCandRes[i];
+                            if (!blockedCat[cu]) cands[w++] = cu;
+                        }
+                    } else {
+                        cands = Arrays.copyOfRange(cone.catCandRes, cs, ce);
+                    }
                     Arrays.sort(cands);
                     int poolIdx = registerTagPool(null, cands, activeResCount, poolByKey, tagPoolsList);
                     catSlotToTagPool[cpos] = poolIdx;
@@ -650,7 +699,16 @@ public final class ConeLpBuilder {
                 if (dur > 0 && maxDur > 0) {
                     double wear = (double) dur / (double) maxDur;
                     int poolIdx = catSlotToTagPool[cpos];
-                    int row = poolIdx >= 0 ? (activeResCount + poolIdx) : resToRow[cone.catCandRes[cs]];
+                    int singleCat = cone.catCandRes[cs];
+                    if (poolIdx < 0 && hasBlockedCat) {
+                        for (int i = cs; i < ce; i++) {
+                            if (!blockedCat[cone.catCandRes[i]]) {
+                                singleCat = cone.catCandRes[i];
+                                break;
+                            }
+                        }
+                    }
+                    int row = poolIdx >= 0 ? (activeResCount + poolIdx) : resToRow[singleCat];
                     if (row >= 0) {
                         if (rowMark[row] != markEpoch) {
                             if (accLen == accRows.length) {
@@ -668,18 +726,19 @@ public final class ConeLpBuilder {
                     }
                 } else {
                     boolean anyStocked = false;
-                    int bestCand = cone.catCandRes[cs];
+                    int bestCand = -1;
                     for (int i = cs; i < ce; i++) {
                         int cu = cone.catCandRes[i];
+                        if (hasBlockedCat && blockedCat[cu]) continue;
                         if (effectiveStock[cu] > 0L) {
                             anyStocked = true;
                             break;
                         }
-                        if (cone.tier[cu] < cone.tier[bestCand]) {
+                        if (bestCand < 0 || cone.tier[cu] < cone.tier[bestCand]) {
                             bestCand = cu;
                         }
                     }
-                    if (!anyStocked && primaryUnstockedCat < 0) {
+                    if (!anyStocked && bestCand >= 0 && primaryUnstockedCat < 0) {
                         primaryUnstockedCat = bestCand;
                     }
                 }

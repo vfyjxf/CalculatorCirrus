@@ -214,7 +214,7 @@ public final class CycleRationalizer {
         Set<Integer> internalClosedResources
     ) {
         int k = steps.size();
-        if (k > 32 || internalClosedResources.isEmpty()) {
+        if (k > 64 || internalClosedResources.isEmpty()) {
             return null;
         }
         // Identify tightly balanced internal rows where |sum_r x_r * S_{u,r}| <= tightRowTol * scale.
@@ -349,56 +349,80 @@ public final class CycleRationalizer {
         Set<Integer> internalClosedResources
     ) {
         int k = steps.size();
-        long[] m = new long[k];
-        for (int i = 0; i < k; i++) {
-            double scaled = flows[i] / base;
-            if (!Double.isFinite(scaled) || scaled <= 0.0 || scaled > (double) (SafeMath.saturationLimit / 64L)) {
-                return null;
-            }
-            m[i] = Math.max(1L, (long) Math.ceil(scaled - 1e-12));
-        }
-
-        int maxRepairs = Math.max(16, k * 8);
-        for (int round = 0; round < maxRepairs; round++) {
-            Map<Integer, Long> delta = computeNetDelta(steps, m);
-            if (delta == null) return null;
-            int deficitRes = -1;
-            long deficitAmt = 0L;
-            for (int u : internalClosedResources) {
-                long d = delta.getOrDefault(u, 0L);
-                if (d < 0L) {
-                    deficitRes = u;
-                    deficitAmt = -d;
+        long[] scales = {1L, 4L, 16L, 64L};
+        int maxRepairs = Math.max(64, k * 32);
+        for (long scale : scales) {
+            long[] m = new long[k];
+            boolean scaleOk = true;
+            for (int i = 0; i < k; i++) {
+                double scaled = (flows[i] / base) * (double) scale;
+                if (!Double.isFinite(scaled) || scaled <= 0.0 || scaled > (double) (SafeMath.saturationLimit / 64L)) {
+                    scaleOk = false;
                     break;
                 }
+                m[i] = Math.max(1L, (long) Math.ceil(scaled - 1e-12));
             }
-            if (deficitRes < 0) {
-                // Conserved! Reduce by GCD.
-                long g = 0L;
-                for (long v : m) g = gcd(g, v);
-                if (g > 1L) {
-                    for (int i = 0; i < k; i++) m[i] /= g;
+            if (!scaleOk) {
+                continue;
+            }
+
+            for (int round = 0; round < maxRepairs; round++) {
+                Map<Integer, Long> delta = computeNetDelta(steps, m);
+                if (delta == null) break;
+                int deficitRes = -1;
+                long deficitAmt = 0L;
+                for (int u : internalClosedResources) {
+                    long d = delta.getOrDefault(u, 0L);
+                    if (d < 0L) {
+                        deficitRes = u;
+                        deficitAmt = -d;
+                        break;
+                    }
                 }
-                return m;
-            }
-            int bestStep = -1;
-            long bestNetOut = 0L;
-            for (int r = 0; r < k; r++) {
-                long netOut = steps.get(r).outputs().getOrDefault(deficitRes, 0L)
-                        - steps.get(r).inputs().getOrDefault(deficitRes, 0L);
-                if (netOut > bestNetOut) {
-                    bestNetOut = netOut;
-                    bestStep = r;
+                if (deficitRes < 0) {
+                    if (!isInternallyConserved(delta, internalClosedResources)) {
+                        break;
+                    }
+                    long g = 0L;
+                    for (long v : m) g = gcd(g, v);
+                    if (g > 1L) {
+                        for (int i = 0; i < k; i++) m[i] /= g;
+                    }
+                    return m;
                 }
+                int bestStep = -1;
+                long bestNetOut = 0L;
+                double bestScore = -1.0;
+                for (int r = 0; r < k; r++) {
+                    BoundSinglyStep st = steps.get(r);
+                    long netOut = st.outputs().getOrDefault(deficitRes, 0L)
+                            - st.inputs().getOrDefault(deficitRes, 0L);
+                    if (netOut <= 0L) continue;
+                    long internalDrag = 0L;
+                    for (var ie : st.inputs().entrySet()) {
+                        if (internalClosedResources.contains(ie.getKey())) {
+                            long netIn = ie.getValue() - st.outputs().getOrDefault(ie.getKey(), 0L);
+                            if (netIn > 0L) {
+                                internalDrag = SafeMath.addSaturating(internalDrag, netIn);
+                            }
+                        }
+                    }
+                    double score = (double) netOut / (1.0 + (double) internalDrag);
+                    if (score > bestScore + 1e-12 || (Math.abs(score - bestScore) <= 1e-12 && netOut > bestNetOut)) {
+                        bestScore = score;
+                        bestNetOut = netOut;
+                        bestStep = r;
+                    }
+                }
+                if (bestStep < 0) {
+                    break;
+                }
+                long add = SafeMath.ceilDiv(deficitAmt, bestNetOut);
+                if (SafeMath.willOverflowAdd(m[bestStep], add)) {
+                    break;
+                }
+                m[bestStep] += add;
             }
-            if (bestStep < 0) {
-                return null;
-            }
-            long add = SafeMath.ceilDiv(deficitAmt, bestNetOut);
-            if (SafeMath.willOverflowAdd(m[bestStep], add)) {
-                return null;
-            }
-            m[bestStep] += add;
         }
         return null;
     }

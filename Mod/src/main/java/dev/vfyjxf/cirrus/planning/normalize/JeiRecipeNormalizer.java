@@ -541,6 +541,32 @@ public final class JeiRecipeNormalizer {
             double sStruct = FidelityScorer.weightedStructScore(srcQuality, inComplete, outComplete, gateDesc, repro);
             boolean missingOutOrGate = hasOpaque || outSz == 0;
 
+            // A structurally complete, explicit-ID, machine-gated JEI recipe that consumes producible
+            // intermediates (e.g. molten fluids, processed pellets) has a 1-hop raw slot count that
+            // strictly understates its true upstream crafting cost. Do not let 1-hop z-score outlier
+            // penalties alone downgrade such backed recipes below the suspiciousJei threshold.
+            boolean hasProcessedIntermediateInput = false;
+            if (isJei
+                    && cur.explicitId().isPresent()
+                    && !missingOutOrGate
+                    && inSz > 0
+                    && outSz <= 3
+                    && (!cur.machines().isEmpty() || cur.systemTags().contains(RecipeSystemTags.handOperable))) {
+                for (int ii = 0; ii < inSz && !hasProcessedIntermediateInput; ii++) {
+                    RawIngredientSlot inSlot = curInputs.get(ii);
+                    if (inSlot.catalyst()) {
+                        continue;
+                    }
+                    List<ComponentStackKey> cands = inSlot.candidates();
+                    for (int ci = 0, cSz = cands.size(); ci < cSz; ci++) {
+                        if (producerCountByOut.getInt(cands.get(ci)) > 0) {
+                            hasProcessedIntermediateInput = true;
+                            break;
+                        }
+                    }
+                }
+            }
+
             double apparentTotal = apparentCosts[idx];
             double minPhi = 1.0;
             boolean anySuspect = false;
@@ -560,6 +586,9 @@ public final class JeiRecipeNormalizer {
                     missingOutOrGate,
                     anchor
                 );
+                if (hasProcessedIntermediateInput && sStruct >= FidelityScorer.defaultSuspectThreshold) {
+                    phi = Math.max(phi, Math.min(sStruct, 0.65));
+                }
                 if (phi < minPhi) {
                     minPhi = phi;
                 }
@@ -742,7 +771,7 @@ public final class JeiRecipeNormalizer {
                 double qty = cands.isEmpty()
                         ? (double) in.amount()
                         : normalizedQuantity(cands.get(0), in.amount());
-                cost += Math.min(1000.0, qty);
+                cost += Math.min(1000.0, Math.max(1.0, qty));
             } else {
                 cost += 0.25;
             }

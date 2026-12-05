@@ -106,22 +106,61 @@ public final class PostSolveScheduler {
         List<Integer> dupeLocalRecipes,
         boolean dupeIsConservedContainerLoop,
         List<Integer> unseedableCycleRecipes,
-        Map<ComponentStackKey, String> failureReasons
+        Map<ComponentStackKey, String> failureReasons,
+        List<Integer> unbootstrappableCatalystResources,
+        List<Integer> unbootstrappableCatalystRecipes,
+        boolean sawConservedContainerCut
     ) {
         public static ScheduleOutcome ok(ProductionPlan plan) {
-            return new ScheduleOutcome(plan, List.of(), false, List.of(), Map.of());
+            return new ScheduleOutcome(plan, List.of(), false, List.of(), Map.of(), List.of(), List.of(), false);
         }
 
         public static ScheduleOutcome dupe(List<Integer> offendingLocalRecipes, boolean conservedContainerLoop) {
-            return new ScheduleOutcome(null, List.copyOf(offendingLocalRecipes), conservedContainerLoop, List.of(), Map.of());
+            return new ScheduleOutcome(
+                null,
+                List.copyOf(offendingLocalRecipes),
+                conservedContainerLoop,
+                List.of(),
+                Map.of(),
+                List.of(),
+                List.of(),
+                conservedContainerLoop
+            );
         }
 
         public static ScheduleOutcome unseedable(Map<ComponentStackKey, String> reasons, List<Integer> cycleRecipes) {
-            return new ScheduleOutcome(null, List.of(), false, List.copyOf(cycleRecipes), Map.copyOf(reasons));
+            return new ScheduleOutcome(
+                null,
+                List.of(),
+                false,
+                List.copyOf(cycleRecipes),
+                Map.copyOf(reasons),
+                List.of(),
+                List.of(),
+                false
+            );
+        }
+
+        public static ScheduleOutcome missingCatalyst(
+            Map<ComponentStackKey, String> reasons,
+            Set<Integer> catalystResources,
+            Set<Integer> catalystRecipes,
+            boolean sawConservedContainerCut
+        ) {
+            return new ScheduleOutcome(
+                null,
+                List.of(),
+                false,
+                List.of(),
+                Map.copyOf(reasons),
+                List.copyOf(catalystResources),
+                List.copyOf(catalystRecipes),
+                sawConservedContainerCut
+            );
         }
 
         public static ScheduleOutcome failed(Map<ComponentStackKey, String> reasons) {
-            return new ScheduleOutcome(null, List.of(), false, List.of(), Map.copyOf(reasons));
+            return new ScheduleOutcome(null, List.of(), false, List.of(), Map.copyOf(reasons), List.of(), List.of(), false);
         }
     }
 
@@ -161,6 +200,7 @@ public final class PostSolveScheduler {
 
         private record StructKey(
             Set<Integer> maskedLocalRecipes,
+            Set<Integer> blockedCatalysts,
             boolean allowLastResort,
             boolean enforcePinnedPreference,
             @Nullable Map<Integer, Long> overrideDemands,
@@ -184,10 +224,12 @@ public final class PostSolveScheduler {
             @Nullable WorkBudget budget
         ) {
             Set<Integer> mask = subOpts.maskedLocalRecipes();
+            Set<Integer> blockedCats = subOpts.blockedCatalysts();
             Map<Integer, Long> demands = subOpts.overrideDemands();
             Map<Integer, Long> stock = subOpts.overrideUsableStock();
             StructKey lookupStruct = new StructKey(
                 mask,
+                blockedCats,
                 subOpts.allowLastResort(),
                 subOpts.enforcePinnedPreference(),
                 demands,
@@ -214,6 +256,7 @@ public final class PostSolveScheduler {
             if (subRes.status() != RevisedSimplexSolver.Status.budgetExceeded) {
                 StructKey frozenStruct = new StructKey(
                     Set.copyOf(mask),
+                    Set.copyOf(blockedCats),
                     subOpts.allowLastResort(),
                     subOpts.enforcePinnedPreference(),
                     demands == null ? null : Map.copyOf(demands),
@@ -316,7 +359,12 @@ public final class PostSolveScheduler {
                 return ScheduleOutcome.failed(ws.failureReasons);
             }
             if (!satisfyAllCatalysts(ws, built.options(), budget)) {
-                return ScheduleOutcome.failed(ws.failureReasons);
+                return ScheduleOutcome.missingCatalyst(
+                    ws.failureReasons,
+                    ws.failedCatalystResources,
+                    ws.failedCatalystRecipes,
+                    ws.sawConservedContainerCut
+                );
             }
             if (ws.committedCrafts.size() == beforeCrafts
                     && ws.committedLoops.size() == beforeLoops
@@ -340,14 +388,24 @@ public final class PostSolveScheduler {
                 long missing = de.getValue();
                 ws.reservePresence(cu, SafeMath.addSaturating(ws.reservedPresence[cu], missing));
                 if (!bootstrapCatalystDeficit(ws, built.options(), budget, cu, missing)) {
-                    return ScheduleOutcome.failed(ws.failureReasons);
+                    return ScheduleOutcome.missingCatalyst(
+                        ws.failureReasons,
+                        ws.failedCatalystResources,
+                        ws.failedCatalystRecipes,
+                        ws.sawConservedContainerCut
+                    );
                 }
             }
             if (!provisionAllMachines(ws, built.options(), budget)) {
                 return ScheduleOutcome.failed(ws.failureReasons);
             }
             if (!satisfyAllCatalysts(ws, built.options(), budget)) {
-                return ScheduleOutcome.failed(ws.failureReasons);
+                return ScheduleOutcome.missingCatalyst(
+                    ws.failureReasons,
+                    ws.failedCatalystResources,
+                    ws.failedCatalystRecipes,
+                    ws.sawConservedContainerCut
+                );
             }
         }
         return finalizePlan(ws, strategyLabel).schedule;
@@ -486,7 +544,7 @@ public final class PostSolveScheduler {
         }
 
         // 2. Extract bound active recipe uses (splitting a recipe only if LP split its Tag slot).
-        List<ActiveUse> activeUses = extractActiveUses(built, primal, activeTol, rowPosFlow, poolRoutes, ws.availStock);
+        List<ActiveUse> activeUses = extractActiveUses(built, primal, activeTol, rowPosFlow, poolRoutes, ws);
 
         // 3. Tarjan SCC decomposition over active recipe uses (including catalyst edges,
         //    excluding weak raw-material byproduct refunds that are predominantly externally supplied).
@@ -975,7 +1033,12 @@ public final class PostSolveScheduler {
             Map<ComponentStackKey, String> reasons = new TreeMap<>();
             int firstTarget = allocatedExports.keySet().iterator().next();
             reasons.put(cone.resKeys[firstTarget], "CYCLE_RATIONALIZE_FAILED");
-            return SubSolveOutcome.fail(reasons);
+            List<Integer> sortedCycle = new ArrayList<>(k);
+            for (ActiveUse au : cycUses) {
+                sortedCycle.add(au.localRecipe);
+            }
+            Collections.sort(sortedCycle);
+            return SubSolveOutcome.unseedable(reasons, sortedCycle);
         }
 
         // 2. Build BootstrapSeedAnalyzer template specs (preserving selfAmpSeeds > 1 from IndexedRecipeGraph!).
@@ -1849,62 +1912,169 @@ public final class PostSolveScheduler {
             ws.linePullAmounts[cu] = SafeMath.addSaturating(ws.linePullAmounts[cu], missing);
             return true;
         }
-        IndexedRecipeGraph ig = cone.graph instanceof IndexedRecipeGraph indexed ? indexed : null;
-        Set<Integer> catMask = buildSeedBootstrapMask(cone, ig, baseOpts.maskedLocalRecipes(), Set.of(cu));
-        for (int r = 0; r < cone.recipeCount; r++) {
-            for (int cpos = cone.catStart[r]; cpos < cone.catStart[r + 1]; cpos++) {
-                for (int i = cone.lpCatCandStart[cpos]; i < cone.lpCatCandStart[cpos + 1]; i++) {
-                    if (cone.lpCatCandRes[i] == cu) {
+        if (ws.forbiddenCatalysts.contains(cu)) {
+            if (acqCap >= missing) {
+                ws.acquireAmounts[cu] = SafeMath.addSaturating(ws.acquireAmounts[cu], missing);
+                return true;
+            }
+            recordCatalystFailure(ws, cu);
+            return false;
+        }
+
+        ws.forbiddenCatalysts.add(cu);
+        try {
+            Set<Integer> mergedBlockedCats = new HashSet<>(baseOpts.blockedCatalysts());
+            mergedBlockedCats.addAll(ws.forbiddenCatalysts);
+
+            IndexedRecipeGraph ig = cone.graph instanceof IndexedRecipeGraph indexed ? indexed : null;
+            Set<Integer> catMask = buildSeedBootstrapMask(
+                cone,
+                ig,
+                baseOpts.maskedLocalRecipes(),
+                ws.forbiddenCatalysts
+            );
+            for (int r = 0; r < cone.recipeCount; r++) {
+                if (catMask.contains(r)) {
+                    continue;
+                }
+                for (int cpos = cone.catStart[r]; cpos < cone.catStart[r + 1]; cpos++) {
+                    boolean hasUnblockedCand = false;
+                    for (int i = cone.lpCatCandStart[cpos]; i < cone.lpCatCandStart[cpos + 1]; i++) {
+                        if (!mergedBlockedCats.contains(cone.lpCatCandRes[i])) {
+                            hasUnblockedCand = true;
+                            break;
+                        }
+                    }
+                    if (!hasUnblockedCand) {
                         catMask.add(r);
                         break;
                     }
                 }
             }
-        }
-        Map<Integer, Long> cDemand = Map.of(cu, missing);
-        Map<Integer, Long> remStock = collectFreeStockMap(ws);
-        ConeLpBuilder.BuildOptions subOpts = new ConeLpBuilder.BuildOptions(
-            catMask,
-            baseOpts.allowLastResort(),
-            baseOpts.enforcePinnedPreference(),
-            cDemand,
-            remStock,
-            baseOpts.irlsDelta()
-        );
-        SubLpCache.CachedSubLp solved = ws.subLpCache.buildAndSolve(
-            cone,
-            ws.request,
-            ws.weights,
-            ws.meta,
-            subOpts,
-            budget
-        );
-        ConeLpBuilder.BuiltConeLp subLp = solved.built();
-        RevisedSimplexSolver.SolveResult subRes = solved.result();
-        if (subRes.status() == RevisedSimplexSolver.Status.optimal) {
-            WorkspaceCheckpoint cp = ws.checkpoint();
-            int prevPhase = ws.currentPhaseGroup;
-            int catPhase = ws.spawnChildPhase(0);
-            ws.catalystBootstrapPhases.add(catPhase);
-            ws.currentPhaseGroup = catPhase;
-            SubSolveOutcome sub;
-            try {
-                sub = assembleSubproblem(subLp, subRes, cDemand, ws, budget, 1, false, false);
-            } finally {
-                ws.currentPhaseGroup = prevPhase;
+
+            Map<Integer, Long> cDemand = Map.of(cu, missing);
+            Map<Integer, Long> remStock = collectFreeStockMap(ws);
+            for (int catCut = 0; catCut < 6; catCut++) {
+                ConeLpBuilder.BuildOptions subOpts = new ConeLpBuilder.BuildOptions(
+                    catMask,
+                    baseOpts.allowLastResort(),
+                    baseOpts.enforcePinnedPreference(),
+                    cDemand,
+                    remStock,
+                    baseOpts.irlsDelta(),
+                    mergedBlockedCats
+                );
+                SubLpCache.CachedSubLp solved = ws.subLpCache.buildAndSolve(
+                    cone,
+                    ws.request,
+                    ws.weights,
+                    ws.meta,
+                    subOpts,
+                    budget
+                );
+                ConeLpBuilder.BuiltConeLp subLp = solved.built();
+                RevisedSimplexSolver.SolveResult subRes = solved.result();
+                if (subRes.status() != RevisedSimplexSolver.Status.optimal) {
+                    break;
+                }
+                WorkspaceCheckpoint cp = ws.checkpoint();
+                int prevPhase = ws.currentPhaseGroup;
+                int catPhase = ws.spawnChildPhase(0);
+                ws.catalystBootstrapPhases.add(catPhase);
+                ws.currentPhaseGroup = catPhase;
+                SubSolveOutcome sub;
+                try {
+                    sub = assembleSubproblem(subLp, subRes, cDemand, ws, budget, 1, false, false);
+                } finally {
+                    ws.currentPhaseGroup = prevPhase;
+                }
+                if (sub.ok) {
+                    registerNewUnownedMachines(ws, ws.guidance);
+                    return true;
+                }
+                ws.restore(cp);
+                if (!sub.dupeRecipes.isEmpty()) {
+                    if (sub.dupeConservedContainer) {
+                        ws.sawConservedContainerCut = true;
+                    }
+                    int victim = pickCatalystSubCutVictim(cone, sub.dupeRecipes, catMask);
+                    if (victim >= 0) {
+                        catMask.add(victim);
+                        continue;
+                    }
+                } else if (!sub.unseedableRecipes.isEmpty()) {
+                    int victim = pickCatalystSubCutVictim(cone, sub.unseedableRecipes, catMask);
+                    if (victim >= 0) {
+                        catMask.add(victim);
+                        continue;
+                    }
+                }
+                break;
             }
-            if (sub.ok) {
-                registerNewUnownedMachines(ws, ws.guidance);
-                return true;
-            }
-            ws.restore(cp);
+        } finally {
+            ws.forbiddenCatalysts.remove(cu);
         }
         if (acqCap >= missing) {
             ws.acquireAmounts[cu] = SafeMath.addSaturating(ws.acquireAmounts[cu], missing);
             return true;
         }
-        ws.failureReasons.put(cone.resKeys[cu], ErrorCodes.errMissingCatalyst);
+        recordCatalystFailure(ws, cu);
         return false;
+    }
+
+    private static void recordCatalystFailure(AssemblyWorkspace ws, int cu) {
+        ws.failureReasons.put(ws.cone.resKeys[cu], ErrorCodes.errMissingCatalyst);
+        if (ws.initialStock[cu] <= 0L) {
+            ws.failedCatalystResources.add(cu);
+        }
+        for (CommittedCraft cc : ws.committedCrafts) {
+            for (int boundCat : cc.use.catBindings) {
+                if (boundCat == cu) {
+                    ws.failedCatalystRecipes.add(cc.use.localRecipe);
+                    break;
+                }
+            }
+        }
+        for (CommittedLoop loop : ws.committedLoops) {
+            for (ActiveUse inner : loop.uses) {
+                for (int boundCat : inner.catBindings) {
+                    if (boundCat == cu) {
+                        ws.failedCatalystRecipes.add(inner.localRecipe);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
+    private static int pickCatalystSubCutVictim(
+        ConeModel cone,
+        List<Integer> candidates,
+        Set<Integer> alreadyMasked
+    ) {
+        int best = -1;
+        double worstFidelity = Double.POSITIVE_INFINITY;
+        int worstAdvisory = -1;
+        boolean bestPinned = true;
+        for (int r : candidates) {
+            if (r < 0 || r >= cone.recipeCount || alreadyMasked.contains(r)) {
+                continue;
+            }
+            boolean pinned = cone.recPinned[r];
+            double fid = cone.recObjects[r].structuralFidelity();
+            int adv = cone.recAdvisory[r].weight();
+            if (best < 0
+                    || (!pinned && bestPinned)
+                    || (pinned == bestPinned && fid + 1e-9 < worstFidelity)
+                    || (pinned == bestPinned && Math.abs(fid - worstFidelity) <= 1e-9 && adv > worstAdvisory)
+                    || (pinned == bestPinned && Math.abs(fid - worstFidelity) <= 1e-9 && adv == worstAdvisory && r > best)) {
+                best = r;
+                bestPinned = pinned;
+                worstFidelity = fid;
+                worstAdvisory = adv;
+            }
+        }
+        return best;
     }
 
     private static void accumulateCatalysts(
@@ -2953,12 +3123,15 @@ public final class PostSolveScheduler {
         double activeTol,
         double[] rowPosFlow,
         @Nullable List<PoolRoute>[] poolRoutes,
-        long[] availStock
+        AssemblyWorkspace ws
     ) {
         ConeModel cone = built.cone();
         ConeLpBuilder.ColumnMeta[] cols = built.columns();
         int[] slotToPool = built.slotToTagPool();
         int[] catSlotToPool = built.catSlotToTagPool();
+        long[] availStock = ws.availStock;
+        Set<Integer> blockedCats = built.options().blockedCatalysts();
+        Set<Integer> forbiddenCats = ws.forbiddenCatalysts;
 
         // Coalesce multi-machine columns of the same local recipe first.
         Map<Integer, Double> flowByRecipe = new LinkedHashMap<>();
@@ -3001,25 +3174,37 @@ public final class PostSolveScheduler {
                 int cpos = catS + ci;
                 int poolIdx = catSlotToPool[cpos];
                 List<PoolRoute> catRoutes = poolIdx >= 0 ? poolRoutes[poolIdx] : null;
+                int routePick = -1;
                 if (catRoutes != null && !catRoutes.isEmpty()) {
-                    catBinds[ci] = catRoutes.get(0).candRes;
+                    for (PoolRoute pr : catRoutes) {
+                        if (!blockedCats.contains(pr.candRes) && !forbiddenCats.contains(pr.candRes)) {
+                            routePick = pr.candRes;
+                            break;
+                        }
+                    }
+                }
+                if (routePick >= 0) {
+                    catBinds[ci] = routePick;
                 } else {
                     int rcs = cone.catCandStart[cpos], rce = cone.catCandStart[cpos + 1];
                     int[] candArr = rce > rcs ? cone.catCandRes : cone.lpCatCandRes;
                     int cs = rce > rcs ? rcs : cone.lpCatCandStart[cpos];
                     int ce = rce > rcs ? rce : cone.lpCatCandStart[cpos + 1];
-                    int pick = candArr[cs];
+                    int pick = -1;
                     for (int i = cs; i < ce; i++) {
                         int cu = candArr[i];
+                        if (blockedCats.contains(cu) || forbiddenCats.contains(cu)) {
+                            continue;
+                        }
                         if (availStock[cu] > 0L) {
                             pick = cu;
                             break;
                         }
-                        if (cone.tier[cu] < cone.tier[pick]) {
+                        if (pick < 0 || cone.tier[cu] < cone.tier[pick]) {
                             pick = cu;
                         }
                     }
-                    catBinds[ci] = pick;
+                    catBinds[ci] = pick >= 0 ? pick : candArr[cs];
                 }
             }
 
@@ -3930,6 +4115,10 @@ public final class PostSolveScheduler {
         final Set<MachineEntry> processedMachines = new HashSet<>();
         final Set<MachineEntry> playerPreparedMachines = new TreeSet<>(MachineEntry.comparator);
         final Map<ComponentStackKey, String> failureReasons = new TreeMap<>();
+        final Set<Integer> forbiddenCatalysts = new HashSet<>();
+        final Set<Integer> failedCatalystResources = new TreeSet<>();
+        final Set<Integer> failedCatalystRecipes = new TreeSet<>();
+        boolean sawConservedContainerCut;
         int currentPhaseGroup;
         final List<Integer> phaseParent = new ArrayList<>(List.of(-1));
         final Set<Integer> catalystBootstrapPhases = new HashSet<>();

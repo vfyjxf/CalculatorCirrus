@@ -111,6 +111,9 @@ public final class UnifiedConePlanner {
 
     private static final class SharedWarmState {
         final Set<Integer> blockedRecipes = new HashSet<>();
+        final Set<Integer> blockedConservedContainerRecipes = new HashSet<>();
+        final Set<Integer> blockedCatalystsNoLr = new HashSet<>();
+        final Set<Integer> blockedCatalystsWithLr = new HashSet<>();
         final PostSolveScheduler.SubLpCache subLpCache = new PostSolveScheduler.SubLpCache();
         ConeLpBuilder.@Nullable BuiltConeLp baseBuilt;
         RevisedSimplexSolver.@Nullable WarmStartBasis warmBasis;
@@ -544,8 +547,15 @@ public final class UnifiedConePlanner {
     ) {
         HumanGuidanceView guidance = request.context().guidance();
         Set<Integer> masked = new HashSet<>(externalMaskedRecipes);
+        Set<Integer> blockedCatalysts = new HashSet<>();
         if (warmState != null && externalMaskedRecipes.isEmpty()) {
             masked.addAll(warmState.blockedRecipes);
+            if (!allowConservedContainerLoops) {
+                masked.addAll(warmState.blockedConservedContainerRecipes);
+                blockedCatalysts.addAll(
+                    allowLastResort ? warmState.blockedCatalystsWithLr : warmState.blockedCatalystsNoLr
+                );
+            }
         }
 
         List<ProductionPlan> discovered = new ArrayList<>();
@@ -578,14 +588,15 @@ public final class UnifiedConePlanner {
                 break;
             }
 
-            // Build or reuse the sparse LP matrix when structure (masked + allowLastResort) matches.
+            // Build or reuse the sparse LP matrix when structure (masked + blockedCatalysts + allowLastResort) matches.
             ConeLpBuilder.BuiltConeLp built;
             RevisedSimplexSolver.@Nullable WarmStartBasis basis = null;
             if (warmState != null
                     && warmState.baseBuilt != null
                     && warmState.baseAllowLastResort == allowLastResort
                     && externalMaskedRecipes.isEmpty()
-                    && warmState.baseBuilt.options().maskedLocalRecipes().equals(masked)) {
+                    && warmState.baseBuilt.options().maskedLocalRecipes().equals(masked)
+                    && warmState.baseBuilt.options().blockedCatalysts().equals(blockedCatalysts)) {
                 built = ConeLpBuilder.recomputeCosts(
                     warmState.baseBuilt,
                     weights,
@@ -595,6 +606,7 @@ public final class UnifiedConePlanner {
             } else {
                 ConeLpBuilder.BuildOptions opts = ConeLpBuilder.BuildOptions.defaults
                         .withMaskedRecipes(masked)
+                        .withBlockedCatalysts(blockedCatalysts)
                         .withAllowLastResort(allowLastResort);
                 built = ConeLpBuilder.build(cone, request, weights, meta, opts, ConeLpBuilder.IrlsState.initial);
             }
@@ -695,6 +707,10 @@ public final class UnifiedConePlanner {
                     warmState != null ? warmState.subLpCache : null
                 );
 
+                if (sched.sawConservedContainerCut()) {
+                    sawConservedContainerCut = true;
+                }
+
                 if (!sched.dupeLocalRecipes().isEmpty()) {
                     sawDupeBlock = true;
                     if (sched.dupeIsConservedContainerLoop()) {
@@ -717,8 +733,12 @@ public final class UnifiedConePlanner {
                     );
                     if (victim >= 0) {
                         masked.add(victim);
-                        if (warmState != null && externalMaskedRecipes.isEmpty() && !sched.dupeIsConservedContainerLoop()) {
-                            warmState.blockedRecipes.add(victim);
+                        if (warmState != null && externalMaskedRecipes.isEmpty()) {
+                            if (sched.dupeIsConservedContainerLoop()) {
+                                warmState.blockedConservedContainerRecipes.add(victim);
+                            } else {
+                                warmState.blockedRecipes.add(victim);
+                            }
                             warmState.baseBuilt = null;
                             warmState.warmBasis = null;
                         }
@@ -762,6 +782,62 @@ public final class UnifiedConePlanner {
                         lastFailures.putAll(sched.failureReasons());
                     }
                     break;
+                }
+
+                if (!sched.unbootstrappableCatalystResources().isEmpty()
+                        || !sched.unbootstrappableCatalystRecipes().isEmpty()) {
+                    List<Integer> newlyBlockedCats = new ArrayList<>();
+                    for (int cu : sched.unbootstrappableCatalystResources()) {
+                        if (blockedCatalysts.add(cu)) {
+                            newlyBlockedCats.add(cu);
+                        }
+                    }
+                    if (!newlyBlockedCats.isEmpty()) {
+                        if (warmState != null && externalMaskedRecipes.isEmpty() && !allowConservedContainerLoops) {
+                            Set<Integer> targetWarmCats = allowLastResort
+                                    ? warmState.blockedCatalystsWithLr
+                                    : warmState.blockedCatalystsNoLr;
+                            targetWarmCats.addAll(newlyBlockedCats);
+                            warmState.baseBuilt = null;
+                            warmState.warmBasis = null;
+                        }
+                        recordAttemptDiag(
+                            attemptDiagnostics,
+                            preset,
+                            allowLastResort,
+                            allowConservedContainerLoops,
+                            cutRound,
+                            masked.size(),
+                            built,
+                            lpRes,
+                            cone,
+                            "cut_missing_catalyst",
+                            sched.failureReasons(),
+                            -1
+                        );
+                        needCutAndRetry = true;
+                        break;
+                    }
+                    int victim = pickCutVictim(cone, sched.unbootstrappableCatalystRecipes(), masked);
+                    if (victim >= 0) {
+                        masked.add(victim);
+                        recordAttemptDiag(
+                            attemptDiagnostics,
+                            preset,
+                            allowLastResort,
+                            allowConservedContainerLoops,
+                            cutRound,
+                            masked.size(),
+                            built,
+                            lpRes,
+                            cone,
+                            "cut_missing_catalyst",
+                            sched.failureReasons(),
+                            victim
+                        );
+                        needCutAndRetry = true;
+                        break;
+                    }
                 }
 
                 if (sched.plan() != null) {
