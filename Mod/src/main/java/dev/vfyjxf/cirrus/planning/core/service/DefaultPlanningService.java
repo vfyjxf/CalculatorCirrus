@@ -252,6 +252,48 @@ public final class DefaultPlanningService implements PlanningService {
             coupledEvaluated += lpOut.irlsRoundsTotal();
             refinedFully = lpOut.refinedFully();
             lpAttemptDiagnostics = lpOut.attemptDiagnostics();
+
+            // On-demand machine sub-cone expansion: if any chosen plan uses unowned craftable machines
+            // that were omitted by ConeExtractor's initial machine cap (localRes < 0), pull those exact
+            // machines into the cone as extraRoots and re-solve once so they are crafted in-plan.
+            if (!rawCandidates.isEmpty() && !workBudget.isSoftTimeExceeded()) {
+                Set<ComponentStackKey> missingMachines = collectMissingCraftableMachines(
+                    rawCandidates,
+                    cone,
+                    request.context().guidance()
+                );
+                if (!missingMachines.isEmpty()) {
+                    ConeModel expandedCone = coneExtractor.extractWithExtraRoots(
+                        request,
+                        missingMachines,
+                        Set.of(),
+                        workBudget
+                    );
+                    if (areAllTargetsReachable(expandedCone, request)) {
+                        UnifiedConePlanner.PortfolioOutcome expandedOut = UnifiedConePlanner.solvePortfolio(
+                            expandedCone,
+                            request,
+                            portfolioPresets,
+                            stage,
+                            primaryEffectiveWeights,
+                            costMetadata,
+                            workBudget
+                        );
+                        if (!expandedOut.candidates().isEmpty()) {
+                            cone = expandedCone;
+                            rawCandidates.clear();
+                            rawCandidates.addAll(expandedOut.candidates());
+                            primaryLpBuilt = expandedOut.primaryBuilt();
+                            primaryLpResult = expandedOut.primaryLpResult();
+                            unmetReasons.clear();
+                            unmetReasons.putAll(expandedOut.unmetReasons());
+                            coupledEvaluated += expandedOut.irlsRoundsTotal();
+                            refinedFully = expandedOut.refinedFully();
+                            lpAttemptDiagnostics = expandedOut.attemptDiagnostics();
+                        }
+                    }
+                }
+            }
         } else {
             collectUnreachableReasons(cone, request, unmetReasons);
         }
@@ -762,6 +804,35 @@ public final class DefaultPlanningService implements PlanningService {
             }
         }
         return extracted;
+    }
+
+    private Set<ComponentStackKey> collectMissingCraftableMachines(
+        List<ProductionPlan> candidates,
+        ConeModel cone,
+        HumanGuidanceView guidance
+    ) {
+        Set<ComponentStackKey> missing = new LinkedHashSet<>();
+        for (ProductionPlan plan : candidates) {
+            for (PlanStep step : plan.steps()) {
+                if (step instanceof ProvisionMachineStep pm && !pm.craftedByPredecessorSteps()) {
+                    Optional<ComponentStackKey> mkOpt = pm.machine().contentKey();
+                    if (mkOpt.isEmpty()) {
+                        continue;
+                    }
+                    ComponentStackKey mk = mkOpt.get();
+                    if (cone.localRes(mk) >= 0) {
+                        continue;
+                    }
+                    if (guidance.isResourceBanned(mk) || guidance.isResourceTreatedAsBase(mk)) {
+                        continue;
+                    }
+                    if (!graph.producersOf(mk).isEmpty()) {
+                        missing.add(mk);
+                    }
+                }
+            }
+        }
+        return missing;
     }
 
     private static boolean areAllTargetsReachable(ConeModel cone, PlanningRequest request) {

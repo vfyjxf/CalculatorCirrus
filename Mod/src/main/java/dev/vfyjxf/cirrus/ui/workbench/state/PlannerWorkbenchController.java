@@ -613,7 +613,8 @@ public final class PlannerWorkbenchController implements AutoCloseable {
                 state.useLiveStock(),
                 state.reservedLedger(),
                 state.progression(),
-                state.sessionRules()
+                state.sessionRules(),
+                state.primaryRecipe()
             );
         }
         try {

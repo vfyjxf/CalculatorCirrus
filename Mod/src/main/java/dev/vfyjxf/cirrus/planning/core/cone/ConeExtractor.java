@@ -463,7 +463,16 @@ public final class ConeExtractor {
                 && visitedNodes.size() < maxNodes
                 && extractedRecipes.size() < maxRecipes; depth++) {
             List<ComponentStackKey> newMachineItems = new ArrayList<>();
-            for (CompiledRecipe rec : List.copyOf(extractedRecipes.values())) {
+            List<CompiledRecipe> sortedRecs = new ArrayList<>(extractedRecipes.values());
+            sortedRecs.sort(Comparator.comparingInt(rec -> {
+                int best = Integer.MAX_VALUE;
+                for (OutputSlot out : rec.outputs()) {
+                    int d = nodeDepth.getOrDefault(out.resource(), Integer.MAX_VALUE);
+                    if (d < best) best = d;
+                }
+                return best;
+            }));
+            for (CompiledRecipe rec : sortedRecs) {
                 if (expandedMachines.size() >= maxExpandedMachines) break;
                 if (rec.machineRequirement().handCraftable() || isMachineOwned(rec, fac, ownedMachines, ownedCaps)) {
                     continue;

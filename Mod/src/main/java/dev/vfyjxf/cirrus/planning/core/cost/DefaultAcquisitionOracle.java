@@ -1136,8 +1136,8 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         // direct hand-craftable unpacking blocks/tokens like block_steel -> 9 steel_ingot or
         // overworld_prediction -> 8 iron_ingot so they never undercut genuine multi-step crafting).
         if (!baseBoundary.certifiedNaturalResources().isEmpty()) {
-            if (orphanedTagDuplicates.contains(key)) {
-                long yield = Math.max(1L, uncertifiedHandYield.getOrDefault(key, 1L));
+            long yield = Math.max(1L, uncertifiedHandYield.getOrDefault(key, 1L));
+            if (orphanedTagDuplicates.contains(key) || key.hasComponents()) {
                 return Optional.of(
                     new AcquisitionOption(
                         AcquisitionKind.manualGather,
@@ -1149,15 +1149,14 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
                     )
                 );
             }
-            long yield = uncertifiedHandYield.getOrDefault(key, 1L);
             if (yield >= 2L) {
                 return Optional.of(
                     new AcquisitionOption(
                         AcquisitionKind.manualGather,
-                        45.0 * yield,
+                        180.0 * yield,
                         0.0,
-                        60.0,
-                        45.0 * yield,
+                        300.0,
+                        180.0 * yield,
                         keyNaturalLeaf
                     )
                 );
@@ -1165,10 +1164,10 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
             return Optional.of(
                 new AcquisitionOption(
                     AcquisitionKind.manualGather,
-                    15.0,
+                    120.0,
                     0.0,
-                    30.0,
-                    12.0,
+                    240.0,
+                    120.0,
                     keyNaturalLeaf
                 )
             );

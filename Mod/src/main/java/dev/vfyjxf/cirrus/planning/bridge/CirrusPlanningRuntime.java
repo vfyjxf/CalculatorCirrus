@@ -46,6 +46,10 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
         public Optional<RecipeEntry<?>> resolveEntry(CompiledRecipeKey key) {
             return ExecutionPlanBridge.resolveEntry(graph, key, entriesBySourceRef);
         }
+
+        public Optional<CompiledRecipeKey> resolveRecipeKey(@Nullable RecipeEntry<?> entry) {
+            return ExecutionPlanBridge.resolveRecipeKey(graph, entry, entriesBySourceRef);
+        }
     }
 
     private final CirrusCatalogAdapter catalogAdapter;
@@ -152,6 +156,11 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
     public Optional<RecipeEntry<?>> resolveRecipeEntry(CompiledRecipeKey key) {
         PublishedSnapshot snap = published.get();
         return snap == null ? Optional.empty() : snap.resolveEntry(key);
+    }
+
+    public Optional<CompiledRecipeKey> resolveRecipeKey(@Nullable RecipeEntry<?> entry) {
+        PublishedSnapshot snap = published.get();
+        return snap == null ? Optional.empty() : snap.resolveRecipeKey(entry);
     }
 
     public boolean isClosed() {

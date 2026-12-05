@@ -102,6 +102,71 @@ public final class ExecutionPlanBridge {
         return Optional.ofNullable(entriesBySourceRef.get((int) (ref - 1L)));
     }
 
+    public static Optional<CompiledRecipeKey> resolveRecipeKey(
+        CompiledRecipeGraph graph,
+        @Nullable RecipeEntry<?> entry,
+        List<RecipeEntry<?>> entriesBySourceRef
+    ) {
+        Objects.requireNonNull(graph, "graph");
+        if (entry == null) {
+            return Optional.empty();
+        }
+        long targetRef = -1L;
+        if (entriesBySourceRef != null && !entriesBySourceRef.isEmpty()) {
+            for (int i = 0, len = entriesBySourceRef.size(); i < len; i++) {
+                if (Objects.equals(entriesBySourceRef.get(i), entry)) {
+                    targetRef = i + 1L;
+                    break;
+                }
+            }
+        }
+        Optional<CirrusCatalogAdapter.RecipeContentSource> contentSource = CirrusCatalogAdapter.contentSource(entry);
+        if (contentSource.isPresent()) {
+            for (OutputContent output : contentSource.get().outputs()) {
+                var mapped = CirrusContentBridge.mapOutput(output).slot();
+                if (mapped == null) {
+                    continue;
+                }
+                List<CompiledRecipe> producers = graph.producersOf(mapped.resource());
+                if (targetRef > 0L) {
+                    for (CompiledRecipe rec : producers) {
+                        if (graph.sourceRefOf(rec.compactId()) == targetRef) {
+                            return Optional.of(rec.key());
+                        }
+                    }
+                }
+                if (entry.id() != null) {
+                    for (CompiledRecipe rec : producers) {
+                        if (rec.key().explicitRecipeId().filter(entry.id()::equals).isPresent()) {
+                            return Optional.of(rec.key());
+                        }
+                    }
+                }
+            }
+        }
+        if (targetRef > 0L) {
+            int total = graph.stats().compiledRecipes();
+            for (int cid = 0; cid < total; cid++) {
+                if (graph.sourceRefOf(cid) == targetRef) {
+                    Optional<CompiledRecipe> rec = graph.recipeByCompactId(cid);
+                    if (rec.isPresent()) {
+                        return Optional.of(rec.get().key());
+                    }
+                }
+            }
+        }
+        if (entry.id() != null) {
+            int total = graph.stats().compiledRecipes();
+            for (int cid = 0; cid < total; cid++) {
+                Optional<CompiledRecipe> rec = graph.recipeByCompactId(cid);
+                if (rec.isPresent() && rec.get().key().explicitRecipeId().filter(entry.id()::equals).isPresent()) {
+                    return Optional.of(rec.get().key());
+                }
+            }
+        }
+        return Optional.empty();
+    }
+
     public static ExecutionOutline buildOutline(
         ProductionPlan plan,
         Function<CompiledRecipeKey, Optional<RecipeEntry<?>>> recipeResolver

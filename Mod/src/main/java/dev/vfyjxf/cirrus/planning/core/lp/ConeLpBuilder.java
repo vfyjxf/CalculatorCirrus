@@ -65,7 +65,7 @@ public final class ConeLpBuilder {
     private static final double tagRouteBaseCost = 1e-6;
     private static final double discouragedPenalty = 5_000.0;
     private static final double lastResortPenalty = 500_000.0;
-    private static final double nonPinnedCompetitorPenalty = 2_500.0;
+    private static final double nonPinnedCompetitorPenalty = 10_000_000.0;
     private static final int maxMachinesPerRecipeCols = 4;
 
     private ConeLpBuilder() {}
@@ -453,6 +453,46 @@ public final class ConeLpBuilder {
                     }
                 }
             }
+            int[] rawSubRecs = subRecBuf.toArray();
+            subRecList = pruneUnreachableSubConeRecipes(
+                cone,
+                rawSubRecs,
+                rowNeeded,
+                baseRhs,
+                effectiveStock,
+                ignoreStock,
+                forbidTrips,
+                guidance,
+                blockedCat,
+                hasBlockedCat
+            );
+            Arrays.sort(subRecList);
+            Arrays.fill(rowNeeded, false);
+            for (int u = 0; u < nodeCount; u++) {
+                if (baseRhs[u] > 0.0) {
+                    rowNeeded[u] = true;
+                }
+            }
+            for (int r : subRecList) {
+                for (int oi = cone.outStart[r]; oi < cone.outStart[r + 1]; oi++) {
+                    rowNeeded[cone.outRes[oi]] = true;
+                }
+                for (int pos = cone.inStart[r]; pos < cone.inStart[r + 1]; pos++) {
+                    for (int c = cone.lpInClassStart[pos]; c < cone.lpInClassStart[pos + 1]; c++) {
+                        rowNeeded[cone.lpClassRep[c]] = true;
+                    }
+                }
+                for (int cpos = cone.catStart[r]; cpos < cone.catStart[r + 1]; cpos++) {
+                    if (cone.catDurCost[cpos] > 0 && cone.catMaxDur[cpos] > 0) {
+                        for (int c = cone.catCandStart[cpos]; c < cone.catCandStart[cpos + 1]; c++) {
+                            int cu = cone.catCandRes[c];
+                            if (!hasBlockedCat || !blockedCat[cu]) {
+                                rowNeeded[cu] = true;
+                            }
+                        }
+                    }
+                }
+            }
             Arrays.fill(resToRow, -1);
             int count = 0;
             for (int u = 0; u < nodeCount; u++) {
@@ -468,8 +508,6 @@ public final class ConeLpBuilder {
                     rowToRes[row] = u;
                 }
             }
-            subRecList = subRecBuf.toArray();
-            Arrays.sort(subRecList);
         } else {
             activeResCount = nodeCount;
             rowToRes = new int[nodeCount];
@@ -1523,6 +1561,237 @@ public final class ConeLpBuilder {
         int[] toArray() {
             return Arrays.copyOf(data, size);
         }
+    }
+
+    private static int[] pruneUnreachableSubConeRecipes(
+        ConeModel cone,
+        int[] rawSubRecs,
+        boolean[] rowNeeded,
+        double[] baseRhs,
+        long[] effectiveStock,
+        boolean ignoreStock,
+        boolean forbidTrips,
+        HumanGuidanceView guidance,
+        boolean[] blockedCat,
+        boolean hasBlockedCat
+    ) {
+        int nSub = rawSubRecs.length;
+        if (nSub == 0) {
+            return rawSubRecs;
+        }
+        int nodeCount = cone.nodeCount;
+        boolean[] fwdReach = new boolean[nodeCount];
+        int[] q = new int[nodeCount];
+        int qHead = 0;
+        int qTail = 0;
+        for (int u = 0; u < nodeCount; u++) {
+            if (!rowNeeded[u] || cone.bannedRes[u]) {
+                continue;
+            }
+            boolean seeded = (!ignoreStock && effectiveStock[u] > 0L)
+                    || cone.bestLine[u] != null
+                    || cone.freeBase[u]
+                    || guidance.overriddenUnitCost(cone.resKeys[u]).isPresent();
+            if (!seeded) {
+                AcquisitionOption opt = cone.acquireOption[u];
+                if (opt != null && opt.guaranteedQuantity() > 0L && !(forbidTrips && opt.requiresFieldTrip())) {
+                    seeded = true;
+                }
+            }
+            if (seeded) {
+                fwdReach[u] = true;
+                q[qTail++] = u;
+            }
+        }
+
+        int totalSlots = 0;
+        for (int i = 0; i < nSub; i++) {
+            int r = rawSubRecs[i];
+            totalSlots += cone.inStart[r + 1] - cone.inStart[r];
+            for (int cpos = cone.catStart[r]; cpos < cone.catStart[r + 1]; cpos++) {
+                if (cone.catDurCost[cpos] > 0 && cone.catMaxDur[cpos] > 0) {
+                    totalSlots++;
+                }
+            }
+        }
+
+        int[] unmet = new int[nSub];
+        boolean[] recReach = new boolean[nSub];
+        int[] slotToRec = new int[Math.max(1, totalSlots)];
+        boolean[] slotSat = new boolean[Math.max(1, totalSlots)];
+        @Nullable
+        IntBuf[] resToSlots = new IntBuf[nodeCount];
+        int slotCur = 0;
+
+        for (int i = 0; i < nSub; i++) {
+            int r = rawSubRecs[i];
+            boolean catBlocked = false;
+            if (hasBlockedCat) {
+                for (int cpos = cone.catStart[r]; cpos < cone.catStart[r + 1]; cpos++) {
+                    int cs = cone.catCandStart[cpos];
+                    int ce = cone.catCandStart[cpos + 1];
+                    boolean anyOk = false;
+                    for (int c = cs; c < ce; c++) {
+                        if (!blockedCat[cone.catCandRes[c]]) {
+                            anyOk = true;
+                            break;
+                        }
+                    }
+                    if (!anyOk) {
+                        catBlocked = true;
+                        break;
+                    }
+                }
+            }
+            if (catBlocked) {
+                unmet[i] = -1;
+                continue;
+            }
+            int needSlots = 0;
+            boolean emptySlot = false;
+            for (int pos = cone.inStart[r]; pos < cone.inStart[r + 1]; pos++) {
+                int cs = cone.lpInClassStart[pos];
+                int ce = cone.lpInClassStart[pos + 1];
+                if (ce <= cs) {
+                    emptySlot = true;
+                    break;
+                }
+                boolean alreadySat = false;
+                for (int c = cs; c < ce; c++) {
+                    if (fwdReach[cone.lpClassRep[c]]) {
+                        alreadySat = true;
+                        break;
+                    }
+                }
+                if (!alreadySat) {
+                    int sid = slotCur++;
+                    slotToRec[sid] = i;
+                    needSlots++;
+                    for (int c = cs; c < ce; c++) {
+                        int cu = cone.lpClassRep[c];
+                        IntBuf list = resToSlots[cu];
+                        if (list == null) {
+                            list = new IntBuf(4);
+                            resToSlots[cu] = list;
+                        }
+                        list.add(sid);
+                    }
+                }
+            }
+            if (!emptySlot) {
+                for (int cpos = cone.catStart[r]; cpos < cone.catStart[r + 1]; cpos++) {
+                    if (cone.catDurCost[cpos] <= 0 || cone.catMaxDur[cpos] <= 0) {
+                        continue;
+                    }
+                    int cs = cone.catCandStart[cpos];
+                    int ce = cone.catCandStart[cpos + 1];
+                    boolean alreadySat = false;
+                    boolean anyValid = false;
+                    for (int c = cs; c < ce; c++) {
+                        int cu = cone.catCandRes[c];
+                        if (hasBlockedCat && blockedCat[cu]) {
+                            continue;
+                        }
+                        anyValid = true;
+                        if (fwdReach[cu]) {
+                            alreadySat = true;
+                            break;
+                        }
+                    }
+                    if (!anyValid) {
+                        emptySlot = true;
+                        break;
+                    }
+                    if (!alreadySat) {
+                        int sid = slotCur++;
+                        slotToRec[sid] = i;
+                        needSlots++;
+                        for (int c = cs; c < ce; c++) {
+                            int cu = cone.catCandRes[c];
+                            if (hasBlockedCat && blockedCat[cu]) {
+                                continue;
+                            }
+                            IntBuf list = resToSlots[cu];
+                            if (list == null) {
+                                list = new IntBuf(4);
+                                resToSlots[cu] = list;
+                            }
+                            list.add(sid);
+                        }
+                    }
+                }
+            }
+            if (emptySlot) {
+                unmet[i] = -1;
+                continue;
+            }
+            unmet[i] = needSlots;
+            if (needSlots == 0) {
+                recReach[i] = true;
+                for (int oi = cone.outStart[r]; oi < cone.outStart[r + 1]; oi++) {
+                    int ou = cone.outRes[oi];
+                    if (!cone.bannedRes[ou] && !fwdReach[ou]) {
+                        fwdReach[ou] = true;
+                        q[qTail++] = ou;
+                    }
+                }
+            }
+        }
+
+        while (qHead < qTail) {
+            int u = q[qHead++];
+            IntBuf slots = resToSlots[u];
+            if (slots == null) {
+                continue;
+            }
+            for (int si = 0; si < slots.size; si++) {
+                int sid = slots.data[si];
+                if (slotSat[sid]) {
+                    continue;
+                }
+                slotSat[sid] = true;
+                int ri = slotToRec[sid];
+                if (unmet[ri] > 0 && --unmet[ri] == 0) {
+                    recReach[ri] = true;
+                    int r = rawSubRecs[ri];
+                    for (int oi = cone.outStart[r]; oi < cone.outStart[r + 1]; oi++) {
+                        int ou = cone.outRes[oi];
+                        if (!cone.bannedRes[ou] && !fwdReach[ou]) {
+                            fwdReach[ou] = true;
+                            q[qTail++] = ou;
+                        }
+                    }
+                }
+            }
+        }
+
+        boolean anyDemandReachable = false;
+        for (int u = 0; u < nodeCount; u++) {
+            if (baseRhs[u] > 0.0 && fwdReach[u]) {
+                anyDemandReachable = true;
+                break;
+            }
+        }
+        if (!anyDemandReachable) {
+            return new int[0];
+        }
+        int keep = 0;
+        for (int i = 0; i < nSub; i++) {
+            if (recReach[i]) {
+                keep++;
+            }
+        }
+        if (keep == nSub) {
+            return rawSubRecs;
+        }
+        int[] pruned = new int[keep];
+        int w = 0;
+        for (int i = 0; i < nSub; i++) {
+            if (recReach[i]) {
+                pruned[w++] = rawSubRecs[i];
+            }
+        }
+        return pruned;
     }
 
     private static final class DoubleBuf {

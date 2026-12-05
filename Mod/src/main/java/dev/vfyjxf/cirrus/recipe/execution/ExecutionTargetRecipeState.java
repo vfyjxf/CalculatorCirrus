@@ -11,6 +11,10 @@ import dev.vfyjxf.cirrus.api.planning.context.PlanningContext;
 import dev.vfyjxf.cirrus.api.planning.context.ProgressionState;
 import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.api.planning.graph.RawOutputSlot;
+import dev.vfyjxf.cirrus.api.planning.human.GuidanceRule;
+import dev.vfyjxf.cirrus.api.planning.human.GuidanceScope;
+import dev.vfyjxf.cirrus.api.planning.human.RecipeRule;
+import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.StockLedger;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
@@ -335,13 +339,27 @@ public final class ExecutionTargetRecipeState {
                 player = mc == null ? null : mc.player;
             } catch (RuntimeException | LinkageError ignored) {}
             WorldFacilityRegistry registry = WorldFacilityRegistry.installed().orElse(null);
+            var persistedGuidance = runtime.guidanceStore().snapshotMergedView(List.of(), List.of());
+            List<GuidanceRule> sessionRules = snapshot.resolveRecipeKey(recipe)
+                    .filter(key -> !persistedGuidance.isRecipeBanned(key))
+                    .<List<GuidanceRule>>map(
+                        key -> List.of(
+                            new RecipeRule(
+                                "cirrus.execution_target_recipe." + key.shortString(),
+                                GuidanceScope.session,
+                                RuleStrength.hardPin,
+                                key
+                            )
+                        )
+                    )
+                    .orElse(List.of());
             PlanningContext context = snapshot.contextFactory().createContext(
                 player,
                 registry,
                 runtime.guidanceStore(),
                 StockLedger.empty,
                 ProgressionState.overworldDefault,
-                List.of(),
+                sessionRules,
                 List.of()
             );
             var filteredInventory = PlanningContextFactory.excludeTargetStock(context.inventory(), demands);

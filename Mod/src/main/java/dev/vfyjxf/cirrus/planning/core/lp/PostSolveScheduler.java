@@ -212,8 +212,58 @@ public final class PostSolveScheduler {
 
         record CachedSubLp(ConeLpBuilder.BuiltConeLp built, RevisedSimplexSolver.SolveResult result) {}
 
+        private record FailedCatalystKey(int targetResource, boolean allowLastResort) {}
+
+        private record FailedCatalystEntry(long failedAmount, Set<Integer> mask, Set<Integer> blockedCats) {}
+
         private final Map<ExactKey, CachedSubLp> exactCache = new HashMap<>();
         private final Map<StructKey, CachedSubLp> structCache = new HashMap<>();
+        private final Map<FailedCatalystKey, List<FailedCatalystEntry>> unbootstrappableCatalysts = new HashMap<>();
+
+        boolean isKnownUnbootstrappable(
+            int targetResource,
+            long neededAmount,
+            boolean allowLastResort,
+            Set<Integer> mask,
+            Set<Integer> blockedCats,
+            Map<Integer, Long> remStock
+        ) {
+            if (!remStock.isEmpty()) {
+                return false;
+            }
+            List<FailedCatalystEntry> entries = unbootstrappableCatalysts.get(
+                new FailedCatalystKey(targetResource, allowLastResort)
+            );
+            if (entries == null) {
+                return false;
+            }
+            for (FailedCatalystEntry entry : entries) {
+                if (neededAmount >= entry.failedAmount
+                        && mask.containsAll(entry.mask)
+                        && blockedCats.containsAll(entry.blockedCats)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        void recordUnbootstrappable(
+            int targetResource,
+            long failedAmount,
+            boolean allowLastResort,
+            Set<Integer> mask,
+            Set<Integer> blockedCats,
+            Map<Integer, Long> remStock
+        ) {
+            if (!remStock.isEmpty()) {
+                return;
+            }
+            FailedCatalystKey key = new FailedCatalystKey(targetResource, allowLastResort);
+            List<FailedCatalystEntry> entries = unbootstrappableCatalysts.computeIfAbsent(key, ignored -> new ArrayList<>(2));
+            if (entries.size() < 8) {
+                entries.add(new FailedCatalystEntry(failedAmount, Set.copyOf(mask), Set.copyOf(blockedCats)));
+            }
+        }
 
         CachedSubLp buildAndSolve(
             ConeModel cone,
@@ -1726,6 +1776,18 @@ public final class PostSolveScheduler {
                 Map<Integer, Long> remStock = collectFreeStockMap(ws);
                 Set<Integer> mergedBlockedCats = new HashSet<>(baseOpts.blockedCatalysts());
                 mergedBlockedCats.addAll(ws.forbiddenCatalysts);
+                if (!isTargetReachableInSubCone(
+                    cone,
+                    mu,
+                    machMask,
+                    mergedBlockedCats,
+                    baseOpts.allowLastResort(),
+                    remStock,
+                    ws
+                )) {
+                    ws.playerPreparedMachines.add(pm.machine);
+                    continue;
+                }
                 ConeLpBuilder.BuildOptions subOpts = new ConeLpBuilder.BuildOptions(
                     machMask,
                     baseOpts.allowLastResort(),
@@ -1781,6 +1843,184 @@ public final class PostSolveScheduler {
             if (free > 0L) remStock.put(u, free);
         }
         return remStock;
+    }
+
+    private static boolean isTargetReachableInSubCone(
+        ConeModel cone,
+        int targetU,
+        Set<Integer> mask,
+        Set<Integer> blockedCats,
+        boolean allowLastResort,
+        Map<Integer, Long> remStock,
+        AssemblyWorkspace ws
+    ) {
+        if (targetU < 0 || targetU >= cone.nodeCount || cone.bannedRes[targetU]) {
+            return false;
+        }
+        if (cone.freeBase[targetU]
+                || cone.bestLine[targetU] != null
+                || remStock.getOrDefault(targetU, 0L) > 0L
+                || remainingAcquireCap(cone, ws, targetU) > 0L) {
+            return true;
+        }
+
+        // Step 1: Backward BFS over the target's sub-cone to collect only potentially relevant nodes/recipes.
+        boolean[] inBackNode = new boolean[cone.nodeCount];
+        boolean[] inBackRec = new boolean[cone.recipeCount];
+        IntArrayList subNodes = new IntArrayList(32);
+        IntArrayList subRecipes = new IntArrayList(32);
+        int[] lpProdStart = cone.lpProdStart();
+        int[] lpProdRecipe = cone.lpProdRecipe();
+
+        inBackNode[targetU] = true;
+        subNodes.add(targetU);
+        for (int head = 0; head < subNodes.size(); head++) {
+            int u = subNodes.getInt(head);
+            for (int pi = lpProdStart[u]; pi < lpProdStart[u + 1]; pi++) {
+                int r = lpProdRecipe[pi];
+                if (inBackRec[r] || !cone.lpRecActive[r] || mask.contains(r)) {
+                    continue;
+                }
+                if (!allowLastResort && cone.recAdvisory[r] == RecipeAdvisory.lastResort && !cone.recPinned[r]) {
+                    continue;
+                }
+                if (!hasUnblockedCatalystCandidates(cone, r, blockedCats)) {
+                    continue;
+                }
+                inBackRec[r] = true;
+                subRecipes.add(r);
+                for (int pos = cone.inStart[r]; pos < cone.inStart[r + 1]; pos++) {
+                    for (int c = cone.lpInClassStart[pos]; c < cone.lpInClassStart[pos + 1]; c++) {
+                        int rep = cone.lpClassRep[c];
+                        if (!cone.bannedRes[rep] && !inBackNode[rep]) {
+                            inBackNode[rep] = true;
+                            subNodes.add(rep);
+                        }
+                    }
+                }
+            }
+        }
+        if (subRecipes.isEmpty()) {
+            return false;
+        }
+
+        // Step 2: Linear-time O(|E_sub|) Horn-SAT forward reachability over the backward sub-cone.
+        int subRecCount = subRecipes.size();
+        int totalSlots = 0;
+        for (int i = 0; i < subRecCount; i++) {
+            int r = subRecipes.getInt(i);
+            totalSlots += cone.inStart[r + 1] - cone.inStart[r];
+        }
+        int[] unsatSlots = new int[subRecCount];
+        int[] slotToRec = new int[totalSlots];
+        boolean[] slotSat = new boolean[totalSlots];
+        Int2ObjectOpenHashMap<IntArrayList> repToSlots = new Int2ObjectOpenHashMap<>(subNodes.size() * 2);
+        int slotCursor = 0;
+
+        boolean[] reached = new boolean[cone.nodeCount];
+        IntArrayList queue = new IntArrayList(subNodes.size());
+        for (int i = 0; i < subNodes.size(); i++) {
+            int u = subNodes.getInt(i);
+            if (cone.freeBase[u]
+                    || cone.bestLine[u] != null
+                    || remStock.getOrDefault(u, 0L) > 0L
+                    || remainingAcquireCap(cone, ws, u) > 0L) {
+                reached[u] = true;
+                queue.add(u);
+            }
+        }
+
+        for (int ri = 0; ri < subRecCount; ri++) {
+            int r = subRecipes.getInt(ri);
+            int inS = cone.inStart[r];
+            int inE = cone.inStart[r + 1];
+            unsatSlots[ri] = inE - inS;
+            if (unsatSlots[ri] == 0) {
+                for (int oi = cone.outStart[r]; oi < cone.outStart[r + 1]; oi++) {
+                    int ou = cone.outRes[oi];
+                    if (ou == targetU) {
+                        return true;
+                    }
+                    if (inBackNode[ou] && !cone.bannedRes[ou] && !reached[ou]) {
+                        reached[ou] = true;
+                        queue.add(ou);
+                    }
+                }
+                continue;
+            }
+            for (int pos = inS; pos < inE; pos++) {
+                int sid = slotCursor++;
+                slotToRec[sid] = ri;
+                for (int c = cone.lpInClassStart[pos]; c < cone.lpInClassStart[pos + 1]; c++) {
+                    int rep = cone.lpClassRep[c];
+                    if (!cone.bannedRes[rep]) {
+                        addIntListEntry(repToSlots, rep, sid);
+                    }
+                }
+            }
+        }
+
+        for (int head = 0; head < queue.size(); head++) {
+            int u = queue.getInt(head);
+            if (u == targetU) {
+                return true;
+            }
+            IntArrayList slots = repToSlots.get(u);
+            if (slots == null) {
+                continue;
+            }
+            for (int si = 0, sLen = slots.size(); si < sLen; si++) {
+                int sid = slots.getInt(si);
+                if (slotSat[sid]) {
+                    continue;
+                }
+                slotSat[sid] = true;
+                int ri = slotToRec[sid];
+                if (--unsatSlots[ri] == 0) {
+                    int r = subRecipes.getInt(ri);
+                    for (int oi = cone.outStart[r]; oi < cone.outStart[r + 1]; oi++) {
+                        int ou = cone.outRes[oi];
+                        if (ou == targetU) {
+                            return true;
+                        }
+                        if (inBackNode[ou] && !cone.bannedRes[ou] && !reached[ou]) {
+                            reached[ou] = true;
+                            queue.add(ou);
+                        }
+                    }
+                }
+            }
+        }
+        return reached[targetU];
+    }
+
+    private static boolean hasUnblockedCatalystCandidates(ConeModel cone, int r, Set<Integer> blockedCats) {
+        for (int cpos = cone.catStart[r]; cpos < cone.catStart[r + 1]; cpos++) {
+            boolean ok = false;
+            int cs = cone.catCandStart[cpos];
+            int ce = cone.catCandStart[cpos + 1];
+            if (cs < ce) {
+                for (int i = cs; i < ce; i++) {
+                    int cu = cone.catCandRes[i];
+                    if (!cone.bannedRes[cu] && !blockedCats.contains(cu)) {
+                        ok = true;
+                        break;
+                    }
+                }
+            } else {
+                for (int i = cone.lpCatCandStart[cpos]; i < cone.lpCatCandStart[cpos + 1]; i++) {
+                    int cu = cone.lpCatCandRes[i];
+                    if (!cone.bannedRes[cu] && !blockedCats.contains(cu)) {
+                        ok = true;
+                        break;
+                    }
+                }
+            }
+            if (!ok) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static boolean[] computeReachableResourcesUnderMask(
@@ -2009,62 +2249,106 @@ public final class PostSolveScheduler {
 
             Map<Integer, Long> cDemand = Map.of(cu, missing);
             Map<Integer, Long> remStock = collectFreeStockMap(ws);
-            for (int catCut = 0; catCut < 6; catCut++) {
-                ConeLpBuilder.BuildOptions subOpts = new ConeLpBuilder.BuildOptions(
-                    catMask,
-                    baseOpts.allowLastResort(),
-                    baseOpts.enforcePinnedPreference(),
-                    cDemand,
-                    remStock,
-                    baseOpts.irlsDelta(),
-                    mergedBlockedCats
-                );
-                SubLpCache.CachedSubLp solved = ws.subLpCache.buildAndSolve(
-                    cone,
-                    ws.request,
-                    ws.weights,
-                    ws.meta,
-                    subOpts,
-                    budget
-                );
-                ConeLpBuilder.BuiltConeLp subLp = solved.built();
-                RevisedSimplexSolver.SolveResult subRes = solved.result();
-                if (subRes.status() != RevisedSimplexSolver.Status.optimal) {
+            if (!ws.subLpCache.isKnownUnbootstrappable(
+                cu,
+                missing,
+                baseOpts.allowLastResort(),
+                catMask,
+                mergedBlockedCats,
+                remStock
+            )) {
+                Set<Integer> initialCatMask = Set.copyOf(catMask);
+                boolean sawBudgetExceeded = false;
+                boolean exhaustedCutLimit = false;
+                for (int catCut = 0; catCut < 6; catCut++) {
+                    if (!isTargetReachableInSubCone(
+                        cone,
+                        cu,
+                        catMask,
+                        mergedBlockedCats,
+                        baseOpts.allowLastResort(),
+                        remStock,
+                        ws
+                    )) {
+                        break;
+                    }
+                    ConeLpBuilder.BuildOptions subOpts = new ConeLpBuilder.BuildOptions(
+                        catMask,
+                        baseOpts.allowLastResort(),
+                        baseOpts.enforcePinnedPreference(),
+                        cDemand,
+                        remStock,
+                        baseOpts.irlsDelta(),
+                        mergedBlockedCats
+                    );
+                    SubLpCache.CachedSubLp solved = ws.subLpCache.buildAndSolve(
+                        cone,
+                        ws.request,
+                        ws.weights,
+                        ws.meta,
+                        subOpts,
+                        budget
+                    );
+                    ConeLpBuilder.BuiltConeLp subLp = solved.built();
+                    RevisedSimplexSolver.SolveResult subRes = solved.result();
+                    if (subRes.status() != RevisedSimplexSolver.Status.optimal) {
+                        if (subRes.status() == RevisedSimplexSolver.Status.budgetExceeded) {
+                            sawBudgetExceeded = true;
+                        }
+                        break;
+                    }
+                    WorkspaceCheckpoint cp = ws.checkpoint();
+                    int prevPhase = ws.currentPhaseGroup;
+                    int catPhase = ws.spawnChildPhase(0);
+                    ws.catalystBootstrapPhases.add(catPhase);
+                    ws.currentPhaseGroup = catPhase;
+                    SubSolveOutcome sub;
+                    try {
+                        sub = assembleSubproblem(subLp, subRes, cDemand, ws, budget, 1, false, false);
+                    } finally {
+                        ws.currentPhaseGroup = prevPhase;
+                    }
+                    if (sub.ok) {
+                        registerNewUnownedMachines(ws, ws.guidance);
+                        return true;
+                    }
+                    ws.restore(cp);
+                    if (!sub.dupeRecipes.isEmpty()) {
+                        if (sub.dupeConservedContainer) {
+                            ws.sawConservedContainerCut = true;
+                        }
+                        int victim = pickCatalystSubCutVictim(cone, sub.dupeRecipes, catMask);
+                        if (victim >= 0) {
+                            catMask.add(victim);
+                            if (catCut == 5) {
+                                exhaustedCutLimit = true;
+                            }
+                            continue;
+                        }
+                    } else if (!sub.unseedableRecipes.isEmpty()) {
+                        int victim = pickCatalystSubCutVictim(cone, sub.unseedableRecipes, catMask);
+                        if (victim >= 0) {
+                            catMask.add(victim);
+                            if (catCut == 5) {
+                                exhaustedCutLimit = true;
+                            }
+                            continue;
+                        }
+                    }
                     break;
                 }
-                WorkspaceCheckpoint cp = ws.checkpoint();
-                int prevPhase = ws.currentPhaseGroup;
-                int catPhase = ws.spawnChildPhase(0);
-                ws.catalystBootstrapPhases.add(catPhase);
-                ws.currentPhaseGroup = catPhase;
-                SubSolveOutcome sub;
-                try {
-                    sub = assembleSubproblem(subLp, subRes, cDemand, ws, budget, 1, false, false);
-                } finally {
-                    ws.currentPhaseGroup = prevPhase;
+                if (!sawBudgetExceeded
+                        && !exhaustedCutLimit
+                        && (budget == null || (!budget.anyTimeHit() && !budget.workCapHit()))) {
+                    ws.subLpCache.recordUnbootstrappable(
+                        cu,
+                        missing,
+                        baseOpts.allowLastResort(),
+                        initialCatMask,
+                        mergedBlockedCats,
+                        remStock
+                    );
                 }
-                if (sub.ok) {
-                    registerNewUnownedMachines(ws, ws.guidance);
-                    return true;
-                }
-                ws.restore(cp);
-                if (!sub.dupeRecipes.isEmpty()) {
-                    if (sub.dupeConservedContainer) {
-                        ws.sawConservedContainerCut = true;
-                    }
-                    int victim = pickCatalystSubCutVictim(cone, sub.dupeRecipes, catMask);
-                    if (victim >= 0) {
-                        catMask.add(victim);
-                        continue;
-                    }
-                } else if (!sub.unseedableRecipes.isEmpty()) {
-                    int victim = pickCatalystSubCutVictim(cone, sub.unseedableRecipes, catMask);
-                    if (victim >= 0) {
-                        catMask.add(victim);
-                        continue;
-                    }
-                }
-                break;
             }
         } finally {
             ws.forbiddenCatalysts.remove(cu);
