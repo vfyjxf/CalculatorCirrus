@@ -215,6 +215,71 @@ public final class ConeLpBuilder {
             );
         }
 
+        public BuiltConeLp withOptions(BuildOptions newOptions) {
+            return new BuiltConeLp(
+                cone,
+                request,
+                meta,
+                newOptions,
+                problem,
+                columns,
+                tagPools,
+                slotToTagPool,
+                catSlotToTagPool,
+                resourceHasPinnedProducer,
+                machineConeCoverage,
+                unstockedCatConeCoverage,
+                demandScale,
+                resToRow,
+                rowToRes
+            );
+        }
+
+        /**
+         * Returns a lightweight copy whose masked recipe columns have their upper bound fixed to 0.0,
+         * avoiding a full sparse LP matrix rebuild on outer cut rounds where only masked recipes grow.
+         */
+        public BuiltConeLp withAdditionalMaskedRecipes(Set<Integer> masked) {
+            if (masked.equals(options.maskedLocalRecipes())) {
+                return this;
+            }
+            RevisedSimplexSolver.SparseLpProblem p = problem;
+            double[] newUb = p.upperBound().clone();
+            for (int j = 0; j < columns.length; j++) {
+                ColumnMeta cm = columns[j];
+                if (cm.kind() == ColumnKind.recipe && masked.contains(cm.primaryId())) {
+                    newUb[j] = 0.0;
+                }
+            }
+            RevisedSimplexSolver.SparseLpProblem updated = new RevisedSimplexSolver.SparseLpProblem(
+                p.numRows(),
+                p.numCols(),
+                p.colStart(),
+                p.rowIdx(),
+                p.values(),
+                p.rhs(),
+                p.cost(),
+                newUb
+            );
+            return new BuiltConeLp(
+                cone,
+                request,
+                meta,
+                options.withMaskedRecipes(masked),
+                updated,
+                columns,
+                tagPools,
+                slotToTagPool,
+                catSlotToTagPool,
+                resourceHasPinnedProducer,
+                machineConeCoverage,
+                unstockedCatConeCoverage,
+                demandScale,
+                resToRow,
+                rowToRes
+            );
+        }
+
         /**
          * Aggregates primal solution flows into an {@link IrlsState} for the next IRLS iteration.
          */

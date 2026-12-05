@@ -63,7 +63,7 @@ public final class UnifiedConePlanner {
 
     private static final int defaultMaxIrlsRounds = 4;
     private static final int secondaryMaxIrlsRounds = 3;
-    private static final int maxOuterCuts = 12;
+    private static final int maxOuterCuts = 24;
     private static final double irlsActivityConvergenceRelTol = 0.15;
 
     private UnifiedConePlanner() {}
@@ -579,6 +579,7 @@ public final class UnifiedConePlanner {
         boolean sawConservedContainerCut = false;
         boolean sawUnseedableBlock = false;
         Map<ComponentStackKey, String> savedUnseedableReasons = new TreeMap<>();
+        ConeLpBuilder.@Nullable BuiltConeLp cutBaseBuilt = null;
 
         for (int cutRound = 0; cutRound <= maxOuterCuts; cutRound++) {
             if (workBudget.isHardTimeExceeded()) {
@@ -592,28 +593,44 @@ public final class UnifiedConePlanner {
                 break;
             }
 
-            // Build or reuse the sparse LP matrix when structure (masked + blockedCatalysts + allowLastResort) matches.
+            // Build or reuse the sparse LP matrix. When only maskedLocalRecipes grows on outer cut
+            // rounds (blockedCatalysts unchanged), fix masked recipe columns' upper bounds to 0.0 in
+            // O(cols) instead of rebuilding the entire sparse matrix from scratch.
             ConeLpBuilder.BuiltConeLp built;
             RevisedSimplexSolver.@Nullable WarmStartBasis basis = null;
-            if (warmState != null
-                    && warmState.baseBuilt != null
-                    && warmState.baseAllowLastResort == allowLastResort
-                    && externalMaskedRecipes.isEmpty()
-                    && warmState.baseBuilt.options().maskedLocalRecipes().equals(masked)
-                    && warmState.baseBuilt.options().blockedCatalysts().equals(blockedCatalysts)) {
-                built = ConeLpBuilder.recomputeCosts(
-                    warmState.baseBuilt,
-                    weights,
-                    ConeLpBuilder.IrlsState.initial
-                );
-                basis = warmState.warmBasis;
-            } else {
-                ConeLpBuilder.BuildOptions opts = ConeLpBuilder.BuildOptions.defaults
-                        .withMaskedRecipes(masked)
-                        .withBlockedCatalysts(blockedCatalysts)
-                        .withAllowLastResort(allowLastResort);
-                built = ConeLpBuilder.build(cone, request, weights, meta, opts, ConeLpBuilder.IrlsState.initial);
-            }
+            if (cutBaseBuilt != null
+                    && cutBaseBuilt.options().allowLastResort() == allowLastResort
+                    && cutBaseBuilt.options().blockedCatalysts().equals(blockedCatalysts)
+                    && masked.containsAll(cutBaseBuilt.options().maskedLocalRecipes())) {
+                built = cutBaseBuilt.withAdditionalMaskedRecipes(masked);
+                cutBaseBuilt = built;
+            } else
+                if (warmState != null
+                        && warmState.baseBuilt != null
+                        && warmState.baseAllowLastResort == allowLastResort
+                        && externalMaskedRecipes.isEmpty()
+                        && warmState.baseBuilt.options().blockedCatalysts().equals(blockedCatalysts)
+                        && masked.containsAll(warmState.baseBuilt.options().maskedLocalRecipes())) {
+                            ConeLpBuilder.BuiltConeLp recosted = ConeLpBuilder.recomputeCosts(
+                                warmState.baseBuilt,
+                                weights,
+                                ConeLpBuilder.IrlsState.initial
+                            );
+                            if (warmState.baseBuilt.options().maskedLocalRecipes().equals(masked)) {
+                                built = recosted;
+                                basis = warmState.warmBasis;
+                            } else {
+                                built = recosted.withAdditionalMaskedRecipes(masked);
+                            }
+                            cutBaseBuilt = built;
+                        } else {
+                            ConeLpBuilder.BuildOptions opts = ConeLpBuilder.BuildOptions.defaults
+                                    .withMaskedRecipes(masked)
+                                    .withBlockedCatalysts(blockedCatalysts)
+                                    .withAllowLastResort(allowLastResort);
+                            built = ConeLpBuilder.build(cone, request, weights, meta, opts, ConeLpBuilder.IrlsState.initial);
+                            cutBaseBuilt = built;
+                        }
             lastBuilt = built;
 
             if (built.problem().numCols() == 0) {
@@ -722,21 +739,6 @@ public final class UnifiedConePlanner {
                 if (sched.sawConservedContainerCut()) {
                     sawConservedContainerCut = true;
                 }
-                if (warmState != null && externalMaskedRecipes.isEmpty()) {
-                    boolean syncedSubDupes = warmState.blockedRecipes.addAll(warmState.subLpCache.knownDupeRecipes);
-                    masked.addAll(warmState.subLpCache.knownDupeRecipes);
-                    if (!allowConservedContainerLoops) {
-                        syncedSubDupes |= warmState.blockedConservedContainerRecipes.addAll(
-                            warmState.subLpCache.knownConservedContainerRecipes
-                        );
-                        masked.addAll(warmState.subLpCache.knownConservedContainerRecipes);
-                    }
-                    if (syncedSubDupes) {
-                        warmState.baseBuilt = null;
-                        warmState.warmBasis = null;
-                    }
-                }
-
                 if (!sched.dupeLocalRecipes().isEmpty()) {
                     sawDupeBlock = true;
                     if (sched.dupeIsConservedContainerLoop()) {
@@ -752,6 +754,21 @@ public final class UnifiedConePlanner {
                         int fallbackVictim = pickCutVictim(cone, sched.dupeLocalRecipes(), masked);
                         if (fallbackVictim >= 0) {
                             victims.add(fallbackVictim);
+                        }
+                    }
+                    boolean syncedIntoMasked = false;
+                    if (warmState != null && externalMaskedRecipes.isEmpty()) {
+                        boolean syncedSubDupes = warmState.blockedRecipes.addAll(warmState.subLpCache.knownDupeRecipes);
+                        syncedIntoMasked |= masked.addAll(warmState.subLpCache.knownDupeRecipes);
+                        if (!allowConservedContainerLoops) {
+                            syncedSubDupes |= warmState.blockedConservedContainerRecipes.addAll(
+                                warmState.subLpCache.knownConservedContainerRecipes
+                            );
+                            syncedIntoMasked |= masked.addAll(warmState.subLpCache.knownConservedContainerRecipes);
+                        }
+                        if (syncedSubDupes) {
+                            warmState.baseBuilt = null;
+                            warmState.warmBasis = null;
                         }
                     }
                     int firstVictim = victims.isEmpty() ? -1 : victims.get(0);
@@ -771,17 +788,20 @@ public final class UnifiedConePlanner {
                         Map.of(),
                         firstVictim
                     );
-                    if (!victims.isEmpty()) {
+                    if (!victims.isEmpty() || syncedIntoMasked) {
                         masked.addAll(victims);
                         if (warmState != null && externalMaskedRecipes.isEmpty()) {
                             if (sched.dupeIsConservedContainerLoop()) {
                                 warmState.blockedConservedContainerRecipes.addAll(victims);
                                 warmState.subLpCache.knownConservedContainerRecipes.addAll(victims);
+                                warmState.baseBuilt = null;
                             } else {
                                 warmState.blockedRecipes.addAll(victims);
                                 warmState.subLpCache.knownDupeRecipes.addAll(victims);
+                                if (warmState.baseBuilt != null) {
+                                    warmState.baseBuilt = warmState.baseBuilt.withAdditionalMaskedRecipes(warmState.blockedRecipes);
+                                }
                             }
-                            warmState.baseBuilt = null;
                             warmState.warmBasis = null;
                         }
                         needCutAndRetry = true;
@@ -794,10 +814,89 @@ public final class UnifiedConePlanner {
                     break;
                 }
 
-                if (!sched.unseedableCycleRecipes().isEmpty()) {
-                    sawUnseedableBlock = true;
-                    savedUnseedableReasons.putAll(sched.failureReasons());
-                    int victim = pickCutVictim(cone, sched.unseedableCycleRecipes(), masked);
+                if (warmState != null && externalMaskedRecipes.isEmpty()) {
+                    boolean syncedSubDupes = warmState.blockedRecipes.addAll(warmState.subLpCache.knownDupeRecipes);
+                    masked.addAll(warmState.subLpCache.knownDupeRecipes);
+                    if (!allowConservedContainerLoops) {
+                        syncedSubDupes |= warmState.blockedConservedContainerRecipes.addAll(
+                            warmState.subLpCache.knownConservedContainerRecipes
+                        );
+                        masked.addAll(warmState.subLpCache.knownConservedContainerRecipes);
+                    }
+                    if (syncedSubDupes) {
+                        warmState.baseBuilt = null;
+                        warmState.warmBasis = null;
+                    }
+                }
+
+                if (!sched.unseedableCycleRecipes().isEmpty()
+                        || !sched.unbootstrappableCatalystResources().isEmpty()
+                        || !sched.unbootstrappableCatalystRecipes().isEmpty()) {
+                    List<Integer> unseedableVictims = new ArrayList<>();
+                    if (!sched.unseedableCycleRecipes().isEmpty()) {
+                        sawUnseedableBlock = true;
+                        savedUnseedableReasons.putAll(sched.failureReasons());
+                        for (int r : sched.unseedableCycleRecipes()) {
+                            if (r >= 0 && r < cone.recipeCount && !masked.contains(r)) {
+                                unseedableVictims.add(r);
+                            }
+                        }
+                        if (unseedableVictims.isEmpty()) {
+                            int fallbackVictim = pickCutVictim(cone, sched.unseedableCycleRecipes(), masked);
+                            if (fallbackVictim >= 0) {
+                                unseedableVictims.add(fallbackVictim);
+                            }
+                        }
+                    }
+
+                    List<Integer> newlyBlockedCats = new ArrayList<>();
+                    for (int cu : sched.unbootstrappableCatalystResources()) {
+                        if (blockedCatalysts.add(cu)) {
+                            newlyBlockedCats.add(cu);
+                        }
+                    }
+
+                    int catRecipeVictim = -1;
+                    if (unseedableVictims.isEmpty()
+                            && newlyBlockedCats.isEmpty()
+                            && !sched.unbootstrappableCatalystRecipes().isEmpty()) {
+                        catRecipeVictim = pickCutVictim(cone, sched.unbootstrappableCatalystRecipes(), masked);
+                    }
+
+                    boolean madeCut = false;
+                    int diagVictim = -1;
+                    if (!unseedableVictims.isEmpty()) {
+                        diagVictim = unseedableVictims.get(0);
+                        masked.addAll(unseedableVictims);
+                        if (warmState != null && externalMaskedRecipes.isEmpty()) {
+                            warmState.blockedRecipes.addAll(unseedableVictims);
+                            if (warmState.baseBuilt != null) {
+                                warmState.baseBuilt = warmState.baseBuilt.withAdditionalMaskedRecipes(warmState.blockedRecipes);
+                            }
+                            warmState.warmBasis = null;
+                        }
+                        madeCut = true;
+                    }
+                    if (!newlyBlockedCats.isEmpty()) {
+                        if (warmState != null && externalMaskedRecipes.isEmpty() && !allowConservedContainerLoops) {
+                            Set<Integer> targetWarmCats = allowLastResort
+                                    ? warmState.blockedCatalystsWithLr
+                                    : warmState.blockedCatalystsNoLr;
+                            targetWarmCats.addAll(newlyBlockedCats);
+                            warmState.baseBuilt = null;
+                            warmState.warmBasis = null;
+                        }
+                        madeCut = true;
+                    }
+                    if (catRecipeVictim >= 0) {
+                        diagVictim = catRecipeVictim;
+                        masked.add(catRecipeVictim);
+                        madeCut = true;
+                    }
+
+                    String outcomeTag = !unseedableVictims.isEmpty()
+                            ? "cut_unseedable_cycle"
+                            : "cut_missing_catalyst";
                     recordAttemptDiag(
                         attemptDiagnostics,
                         preset,
@@ -810,82 +909,16 @@ public final class UnifiedConePlanner {
                         lpMs,
                         schedMs,
                         cone,
-                        "cut_unseedable_cycle",
+                        outcomeTag,
                         sched.failureReasons(),
-                        victim
+                        diagVictim
                     );
-                    if (victim >= 0) {
-                        masked.add(victim);
-                        if (warmState != null && externalMaskedRecipes.isEmpty()) {
-                            warmState.blockedRecipes.add(victim);
-                            warmState.baseBuilt = null;
-                            warmState.warmBasis = null;
-                        }
+                    if (madeCut) {
                         needCutAndRetry = true;
                     } else {
                         lastFailures.putAll(sched.failureReasons());
                     }
                     break;
-                }
-
-                if (!sched.unbootstrappableCatalystResources().isEmpty()
-                        || !sched.unbootstrappableCatalystRecipes().isEmpty()) {
-                    List<Integer> newlyBlockedCats = new ArrayList<>();
-                    for (int cu : sched.unbootstrappableCatalystResources()) {
-                        if (blockedCatalysts.add(cu)) {
-                            newlyBlockedCats.add(cu);
-                        }
-                    }
-                    if (!newlyBlockedCats.isEmpty()) {
-                        if (warmState != null && externalMaskedRecipes.isEmpty() && !allowConservedContainerLoops) {
-                            Set<Integer> targetWarmCats = allowLastResort
-                                    ? warmState.blockedCatalystsWithLr
-                                    : warmState.blockedCatalystsNoLr;
-                            targetWarmCats.addAll(newlyBlockedCats);
-                            warmState.baseBuilt = null;
-                            warmState.warmBasis = null;
-                        }
-                        recordAttemptDiag(
-                            attemptDiagnostics,
-                            preset,
-                            allowLastResort,
-                            allowConservedContainerLoops,
-                            cutRound,
-                            masked.size(),
-                            built,
-                            lpRes,
-                            lpMs,
-                            schedMs,
-                            cone,
-                            "cut_missing_catalyst",
-                            sched.failureReasons(),
-                            -1
-                        );
-                        needCutAndRetry = true;
-                        break;
-                    }
-                    int victim = pickCutVictim(cone, sched.unbootstrappableCatalystRecipes(), masked);
-                    if (victim >= 0) {
-                        masked.add(victim);
-                        recordAttemptDiag(
-                            attemptDiagnostics,
-                            preset,
-                            allowLastResort,
-                            allowConservedContainerLoops,
-                            cutRound,
-                            masked.size(),
-                            built,
-                            lpRes,
-                            lpMs,
-                            schedMs,
-                            cone,
-                            "cut_missing_catalyst",
-                            sched.failureReasons(),
-                            victim
-                        );
-                        needCutAndRetry = true;
-                        break;
-                    }
                 }
 
                 if (sched.plan() != null) {
@@ -934,6 +967,15 @@ public final class UnifiedConePlanner {
                         basis = lpRes.basis();
                     }
                 } else {
+                    if (workBudget.isHardTimeExceeded()) {
+                        refinedFully = false;
+                        if (bestPlan == null && !request.targets().isEmpty()) {
+                            lastFailures.putIfAbsent(
+                                request.targets().get(0).resource(),
+                                PlanningFailureReasons.reasonBudgetTruncated
+                            );
+                        }
+                    }
                     lastFailures.putAll(sched.failureReasons());
                     recordAttemptDiag(
                         attemptDiagnostics,
@@ -947,7 +989,7 @@ public final class UnifiedConePlanner {
                         lpMs,
                         schedMs,
                         cone,
-                        "sched_failed",
+                        workBudget.isHardTimeExceeded() ? "budget_exceeded" : "sched_failed",
                         sched.failureReasons(),
                         -1
                     );

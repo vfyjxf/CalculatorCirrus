@@ -25,6 +25,7 @@ public final class RevisedSimplexSolver {
     public static final byte statusLower = 0;
     public static final byte statusUpper = 1;
     public static final byte statusBasic = 2;
+    public static final byte statusFixed = 3;
 
     private static final double feasTol = 1e-7;
     private static final double dualTol = 1e-7;
@@ -587,9 +588,17 @@ public final class RevisedSimplexSolver {
             numArt = 0;
             System.arraycopy(wb, 0, basis, 0, m);
             Arrays.fill(status, statusLower);
+            double[] ubArr = sp.ub();
             for (int j = 0; j < n; j++) {
                 byte st = ws[j];
-                if (st == statusUpper && !Double.isFinite(sp.ub()[j])) {
+                if (ubArr[j] <= 0.0) {
+                    if (st == statusBasic) {
+                        return false;
+                    }
+                    status[j] = statusFixed;
+                    continue;
+                }
+                if (st == statusUpper && !Double.isFinite(ubArr[j])) {
                     return false;
                 }
                 status[j] = st;
@@ -616,6 +625,12 @@ public final class RevisedSimplexSolver {
         void initPhaseOneBasis() {
             Arrays.fill(basis, -1);
             Arrays.fill(status, statusLower);
+            double[] ubArr = sp.ub();
+            for (int j = 0; j < n; j++) {
+                if (ubArr[j] <= 0.0) {
+                    status[j] = statusFixed;
+                }
+            }
             numArt = 0;
 
             // Crash singleton columns that immediately satisfy a row with non-negative value.
@@ -635,6 +650,7 @@ public final class RevisedSimplexSolver {
                 if (Math.abs(a) < 1e-9) continue;
                 double val = rhs[r] / a;
                 double u = sp.ub()[j];
+                if (u <= 0.0) continue;
                 if (val >= -feasTol && val <= u + feasTol) {
                     rowCovered[r] = true;
                     basis[r] = j;
@@ -678,7 +694,7 @@ public final class RevisedSimplexSolver {
                 int bestEnter = -1;
                 double bestAbs = 1e-7;
                 for (int j = 0; j < n; j++) {
-                    if (status[j] == statusBasic) continue;
+                    if (status[j] >= statusBasic) continue;
                     double dot = dotColumn(j, pi);
                     double ad = Math.abs(dot);
                     if (ad > bestAbs) {
@@ -1156,7 +1172,7 @@ public final class RevisedSimplexSolver {
             if (blandMode) {
                 for (int j = 0; j < totalCols; j++) {
                     byte st = status[j];
-                    if (st == statusBasic || colRejectEpoch[j] == rejectEpoch) continue;
+                    if (st >= statusBasic || colRejectEpoch[j] == rejectEpoch) continue;
                     double dot = 0.0;
                     double sumAbs = 0.0;
                     if (j < n) {
@@ -1194,7 +1210,7 @@ public final class RevisedSimplexSolver {
                     for (int ci = 0; ci < candCount; ci++) {
                         int j = candCols[ci];
                         byte st = status[j];
-                        if (st == statusBasic || colRejectEpoch[j] == rejectEpoch) continue;
+                        if (st >= statusBasic || colRejectEpoch[j] == rejectEpoch) continue;
                         double dot = 0.0;
                         double sumAbs = 0.0;
                         for (int k = colStart[j]; k < colStart[j + 1]; k++) {
@@ -1245,7 +1261,7 @@ public final class RevisedSimplexSolver {
                 for (int j = 0; j < totalCols; j++) {
                     int kEnd = colStart[j + 1];
                     byte st = colStat[j];
-                    if (st == statusBasic || rejEp[j] == curRej) {
+                    if (st >= statusBasic || rejEp[j] == curRej) {
                         kStart = kEnd;
                         continue;
                     }
@@ -1357,7 +1373,7 @@ public final class RevisedSimplexSolver {
                     for (int k = s; k < e; k++) {
                         int j = rCol[k];
                         byte st = status[j];
-                        if (st == statusBasic || colRejectEpoch[j] == rejectEpoch) continue;
+                        if (st >= statusBasic || colRejectEpoch[j] == rejectEpoch) continue;
                         double prod = rVal[k] * pir;
                         if (cMark[j] != epoch) {
                             cMark[j] = epoch;
@@ -1392,7 +1408,7 @@ public final class RevisedSimplexSolver {
             } else if (piNz > 0) {
                 for (int j = 0; j < n; j++) {
                     byte st = status[j];
-                    if (st == statusBasic || colRejectEpoch[j] == rejectEpoch) continue;
+                    if (st >= statusBasic || colRejectEpoch[j] == rejectEpoch) continue;
                     double dot = 0.0;
                     double sumAbs = 0.0;
                     for (int k = colStart[j]; k < colStart[j + 1]; k++) {
@@ -1450,18 +1466,26 @@ public final class RevisedSimplexSolver {
             int[] cStart = sp.colStart();
             int[] rIdx = sp.rowIdx();
             double[] vals = sp.values();
-            int nnz = vals.length;
+            double[] ubArr = sp.ub();
             int[] rs = new int[m + 1];
-            for (int k = 0; k < nnz; k++) {
-                rs[rIdx[k] + 1]++;
+            int activeNnz = 0;
+            for (int j = 0; j < n; j++) {
+                if (ubArr[j] <= 0.0) continue;
+                int s = cStart[j];
+                int e = cStart[j + 1];
+                activeNnz += (e - s);
+                for (int k = s; k < e; k++) {
+                    rs[rIdx[k] + 1]++;
+                }
             }
             for (int r = 0; r < m; r++) {
                 rs[r + 1] += rs[r];
             }
-            int[] rc = new int[nnz];
-            double[] rv = new double[nnz];
+            int[] rc = new int[activeNnz];
+            double[] rv = new double[activeNnz];
             int[] cursor = Arrays.copyOf(rs, m);
             for (int j = 0; j < n; j++) {
+                if (ubArr[j] <= 0.0) continue;
                 int s = cStart[j];
                 int e = cStart[j + 1];
                 for (int k = s; k < e; k++) {
@@ -1563,7 +1587,7 @@ public final class RevisedSimplexSolver {
         private void resetDevex(boolean phaseOne) {
             int total = phaseOne ? (n + numArt) : n;
             for (int j = 0; j < total; j++) {
-                devexRef[j] = status[j] != statusBasic;
+                devexRef[j] = status[j] < statusBasic;
                 devexWeight[j] = 1.0;
                 invSqrtDevex[j] = 1.0;
             }
