@@ -1,10 +1,26 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
+import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.planning.context.PlanningBudget;
+import dev.vfyjxf.cirrus.api.planning.context.ProgressionState;
+import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
+import dev.vfyjxf.cirrus.api.planning.model.StockLedger;
+import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
+import dev.vfyjxf.cirrus.api.planning.service.PlanningDiagnostics;
+import dev.vfyjxf.cirrus.api.planning.service.PlanningResult;
+import dev.vfyjxf.cirrus.api.planning.service.PlanningStatus;
+import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagLayoutMode;
 import dev.vfyjxf.cirrus.ui.workbench.state.FlowViewMode;
+import dev.vfyjxf.cirrus.ui.workbench.state.WorkbenchPhase;
+import dev.vfyjxf.cirrus.ui.workbench.state.WorkbenchUiSnapshot;
 import dev.vfyjxf.cloudlib.ui.widget.BoxWidget;
+import net.minecraft.network.chat.Component;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -75,5 +91,58 @@ class SpatialDagCanvasSmokeTest {
         SpatialDagCanvasWidget canvas = SpatialDagCanvasWidget.create().host(host);
         canvas.cycleLayoutMode();
         assertEquals(DagLayoutMode.verticalTb, host.layoutModes.get(0));
+    }
+
+    @Test
+    void budgetExceededWithNoPlanShowsBudgetBannerInsteadOfSatisfiedByStock() {
+        ComponentStackKey target = SpatialDagFixtures.gem;
+        PlanningResult emptyBudgetHit = new PlanningResult(
+            PlanningStatus.noPlanWithinBudget,
+            List.of(),
+            List.of(),
+            new PlanningDiagnostics(
+                1538L,
+                0,
+                0,
+                0,
+                0,
+                true,
+                Optional.empty(),
+                Map.of(target, "BUDGET_TRUNCATED")
+            )
+        );
+        WorkbenchUiSnapshot snap = new WorkbenchUiSnapshot(
+            "tab-budget",
+            "Tab",
+            WorkbenchPhase.readyBudgetHit,
+            false,
+            1L,
+            List.of(new TargetDemand(target, 1L)),
+            PlanningProfile.defaultBalanced(),
+            PlanningBudget.defaultInteractive(),
+            false,
+            StockLedger.empty,
+            ProgressionState.overworldDefault,
+            emptyBudgetHit,
+            null,
+            null,
+            null,
+            Set.of(),
+            null,
+            null,
+            FlowViewMode.spatialDag,
+            DagLayoutMode.horizontalLr,
+            Set.of(),
+            Map.of(),
+            List.of(),
+            List.of(),
+            List.of(),
+            null
+        );
+        SpatialDagCanvasWidget canvas = SpatialDagCanvasWidget.create()
+                .host(new SpatialDagFixtures.RecordingHost(snap));
+
+        assertEquals(CirrusLangs.Workbench.Flow.bannerBudgetExceeded.get(), canvas.emptyStateTitle());
+        assertEquals(Component.literal(target.displayId() + " · BUDGET_TRUNCATED"), canvas.emptyStateHint());
     }
 }

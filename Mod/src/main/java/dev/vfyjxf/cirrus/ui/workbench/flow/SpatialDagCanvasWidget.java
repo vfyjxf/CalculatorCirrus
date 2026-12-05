@@ -2562,11 +2562,13 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         );
     }
 
-    private Component emptyStateHint() {
+    Component emptyStateHint() {
         SpatialDagHost dagHost = host;
         if (dagHost != null) {
             WorkbenchUiSnapshot snapshot = dagHost.snapshot();
-            if (snapshot.phase() == WorkbenchPhase.unreachable && snapshot.result() != null) {
+            boolean showUnmet = snapshot.phase() == WorkbenchPhase.unreachable
+                    || (snapshot.phase() == WorkbenchPhase.readyBudgetHit && snapshot.selectedPlan().isEmpty());
+            if (showUnmet && snapshot.result() != null) {
                 var unmet = snapshot.result().diagnostics().unmetResources();
                 if (!unmet.isEmpty()) {
                     var first = unmet.entrySet().iterator().next();
@@ -2577,7 +2579,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         return CirrusLangs.Workbench.Topbar.cmdPaletteHint.get();
     }
 
-    private Component emptyStateTitle() {
+    Component emptyStateTitle() {
         SpatialDagHost dagHost = host;
         if (dagHost == null) {
             return CirrusLangs.Workbench.Flow.bannerNoTarget.get();
@@ -2592,10 +2594,17 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
             case conflictInfeasible -> CirrusLangs.Workbench.Flow.bannerConflict.get();
             case unreachable -> CirrusLangs.Workbench.Flow.bannerUnreachable.get();
             case readyPareto,
-                    readyBudgetHit ->
-                snapshot.targets().isEmpty()
-                        ? CirrusLangs.Workbench.Flow.bannerNoTarget.get()
-                        : CirrusLangs.Workbench.Flow.bannerSatisfiedByStock.get();
+                    readyBudgetHit -> {
+                if (snapshot.targets().isEmpty()) {
+                    yield CirrusLangs.Workbench.Flow.bannerNoTarget.get();
+                }
+                if (snapshot.selectedPlan().isPresent()) {
+                    yield CirrusLangs.Workbench.Flow.bannerSatisfiedByStock.get();
+                }
+                yield phase == WorkbenchPhase.readyBudgetHit
+                        ? CirrusLangs.Workbench.Flow.bannerBudgetExceeded.get()
+                        : CirrusLangs.Workbench.Flow.bannerUnreachable.get();
+            }
             default -> CirrusLangs.Workbench.Flow.bannerNoTarget.get();
         };
     }

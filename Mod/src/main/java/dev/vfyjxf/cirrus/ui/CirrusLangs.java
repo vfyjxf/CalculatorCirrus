@@ -485,6 +485,7 @@ public final class CirrusLangs {
             public static final LangEntry bannerNoTarget = ui("workbench.flow.banner.no_target");
             public static final LangEntry bannerConflict = ui("workbench.flow.banner.conflict");
             public static final LangEntry bannerUnreachable = ui("workbench.flow.banner.unreachable");
+            public static final LangEntry bannerBudgetExceeded = ui("workbench.flow.banner.budget_exceeded");
             public static final LangEntry bannerSatisfiedByStock = ui("workbench.flow.banner.satisfied_by_stock");
             public static final LangEntry locatorRuler = ui("workbench.flow.locator_ruler");
             public static final LangEntry locatorCollapseHint = ui("workbench.flow.locator_collapse_hint");

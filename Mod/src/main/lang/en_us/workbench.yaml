@@ -239,6 +239,7 @@ cirrus:
         align_top: Align Top
         auto_layout: Auto Layout
         banner:
+          budget_exceeded: Planning budget exceeded — no route found
           conflict: Conflicting rules
           no_target: No target yet
           planning: Planning…
