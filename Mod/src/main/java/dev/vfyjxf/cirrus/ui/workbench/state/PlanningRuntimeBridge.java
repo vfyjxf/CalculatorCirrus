@@ -16,9 +16,11 @@ import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningRequest;
+import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
 import dev.vfyjxf.cirrus.planning.bridge.PlanningContextFactory;
 import dev.vfyjxf.cirrus.planning.bridge.WorldFacilityRegistry;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.entity.player.Player;
 import org.jspecify.annotations.Nullable;
 
@@ -63,9 +65,7 @@ final class PlanningRuntimeBridge {
                 .orElseThrow(() -> new IllegalStateException("Planner graph is not published"));
         WorldFacilityRegistry registry = WorldFacilityRegistry.installed().orElse(null);
         CompiledRecipeGraph graph = runtime.currentGraph().orElse(null);
-        CompiledRecipeKey primaryKey = spec.primaryRecipe() == null
-                ? null
-                : runtime.resolveRecipeKey(spec.primaryRecipe()).orElse(null);
+        CompiledRecipeKey primaryKey = resolvePrimaryRecipeKey(runtime, graph, spec.primaryRecipe());
         List<GuidanceRule> effectiveSessionRules = withPrimaryRecipePin(
             graph,
             primaryKey,
@@ -92,6 +92,40 @@ final class PlanningRuntimeBridge {
             }
         }
         return new PlanningRequest(spec.targets(), context, spec.profile(), spec.budget());
+    }
+
+    static @Nullable CompiledRecipeKey resolvePrimaryRecipeKey(
+        CirrusPlanningRuntime runtime,
+        @Nullable CompiledRecipeGraph graph,
+        @Nullable RecipeEntry<?> primaryRecipe
+    ) {
+        if (primaryRecipe == null) {
+            return null;
+        }
+        Optional<CompiledRecipeKey> direct = runtime.resolveRecipeKey(primaryRecipe);
+        if (direct.isPresent()) {
+            return direct.get();
+        }
+        if (graph == null) {
+            return null;
+        }
+        ResourceLocation recipeId;
+        try {
+            recipeId = primaryRecipe.id();
+        } catch (RuntimeException | LinkageError ignored) {
+            return null;
+        }
+        if (recipeId == null) {
+            return null;
+        }
+        for (ComponentStackKey res : graph.allProducibleResources()) {
+            for (CompiledRecipe recipe : graph.producersOf(res)) {
+                if (recipe.key().explicitRecipeId().filter(recipeId::equals).isPresent()) {
+                    return recipe.key();
+                }
+            }
+        }
+        return null;
     }
 
     static List<GuidanceRule> withPrimaryRecipePin(
@@ -126,19 +160,6 @@ final class PlanningRuntimeBridge {
                         && (rr.strength() == RuleStrength.hardBan || rr.strength() == RuleStrength.hardPin)) {
                     return sessionRules;
                 }
-                if (rr.strength() == RuleStrength.hardPin
-                        && !rr.recipeKey().equals(primaryKey)
-                        && graph != null
-                        && !primaryOutputs.isEmpty()) {
-                    Optional<CompiledRecipe> other = graph.recipeByKey(rr.recipeKey());
-                    if (other.isPresent()) {
-                        for (OutputSlot out : other.get().outputs()) {
-                            if (primaryOutputs.contains(out.resource())) {
-                                return sessionRules;
-                            }
-                        }
-                    }
-                }
             } else
                 if (rule instanceof CycleBreakRule cbr
                         && cbr.strength() == RuleStrength.hardBan
@@ -148,7 +169,12 @@ final class PlanningRuntimeBridge {
                         }
         }
         List<GuidanceRule> merged = new ArrayList<>(sessionRules.size() + 1);
-        merged.addAll(sessionRules);
+        for (GuidanceRule rule : sessionRules) {
+            if (isCompetingSessionHardPin(graph, primaryKey, primaryOutputs, rule)) {
+                continue;
+            }
+            merged.add(rule);
+        }
         merged.add(
             new RecipeRule(
                 primaryTargetPinPrefix + primaryKey.shortString(),
@@ -158,6 +184,32 @@ final class PlanningRuntimeBridge {
             )
         );
         return List.copyOf(merged);
+    }
+
+    private static boolean isCompetingSessionHardPin(
+        @Nullable CompiledRecipeGraph graph,
+        CompiledRecipeKey primaryKey,
+        Set<ComponentStackKey> primaryOutputs,
+        GuidanceRule rule
+    ) {
+        if (!(rule instanceof RecipeRule rr)
+                || rr.scope() != GuidanceScope.session
+                || rr.strength() != RuleStrength.hardPin
+                || rr.recipeKey().equals(primaryKey)
+                || graph == null
+                || primaryOutputs.isEmpty()) {
+            return false;
+        }
+        Optional<CompiledRecipe> other = graph.recipeByKey(rr.recipeKey());
+        if (other.isEmpty()) {
+            return false;
+        }
+        for (OutputSlot out : other.get().outputs()) {
+            if (primaryOutputs.contains(out.resource())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static InventorySnapshot excludeTargetStock(InventorySnapshot inventory, List<TargetDemand> targets) {

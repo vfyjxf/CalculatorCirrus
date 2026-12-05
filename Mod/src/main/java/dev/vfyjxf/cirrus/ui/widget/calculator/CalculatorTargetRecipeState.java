@@ -1,6 +1,9 @@
 package dev.vfyjxf.cirrus.ui.widget.calculator;
 
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
+import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
+import dev.vfyjxf.cirrus.api.planning.graph.OutputSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawOutputSlot;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
@@ -14,6 +17,8 @@ import dev.vfyjxf.cirrus.api.recipe.projection.context.ProjectionContexts;
 import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionPipeline;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusCatalogAdapter;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusContentBridge;
+import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import org.jspecify.annotations.Nullable;
@@ -134,7 +139,48 @@ public final class CalculatorTargetRecipeState {
                 }
             }
         } catch (RuntimeException | LinkageError ignored) {
+            // Fall through to compiled graph fallback below.
+        }
+        return demandsFromCompiledGraph(recipe, resolvedTimes);
+    }
+
+    private static List<TargetDemand> demandsFromCompiledGraph(RecipeEntry<?> recipe, int times) {
+        CirrusPlanningRuntime runtime = CirrusPlanningRuntime.sharedIfCreated();
+        if (runtime == null) {
             return List.of();
+        }
+        Optional<CompiledRecipeGraph> graphOpt = runtime.currentGraph();
+        if (graphOpt.isEmpty()) {
+            return List.of();
+        }
+        CompiledRecipeGraph graph = graphOpt.get();
+        Optional<CompiledRecipe> compiledOpt = runtime.resolveRecipeKey(recipe).flatMap(graph::recipeByKey);
+        if (compiledOpt.isEmpty()) {
+            ResourceLocation recipeId = null;
+            try {
+                recipeId = recipe.id();
+            } catch (RuntimeException | LinkageError ignored) {
+                // Ignore broken recipe system id lookup.
+            }
+            if (recipeId != null) {
+                outer : for (ComponentStackKey res : graph.allProducibleResources()) {
+                    for (CompiledRecipe candidate : graph.producersOf(res)) {
+                        if (candidate.key().explicitRecipeId().filter(recipeId::equals).isPresent()) {
+                            compiledOpt = Optional.of(candidate);
+                            break outer;
+                        }
+                    }
+                }
+            }
+        }
+        if (compiledOpt.isEmpty()) {
+            return List.of();
+        }
+        for (OutputSlot slot : compiledOpt.get().outputs()) {
+            long amount = saturatedMultiply(slot.amountPerBatch(), times);
+            if (amount > 0L) {
+                return List.of(new TargetDemand(slot.resource(), amount));
+            }
         }
         return List.of();
     }

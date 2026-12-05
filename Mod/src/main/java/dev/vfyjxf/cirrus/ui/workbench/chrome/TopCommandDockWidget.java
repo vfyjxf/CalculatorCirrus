@@ -925,7 +925,9 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         if (targets.isEmpty()) {
             return false;
         }
-        shellContext.setTargets(ChromeTargets.withPrimaryAmount(targets, amount), null);
+        PlannerWorkbenchController controller = shellContext.activeController();
+        var primaryRecipe = controller != null ? controller.state().primaryRecipe() : null;
+        shellContext.setTargets(ChromeTargets.withPrimaryAmount(targets, amount), primaryRecipe);
         return true;
     }
 

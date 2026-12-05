@@ -845,4 +845,74 @@ class PlannerPinningSchedulerAndMachineRegressionTest {
         assertEquals(0L, uncertifiedManualGather, "No uncertified manualGather shortcuts should appear");
         assertTrue(solveMs < 3_000L, "ATM10-scale solve with unbootstrappable catalysts must finish well under 3s (was " + solveMs + "ms)");
     }
+
+    @Test
+    void batchDupeCuttingResolvesManyIndependentDupeSccsWithNonEmptyPlayerInventory() {
+        ComponentStackKey iron = PlanningTestSupport.item("minecraft:iron_ingot");
+        ComponentStackKey torch = PlanningTestSupport.item("minecraft:torch");
+        ComponentStackKey target = PlanningTestSupport.item("test:multi_dupe_star");
+
+        List<RawRecipeRecord> records = new ArrayList<>();
+        List<RawIngredientSlot> targetInputs = new ArrayList<>();
+        // 14 independent branches, each with its own self-amplifying dupe SCC competing with a real iron recipe.
+        // Without batching 1 victim per offending SCC per round, this exceeds maxOuterCuts and fails.
+        for (int b = 0; b < 14; b++) {
+            ComponentStackKey prod = PlanningTestSupport.item("test:branch_prod_" + b);
+            ComponentStackKey dupeA = PlanningTestSupport.item("test:dupe_a_" + b);
+            ComponentStackKey dupeB = PlanningTestSupport.item("test:dupe_b_" + b);
+            targetInputs.add(PlanningTestSupport.slot(prod, 1L));
+            records.add(
+                PlanningTestSupport.rec(
+                    "minecraft:crafting",
+                    "test:real_branch_" + b,
+                    List.of("minecraft:crafting_table"),
+                    List.of(PlanningTestSupport.slot(iron, 4L)),
+                    List.of(PlanningTestSupport.out(prod, 1L))
+                )
+            );
+            records.add(
+                PlanningTestSupport.rec(
+                    "minecraft:crafting",
+                    "test:dupe_step_1_" + b,
+                    List.of("minecraft:crafting_table"),
+                    List.of(PlanningTestSupport.slot(dupeA, 1L)),
+                    List.of(PlanningTestSupport.out(dupeB, 2L))
+                )
+            );
+            records.add(
+                PlanningTestSupport.rec(
+                    "minecraft:crafting",
+                    "test:dupe_step_2_" + b,
+                    List.of("minecraft:crafting_table"),
+                    List.of(PlanningTestSupport.slot(dupeB, 1L)),
+                    List.of(PlanningTestSupport.out(dupeA, 1L), PlanningTestSupport.out(prod, 1L))
+                )
+            );
+        }
+        records.add(
+            PlanningTestSupport.rec(
+                "minecraft:crafting",
+                "test:multi_dupe_star_recipe",
+                List.of("minecraft:crafting_table"),
+                targetInputs,
+                List.of(PlanningTestSupport.out(target, 1L))
+            )
+        );
+
+        CompiledRecipeGraph graph = PlanningTestSupport.compile(records);
+        // Non-empty player inventory exercises stock-dominated SubLpCache memoization.
+        InventorySnapshot inv = InventorySnapshot.empty.withOverriddenStock(torch, 64L);
+        PlanningResult res = PlanningTestSupport.plan(
+            graph,
+            target,
+            1L,
+            inv,
+            PlanningTestSupport.fac(PlanningTestSupport.ownedCraftingTable()),
+            List.of()
+        );
+
+        assertEquals(PlanningStatus.feasible, res.status(), "14 independent dupe SCCs must be cut in batch and solved");
+        assertFalse(res.paretoPlans().isEmpty());
+        assertTrue(res.paretoPlans().get(0).certificate().valid());
+    }
 }

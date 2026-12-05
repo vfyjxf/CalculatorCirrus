@@ -147,7 +147,7 @@ class PrimaryRecipePinBridgeTest {
     }
 
     @Test
-    void respectsCompetingHardPinOnSameOutput() {
+    void overridesCompetingSessionHardPinOnSameOutput() {
         ComponentStackKey target = OfflineContentTypes.item("allthetweaks:atm_star");
         CompiledRecipeGraph graph = buildTwoRecipeGraph(
             target,
@@ -156,18 +156,19 @@ class PrimaryRecipePinBridgeTest {
         );
         CompiledRecipeKey mainKey = recipeById(graph, target, "test:main_star");
         CompiledRecipeKey shardKey = recipeById(graph, target, "test:shard_star");
-        RecipeRule userPinOther = new RecipeRule("pin-shard", GuidanceScope.session, RuleStrength.hardPin, shardKey);
+        RecipeRule oldSessionPinOther = new RecipeRule("pin-shard", GuidanceScope.session, RuleStrength.hardPin, shardKey);
 
         List<GuidanceRule> rules = PlanningRuntimeBridge.withPrimaryRecipePin(
             graph,
             mainKey,
             List.of(new TargetDemand(target, 1L)),
-            List.of(userPinOther),
+            List.of(oldSessionPinOther),
             List.of()
         );
 
-        assertEquals(1, rules.size(), "User's explicit hardPin on a competing recipe for the same output wins");
-        assertEquals(shardKey, ((RecipeRule) rules.get(0)).recipeKey());
+        assertEquals(1, rules.size(), "Explicitly chosen primaryRecipe must replace competing session hardPin");
+        assertEquals(mainKey, ((RecipeRule) rules.get(0)).recipeKey());
+        assertEquals(RuleStrength.hardPin, ((RecipeRule) rules.get(0)).strength());
     }
 
     @Test

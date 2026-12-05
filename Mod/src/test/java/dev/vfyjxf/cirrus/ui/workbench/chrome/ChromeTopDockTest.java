@@ -9,10 +9,16 @@ import dev.vfyjxf.cirrus.api.planning.human.MachineRule;
 import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningStatus;
+import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
+import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystem;
 import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.workbench.state.SessionTabState;
+import dev.vfyjxf.cloudlib.api.util.Namespace;
+import net.minecraft.resources.ResourceLocation;
+import org.eclipse.collections.api.RichIterable;
+import org.eclipse.collections.api.factory.Lists;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -137,6 +143,57 @@ class ChromeTopDockTest {
         assertEquals(5L, dock.primaryAmount());
         assertTrue(dock.applyTargetAmount(7L));
         assertEquals(List.of(demand(ironIngot, 7L)), lastTargets(ctx));
+
+        var recipeSystem = new RecipeSystem<String>() {
+            @Override
+            public Namespace systemId() {
+                return Namespace.parse("minecraft:crafting");
+            }
+
+            @Override
+            public Class<?> basicType() {
+                return String.class;
+            }
+
+            @Override
+            public ResourceLocation getId(String recipe) {
+                return ResourceLocation.parse("test:" + recipe);
+            }
+
+            @Override
+            public String findRecipe(String uniqueId) {
+                return uniqueId;
+            }
+
+            @Override
+            public String findRecipe(ResourceLocation registryName) {
+                return registryName.getPath();
+            }
+
+            @Override
+            public int hash(String recipe) {
+                return recipe.hashCode();
+            }
+
+            @Override
+            public boolean sameRecipe(String r1, String r2) {
+                return r1.equals(r2);
+            }
+
+            @Override
+            public RichIterable<String> allRecipes() {
+                return Lists.immutable.empty();
+            }
+        };
+        var primaryRecipe = RecipeEntry.of(recipeSystem, "pinned_iron");
+        ctx.setTargets(List.of(demand(ironIngot, 7L)), primaryRecipe);
+        assertTrue(dock.applyTargetAmount(11L));
+        assertEquals(List.of(demand(ironIngot, 11L)), lastTargets(ctx));
+        assertEquals(
+            primaryRecipe,
+            ctx.targetCalls.get(ctx.targetCalls.size() - 1).primaryRecipe(),
+            "Changing target amount in top dock must preserve primaryRecipe"
+        );
 
         assertTrue(dock.applyTarget(coal, false));
         assertEquals(List.of(demand(coal, 1L)), lastTargets(ctx));

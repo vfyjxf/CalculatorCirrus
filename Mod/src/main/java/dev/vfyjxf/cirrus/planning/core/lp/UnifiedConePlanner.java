@@ -63,7 +63,7 @@ public final class UnifiedConePlanner {
 
     private static final int defaultMaxIrlsRounds = 4;
     private static final int secondaryMaxIrlsRounds = 3;
-    private static final int maxOuterCuts = 8;
+    private static final int maxOuterCuts = 12;
     private static final double irlsActivityConvergenceRelTol = 0.15;
 
     private UnifiedConePlanner() {}
@@ -552,8 +552,10 @@ public final class UnifiedConePlanner {
         Set<Integer> blockedCatalysts = new HashSet<>();
         if (warmState != null && externalMaskedRecipes.isEmpty()) {
             masked.addAll(warmState.blockedRecipes);
+            masked.addAll(warmState.subLpCache.knownDupeRecipes);
             if (!allowConservedContainerLoops) {
                 masked.addAll(warmState.blockedConservedContainerRecipes);
+                masked.addAll(warmState.subLpCache.knownConservedContainerRecipes);
                 blockedCatalysts.addAll(
                     allowLastResort ? warmState.blockedCatalystsWithLr : warmState.blockedCatalystsNoLr
                 );
@@ -720,13 +722,39 @@ public final class UnifiedConePlanner {
                 if (sched.sawConservedContainerCut()) {
                     sawConservedContainerCut = true;
                 }
+                if (warmState != null && externalMaskedRecipes.isEmpty()) {
+                    boolean syncedSubDupes = warmState.blockedRecipes.addAll(warmState.subLpCache.knownDupeRecipes);
+                    masked.addAll(warmState.subLpCache.knownDupeRecipes);
+                    if (!allowConservedContainerLoops) {
+                        syncedSubDupes |= warmState.blockedConservedContainerRecipes.addAll(
+                            warmState.subLpCache.knownConservedContainerRecipes
+                        );
+                        masked.addAll(warmState.subLpCache.knownConservedContainerRecipes);
+                    }
+                    if (syncedSubDupes) {
+                        warmState.baseBuilt = null;
+                        warmState.warmBasis = null;
+                    }
+                }
 
                 if (!sched.dupeLocalRecipes().isEmpty()) {
                     sawDupeBlock = true;
                     if (sched.dupeIsConservedContainerLoop()) {
                         sawConservedContainerCut = true;
                     }
-                    int victim = pickCutVictim(cone, sched.dupeLocalRecipes(), masked);
+                    List<Integer> victims = new ArrayList<>();
+                    for (int r : sched.dupeLocalRecipes()) {
+                        if (r >= 0 && r < cone.recipeCount && !masked.contains(r)) {
+                            victims.add(r);
+                        }
+                    }
+                    if (victims.isEmpty()) {
+                        int fallbackVictim = pickCutVictim(cone, sched.dupeLocalRecipes(), masked);
+                        if (fallbackVictim >= 0) {
+                            victims.add(fallbackVictim);
+                        }
+                    }
+                    int firstVictim = victims.isEmpty() ? -1 : victims.get(0);
                     recordAttemptDiag(
                         attemptDiagnostics,
                         preset,
@@ -741,15 +769,17 @@ public final class UnifiedConePlanner {
                         cone,
                         sched.dupeIsConservedContainerLoop() ? "cut_conserved_container" : "cut_dupe",
                         Map.of(),
-                        victim
+                        firstVictim
                     );
-                    if (victim >= 0) {
-                        masked.add(victim);
+                    if (!victims.isEmpty()) {
+                        masked.addAll(victims);
                         if (warmState != null && externalMaskedRecipes.isEmpty()) {
                             if (sched.dupeIsConservedContainerLoop()) {
-                                warmState.blockedConservedContainerRecipes.add(victim);
+                                warmState.blockedConservedContainerRecipes.addAll(victims);
+                                warmState.subLpCache.knownConservedContainerRecipes.addAll(victims);
                             } else {
-                                warmState.blockedRecipes.add(victim);
+                                warmState.blockedRecipes.addAll(victims);
+                                warmState.subLpCache.knownDupeRecipes.addAll(victims);
                             }
                             warmState.baseBuilt = null;
                             warmState.warmBasis = null;

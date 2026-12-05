@@ -67,6 +67,7 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -214,11 +215,33 @@ public final class PostSolveScheduler {
 
         private record FailedCatalystKey(int targetResource, boolean allowLastResort) {}
 
-        private record FailedCatalystEntry(long failedAmount, Set<Integer> mask, Set<Integer> blockedCats) {}
+        private record FailedCatalystEntry(
+            long failedAmount,
+            Set<Integer> mask,
+            Set<Integer> blockedCats,
+            Map<Integer, Long> maxStock
+        ) {}
 
+        final Set<Integer> knownDupeRecipes = new HashSet<>();
+        final Set<Integer> knownConservedContainerRecipes = new HashSet<>();
         private final Map<ExactKey, CachedSubLp> exactCache = new HashMap<>();
         private final Map<StructKey, CachedSubLp> structCache = new HashMap<>();
         private final Map<FailedCatalystKey, List<FailedCatalystEntry>> unbootstrappableCatalysts = new HashMap<>();
+
+        private static boolean isStockDominated(Map<Integer, Long> current, Map<Integer, Long> recorded) {
+            if (current.isEmpty()) {
+                return true;
+            }
+            if (recorded.isEmpty() || current.size() > recorded.size()) {
+                return false;
+            }
+            for (var e : current.entrySet()) {
+                if (e.getValue() > recorded.getOrDefault(e.getKey(), 0L)) {
+                    return false;
+                }
+            }
+            return true;
+        }
 
         boolean isKnownUnbootstrappable(
             int targetResource,
@@ -228,9 +251,6 @@ public final class PostSolveScheduler {
             Set<Integer> blockedCats,
             Map<Integer, Long> remStock
         ) {
-            if (!remStock.isEmpty()) {
-                return false;
-            }
             List<FailedCatalystEntry> entries = unbootstrappableCatalysts.get(
                 new FailedCatalystKey(targetResource, allowLastResort)
             );
@@ -240,7 +260,8 @@ public final class PostSolveScheduler {
             for (FailedCatalystEntry entry : entries) {
                 if (neededAmount >= entry.failedAmount
                         && mask.containsAll(entry.mask)
-                        && blockedCats.containsAll(entry.blockedCats)) {
+                        && blockedCats.containsAll(entry.blockedCats)
+                        && isStockDominated(remStock, entry.maxStock)) {
                     return true;
                 }
             }
@@ -255,13 +276,17 @@ public final class PostSolveScheduler {
             Set<Integer> blockedCats,
             Map<Integer, Long> remStock
         ) {
-            if (!remStock.isEmpty()) {
-                return;
-            }
             FailedCatalystKey key = new FailedCatalystKey(targetResource, allowLastResort);
             List<FailedCatalystEntry> entries = unbootstrappableCatalysts.computeIfAbsent(key, ignored -> new ArrayList<>(2));
             if (entries.size() < 8) {
-                entries.add(new FailedCatalystEntry(failedAmount, Set.copyOf(mask), Set.copyOf(blockedCats)));
+                entries.add(
+                    new FailedCatalystEntry(
+                        failedAmount,
+                        Set.copyOf(mask),
+                        Set.copyOf(blockedCats),
+                        Map.copyOf(remStock)
+                    )
+                );
             }
         }
 
@@ -616,6 +641,9 @@ public final class PostSolveScheduler {
         );
 
         // 4. Exact zero-consumption perpetual-motion check on every cyclic SCC.
+        // Batch 1 deterministic victim per independent offending SCC so multi-SCC cones cut in 1 round.
+        Set<Integer> nonConservedVictims = new LinkedHashSet<>();
+        Set<Integer> conservedVictims = new LinkedHashSet<>();
         for (List<Integer> scc : sccsTopo) {
             boolean isCyclic = scc.size() > 1 || hasSelfDependency(cone, activeUses.get(scc.get(0)));
             if (!isCyclic) continue;
@@ -624,8 +652,29 @@ public final class PostSolveScheduler {
                 if (dupe.conservedContainerOnly && ws.allowConservedContainerLoops) {
                     continue;
                 }
-                return SubSolveOutcome.dupe(dupe.offendingLocalRecipes, dupe.conservedContainerOnly);
+                int victim = pickCatalystSubCutVictim(
+                    cone,
+                    dupe.offendingLocalRecipes,
+                    built.options().maskedLocalRecipes()
+                );
+                if (victim >= 0) {
+                    if (dupe.conservedContainerOnly) {
+                        conservedVictims.add(victim);
+                    } else {
+                        nonConservedVictims.add(victim);
+                    }
+                } else if (dupe.conservedContainerOnly) {
+                    conservedVictims.addAll(dupe.offendingLocalRecipes);
+                } else {
+                    nonConservedVictims.addAll(dupe.offendingLocalRecipes);
+                }
             }
+        }
+        if (!nonConservedVictims.isEmpty()) {
+            return SubSolveOutcome.dupe(List.copyOf(nonConservedVictims), false);
+        }
+        if (!conservedVictims.isEmpty()) {
+            return SubSolveOutcome.dupe(List.copyOf(conservedVictims), true);
         }
 
         // Precompute LP supply contribution per resource for multi-producer proportional splitting.
@@ -1645,6 +1694,9 @@ public final class PostSolveScheduler {
         Set<MachineEntry> processed = ws.processedMachines;
         int maxRounds = Math.max(1, Math.min(6, ws.request.profile().maxMachineRecursionDepth() + 1));
         for (int round = 0; round < maxRounds; round++) {
+            if (budget != null && budget.isHardTimeExceeded()) {
+                break;
+            }
             List<ProvisionMeta> pending = new ArrayList<>();
             for (ProvisionMeta pm : ws.provisionedMachines.values()) {
                 if (processed.add(pm.machine)) {
@@ -1754,6 +1806,9 @@ public final class PostSolveScheduler {
             }
 
             for (ProvisionMeta pm : fallbackSingle) {
+                if (budget != null && budget.isHardTimeExceeded()) {
+                    break;
+                }
                 int mu = pm.machine.contentKey().map(cone::localRes).orElse(-1);
                 if (mu < 0 || cone.bannedRes[mu] || isSelfOutputMachine(cone, pm.triggerLocalRecipe, mu)) {
                     ws.playerPreparedMachines.add(pm.machine);
@@ -2170,6 +2225,9 @@ public final class PostSolveScheduler {
 
         boolean allOk = true;
         for (var e : minPresence.entrySet()) {
+            if (budget != null && budget.isHardTimeExceeded()) {
+                return false;
+            }
             int cu = e.getKey();
             long req = e.getValue();
             ws.reservePresence(cu, req);
@@ -2217,6 +2275,10 @@ public final class PostSolveScheduler {
                 baseOpts.maskedLocalRecipes(),
                 ws.forbiddenCatalysts
             );
+            catMask.addAll(ws.subLpCache.knownDupeRecipes);
+            if (!ws.allowConservedContainerLoops) {
+                catMask.addAll(ws.subLpCache.knownConservedContainerRecipes);
+            }
             for (int r = 0; r < cone.recipeCount; r++) {
                 if (catMask.contains(r)) {
                     continue;
@@ -2260,7 +2322,11 @@ public final class PostSolveScheduler {
                 Set<Integer> initialCatMask = Set.copyOf(catMask);
                 boolean sawBudgetExceeded = false;
                 boolean exhaustedCutLimit = false;
-                for (int catCut = 0; catCut < 6; catCut++) {
+                for (int catCut = 0; catCut < 3; catCut++) {
+                    if (budget != null && budget.isHardTimeExceeded()) {
+                        sawBudgetExceeded = true;
+                        break;
+                    }
                     if (!isTargetReachableInSubCone(
                         cone,
                         cu,
@@ -2317,10 +2383,19 @@ public final class PostSolveScheduler {
                         if (sub.dupeConservedContainer) {
                             ws.sawConservedContainerCut = true;
                         }
-                        int victim = pickCatalystSubCutVictim(cone, sub.dupeRecipes, catMask);
-                        if (victim >= 0) {
-                            catMask.add(victim);
-                            if (catCut == 5) {
+                        boolean addedAny = false;
+                        for (int r : sub.dupeRecipes) {
+                            if (r >= 0 && r < cone.recipeCount && catMask.add(r)) {
+                                addedAny = true;
+                                if (sub.dupeConservedContainer) {
+                                    ws.subLpCache.knownConservedContainerRecipes.add(r);
+                                } else {
+                                    ws.subLpCache.knownDupeRecipes.add(r);
+                                }
+                            }
+                        }
+                        if (addedAny) {
+                            if (catCut == 2) {
                                 exhaustedCutLimit = true;
                             }
                             continue;
@@ -2329,7 +2404,7 @@ public final class PostSolveScheduler {
                         int victim = pickCatalystSubCutVictim(cone, sub.unseedableRecipes, catMask);
                         if (victim >= 0) {
                             catMask.add(victim);
-                            if (catCut == 5) {
+                            if (catCut == 2) {
                                 exhaustedCutLimit = true;
                             }
                             continue;
