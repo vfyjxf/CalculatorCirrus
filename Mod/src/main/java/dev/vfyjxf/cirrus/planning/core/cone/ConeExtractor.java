@@ -181,13 +181,6 @@ public final class ConeExtractor {
         Set<ComponentStackKey> dormantResources = new HashSet<>();
         Map<Integer, List<ComponentStackKey>> highFanoutCache = new HashMap<>();
         Set<ComponentStackKey> targetSet = new HashSet<>();
-        boolean hasAnyPinRule = false;
-        for (GuidanceRule r : guidance.allRules()) {
-            if (r.strength() == RuleStrength.hardPin) {
-                hasAnyPinRule = true;
-                break;
-            }
-        }
         AcquisitionOracle waveOracle = ctx.acquisitionOracle() instanceof DefaultAcquisitionOracle dao
                 ? dao.withGuidance(guidance)
                 : ctx.acquisitionOracle();
@@ -199,6 +192,7 @@ public final class ConeExtractor {
             nodeDepth.put(td.resource(), 0);
             targetSet.add(td.resource());
         }
+        Set<ComponentStackKey> pinnedRecipeOutputs = collectPinnedRecipeOutputs(graph, guidance, targetSet);
         for (ComponentStackKey extra : extraRoots) {
             visitedNodes.add(extra);
             nodeDepth.putIfAbsent(extra, 0);
@@ -266,12 +260,14 @@ public final class ConeExtractor {
                                 : (vDepth == 2
                                         ? Math.min(maxProdPerRes, 4)
                                         : (inScc ? Math.min(maxProdPerRes, 6) : Math.min(maxProdPerRes, 3))));
-                if (wave >= depthCap && !hasAnyPinRule) {
+                boolean nodeHasPinned = pinnedRecipeOutputs.contains(v);
+                int prevExpanded = expandedRankCount.getOrDefault(v, 0);
+                if (prevExpanded >= depthCap && !nodeHasPinned) {
                     continue;
                 }
                 // Skip non-target natural bases / active lines before materializing producers unless pinned,
                 // stock-adjacent, or actually NOT directly acquirable by the oracle (prevents deadlocks!).
-                if (!hasAnyPinRule && !targetSet.contains(v)) {
+                if (!nodeHasPinned && !targetSet.contains(v)) {
                     if (guidance.isResourceTreatedAsBase(v)) {
                         continue;
                     }
@@ -331,7 +327,6 @@ public final class ConeExtractor {
                 // later waves (wave >= 1) never skip their rank-0..wave-1 producers.
                 int effectiveCap = hasPinned ? maxProdPerRes : depthCap;
                 int limit = Math.min(Math.min(wave + 1, effectiveCap), ranked.size());
-                int prevExpanded = expandedRankCount.getOrDefault(v, 0);
                 int startRank = Math.min(prevExpanded, limit);
                 int childDepth = vDepth + 1;
                 for (int ri = startRank; ri < limit; ri++) {
@@ -1354,6 +1349,49 @@ public final class ConeExtractor {
         return totalIn > r.outputs().get(0).amountPerBatch();
     }
 
+    private static Set<ComponentStackKey> collectPinnedRecipeOutputs(
+        CompiledRecipeGraph graph,
+        HumanGuidanceView guidance,
+        Set<ComponentStackKey> targetSet
+    ) {
+        Set<ComponentStackKey> out = null;
+        for (GuidanceRule rule : guidance.allRules()) {
+            if (!(rule instanceof RecipeRule rr) || rr.strength() != RuleStrength.hardPin) {
+                continue;
+            }
+            if (!guidance.isRecipePinned(rr.recipeKey())) {
+                continue;
+            }
+            Optional<CompiledRecipe> recOpt = graph.recipeByKey(rr.recipeKey());
+            if (recOpt.isEmpty()) {
+                continue;
+            }
+            CompiledRecipe rec = recOpt.get();
+            for (OutputSlot slot : rec.outputs()) {
+                ComponentStackKey rk = slot.resource();
+                if (isExclusivePinForOutput(rec, rk, targetSet.contains(rk))) {
+                    if (out == null) {
+                        out = new HashSet<>(4);
+                    }
+                    out.add(rk);
+                }
+            }
+        }
+        return out == null ? Set.of() : out;
+    }
+
+    private static boolean isExclusivePinForOutput(
+        CompiledRecipe r,
+        ComponentStackKey output,
+        boolean isDirectTarget
+    ) {
+        List<OutputSlot> outs = r.outputs();
+        if (outs.isEmpty()) {
+            return false;
+        }
+        return outs.size() == 1 || isDirectTarget;
+    }
+
     private static boolean canAcquireDirectly(
         ComponentStackKey key,
         AcquisitionOracle oracle,
@@ -1451,6 +1489,19 @@ public final class ConeExtractor {
                 dormantResources.add(target);
             }
             return List.of();
+        }
+
+        List<CompiledRecipe> exclusivePinned = null;
+        for (CompiledRecipe r : eligible) {
+            if (guidance.isRecipePinned(r.key()) && isExclusivePinForOutput(r, target, isDirectTarget)) {
+                if (exclusivePinned == null) {
+                    exclusivePinned = new ArrayList<>(2);
+                }
+                exclusivePinned.add(r);
+            }
+        }
+        if (exclusivePinned != null) {
+            eligible = exclusivePinned;
         }
 
         var scc = graph.sccTopology();

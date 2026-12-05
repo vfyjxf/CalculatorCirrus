@@ -634,8 +634,14 @@ public final class ConeLpBuilder {
             recEligible[r] = true;
             eligibleRecCount++;
             if (cone.recPinned[r]) {
-                for (int oi = cone.outStart[r]; oi < cone.outStart[r + 1]; oi++) {
-                    resHasPinned[cone.outRes[oi]] = true;
+                int outS = cone.outStart[r];
+                int outE = cone.outStart[r + 1];
+                boolean singleOut = (outE - outS) == 1;
+                for (int oi = outS; oi < outE; oi++) {
+                    int outU = cone.outRes[oi];
+                    if (singleOut || baseRhs[outU] > 0.0) {
+                        resHasPinned[outU] = true;
+                    }
                 }
             }
         }
@@ -669,6 +675,11 @@ public final class ConeLpBuilder {
         for (int idx = 0; idx < loopLen; idx++) {
             int r = subRecList != null ? subRecList[idx] : idx;
             if (!recEligible[r]) continue;
+            if (opts.enforcePinnedPreference()
+                    && !cone.recPinned[r]
+                    && isDisplacedByPinnedProducer(cone, r, resHasPinned, baseRhs)) {
+                continue;
+            }
             markEpoch++;
             int accLen = 0;
 
@@ -1360,6 +1371,33 @@ public final class ConeLpBuilder {
             }
         }
         return maxDiv;
+    }
+
+    private static boolean isDisplacedByPinnedProducer(
+        ConeModel cone,
+        int r,
+        boolean[] resHasPinned,
+        double[] baseRhs
+    ) {
+        int outS = cone.outStart[r];
+        int outE = cone.outStart[r + 1];
+        if (outE <= outS) {
+            return false;
+        }
+        if (outE - outS == 1) {
+            return resHasPinned[cone.outRes[outS]];
+        }
+        boolean allPinned = true;
+        for (int oi = outS; oi < outE; oi++) {
+            int outU = cone.outRes[oi];
+            if (baseRhs[outU] > 0.0 && resHasPinned[outU]) {
+                return true;
+            }
+            if (!resHasPinned[outU]) {
+                allPinned = false;
+            }
+        }
+        return allPinned;
     }
 
     private static long primaryOutAmount(ConeModel cone, int r) {

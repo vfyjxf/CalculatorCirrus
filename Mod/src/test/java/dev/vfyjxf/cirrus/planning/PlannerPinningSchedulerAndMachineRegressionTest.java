@@ -24,8 +24,11 @@ import dev.vfyjxf.cirrus.api.planning.plan.ProvisionMachineStep;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningRequest;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningResult;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningStatus;
+import dev.vfyjxf.cirrus.planning.core.cone.ConeExtractor;
+import dev.vfyjxf.cirrus.planning.core.cone.ConeModel;
 import dev.vfyjxf.cirrus.planning.core.cost.DefaultAcquisitionOracle;
 import dev.vfyjxf.cirrus.planning.core.human.DefaultHumanGuidanceView;
+import dev.vfyjxf.cirrus.planning.core.lang.WorkBudget;
 import dev.vfyjxf.cirrus.planning.core.service.DefaultPlanningService;
 import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
@@ -135,6 +138,255 @@ class PlannerPinningSchedulerAndMachineRegressionTest {
                 .anyMatch(s -> s instanceof CraftStep cs && cs.recipeKey().equals(shardKey));
         assertTrue(usedFull, "Pinned recipe must be selected despite huge cost gap over shortcut");
         assertFalse(usedShard, "Non-pinned competing shortcut must not replace pinned recipe");
+    }
+
+    @Test
+    void hardPinDoesNotSilentlyFallbackWhenPinnedUpstreamIsBroken() {
+        ComponentStackKey stone = PlanningTestSupport.item("minecraft:cobblestone");
+        ComponentStackKey unobtainableDust = PlanningTestSupport.item("test:unobtainable_dust");
+        ComponentStackKey target = PlanningTestSupport.item("test:pinned_star");
+
+        List<RawRecipeRecord> records = List.of(
+            PlanningTestSupport.rec(
+                "minecraft:crafting",
+                "test:pinned_star_main",
+                List.of("minecraft:crafting_table"),
+                List.of(PlanningTestSupport.slot(unobtainableDust, 1L)),
+                List.of(PlanningTestSupport.out(target, 1L))
+            ),
+            PlanningTestSupport.rec(
+                "minecraft:crafting",
+                "test:pinned_star_shortcut",
+                List.of("minecraft:crafting_table"),
+                List.of(PlanningTestSupport.slot(stone, 1L)),
+                List.of(PlanningTestSupport.out(target, 1L))
+            )
+        );
+
+        CompiledRecipeGraph graph = PlanningTestSupport.compile(records);
+        CompiledRecipeKey mainKey = recipeById(graph, target, "test:pinned_star_main");
+        BaseBoundarySnapshot boundary = new BaseBoundarySnapshot(
+            Map.of(),
+            Set.of(),
+            Set.of(),
+            Set.of(stone),
+            List.of()
+        );
+        var guidance = DefaultHumanGuidanceView.of(
+            List.of(new RecipeRule("pin-main", GuidanceScope.session, RuleStrength.hardPin, mainKey))
+        );
+        DefaultAcquisitionOracle oracle = new DefaultAcquisitionOracle(graph, boundary, guidance, false);
+        PlanningRequest req = new PlanningRequest(
+            List.of(new TargetDemand(target, 1L)),
+            new PlanningContext(
+                InventorySnapshot.empty,
+                PlanningTestSupport.fac(PlanningTestSupport.ownedCraftingTable()),
+                oracle,
+                guidance,
+                ProgressionState.overworldDefault
+            ),
+            PlanningProfile.defaultBalanced(),
+            PlanningTestSupport.generousBudget()
+        );
+        PlanningResult res = new DefaultPlanningService(graph).planOnce(req);
+
+        assertFalse(
+            res.status() == PlanningStatus.feasible || res.status() == PlanningStatus.conditional,
+            "Broken hardPin recipe must never silently fall back to competing shortcut (status=" + res.status() + ")"
+        );
+        assertTrue(res.paretoPlans().isEmpty(), "No fallback Pareto plan should be returned");
+        assertTrue(res.conditionalPlans().isEmpty(), "No fallback conditional plan should be returned");
+    }
+
+    @Test
+    void hardPinOnMultiOutputRecipeDoesNotLockByproductProducers() {
+        ComponentStackKey iron = PlanningTestSupport.item("minecraft:iron_ingot");
+        ComponentStackKey waterBucket = PlanningTestSupport.item("minecraft:water_bucket");
+        ComponentStackKey bucket = PlanningTestSupport.item("minecraft:bucket");
+        ComponentStackKey crystal = PlanningTestSupport.item("test:crystal");
+        ComponentStackKey bucketBox = PlanningTestSupport.item("test:bucket_box");
+
+        List<RawRecipeRecord> records = List.of(
+            PlanningTestSupport.rec(
+                "minecraft:crafting",
+                "test:craft_bucket",
+                List.of("minecraft:crafting_table"),
+                List.of(PlanningTestSupport.slot(iron, 3L)),
+                List.of(PlanningTestSupport.out(bucket, 1L))
+            ),
+            PlanningTestSupport.rec(
+                "minecraft:crafting",
+                "test:crystal_pinned_with_bucket_byproduct",
+                List.of("minecraft:crafting_table"),
+                List.of(PlanningTestSupport.slot(waterBucket, 8L)),
+                List.of(PlanningTestSupport.out(crystal, 1L), PlanningTestSupport.out(bucket, 1L))
+            ),
+            PlanningTestSupport.rec(
+                "minecraft:crafting",
+                "test:crystal_shortcut",
+                List.of("minecraft:crafting_table"),
+                List.of(PlanningTestSupport.slot(iron, 1L)),
+                List.of(PlanningTestSupport.out(crystal, 1L))
+            ),
+            PlanningTestSupport.rec(
+                "minecraft:crafting",
+                "test:bucket_box",
+                List.of("minecraft:crafting_table"),
+                List.of(PlanningTestSupport.slot(bucket, 2L)),
+                List.of(PlanningTestSupport.out(bucketBox, 1L))
+            )
+        );
+
+        CompiledRecipeGraph graph = PlanningTestSupport.compile(records);
+        CompiledRecipeKey pinnedCrystal = recipeById(graph, crystal, "test:crystal_pinned_with_bucket_byproduct");
+        CompiledRecipeKey craftBucket = recipeById(graph, bucket, "test:craft_bucket");
+        CompiledRecipeKey shortcutCrystal = recipeById(graph, crystal, "test:crystal_shortcut");
+
+        var guidance = DefaultHumanGuidanceView.of(
+            List.of(new RecipeRule("pin-crystal", GuidanceScope.session, RuleStrength.hardPin, pinnedCrystal))
+        );
+        PlanningRequest req = PlanningTestSupport.request(
+            graph,
+            List.of(new TargetDemand(crystal, 1L), new TargetDemand(bucketBox, 1L)),
+            InventorySnapshot.empty,
+            PlanningTestSupport.fac(PlanningTestSupport.ownedCraftingTable()),
+            guidance,
+            PlanningProfile.defaultBalanced(),
+            PlanningTestSupport.generousBudget()
+        );
+        PlanningResult res = new DefaultPlanningService(graph).planOnce(req);
+
+        assertEquals(PlanningStatus.feasible, res.status());
+        ProductionPlan plan = res.paretoPlans().get(0);
+        assertTrue(plan.certificate().valid());
+        assertTrue(
+            plan.steps().stream().anyMatch(s -> s instanceof CraftStep cs && cs.recipeKey().equals(pinnedCrystal)),
+            "Pinned target output recipe must be used"
+        );
+        assertTrue(
+            plan.steps().stream().anyMatch(s -> s instanceof CraftStep cs && cs.recipeKey().equals(craftBucket)),
+            "Byproduct resource (even when sorting first alphabetically) must still allow its own normal crafting recipe"
+        );
+        assertFalse(
+            plan.steps().stream().anyMatch(s -> s instanceof CraftStep cs && cs.recipeKey().equals(shortcutCrystal)),
+            "Competing shortcut for pinned target output must be excluded"
+        );
+    }
+
+    @Test
+    void singleHardPinDoesNotDisableDepthCapForUnrelatedNodes() {
+        ComponentStackKey stone = PlanningTestSupport.item("minecraft:cobblestone");
+        ComponentStackKey naturalBase = PlanningTestSupport.item("minecraft:iron_ingot");
+        ComponentStackKey d1 = PlanningTestSupport.item("test:d1");
+        ComponentStackKey d2 = PlanningTestSupport.item("test:d2");
+        ComponentStackKey d3 = PlanningTestSupport.item("test:d3");
+        ComponentStackKey target = PlanningTestSupport.item("test:pinned_root");
+
+        List<RawRecipeRecord> records = new ArrayList<>();
+        records.add(
+            PlanningTestSupport.rec(
+                "minecraft:crafting",
+                "test:root_pinned",
+                List.of("minecraft:crafting_table"),
+                List.of(PlanningTestSupport.slot(d1, 1L)),
+                List.of(PlanningTestSupport.out(target, 1L))
+            )
+        );
+        records.add(
+            PlanningTestSupport.rec(
+                "minecraft:crafting",
+                "test:d1_make",
+                List.of("minecraft:crafting_table"),
+                List.of(PlanningTestSupport.slot(d2, 1L)),
+                List.of(PlanningTestSupport.out(d1, 1L))
+            )
+        );
+        records.add(
+            PlanningTestSupport.rec(
+                "minecraft:crafting",
+                "test:d2_make",
+                List.of("minecraft:crafting_table"),
+                List.of(PlanningTestSupport.slot(d3, 1L), PlanningTestSupport.slot(naturalBase, 1L)),
+                List.of(PlanningTestSupport.out(d2, 1L))
+            )
+        );
+        // 10 redundant recipes for deep node d3 (depth=3, depthCap=3).
+        for (int i = 0; i < 10; i++) {
+            ComponentStackKey junk = PlanningTestSupport.item("test:d3_junk_" + i);
+            records.add(
+                PlanningTestSupport.rec(
+                    "minecraft:crafting",
+                    "test:d3_alt_" + i,
+                    List.of("minecraft:crafting_table"),
+                    List.of(PlanningTestSupport.slot(junk, 1L)),
+                    List.of(PlanningTestSupport.out(d3, 1L))
+                )
+            );
+        }
+        // 6 redundant recipes behind a certified natural base resource.
+        for (int i = 0; i < 6; i++) {
+            ComponentStackKey baseJunk = PlanningTestSupport.item("test:base_junk_" + i);
+            records.add(
+                PlanningTestSupport.rec(
+                    "minecraft:crafting",
+                    "test:natural_base_alt_" + i,
+                    List.of("minecraft:crafting_table"),
+                    List.of(PlanningTestSupport.slot(baseJunk, 1L)),
+                    List.of(PlanningTestSupport.out(naturalBase, 1L))
+                )
+            );
+        }
+        records.add(
+            PlanningTestSupport.rec(
+                "minecraft:crafting",
+                "test:d3_from_stone",
+                List.of("minecraft:crafting_table"),
+                List.of(PlanningTestSupport.slot(stone, 1L)),
+                List.of(PlanningTestSupport.out(d3, 1L))
+            )
+        );
+
+        CompiledRecipeGraph graph = PlanningTestSupport.compile(records);
+        CompiledRecipeKey pinnedRoot = recipeById(graph, target, "test:root_pinned");
+        BaseBoundarySnapshot boundary = new BaseBoundarySnapshot(
+            Map.of(),
+            Set.of(),
+            Set.of(),
+            Set.of(stone, naturalBase),
+            List.of()
+        );
+        var guidance = DefaultHumanGuidanceView.of(
+            List.of(new RecipeRule("pin-root", GuidanceScope.session, RuleStrength.hardPin, pinnedRoot))
+        );
+        DefaultAcquisitionOracle oracle = new DefaultAcquisitionOracle(graph, boundary, guidance, true);
+        PlanningRequest req = new PlanningRequest(
+            List.of(new TargetDemand(target, 1L)),
+            new PlanningContext(
+                InventorySnapshot.empty,
+                PlanningTestSupport.fac(PlanningTestSupport.ownedCraftingTable()),
+                oracle,
+                guidance,
+                ProgressionState.overworldDefault
+            ).withBaseBoundary(boundary),
+            PlanningProfile.defaultBalanced(),
+            PlanningTestSupport.generousBudget()
+        );
+        WorkBudget wb = new WorkBudget(System.nanoTime(), 10_000_000_000L, 10_000_000_000L, 10_000L);
+        ConeModel cone = new ConeExtractor(graph).extract(req, Set.of(), wb);
+
+        // Depth-3 node d3 must stay capped at depthCap=3, and certified naturalBase must not expand its 6 junk recipes.
+        int d3ProducersInCone = 0;
+        int baseProducersInCone = 0;
+        int d3Local = cone.localRes(d3);
+        int baseLocal = cone.localRes(naturalBase);
+        for (int r = 0; r < cone.recipeCount; r++) {
+            for (int oi = cone.outStart[r]; oi < cone.outStart[r + 1]; oi++) {
+                if (cone.outRes[oi] == d3Local) d3ProducersInCone++;
+                if (cone.outRes[oi] == baseLocal) baseProducersInCone++;
+            }
+        }
+        assertTrue(d3ProducersInCone <= 3, "Unrelated depth-3 node must still obey depthCap=3 (was " + d3ProducersInCone + ")");
+        assertEquals(0, baseProducersInCone, "Certified natural base resource must not expand junk recipes when another recipe is pinned");
     }
 
     @Test
