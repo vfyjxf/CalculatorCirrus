@@ -79,6 +79,8 @@ public final class UnifiedConePlanner {
         int lpNnz,
         String lpStatus,
         int lpPivots,
+        long lpMs,
+        long schedMs,
         double phaseOneObjective,
         double maxAbsBasic,
         List<String> topFarkasRows,
@@ -329,7 +331,7 @@ public final class UnifiedConePlanner {
             if (containerFallback.bestPlan() != null) {
                 return containerFallback;
             }
-            appendDiagnosticsCapped(mergedDiags, containerFallback.attemptDiagnostics(), 16);
+            appendDiagnosticsCapped(mergedDiags, containerFallback.attemptDiagnostics(), 32);
         }
         // Only fall back to lastResort tier if the cone actually contains eligible lastResort recipes.
         if (!hasUnmaskedLastResort(cone, externalMaskedRecipes)) {
@@ -363,7 +365,7 @@ public final class UnifiedConePlanner {
         if (fallback.bestPlan() != null) {
             return fallback;
         }
-        appendDiagnosticsCapped(mergedDiags, fallback.attemptDiagnostics(), 16);
+        appendDiagnosticsCapped(mergedDiags, fallback.attemptDiagnostics(), 32);
         Map<ComponentStackKey, String> mergedReasons = new TreeMap<>(
             !fallback.failureReasons().isEmpty() ? fallback.failureReasons() : standard.failureReasons()
         );
@@ -623,6 +625,8 @@ public final class UnifiedConePlanner {
                     masked.size(),
                     built,
                     null,
+                    0L,
+                    0L,
                     cone,
                     "empty_lp",
                     lastFailures,
@@ -645,7 +649,9 @@ public final class UnifiedConePlanner {
                     break;
                 }
 
+                long lpStartNanos = System.nanoTime();
                 RevisedSimplexSolver.SolveResult lpRes = RevisedSimplexSolver.solve(built.problem(), basis, workBudget);
+                long lpMs = Math.max(0L, (System.nanoTime() - lpStartNanos) / 1_000_000L);
                 lastLpResult = lpRes;
                 irlsRoundsUsed++;
 
@@ -678,6 +684,8 @@ public final class UnifiedConePlanner {
                         masked.size(),
                         built,
                         lpRes,
+                        lpMs,
+                        0L,
                         cone,
                         "lp_" + lpRes.status().name(),
                         lastFailures,
@@ -696,6 +704,7 @@ public final class UnifiedConePlanner {
                     warmState.baseAllowLastResort = allowLastResort;
                 }
 
+                long schedStartNanos = System.nanoTime();
                 PostSolveScheduler.ScheduleOutcome sched = PostSolveScheduler.schedule(
                     built,
                     lpRes,
@@ -706,6 +715,7 @@ public final class UnifiedConePlanner {
                     allowConservedContainerLoops,
                     warmState != null ? warmState.subLpCache : null
                 );
+                long schedMs = Math.max(0L, (System.nanoTime() - schedStartNanos) / 1_000_000L);
 
                 if (sched.sawConservedContainerCut()) {
                     sawConservedContainerCut = true;
@@ -726,6 +736,8 @@ public final class UnifiedConePlanner {
                         masked.size(),
                         built,
                         lpRes,
+                        lpMs,
+                        schedMs,
                         cone,
                         sched.dupeIsConservedContainerLoop() ? "cut_conserved_container" : "cut_dupe",
                         Map.of(),
@@ -765,6 +777,8 @@ public final class UnifiedConePlanner {
                         masked.size(),
                         built,
                         lpRes,
+                        lpMs,
+                        schedMs,
                         cone,
                         "cut_unseedable_cycle",
                         sched.failureReasons(),
@@ -810,6 +824,8 @@ public final class UnifiedConePlanner {
                             masked.size(),
                             built,
                             lpRes,
+                            lpMs,
+                            schedMs,
                             cone,
                             "cut_missing_catalyst",
                             sched.failureReasons(),
@@ -830,6 +846,8 @@ public final class UnifiedConePlanner {
                             masked.size(),
                             built,
                             lpRes,
+                            lpMs,
+                            schedMs,
                             cone,
                             "cut_missing_catalyst",
                             sched.failureReasons(),
@@ -841,6 +859,24 @@ public final class UnifiedConePlanner {
                 }
 
                 if (sched.plan() != null) {
+                    if (irlsRound == 0) {
+                        recordAttemptDiag(
+                            attemptDiagnostics,
+                            preset,
+                            allowLastResort,
+                            allowConservedContainerLoops,
+                            cutRound,
+                            masked.size(),
+                            built,
+                            lpRes,
+                            lpMs,
+                            schedMs,
+                            cone,
+                            "ok",
+                            Map.of(),
+                            -1
+                        );
+                    }
                     ProductionPlan plan = sched.plan();
                     discovered.add(plan);
                     int adv = advisoryWeight(cone, plan);
@@ -878,6 +914,8 @@ public final class UnifiedConePlanner {
                         masked.size(),
                         built,
                         lpRes,
+                        lpMs,
+                        schedMs,
                         cone,
                         "sched_failed",
                         sched.failureReasons(),
@@ -968,12 +1006,14 @@ public final class UnifiedConePlanner {
         int maskedCount,
         ConeLpBuilder.BuiltConeLp built,
         RevisedSimplexSolver.@Nullable SolveResult lpRes,
+        long lpMs,
+        long schedMs,
         ConeModel cone,
         String schedOutcome,
         Map<ComponentStackKey, String> failureReasons,
         int cutVictimLocalRecipe
     ) {
-        if (out.size() >= 16) {
+        if (out.size() >= 32) {
             return;
         }
         var prob = built.problem();
@@ -1014,6 +1054,8 @@ public final class UnifiedConePlanner {
                 prob.values().length,
                 lpStatus,
                 pivots,
+                lpMs,
+                schedMs,
                 p1Obj,
                 maxBasic,
                 topFarkas,

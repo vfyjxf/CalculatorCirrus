@@ -1,6 +1,9 @@
 package dev.vfyjxf.cirrus.planning;
 
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.planning.context.AcquisitionEstimate;
+import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
+import dev.vfyjxf.cirrus.api.planning.context.BaseBoundarySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningContext;
@@ -12,12 +15,16 @@ import dev.vfyjxf.cirrus.api.planning.cost.StageDistribution;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.graph.RawIngredientSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawRecipeRecord;
+import dev.vfyjxf.cirrus.api.planning.human.GuidanceScope;
+import dev.vfyjxf.cirrus.api.planning.human.ResourceRule;
+import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.planning.model.StockLedger;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.planning.plan.ProductionPlan;
 import dev.vfyjxf.cirrus.api.planning.plan.VerificationCertificate;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningRequest;
+import dev.vfyjxf.cirrus.api.planning.spi.AcquisitionEstimatorSpi;
 import dev.vfyjxf.cirrus.api.planning.tag.CanonicalRecipeTag;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystemTags;
@@ -749,6 +756,156 @@ class CatalystAndCycleCutRegressionTest {
             () -> "Expected <= 2 cuts by blocking unseedable catalyst instead of 5 variant cuts, got "
                     + outcome.attemptDiagnostics()
         );
+    }
+
+    @Test
+    void highPenaltyAcquisitionEstimatorPrefersSurvivalRouteUnlessOverriddenByPlayer() {
+        ComponentStackKey cobble = item("minecraft:cobblestone");
+        ComponentStackKey creativeTank = item("mekanism:creative_fluid_tank");
+        ComponentStackKey widget = item("mod:widget");
+
+        CompiledRecipeGraph graph = PlanningTestSupport.compile(
+            List.of(
+                // Shortcut recipe using creativeTank as catalyst
+                rec(
+                    "minecraft:crafting",
+                    "widget_via_creative_tank",
+                    List.of("minecraft:crafting_table"),
+                    List.of(slot(cobble, 1), catalystSlot(creativeTank)),
+                    List.of(out(widget, 1))
+                ),
+                // Normal survival recipe using more cobblestone
+                rec(
+                    "minecraft:crafting",
+                    "widget_survival",
+                    List.of("minecraft:crafting_table"),
+                    List.of(slot(cobble, 16)),
+                    List.of(out(widget, 1))
+                )
+            )
+        );
+
+        AcquisitionEstimatorSpi creativePenaltySpi = new AcquisitionEstimatorSpi() {
+            @Override
+            public String estimatorId() {
+                return "test:creative_penalty";
+            }
+
+            @Override
+            public int priority() {
+                return 100;
+            }
+
+            @Override
+            public Optional<AcquisitionEstimate> estimate(
+                ComponentStackKey resource,
+                long quantity,
+                PlanningContext context
+            ) {
+                if (!resource.withoutComponents().equals(creativeTank)) {
+                    return Optional.empty();
+                }
+                double penalty = 100_000.0 * Math.max(1L, quantity);
+                return Optional.of(
+                    new AcquisitionEstimate(
+                        AcquisitionKind.manualGather,
+                        100_000.0,
+                        penalty,
+                        penalty,
+                        0.0,
+                        100_000.0,
+                        0.0,
+                        Long.MAX_VALUE / 4L,
+                        "test:creative",
+                        "1",
+                        "test",
+                        estimatorId()
+                    )
+                );
+            }
+        };
+
+        // Default policy: avoids creativeTank and picks normal survival route (16 cobble)
+        var emptyGuidance = DefaultHumanGuidanceView.empty();
+        var defaultOracle = new DefaultAcquisitionOracle(
+            graph,
+            BaseBoundarySnapshot.empty,
+            emptyGuidance,
+            List.of(creativePenaltySpi),
+            null,
+            true
+        );
+        PlanningContext defaultCtx = new PlanningContext(
+            InventorySnapshot.empty,
+            fac(ownedCraftingTable()),
+            defaultOracle,
+            emptyGuidance,
+            ProgressionState.overworldDefault
+        );
+        PlanningContext boundDefaultCtx = new PlanningContext(
+            InventorySnapshot.empty,
+            fac(ownedCraftingTable()),
+            defaultOracle.withSpiContext(defaultCtx),
+            emptyGuidance,
+            ProgressionState.overworldDefault
+        );
+        PlanningRequest defaultReq = new PlanningRequest(
+            List.of(new TargetDemand(widget, 1L)),
+            boundDefaultCtx,
+            PlanningProfile.defaultBalanced(),
+            generousBudget()
+        );
+        UnifiedConePlanner.PortfolioOutcome defaultOut = solvePortfolio(
+            graph,
+            defaultReq,
+            new ObjectivePreset[]{ObjectivePreset.autoSmart}
+        );
+        assertFalse(defaultOut.candidates().isEmpty());
+        ProductionPlan defaultPlan = defaultOut.candidates().get(0);
+        assertEquals(0L, defaultPlan.preparation().toAcquireFromWorld().amountOf(creativeTank));
+        assertEquals(16L, defaultPlan.preparation().toAcquireFromWorld().amountOf(cobble));
+
+        // Player override (treatAsFreeBaseSource on creativeTank): takes precedence over default SPI penalty
+        var playerGuidance = DefaultHumanGuidanceView.of(
+            List.of(new ResourceRule("override-creative", GuidanceScope.session, RuleStrength.softPrefer, creativeTank, true))
+        );
+        var overrideOracle = new DefaultAcquisitionOracle(
+            graph,
+            BaseBoundarySnapshot.empty,
+            playerGuidance,
+            List.of(creativePenaltySpi),
+            null,
+            true
+        );
+        PlanningContext overrideCtx = new PlanningContext(
+            InventorySnapshot.empty,
+            fac(ownedCraftingTable()),
+            overrideOracle,
+            playerGuidance,
+            ProgressionState.overworldDefault
+        );
+        PlanningContext boundOverrideCtx = new PlanningContext(
+            InventorySnapshot.empty,
+            fac(ownedCraftingTable()),
+            overrideOracle.withSpiContext(overrideCtx),
+            playerGuidance,
+            ProgressionState.overworldDefault
+        );
+        PlanningRequest overrideReq = new PlanningRequest(
+            List.of(new TargetDemand(widget, 1L)),
+            boundOverrideCtx,
+            PlanningProfile.defaultBalanced(),
+            generousBudget()
+        );
+        UnifiedConePlanner.PortfolioOutcome overrideOut = solvePortfolio(
+            graph,
+            overrideReq,
+            new ObjectivePreset[]{ObjectivePreset.autoSmart}
+        );
+        assertFalse(overrideOut.candidates().isEmpty());
+        ProductionPlan overridePlan = overrideOut.candidates().get(0);
+        assertEquals(1L, overridePlan.preparation().toAcquireFromWorld().amountOf(creativeTank));
+        assertEquals(1L, overridePlan.preparation().toAcquireFromWorld().amountOf(cobble));
     }
 
     private static RawIngredientSlot catalystSlot(ComponentStackKey key) {

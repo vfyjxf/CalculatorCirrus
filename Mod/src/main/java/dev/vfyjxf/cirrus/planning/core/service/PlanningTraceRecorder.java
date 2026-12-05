@@ -285,6 +285,8 @@ public final class PlanningTraceRecorder {
                 item.put("lpNnz", d.lpNnz());
                 item.put("lpStatus", d.lpStatus());
                 item.put("lpPivots", d.lpPivots());
+                item.put("lpMs", d.lpMs());
+                item.put("schedMs", d.schedMs());
                 item.put("phaseOneObjective", Double.isFinite(d.phaseOneObjective()) ? d.phaseOneObjective() : String.valueOf(d.phaseOneObjective()));
                 item.put("maxAbsBasic", Double.isFinite(d.maxAbsBasic()) ? d.maxAbsBasic() : String.valueOf(d.maxAbsBasic()));
                 item.put("schedOutcome", d.schedOutcome());

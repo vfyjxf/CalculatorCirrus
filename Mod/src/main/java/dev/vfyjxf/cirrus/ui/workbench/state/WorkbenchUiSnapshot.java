@@ -73,25 +73,36 @@ public record WorkbenchUiSnapshot(
         activeSessionRules = List.copyOf(activeSessionRules);
     }
 
+    public List<ProductionPlan> availablePlans() {
+        if (result == null) {
+            return List.of();
+        }
+        if (!result.paretoPlans().isEmpty()) {
+            return result.paretoPlans();
+        }
+        return result.conditionalPlans();
+    }
+
     public Optional<ProductionPlan> selectedPlan() {
-        if (result == null || result.paretoPlans().isEmpty()) {
+        List<ProductionPlan> plans = availablePlans();
+        if (plans.isEmpty()) {
             return Optional.empty();
         }
         if (selectedPlanId != null) {
-            for (ProductionPlan plan : result.paretoPlans()) {
+            for (ProductionPlan plan : plans) {
                 if (plan.planId().equals(selectedPlanId)) {
                     return Optional.of(plan);
                 }
             }
         }
-        return Optional.of(result.paretoPlans().get(0));
+        return Optional.of(plans.get(0));
     }
 
     public Optional<ProductionPlan> comparePlan() {
         if (result == null || comparePlanId == null) {
             return Optional.empty();
         }
-        for (ProductionPlan plan : result.paretoPlans()) {
+        for (ProductionPlan plan : availablePlans()) {
             if (plan.planId().equals(comparePlanId)) {
                 return Optional.of(plan);
             }

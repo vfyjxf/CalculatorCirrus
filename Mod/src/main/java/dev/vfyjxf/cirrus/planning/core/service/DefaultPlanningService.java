@@ -492,7 +492,8 @@ public final class DefaultPlanningService implements PlanningService {
                 rawCandidates.size(),
                 verifierRejections,
                 okResult,
-                false
+                false,
+                lpAttemptDiagnostics
             );
         }
         return okResult;

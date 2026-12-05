@@ -145,4 +145,51 @@ class SpatialDagCanvasSmokeTest {
         assertEquals(CirrusLangs.Workbench.Flow.bannerBudgetExceeded.get(), canvas.emptyStateTitle());
         assertEquals(Component.literal(target.displayId() + " · BUDGET_TRUNCATED"), canvas.emptyStateHint());
     }
+
+    @Test
+    void conditionalPlanIsSelectedAndDisplayedWhenParetoPlansAreEmpty() {
+        var plan = SpatialDagFixtures.chainPlan();
+        PlanningResult conditionalOnly = new PlanningResult(
+            PlanningStatus.conditional,
+            List.of(),
+            List.of(plan),
+            List.of(),
+            new PlanningDiagnostics(42L, 10, 12, 0, 1, false, Optional.empty())
+        );
+        WorkbenchUiSnapshot snap = new WorkbenchUiSnapshot(
+            "tab-cond",
+            "Tab",
+            WorkbenchPhase.readyBudgetHit,
+            false,
+            1L,
+            List.of(new TargetDemand(SpatialDagFixtures.gem, 1L)),
+            PlanningProfile.defaultBalanced(),
+            PlanningBudget.defaultInteractive(),
+            false,
+            StockLedger.empty,
+            ProgressionState.overworldDefault,
+            conditionalOnly,
+            conditionalOnly,
+            plan.planId(),
+            null,
+            Set.of(),
+            null,
+            null,
+            FlowViewMode.spatialDag,
+            DagLayoutMode.horizontalLr,
+            Set.of(),
+            Map.of(),
+            List.of(),
+            List.of(),
+            List.of(),
+            null
+        );
+        assertEquals(1, snap.availablePlans().size());
+        assertEquals(plan.planId(), snap.selectedPlan().orElseThrow().planId());
+
+        SpatialDagCanvasWidget canvas = SpatialDagCanvasWidget.create()
+                .host(new SpatialDagFixtures.RecordingHost(snap))
+                .graph(SpatialDagFixtures.graph());
+        assertEquals(3, canvas.dagLayout().nodes().size());
+    }
 }

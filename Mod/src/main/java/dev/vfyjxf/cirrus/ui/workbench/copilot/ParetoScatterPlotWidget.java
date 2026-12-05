@@ -170,10 +170,7 @@ public class ParetoScatterPlotWidget extends Widget {
 
     public List<ProductionPlan> plans() {
         WorkbenchUiSnapshot snapshot = host.snapshot();
-        if (snapshot == null || snapshot.result() == null) {
-            return List.of();
-        }
-        return snapshot.result().paretoPlans();
+        return snapshot == null ? List.of() : snapshot.availablePlans();
     }
 
     public List<ParetoGeometry.Point> points() {

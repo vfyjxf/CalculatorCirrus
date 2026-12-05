@@ -196,5 +196,6 @@ final class MekanismCoreRegistrar implements IntegrationRegistrar {
                 .modDefault(modId, CategoryRule.audited(0.88, modFolder, RecipeSystemTags.automatable))
                 .build();
         register.registerRecipeMetadataEnricher(fallbackRules);
+        register.registerAcquisitionEstimator(new MekanismCreativeAcquisitionEstimator());
     }
 }

@@ -15,6 +15,7 @@ import dev.vfyjxf.cirrus.api.planning.human.OverrideStockFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.PinResourceRecipeFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.RejectStepFeedback;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
+import dev.vfyjxf.cirrus.api.planning.plan.ProductionPlan;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningRequest;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningResult;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningSession;
@@ -790,17 +791,20 @@ public final class PlannerWorkbenchController implements AutoCloseable {
 
     private void applyResultLocked(PlanningResult res) {
         result = res;
-        if (!res.paretoPlans().isEmpty()) {
+        List<ProductionPlan> displayPlans = !res.paretoPlans().isEmpty()
+                ? res.paretoPlans()
+                : res.conditionalPlans();
+        if (!displayPlans.isEmpty()) {
             lastFeasibleResult = res;
             String selected = state.selectedPlanId();
             boolean selectedValid = selected != null
-                    && res.paretoPlans().stream().anyMatch(plan -> plan.planId().equals(selected));
+                    && displayPlans.stream().anyMatch(plan -> plan.planId().equals(selected));
             if (!selectedValid) {
-                state.setSelectedPlanId(res.paretoPlans().get(0).planId());
+                state.setSelectedPlanId(displayPlans.get(0).planId());
             }
             String compare = state.comparePlanId();
             boolean compareValid = compare != null
-                    && res.paretoPlans().stream().anyMatch(plan -> plan.planId().equals(compare));
+                    && displayPlans.stream().anyMatch(plan -> plan.planId().equals(compare));
             if (!compareValid) {
                 state.setComparePlanId(null);
             }

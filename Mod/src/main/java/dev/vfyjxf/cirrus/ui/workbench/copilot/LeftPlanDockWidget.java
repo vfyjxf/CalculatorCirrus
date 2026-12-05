@@ -136,7 +136,7 @@ public class LeftPlanDockWidget extends WidgetGroup<Widget> {
 
     public int planCount() {
         WorkbenchUiSnapshot snapshot = host.snapshot();
-        return snapshot == null || snapshot.result() == null ? 0 : snapshot.result().paretoPlans().size();
+        return snapshot == null ? 0 : snapshot.availablePlans().size();
     }
 
     public LeftPlanDockWidget setMode(Mode mode) {
@@ -412,9 +412,9 @@ public class LeftPlanDockWidget extends WidgetGroup<Widget> {
                 cardsBox.remove(widget);
             }
             WorkbenchUiSnapshot snapshot = host.snapshot();
-            if (snapshot != null && snapshot.result() != null) {
+            if (snapshot != null) {
                 int index = 0;
-                for (ProductionPlan plan : snapshot.result().paretoPlans()) {
+                for (ProductionPlan plan : snapshot.availablePlans()) {
                     PlanCard card = new PlanCard(plan, index++);
                     card.useStyle(
                         widthOf(TaffyDimension.percent(1f)),
@@ -444,10 +444,7 @@ public class LeftPlanDockWidget extends WidgetGroup<Widget> {
 
         public List<ProductionPlan> plans() {
             WorkbenchUiSnapshot snapshot = host.snapshot();
-            if (snapshot == null || snapshot.result() == null) {
-                return List.of();
-            }
-            return snapshot.result().paretoPlans();
+            return snapshot == null ? List.of() : snapshot.availablePlans();
         }
 
         public boolean dropCompare(DragPayload payload) {
@@ -638,11 +635,11 @@ public class LeftPlanDockWidget extends WidgetGroup<Widget> {
 
         private List<CostVector> planCosts() {
             WorkbenchUiSnapshot snapshot = host.snapshot();
-            if (snapshot == null || snapshot.result() == null) {
+            if (snapshot == null) {
                 return List.of(plan.totalCost());
             }
             List<CostVector> costs = new ArrayList<>();
-            for (ProductionPlan candidate : snapshot.result().paretoPlans()) {
+            for (ProductionPlan candidate : snapshot.availablePlans()) {
                 costs.add(candidate.totalCost());
             }
             return costs.isEmpty() ? List.of(plan.totalCost()) : List.copyOf(costs);
