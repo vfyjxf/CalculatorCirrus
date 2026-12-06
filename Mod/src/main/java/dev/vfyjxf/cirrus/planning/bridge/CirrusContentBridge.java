@@ -121,6 +121,10 @@ public final class CirrusContentBridge {
             }
         }
 
+        void clearPredicateCandidates() {
+            predicateCandidates.clear();
+        }
+
         SlotResourcePredicate internSlotPredicate(InputContent predicate) {
             SlotResourcePredicate cached = slotPredicates.get(predicate);
             if (cached != null) {

@@ -36,8 +36,7 @@ public final class CirrusClientRuntime {
 
     public static void afterLoad() {
         installExecutionChecklistProbe();
-        prewarmPlanningGraph();
-        prewarmDatabaseIndexWhenSystemsReady();
+        prewarmPlanningGraphAndDatabase();
     }
 
     private static void installExecutionChecklistProbe() {
@@ -69,36 +68,31 @@ public final class CirrusClientRuntime {
         });
     }
 
-    private static void prewarmPlanningGraph() {
+    /**
+     * Runs planner graph compilation FIRST and chains database catalog index prewarm immediately
+     * after it finishes. This eliminates dual ForkJoinPool CPU contention on startup, makes the
+     * Workbench usable immediately, and ensures 100% of JEI layouts and empty-category probes are
+     * already warm in {@link JeiRecipeLayoutResolver} when the database index builds.
+     */
+    private static void prewarmPlanningGraphAndDatabase() {
         CirrusPlanningRuntime runtime = CirrusPlanningRuntime.sharedOrCreate();
         WorldFacilityRegistry.installed().ifPresent(registry -> registry.applyRulesTo(runtime.guidanceStore()));
         ExecutionTargetRecipeState.setPlanStateSource(runtime::publishedVersion);
+        Runnable runChained = () -> {
+            Optional<CirrusPlanningRuntime> active = CirrusPlanningRuntime.shared();
+            if (active.isPresent()) {
+                active.get().reloadFromRuntimeAsync().whenComplete(
+                    (snap, err) -> DatabasePage.prewarmSystemCatalogIndex("clientLifecycleLoad")
+                );
+            } else {
+                DatabasePage.prewarmSystemCatalogIndex("clientLifecycleLoad");
+            }
+        };
         if (JeiIntegration.systemsReady() || JeiIntegration.jeiAbsent()) {
-            runtime.reloadFromRuntimeAsync();
+            runChained.run();
             return;
         }
-        JeiIntegration.onSystemsReady(
-            () -> CirrusPlanningRuntime.shared().ifPresent(CirrusPlanningRuntime::reloadFromRuntimeAsync)
-        );
-    }
-
-    /**
-     * The catalog's system set is only complete once JEI hands us its runtime:
-     * JeiFallbackRecipeSystemPlugin registers the vanilla basics at plugin load,
-     * but the pack-specific categories only exist after JEI's
-     * {@code onRuntimeAvailable} fills {@code knownRecipeTypes}. Prewarming
-     * earlier builds an index over a partial system set whose cache key never
-     * matches the full set, so the first user-facing database open pays the
-     * full rebuild anyway (measured: 10,629 prewarmed vs 27,758 needed on
-     * atm10-lite). With JEI present, wait for its runtime; without JEI the
-     * plugin-loaded set is already final and we can build immediately.
-     */
-    private static void prewarmDatabaseIndexWhenSystemsReady() {
-        if (JeiIntegration.systemsReady() || JeiIntegration.jeiAbsent()) {
-            DatabasePage.prewarmSystemCatalogIndex("clientLifecycleLoad");
-            return;
-        }
-        JeiIntegration.onSystemsReady(() -> DatabasePage.prewarmSystemCatalogIndex("clientLifecycleLoad"));
+        JeiIntegration.onSystemsReady(runChained);
     }
 
     public static void beforeUnload() {

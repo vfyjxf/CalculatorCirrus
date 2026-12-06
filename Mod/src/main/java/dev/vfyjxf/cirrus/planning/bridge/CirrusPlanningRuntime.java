@@ -2,6 +2,8 @@ package dev.vfyjxf.cirrus.planning.bridge;
 
 import dev.vfyjxf.cirrus.api.planning.cost.CostMetadataProvider;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
+import dev.vfyjxf.cirrus.api.planning.graph.RawRecipeCatalogSnapshot;
+import dev.vfyjxf.cirrus.api.planning.graph.SystemAdmissionPolicy;
 import dev.vfyjxf.cirrus.api.planning.human.DeclareOwnedMachineFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.HumanGuidanceStore;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
@@ -90,7 +92,25 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
     private final Runnable unsubscribeProjectionProfiles;
 
     private final AtomicReference<PublishedSnapshot> published = new AtomicReference<>();
+    private final AtomicReference<@Nullable LazyLegacyPurifiedState> lazyLegacyPurified = new AtomicReference<>();
     private final AtomicLong generation = new AtomicLong(0L);
+
+    private static final class LazyLegacyPurifiedState {
+        private final long version;
+        private final RawRecipeCatalogSnapshot rawCatalog;
+        private final SystemAdmissionPolicy policy;
+        private volatile @Nullable PurifiedRecipeGraph computed;
+
+        private LazyLegacyPurifiedState(
+            long version,
+            RawRecipeCatalogSnapshot rawCatalog,
+            SystemAdmissionPolicy policy
+        ) {
+            this.version = version;
+            this.rawCatalog = rawCatalog;
+            this.policy = policy;
+        }
+    }
     private final AtomicLong publishedVersionCounter = new AtomicLong(0L);
     private final AtomicBoolean compiling = new AtomicBoolean(false);
     private final AtomicBoolean closed = new AtomicBoolean(false);
@@ -175,7 +195,29 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
 
     public Optional<PurifiedRecipeGraph> currentPurifiedGraph() {
         PublishedSnapshot snap = published.get();
-        return snap == null ? Optional.empty() : Optional.ofNullable(snap.purifiedGraph());
+        if (snap == null) {
+            return Optional.empty();
+        }
+        if (snap.purifiedGraph() != null) {
+            return Optional.of(snap.purifiedGraph());
+        }
+        LazyLegacyPurifiedState state = lazyLegacyPurified.get();
+        if (state == null || state.version != snap.version()) {
+            return Optional.empty();
+        }
+        PurifiedRecipeGraph cached = state.computed;
+        if (cached != null) {
+            return Optional.of(cached);
+        }
+        synchronized (state) {
+            cached = state.computed;
+            if (cached == null) {
+                RawRecipeGraph layer0 = RawRecipeGraph.fromCatalog(state.rawCatalog, state.policy);
+                cached = graphPurifier.run(layer0);
+                state.computed = cached;
+            }
+            return Optional.of(cached);
+        }
     }
 
     public WorldPlanningProfileStore activeProfileStore() {
@@ -274,11 +316,7 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
                 return;
             }
             CirrusCatalogAdapter.CapturedCatalog captured = capturedOpt.get();
-            long tPurifyStart = System.nanoTime();
-            RawRecipeGraph layer0 = RawRecipeGraph.fromCatalog(captured.snapshot(), captured.policy());
-            long tLayer0Done = System.nanoTime();
-            PurifiedRecipeGraph purifiedGraph = graphPurifier.run(layer0);
-            long tPurifyDone = System.nanoTime();
+            long tCaptureDone = System.nanoTime();
             if (isSuperseded(gen, plan.attachEpoch())) {
                 future.complete(Optional.empty());
                 return;
@@ -290,8 +328,9 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
                 captured.snapshot(),
                 activeServer
             );
+            long tModelDone = System.nanoTime();
             CompiledRecipeGraph graph = UniverseCompiledGraphView.of(productionModel, captured.policy());
-            long tCompileDone = System.nanoTime();
+            long tViewDone = System.nanoTime();
             PlanningService service = new ProductionPlanningService(
                 productionModel,
                 productionHost.sharedBeliefStore(),
@@ -317,29 +356,31 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
                 factory,
                 captured.entriesBySourceRef(),
                 captured.stats(),
-                purifiedGraph
+                null
             );
             if (isSuperseded(gen, plan.attachEpoch())) {
                 future.complete(Optional.empty());
                 return;
             }
+            // Legacy Layer0/Layer1 PurifiedRecipeGraph is now built lazily ONLY if legacy callers invoke
+            // currentPurifiedGraph(), eliminating ~24s of dead startup work on large modpacks.
+            lazyLegacyPurified.set(new LazyLegacyPurifiedState(version, captured.snapshot(), captured.policy()));
             published.set(snapshot);
             long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
-            long captureMs = (tPurifyStart - t0) / 1_000_000L;
-            long layer0Ms = (tLayer0Done - tPurifyStart) / 1_000_000L;
-            long purifyMs = (tPurifyDone - tLayer0Done) / 1_000_000L;
-            long viewMs = (tCompileDone - tPurifyDone) / 1_000_000L;
+            long captureMs = (tCaptureDone - t0) / 1_000_000L;
+            long modelMs = (tModelDone - tCaptureDone) / 1_000_000L;
+            long viewMs = (tViewDone - tModelDone) / 1_000_000L;
             logger.info(
-                "Published purified planner graph v{} in {} ms (capture={} ms, layer0={} ms, layer1Purify={} ms, view={} ms, mainLogical={}, branches={}, quarantined={})",
+                "Published Production v2 planner graph v{} in {} ms (capture={} ms, model={} ms [quotient={} ms, analyze={} ms], view={} ms, recipes={}->{})",
                 version,
                 elapsedMs,
                 captureMs,
-                layer0Ms,
-                purifyMs,
+                modelMs,
+                productionModel.quotientMicros() / 1_000L,
+                productionModel.totalAnalysisMicros() / 1_000L,
                 viewMs,
-                purifiedGraph.mainRecipes().size(),
-                purifiedGraph.auditReport().mainBranchCount(),
-                purifiedGraph.auditReport().totalQuarantined()
+                productionModel.universe().recipeCount(),
+                productionModel.quotientGraph().recipeCount()
             );
             future.complete(Optional.of(snapshot));
         } catch (Throwable t) {

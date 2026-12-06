@@ -25,6 +25,7 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -92,6 +93,7 @@ public final class RuntimeUniverseAdapter {
         boolean sawDuration = false;
         boolean sawEnergy = false;
         boolean sawChance = false;
+        Map<ComponentStackKey, Optional<ComponentStackKey>> remainderCache = new HashMap<>(512);
 
         for (RawRecipeRecord raw : snapshot.recipes()) {
             if (raw == null) {
@@ -158,7 +160,10 @@ public final class RuntimeUniverseAdapter {
                     // Extract objective runtime crafting remainder (e.g., bucket/bottle/bowl) on singleton inputs.
                     if (in.candidates().size() == 1 && isVanillaCraftingSystem(raw.systemId())) {
                         ComponentStackKey sole = in.candidates().getFirst();
-                        Optional<ComponentStackKey> remainder = remainderResolver.resolveRemainder(sole);
+                        Optional<ComponentStackKey> remainder = remainderCache.computeIfAbsent(
+                            sole,
+                            remainderResolver::resolveRemainder
+                        );
                         if (remainder.isPresent() && !remainder.get().equals(sole)) {
                             int retResId = builder.internResource(remainder.get());
                             containerReturns.add(new ContainerReturnSlot(retResId, in.amount()));

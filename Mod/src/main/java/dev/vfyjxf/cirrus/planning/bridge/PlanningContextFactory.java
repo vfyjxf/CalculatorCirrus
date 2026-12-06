@@ -1,6 +1,7 @@
 package dev.vfyjxf.cirrus.planning.bridge;
 
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.planning.context.AcquisitionOption;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionOracle;
 import dev.vfyjxf.cirrus.api.planning.context.BaseBoundarySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.ContextAttributeView;
@@ -30,6 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -41,7 +43,7 @@ public final class PlanningContextFactory {
     private static final int boundaryOracleCacheCapacity = 8;
 
     private final CompiledRecipeGraph graph;
-    private final DefaultAcquisitionOracle baseOracle;
+    private volatile @Nullable DefaultAcquisitionOracle baseOracle;
     private final Map<BaseBoundarySnapshot, DefaultAcquisitionOracle> boundaryOracleCache = new LinkedHashMap<>(
         boundaryOracleCacheCapacity + 2,
         0.75f,
@@ -55,7 +57,6 @@ public final class PlanningContextFactory {
 
     public PlanningContextFactory(CompiledRecipeGraph graph) {
         this.graph = Objects.requireNonNull(graph, "graph");
-        this.baseOracle = new DefaultAcquisitionOracle(graph, DefaultDomainProfileProvider.defaultSnapshot(), null, true);
     }
 
     public CompiledRecipeGraph graph() {
@@ -63,7 +64,18 @@ public final class PlanningContextFactory {
     }
 
     public DefaultAcquisitionOracle baseOracle() {
-        return baseOracle;
+        DefaultAcquisitionOracle cached = baseOracle;
+        if (cached != null) {
+            return cached;
+        }
+        synchronized (this) {
+            cached = baseOracle;
+            if (cached == null) {
+                cached = new DefaultAcquisitionOracle(graph, DefaultDomainProfileProvider.defaultSnapshot(), null, true);
+                baseOracle = cached;
+            }
+            return cached;
+        }
     }
 
     public PlanningContext createContext(
@@ -119,11 +131,12 @@ public final class PlanningContextFactory {
 
         // Merge plugin BaseBoundaryProviders and ContextContributors.
         PlanningExtensionRegistry ext = PlanningExtensionRegistry.instance();
+        AcquisitionOracle lazyBaseOracle = (key, missingAmount, prog) -> baseOracle().assess(key, missingAmount, prog);
         PlanningContext prelim = new PlanningContext(
             inventory,
             facilities,
             boundary,
-            baseOracle,
+            lazyBaseOracle,
             guidance,
             progression,
             ContextAttributeView.empty
@@ -142,25 +155,45 @@ public final class PlanningContextFactory {
         }
         ContextAttributeView attrs = attrBuilder.build();
 
-        DefaultAcquisitionOracle boundaryBase = oracleForBoundary(boundary);
+        // Defer legacy DefaultAcquisitionOracle construction until assess() is actually invoked
+        // (ProductionPlanningService uses Production v2 world truth directly and never calls assess(),
+        // saving ~7 seconds per graph publish on 110k-recipe modpacks).
+        BaseBoundarySnapshot finalBoundary = boundary;
         var estimators = ext.acquisitionEstimators();
-        AcquisitionOracle oracle;
-        if (estimators.isEmpty()) {
-            oracle = guidance.allRules().isEmpty() ? boundaryBase : boundaryBase.withGuidance(guidance);
-        } else {
-            oracle = boundaryBase.withQueryContext(
-                guidance,
-                estimators,
-                prelim.withBaseBoundary(boundary).withAttributes(attrs)
-            );
-        }
+        AcquisitionOracle lazyOracle = new AcquisitionOracle() {
+            private volatile @Nullable AcquisitionOracle resolved;
 
-        return new PlanningContext(inventory, facilities, boundary, oracle, guidance, progression, attrs);
+            @Override
+            public Optional<AcquisitionOption> assess(
+                ComponentStackKey key,
+                long missingAmount,
+                ProgressionState prog
+            ) {
+                AcquisitionOracle target = resolved;
+                if (target == null) {
+                    DefaultAcquisitionOracle boundaryBase = oracleForBoundary(finalBoundary);
+                    if (estimators.isEmpty()) {
+                        target = guidance.allRules().isEmpty() ? boundaryBase : boundaryBase.withGuidance(guidance);
+                    } else {
+                        target = boundaryBase.withQueryContext(
+                            guidance,
+                            estimators,
+                            prelim.withBaseBoundary(finalBoundary).withAttributes(attrs)
+                        );
+                    }
+                    resolved = target;
+                }
+                return target.assess(key, missingAmount, prog);
+            }
+        };
+
+        return new PlanningContext(inventory, facilities, finalBoundary, lazyOracle, guidance, progression, attrs);
     }
 
     private DefaultAcquisitionOracle oracleForBoundary(BaseBoundarySnapshot boundary) {
-        if (boundary.equals(baseOracle.baseBoundary())) {
-            return baseOracle;
+        DefaultAcquisitionOracle base = baseOracle();
+        if (boundary.equals(base.baseBoundary())) {
+            return base;
         }
         synchronized (boundaryOracleCache) {
             DefaultAcquisitionOracle cached = boundaryOracleCache.get(boundary);

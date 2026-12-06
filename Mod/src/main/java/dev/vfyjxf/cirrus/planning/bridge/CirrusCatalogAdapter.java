@@ -45,6 +45,7 @@ import dev.vfyjxf.cirrus.planning.normalize.GovernanceOverlayApplier;
 import dev.vfyjxf.cirrus.recipe.RecipeApiImpl;
 import dev.vfyjxf.cirrus.recipe.projection.BuiltinProjectionEffects;
 import dev.vfyjxf.cirrus.recipe.system.jei.JeiCategoryRecipeSystem;
+import dev.vfyjxf.cirrus.recipe.system.jei.JeiRecipeLayoutResolver;
 import dev.vfyjxf.cirrus.util.CirrusNamespaces;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.resources.ResourceLocation;
@@ -239,6 +240,11 @@ public final class CirrusCatalogAdapter {
             if (recipeList.isEmpty()) {
                 continue;
             }
+            // Fast stratified structural skip for large zero-output JEI categories (e.g. 98k fuel/info recipes).
+            if (rawSystem instanceof JeiCategoryRecipeSystem<?> jeiSystem
+                    && JeiRecipeLayoutResolver.isStructurallyEmptyCategory(jeiSystem, recipeList)) {
+                continue;
+            }
             totalQueuedRecipes += recipeList.size();
             if (recipeList.size() < captureChunkSize * 2) {
                 tasks.add(
@@ -407,10 +413,7 @@ public final class CirrusCatalogAdapter {
             allChunkResults.clear();
             ConcreteStackIndex.Builder indexBuilder = ConcreteStackIndex.builder();
             for (ObservedStackSink sink : workerSinks) {
-                List<ContentStack<?, ?>> stacks = sink.finish();
-                if (!stacks.isEmpty()) {
-                    indexBuilder.addAll(stacks);
-                }
+                sink.drainInto(indexBuilder);
             }
             workerSinks.clear();
             indexBuilder.addRegisteredResources();
@@ -418,10 +421,13 @@ public final class CirrusCatalogAdapter {
             ConcreteStackIndex universe = indexBuilder.build();
 
             List<PredicateUniversePropagator.DeferredEntry<DeferredAdapted>> entries = new ArrayList<>(deferredRecipes.size());
+            LinkedHashSet<InputContent> uniqueWave0Preds = new LinkedHashSet<>(deferredRecipes.size());
             for (DeferredAdapted def : deferredRecipes) {
                 List<InputContent> predInputs = new ArrayList<>(def.record.deferredInputs.size());
                 for (DeferredInputPosition pos : def.record.deferredInputs) {
-                    predInputs.add(pos.deferred.predicateInput());
+                    InputContent pred = pos.deferred.predicateInput();
+                    predInputs.add(pred);
+                    uniqueWave0Preds.add(pred);
                 }
                 entries.add(
                     new PredicateUniversePropagator.DeferredEntry<>(
@@ -431,7 +437,24 @@ public final class CirrusCatalogAdapter {
                     )
                 );
             }
-            PredicateUniversePropagator.PropagationStats propStats = PredicateUniversePropagator.propagate(universe, entries);
+
+            // Single-pass parallel Wave-0 candidate resolution: resolves all unique predicates across
+            // all worker cores directly into interner. When Wave 0 adds zero new outputs (the 99% case:
+            // waves == 1), materializeDeferredRecords hits the warm interner cache in O(1), eliminating
+            // both single-threaded Wave-0 scanning AND the redundant second full-universe scan!
+            if (!preResolveWave0Predicates(uniqueWave0Preds, universe, interner, plan.attachEpoch(), cancelled)) {
+                return Optional.empty();
+            }
+            PredicateUniversePropagator.PropagationStats propStats = PredicateUniversePropagator.propagate(
+                universe,
+                entries,
+                pred -> !interner.resolveCandidates(pred, universe).isEmpty()
+            );
+            if (propStats.addedOutputs() > 0) {
+                // Universe grew during fixed-point propagation (waves > 1): clear Wave-0 cache so
+                // materialization reflects all newly released concrete outputs on U*.
+                interner.clearPredicateCandidates();
+            }
             universeSize = universe.size();
             propWaves = propStats.waves();
             tPass2MatStart = System.nanoTime();
@@ -910,6 +933,60 @@ public final class CirrusCatalogAdapter {
         return AdaptOutcome.kept(record);
     }
 
+    private static boolean preResolveWave0Predicates(
+        LinkedHashSet<InputContent> uniquePreds,
+        ConcreteStackIndex universe,
+        CirrusContentBridge.CaptureInterner interner,
+        long attachEpoch,
+        BooleanSupplier cancelled
+    ) {
+        int count = uniquePreds.size();
+        if (count == 0) {
+            return true;
+        }
+        ArrayList<InputContent> predList = new ArrayList<>(uniquePreds);
+        if (count < 8 || sharedCaptureWorkers <= 1) {
+            for (int i = 0; i < count; i++) {
+                if ((i & 15) == 0 && (cancelled.getAsBoolean() || RecipeApiImpl.attachEpoch() != attachEpoch)) {
+                    return false;
+                }
+                interner.resolveCandidates(predList.get(i), universe);
+            }
+            return true;
+        }
+        int workers = Math.min(sharedCaptureWorkers, count);
+        AtomicInteger cursor = new AtomicInteger(0);
+        try {
+            ArrayList<Future<Boolean>> futures = new ArrayList<>(workers);
+            for (int w = 0; w < workers; w++) {
+                futures.add(sharedCapturePool.submit(() -> {
+                    while (true) {
+                        int idx = cursor.getAndIncrement();
+                        if (idx >= count) {
+                            return true;
+                        }
+                        if (cancelled.getAsBoolean() || RecipeApiImpl.attachEpoch() != attachEpoch) {
+                            return false;
+                        }
+                        interner.resolveCandidates(predList.get(idx), universe);
+                    }
+                }));
+            }
+            boolean allOk = true;
+            for (Future<Boolean> future : futures) {
+                if (!Boolean.TRUE.equals(future.get())) {
+                    allOk = false;
+                }
+            }
+            return allOk;
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (ExecutionException e) {
+            throw new IllegalStateException("Failed pre-resolving Wave-0 predicates in parallel", e.getCause());
+        }
+    }
+
     private static RawRecipeRecord @Nullable [] materializeDeferredRecords(
         List<DeferredAdapted> deferredRecipes,
         ConcreteStackIndex universe,
@@ -1284,6 +1361,7 @@ public final class CirrusCatalogAdapter {
 
     private static final class ObservedStackSink {
         private final HashSet<ComponentStackKey> seen = new HashSet<>(1024);
+        private final ArrayList<ComponentStackKey> keys = new ArrayList<>(1024);
         private final ArrayList<ContentStack<?, ?>> unique = new ArrayList<>(1024);
 
         void add(@Nullable ContentStack<?, ?> rawStack) {
@@ -1294,13 +1372,17 @@ public final class CirrusCatalogAdapter {
             if (normalized.isEmpty()) {
                 return;
             }
-            if (seen.add(normalized.componentKey())) {
+            ComponentStackKey key = normalized.componentKey();
+            if (seen.add(key)) {
+                keys.add(key);
                 unique.add(normalized);
             }
         }
 
-        List<ContentStack<?, ?>> finish() {
-            return unique.isEmpty() ? List.of() : unique;
+        void drainInto(ConcreteStackIndex.Builder indexBuilder) {
+            for (int i = 0; i < unique.size(); i++) {
+                indexBuilder.addNormalized(keys.get(i), unique.get(i));
+            }
         }
     }
 

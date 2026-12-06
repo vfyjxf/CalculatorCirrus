@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Predicate;
 
 /**
  * Simple-seeded incremental fixed-point propagator for non-enumerable {@link InputContent}
@@ -39,6 +40,19 @@ public final class PredicateUniversePropagator {
     public static <T> PropagationStats propagate(
         ConcreteStackIndex universe,
         List<DeferredEntry<T>> deferred
+    ) {
+        return propagate(universe, deferred, universe::hasAnySatisfying);
+    }
+
+    /**
+     * Variant accepting an externally precomputed/parallelized Wave-0 predicate satisfaction oracle
+     * (e.g. backed by a parallel candidate-list cache so Wave 0 and final materialization share a
+     * single parallel pass when no new outputs are added in Wave 0).
+     */
+    public static <T> PropagationStats propagate(
+        ConcreteStackIndex universe,
+        List<DeferredEntry<T>> deferred,
+        Predicate<InputContent> wave0MatchOracle
     ) {
         int n = deferred.size();
         if (n == 0) {
@@ -116,7 +130,7 @@ public final class PredicateUniversePropagator {
                 if (cached != null) {
                     matched = cached;
                 } else {
-                    matched = universe.hasAnySatisfying(pred);
+                    matched = wave0MatchOracle.test(pred);
                     wave0Cache.put(pred, matched);
                 }
                 if (matched) {

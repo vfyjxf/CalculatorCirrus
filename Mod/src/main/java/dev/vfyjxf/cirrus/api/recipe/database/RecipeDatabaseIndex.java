@@ -34,6 +34,8 @@ import dev.vfyjxf.cirrus.api.search.SearchTerm;
 import dev.vfyjxf.cirrus.planning.governance.ModpackGovernanceRegistry;
 import dev.vfyjxf.cirrus.planning.normalize.JeiNormalizationPatch;
 import dev.vfyjxf.cirrus.recipe.RecipeApiImpl;
+import dev.vfyjxf.cirrus.recipe.system.jei.JeiCategoryRecipeSystem;
+import dev.vfyjxf.cirrus.recipe.system.jei.JeiRecipeLayoutResolver;
 import dev.vfyjxf.cirrus.util.CirrusNamespaces;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.resources.ResourceLocation;
@@ -238,7 +240,7 @@ public final class RecipeDatabaseIndex {
         }
         enabled.sort(databaseOrder());
 
-        ArrayList<WorkItem> items = new ArrayList<>();
+        ArrayList<RawWorkItem> rawItems = new ArrayList<>();
         List<RecipeSystem<?>> systemList = new ArrayList<>();
         for (RecipeSystem<?> system : systems) {
             if (system != null) {
@@ -252,7 +254,7 @@ public final class RecipeDatabaseIndex {
             reporter.update(BuildPhase.collecting, collectedSources, totalSources);
             for (RecipeEntry<?> entry : normalizedExplicitEntries.getOrDefault(database.id(), List.of())) {
                 if (entry != null) {
-                    items.add(new WorkItem(database, entry, normalizedTags.getOrDefault(entry.systemId(), List.of())));
+                    rawItems.add(new RawWorkItem(database, entry, normalizedTags.getOrDefault(entry.systemId(), List.of())));
                 }
             }
             for (RecipeSystem<?> system : systemList) {
@@ -265,8 +267,22 @@ public final class RecipeDatabaseIndex {
                 RecipeSystem raw = system;
                 RecipeApi activeApi = RecipeApiImpl.instance();
                 Iterable<?> recipes = activeApi != null ? activeApi.allRecipes(raw) : raw.allRecipes();
-                for (Object recipe : recipes) {
-                    items.add(new WorkItem(database, RecipeEntry.of(raw, recipe), tags));
+                if (raw instanceof JeiCategoryRecipeSystem<?> jeiSystem) {
+                    ArrayList<Object> jeiList = new ArrayList<>();
+                    for (Object recipe : recipes) {
+                        if (recipe != null) {
+                            jeiList.add(recipe);
+                        }
+                    }
+                    if (!jeiList.isEmpty() && !JeiRecipeLayoutResolver.isStructurallyEmptyCategory(jeiSystem, jeiList)) {
+                        for (int i = 0; i < jeiList.size(); i++) {
+                            rawItems.add(new RawWorkItem(database, RecipeEntry.of(raw, jeiList.get(i)), tags));
+                        }
+                    }
+                } else {
+                    for (Object recipe : recipes) {
+                        rawItems.add(new RawWorkItem(database, RecipeEntry.of(raw, recipe), tags));
+                    }
                 }
                 collectedSources++;
                 if (shouldReportProgress(collectedSources, totalSources)) {
@@ -277,6 +293,8 @@ public final class RecipeDatabaseIndex {
                 collectedSources++;
             }
         }
+        ArrayList<WorkItem> items = buildWorkItems(rawItems);
+        rawItems.clear();
         reporter.update(BuildPhase.collecting, totalSources, totalSources);
         Set<DatabaseRecipeRef> knownFailedRecipes = failureRegistry == null
                 ? Set.of()
@@ -1504,6 +1522,38 @@ public final class RecipeDatabaseIndex {
     private static Comparator<DatabaseDefinition> databaseOrder() {
         return Comparator.comparingInt(DatabaseDefinition::priority)
                 .thenComparingInt(definition -> definition.kind().defaultRank()).thenComparing(DatabaseDefinition::id);
+    }
+
+    private record RawWorkItem(
+        DatabaseDefinition database,
+        RecipeEntry<?> entry,
+        List<Namespace> tags
+    ) {}
+
+    private static ArrayList<WorkItem> buildWorkItems(List<RawWorkItem> rawItems) {
+        int n = rawItems.size();
+        if (n == 0) {
+            return new ArrayList<>(0);
+        }
+        WorkItem[] built = new WorkItem[n];
+        if (n >= 2048 && sharedWorkers > 1) {
+            parallelChunks(n, 256, "cirrus-database-ref-", (from, to) -> {
+                for (int i = from; i < to; i++) {
+                    RawWorkItem raw = rawItems.get(i);
+                    built[i] = new WorkItem(raw.database(), raw.entry(), raw.tags());
+                }
+            });
+        } else {
+            for (int i = 0; i < n; i++) {
+                RawWorkItem raw = rawItems.get(i);
+                built[i] = new WorkItem(raw.database(), raw.entry(), raw.tags());
+            }
+        }
+        ArrayList<WorkItem> out = new ArrayList<>(n);
+        for (int i = 0; i < n; i++) {
+            out.add(built[i]);
+        }
+        return out;
     }
 
     private record WorkItem(

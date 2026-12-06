@@ -308,7 +308,18 @@ public final class ConcreteStackIndex implements ConcreteCandidateLookup {
             if (normalized.isEmpty()) {
                 return this;
             }
-            ComponentStackKey key = ComponentStackKey.ofNormalized(normalized);
+            ComponentStackKey key = normalized.componentKey();
+            if (seen.add(key)) {
+                entries.add(new Entry(key, normalized));
+            }
+            return this;
+        }
+
+        /**
+         * Fast-path insertion when caller already normalized the stack and computed its
+         * {@link ComponentStackKey} on a worker thread (avoids re-normalizing 55k+ stacks).
+         */
+        public Builder addNormalized(ComponentStackKey key, ContentStack<?, ?> normalized) {
             if (seen.add(key)) {
                 entries.add(new Entry(key, normalized));
             }

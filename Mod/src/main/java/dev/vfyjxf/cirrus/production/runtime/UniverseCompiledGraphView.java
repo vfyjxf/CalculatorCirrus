@@ -27,8 +27,10 @@ import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ConsumedInputSlot;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ProducedOutputSlot;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.UniverseRecipe;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -81,7 +83,7 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
     private final long[] sourceRefsByCompactId;
     private final Map<CompiledRecipeKey, CompiledRecipe> byKey;
     private final Map<ComponentStackKey, List<CompiledRecipe>> producersByRes;
-    private final Map<ComponentStackKey, List<CompiledRecipe>> consumersByRes;
+    private volatile @Nullable Map<ComponentStackKey, List<CompiledRecipe>> consumersByRes;
     private final Set<ComponentStackKey> producibleResources;
     private final GraphCompilationStats stats;
 
@@ -92,7 +94,6 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
         long[] sourceRefsByCompactId,
         Map<CompiledRecipeKey, CompiledRecipe> byKey,
         Map<ComponentStackKey, List<CompiledRecipe>> producersByRes,
-        Map<ComponentStackKey, List<CompiledRecipe>> consumersByRes,
         GraphCompilationStats stats
     ) {
         this.catalogVersion = catalogVersion;
@@ -101,7 +102,6 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
         this.sourceRefsByCompactId = sourceRefsByCompactId;
         this.byKey = Collections.unmodifiableMap(byKey);
         this.producersByRes = Collections.unmodifiableMap(producersByRes);
-        this.consumersByRes = Collections.unmodifiableMap(consumersByRes);
         this.producibleResources = Collections.unmodifiableSet(producersByRes.keySet());
         this.stats = stats;
     }
@@ -119,11 +119,21 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
 
         RecipeUniverse universe = model.universe();
         int rawCount = universe.recipeCount();
+        int poolCount = universe.poolCount();
+        // Pre-materialize each CandidatePool's ComponentStackKey list ONCE and share immutable views
+        // across all 100k+ compiled recipes (eliminates ~300k redundant ArrayList copies).
+        @SuppressWarnings("unchecked")
+        List<ComponentStackKey>[] poolKeys = new List[poolCount];
+        for (int pid = 0; pid < poolCount; pid++) {
+            poolKeys[pid] = toKeys(universe.poolOf(pid).memberIdsUnsafe(), universe);
+        }
+
         List<CompiledRecipe> recipes = new ArrayList<>(Math.max(16, rawCount));
-        List<Long> sourceRefs = new ArrayList<>(Math.max(16, rawCount));
+        long[] refArr = new long[rawCount];
         Map<CompiledRecipeKey, CompiledRecipe> byKey = new LinkedHashMap<>(Math.max(16, rawCount * 2));
-        Map<ComponentStackKey, List<CompiledRecipe>> producers = new LinkedHashMap<>();
-        Map<ComponentStackKey, List<CompiledRecipe>> consumers = new LinkedHashMap<>();
+        Map<ComponentStackKey, List<CompiledRecipe>> producers = new LinkedHashMap<>(
+            Math.max(16, universe.resourceCount() * 2)
+        );
 
         int displayExcluded = 0;
         for (UniverseRecipe ur : universe.recipes()) {
@@ -133,34 +143,23 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
             if (ur.originKind() == RecipeOriginKind.displayOnly) {
                 displayExcluded++;
             }
-            CompiledRecipe cr = buildCompiledRecipe(recipes.size(), ur, universe);
+            int compactId = recipes.size();
+            CompiledRecipe cr = buildCompiledRecipe(compactId, ur, universe, poolKeys);
             recipes.add(cr);
-            sourceRefs.add(ur.sourceRef());
+            refArr[compactId] = ur.sourceRef();
             byKey.put(cr.key(), cr);
             if (ur.originKind() != RecipeOriginKind.displayOnly) {
                 for (OutputSlot out : cr.outputs()) {
                     producers.computeIfAbsent(out.resource(), k -> new ArrayList<>(2)).add(cr);
                 }
-                for (InputSlot in : cr.inputs()) {
-                    for (ComponentStackKey cand : in.candidates()) {
-                        consumers.computeIfAbsent(cand, k -> new ArrayList<>(2)).add(cr);
-                    }
-                }
             }
         }
 
-        long[] refArr = new long[sourceRefs.size()];
-        for (int i = 0; i < sourceRefs.size(); i++) {
-            refArr[i] = sourceRefs.get(i);
-        }
+        long[] trimmedRefs = recipes.size() == rawCount ? refArr : Arrays.copyOf(refArr, recipes.size());
 
         Map<ComponentStackKey, List<CompiledRecipe>> frozenProducers = new LinkedHashMap<>(producers.size() * 2);
         for (Map.Entry<ComponentStackKey, List<CompiledRecipe>> e : producers.entrySet()) {
             frozenProducers.put(e.getKey(), Collections.unmodifiableList(e.getValue()));
-        }
-        Map<ComponentStackKey, List<CompiledRecipe>> frozenConsumers = new LinkedHashMap<>(consumers.size() * 2);
-        for (Map.Entry<ComponentStackKey, List<CompiledRecipe>> e : consumers.entrySet()) {
-            frozenConsumers.put(e.getKey(), Collections.unmodifiableList(e.getValue()));
         }
 
         GraphCompilationStats stats = new GraphCompilationStats(
@@ -178,10 +177,9 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
             universe.catalogVersion(),
             admissionPolicy,
             recipes,
-            refArr,
+            trimmedRefs,
             byKey,
             frozenProducers,
-            frozenConsumers,
             stats
         );
     }
@@ -204,8 +202,38 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
 
     @Override
     public List<CompiledRecipe> consumersOf(ComponentStackKey input) {
-        List<CompiledRecipe> list = consumersByRes.get(input);
+        Map<ComponentStackKey, List<CompiledRecipe>> map = consumersByRes;
+        if (map == null) {
+            map = buildConsumersLazy();
+        }
+        List<CompiledRecipe> list = map.get(input);
         return list != null ? list : List.of();
+    }
+
+    private Map<ComponentStackKey, List<CompiledRecipe>> buildConsumersLazy() {
+        synchronized (this) {
+            Map<ComponentStackKey, List<CompiledRecipe>> existing = consumersByRes;
+            if (existing != null) {
+                return existing;
+            }
+            Map<ComponentStackKey, List<CompiledRecipe>> consumers = new LinkedHashMap<>(
+                Math.max(16, producersByRes.size() * 2)
+            );
+            for (CompiledRecipe cr : recipesByCompactId) {
+                for (InputSlot in : cr.inputs()) {
+                    for (ComponentStackKey cand : in.candidates()) {
+                        consumers.computeIfAbsent(cand, k -> new ArrayList<>(2)).add(cr);
+                    }
+                }
+            }
+            Map<ComponentStackKey, List<CompiledRecipe>> frozen = new LinkedHashMap<>(consumers.size() * 2);
+            for (Map.Entry<ComponentStackKey, List<CompiledRecipe>> e : consumers.entrySet()) {
+                frozen.put(e.getKey(), Collections.unmodifiableList(e.getValue()));
+            }
+            Map<ComponentStackKey, List<CompiledRecipe>> unmod = Collections.unmodifiableMap(frozen);
+            consumersByRes = unmod;
+            return unmod;
+        }
     }
 
     @Override
@@ -252,13 +280,14 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
     private static CompiledRecipe buildCompiledRecipe(
         int compactId,
         UniverseRecipe ur,
-        RecipeUniverse universe
+        RecipeUniverse universe,
+        List<ComponentStackKey>[] poolKeys
     ) {
         List<InputSlot> inputs = new ArrayList<>(ur.consumedInputs().size());
         for (int i = 0; i < ur.consumedInputs().size(); i++) {
             ConsumedInputSlot in = ur.consumedInputs().get(i);
             CandidatePool pool = universe.poolOf(in.poolId());
-            List<ComponentStackKey> cands = toKeys(pool.memberIdsUnsafe(), universe);
+            List<ComponentStackKey> cands = poolKeys[in.poolId()];
             if (cands.isEmpty() && in.predicate().isEmpty()) {
                 continue;
             }
@@ -268,8 +297,7 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
         List<CatalystSlot> catalysts = new ArrayList<>(ur.channelRequirements().size());
         for (int i = 0; i < ur.channelRequirements().size(); i++) {
             ChannelRequirement ch = ur.channelRequirements().get(i);
-            CandidatePool pool = universe.poolOf(ch.poolId());
-            List<ComponentStackKey> cands = toKeys(pool.memberIdsUnsafe(), universe);
+            List<ComponentStackKey> cands = poolKeys[ch.poolId()];
             if (cands.isEmpty()) {
                 continue;
             }
@@ -316,12 +344,19 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
     }
 
     private static List<ComponentStackKey> toKeys(int[] ids, RecipeUniverse universe) {
+        if (ids.length == 0) {
+            return List.of();
+        }
+        if (ids.length == 1) {
+            int id = ids[0];
+            return (id >= 0 && id < universe.resourceCount()) ? List.of(universe.resourceOf(id)) : List.of();
+        }
         List<ComponentStackKey> out = new ArrayList<>(ids.length);
         for (int id : ids) {
             if (id >= 0 && id < universe.resourceCount()) {
                 out.add(universe.resourceOf(id));
             }
         }
-        return out;
+        return Collections.unmodifiableList(out);
     }
 }
