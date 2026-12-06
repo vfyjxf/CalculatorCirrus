@@ -21,6 +21,33 @@ public final class MipProgram {
 
     public record ShiftedLp(SparseLpProblem lp, double objectiveOffset) {}
 
+    /**
+     * Exact indicator-constraint gate attached to a 0-1 binary variable {@code y_b}:
+     * <ul>
+     *     <li>When {@code y_b} is free in {@code [0, 1]} (LP relaxation), {@code releaseSlackCol} stays locked at
+     *         {@code 0}, keeping {@code sum(x_r) <= U_b * y_b} as a tight lower-bound relaxation.</li>
+     *     <li>When {@code y_b = 0} (branched or probed OFF), all {@code controlledCols} have their upper bounds
+     *         clamped directly to {@code 0} with zero Big-M leakage.</li>
+     *     <li>When {@code y_b = 1} (branched or probed ON), {@code releaseSlackCol} is opened to {@code +Infinity},
+     *         completely removing the artificial {@code sum(x_r) <= U_b} cap so an underestimated {@code U_b}
+     *         can NEVER cause false MIP infeasibility.</li>
+     * </ul>
+     */
+    public record IndicatorGate(
+        int binaryCol,
+        int releaseSlackCol,
+        int[] controlledCols
+    ) {
+        public IndicatorGate {
+            controlledCols = controlledCols.clone();
+        }
+
+        @SuppressWarnings("PMD.MethodReturnsInternalArray")
+        public int[] controlledColsUnsafe() {
+            return controlledCols;
+        }
+    }
+
     private final int numRows;
     private final int numCols;
     private final int[] colStart;
@@ -33,6 +60,7 @@ public final class MipProgram {
     private final int[] binaryVarCols;
     private final double[] fixedChargeWeights;
     private final int[] preferredIncumbentBinaryCols;
+    private final List<IndicatorGate> indicatorGates;
 
     public MipProgram(
         int numRows,
@@ -48,6 +76,38 @@ public final class MipProgram {
         double[] fixedChargeWeights,
         int[] preferredIncumbentBinaryCols
     ) {
+        this(
+            numRows,
+            numCols,
+            colStart,
+            rowIdx,
+            values,
+            rhs,
+            cost,
+            lowerBound,
+            upperBound,
+            binaryVarCols,
+            fixedChargeWeights,
+            preferredIncumbentBinaryCols,
+            List.of()
+        );
+    }
+
+    public MipProgram(
+        int numRows,
+        int numCols,
+        int[] colStart,
+        int[] rowIdx,
+        double[] values,
+        double[] rhs,
+        double[] cost,
+        double[] lowerBound,
+        double[] upperBound,
+        int[] binaryVarCols,
+        double[] fixedChargeWeights,
+        int[] preferredIncumbentBinaryCols,
+        List<IndicatorGate> indicatorGates
+    ) {
         this.numRows = numRows;
         this.numCols = numCols;
         this.colStart = colStart.clone();
@@ -60,6 +120,7 @@ public final class MipProgram {
         this.binaryVarCols = binaryVarCols.clone();
         this.fixedChargeWeights = fixedChargeWeights.clone();
         this.preferredIncumbentBinaryCols = preferredIncumbentBinaryCols.clone();
+        this.indicatorGates = List.copyOf(indicatorGates);
     }
 
     public int numRows() {
@@ -105,21 +166,46 @@ public final class MipProgram {
         return binaryVarCols.length;
     }
 
+    public List<IndicatorGate> indicatorGates() {
+        return indicatorGates;
+    }
+
     public double costAt(int col) {
         return cost[col];
     }
 
     /**
      * Converts {@code (overrideCost, overrideLower, overrideUpper)} into an exact shifted standard
-     * LP {@code A x' = b - A l, 0 <= x' <= u - l} without altering row or column counts.
+     * LP {@code A x' = b - A l, 0 <= x' <= u - l} without altering row or column counts, enforcing
+     * exact indicator-constraint semantics for every registered {@link IndicatorGate}.
      */
     public ShiftedLp toShiftedLp(double[] overrideCost, double[] overrideLower, double[] overrideUpper) {
+        double[] effUpper = overrideUpper;
+        if (!indicatorGates.isEmpty()) {
+            effUpper = overrideUpper.clone();
+            for (IndicatorGate gate : indicatorGates) {
+                int bCol = gate.binaryCol();
+                double bLb = overrideLower[bCol];
+                double bUb = overrideUpper[bCol];
+                if (bUb <= 1e-9) {
+                    // Indicator OFF (y_b = 0): lock release slack and directly clamp controlled recipe columns to 0.
+                    int relCol = gate.releaseSlackCol();
+                    effUpper[relCol] = overrideLower[relCol];
+                    for (int cCol : gate.controlledColsUnsafe()) {
+                        effUpper[cCol] = Math.min(effUpper[cCol], overrideLower[cCol]);
+                    }
+                } else if (bLb >= 1.0 - 1e-9) {
+                    // Indicator ON (y_b = 1): release the artificial sum(x_r) <= U_b upper bound completely.
+                    effUpper[gate.releaseSlackCol()] = Double.POSITIVE_INFINITY;
+                }
+            }
+        }
         double[] shiftedRhs = rhs.clone();
         double[] shiftedUpper = new double[numCols];
         double objOffset = 0.0;
         for (int j = 0; j < numCols; j++) {
             double lb = overrideLower[j];
-            double ub = overrideUpper[j];
+            double ub = effUpper[j];
             if (ub < lb - 1e-12) {
                 throw new IllegalArgumentException("upperBound < lowerBound at col " + j);
             }
@@ -167,6 +253,7 @@ public final class MipProgram {
         private final IntArrayList binaryCols = new IntArrayList(32);
         private final DoubleArrayList fixedWeights = new DoubleArrayList(32);
         private final IntArrayList preferredIncumbentCols = new IntArrayList(32);
+        private final List<IndicatorGate> indicatorGates = new ArrayList<>();
         private final List<String> colTags = new ArrayList<>();
 
         private Builder() {
@@ -213,6 +300,10 @@ public final class MipProgram {
 
         public void markPreferredIncumbentBinary(int col) {
             preferredIncumbentCols.add(col);
+        }
+
+        public void addIndicatorGate(int binaryCol, int releaseSlackCol, int[] controlledCols) {
+            indicatorGates.add(new IndicatorGate(binaryCol, releaseSlackCol, controlledCols));
         }
 
         public int addBinaryCol(
@@ -326,7 +417,8 @@ public final class MipProgram {
                 uppers.toDoubleArray(),
                 binaryCols.toIntArray(),
                 fullFixedWeights,
-                preferredIncumbentCols.toIntArray()
+                preferredIncumbentCols.toIntArray(),
+                indicatorGates
             );
         }
     }

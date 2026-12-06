@@ -5,10 +5,13 @@ import dev.vfyjxf.cirrus.planning.core.lp.RevisedSimplexSolver;
 import dev.vfyjxf.cirrus.planning.core.lp.RevisedSimplexSolver.SolveResult;
 import dev.vfyjxf.cirrus.planning.core.lp.RevisedSimplexSolver.Status;
 import dev.vfyjxf.cirrus.planning.core.lp.RevisedSimplexSolver.WarmStartBasis;
+import dev.vfyjxf.cirrus.production.solver.MipProgram.IndicatorGate;
 import dev.vfyjxf.cirrus.production.solver.MipProgram.ShiftedLp;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
 import java.util.Objects;
 import java.util.PriorityQueue;
 
@@ -128,6 +131,17 @@ public final class PureJavaMipBackend implements SolverBackend {
         lpSolves++;
         totalPivots += rootRes.pivots();
         if (rootRes.status() != Status.optimal) {
+            // If root LP was infeasible ONLY because an indicator gate's relaxation U_b was too tight,
+            // test the exact indicator-ON subspace (y_b = 1 releases sum(x_r) <= U_b completely!) and
+            // greedily prune redundant indicator binaries to obtain a clean feasible integer solution.
+            if (rootRes.status() == Status.infeasible && !program.indicatorGates().isEmpty()) {
+                MipSolveResult indicatorFallback = solveIndicatorAllOnFallback(
+                    program, baseCost, baseLb, baseUb, binCols, fixedWeights, budget, t0, lpSolves, totalPivots
+                );
+                if (indicatorFallback != null) {
+                    return indicatorFallback;
+                }
+            }
             long micros = (System.nanoTime() - t0) / 1_000L;
             return new MipSolveResult(
                 mapStatus(rootRes.status()),
@@ -150,16 +164,39 @@ public final class PureJavaMipBackend implements SolverBackend {
         double[] rootDual = rootRes.dual();
         WarmStartBasis rootBasis = rootRes.basis();
         double rootLowerBound = program.evaluateTrueObjective(rootPrimal);
+        boolean rootIndicatorSaturated = hasSaturatedIndicatorGate(program, rootPrimal);
 
         int rootFrac = countFractionalBinaries(program, rootPrimal);
         if (rootFrac == 0) {
+            double[] finalPrimal = snapBinaries(program, rootPrimal);
+            double finalObj = rootLowerBound;
+            double[] finalDual = rootDual;
+            WarmStartBasis finalBasis = rootBasis;
+            if (rootIndicatorSaturated) {
+                // Re-solve with fixed {0, 1} binaries so any y_b = 1 releases its U_b cap cleanly.
+                double[] fixLb = baseLb.clone();
+                double[] fixUb = baseUb.clone();
+                for (int col : binCols) {
+                    fixLb[col] = finalPrimal[col];
+                    fixUb[col] = finalPrimal[col];
+                }
+                SolveResult relRes = solveShifted(program, baseCost, fixLb, fixUb, rootBasis, budget);
+                lpSolves++;
+                totalPivots += relRes.pivots();
+                if (relRes.status() == Status.optimal) {
+                    finalPrimal = snapBinaries(program, unshiftPrimal(relRes.primal(), fixLb));
+                    finalObj = program.evaluateTrueObjective(finalPrimal);
+                    finalDual = relRes.dual();
+                    finalBasis = relRes.basis();
+                }
+            }
             long micros = (System.nanoTime() - t0) / 1_000L;
             return new MipSolveResult(
-                MipSolveResult.Status.optimal,
-                rootLowerBound,
-                snapBinaries(program, rootPrimal),
-                rootDual,
-                rootBasis,
+                rootIndicatorSaturated ? MipSolveResult.Status.feasibleHeuristic : MipSolveResult.Status.optimal,
+                finalObj,
+                finalPrimal,
+                finalDual,
+                finalBasis,
                 lpSolves,
                 totalPivots,
                 0,
@@ -327,7 +364,8 @@ public final class PureJavaMipBackend implements SolverBackend {
         }
 
         // If IRLP already closed the optimality gap to root lower bound, we are proven optimal!
-        if (bestIncumbentPrimal != null
+        if (!rootIndicatorSaturated
+                && bestIncumbentPrimal != null
                 && bestIncumbentObj <= rootLowerBound + optimalityGapTol * Math.max(1.0, Math.abs(rootLowerBound))) {
             long micros = (System.nanoTime() - t0) / 1_000L;
             return new MipSolveResult(
@@ -367,7 +405,8 @@ public final class PureJavaMipBackend implements SolverBackend {
                 break;
             }
             BranchNode node = openNodes.poll();
-            if (node.parentLowerBound() >= bestIncumbentObj - optimalityGapTol * Math.max(1.0, Math.abs(bestIncumbentObj))) {
+            if (!rootIndicatorSaturated
+                    && node.parentLowerBound() >= bestIncumbentObj - optimalityGapTol * Math.max(1.0, Math.abs(bestIncumbentObj))) {
                 provenOptimal = !anyUnresolvedNode;
                 break;
             }
@@ -412,7 +451,7 @@ public final class PureJavaMipBackend implements SolverBackend {
                 enqueueChildren(openNodes, nObj, node.lower(), node.upper(), branchCol, nRes.basis());
             }
         }
-        if (openNodes.isEmpty() && !anyUnresolvedNode) {
+        if (openNodes.isEmpty() && !anyUnresolvedNode && !rootIndicatorSaturated) {
             provenOptimal = true;
         }
 
@@ -468,6 +507,109 @@ public final class PureJavaMipBackend implements SolverBackend {
             micros,
             id,
             "returning_fractional_relaxation_fallback"
+        );
+    }
+
+    private static boolean hasSaturatedIndicatorGate(MipProgram program, double[] primal) {
+        for (IndicatorGate gate : program.indicatorGates()) {
+            if (primal[gate.binaryCol()] >= 1.0 - 1e-6) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static @Nullable MipSolveResult solveIndicatorAllOnFallback(
+        MipProgram program,
+        double[] baseCost,
+        double[] baseLb,
+        double[] baseUb,
+        int[] binCols,
+        double[] fixedWeights,
+        @Nullable WorkBudget budget,
+        long t0,
+        int lpSolvesSoFar,
+        int pivotsSoFar
+    ) {
+        int lpSolves = lpSolvesSoFar;
+        int totalPivots = pivotsSoFar;
+        double[] fixLb = baseLb.clone();
+        double[] fixUb = baseUb.clone();
+        for (int col : binCols) {
+            if (baseUb[col] >= 1.0 - 1e-9) {
+                fixLb[col] = 1.0;
+                fixUb[col] = 1.0;
+            }
+        }
+        SolveResult res = solveShifted(program, baseCost, fixLb, fixUb, null, budget);
+        lpSolves++;
+        totalPivots += res.pivots();
+        if (res.status() != Status.optimal) {
+            return null;
+        }
+        double[] bestPrimal = snapBinaries(program, unshiftPrimal(res.primal(), fixLb));
+        double bestObj = program.evaluateTrueObjective(bestPrimal);
+        double[] bestDual = res.dual();
+        WarmStartBasis bestBasis = res.basis();
+
+        // Greedily try turning OFF indicator binaries in descending fixed-cost order so expensive
+        // redundant facilities are pruned first while preserving exact indicator semantics.
+        List<IndicatorGate> orderedGates = new ArrayList<>(program.indicatorGates());
+        orderedGates.sort(Comparator.comparingDouble((IndicatorGate g) -> fixedWeights[g.binaryCol()]).reversed());
+        for (IndicatorGate gate : orderedGates) {
+            if (budget != null && (budget.isHardTimeExceeded() || budget.workCapHit())) {
+                break;
+            }
+            int bCol = gate.binaryCol();
+            if (fixLb[bCol] < 0.5 || baseLb[bCol] > 0.5) {
+                continue;
+            }
+            boolean anyActive = false;
+            for (int cCol : gate.controlledColsUnsafe()) {
+                if (bestPrimal[cCol] > 1e-9) {
+                    anyActive = true;
+                    break;
+                }
+            }
+            if (anyActive && fixedWeights[bCol] <= 0.0) {
+                continue;
+            }
+            double[] tryLb = fixLb.clone();
+            double[] tryUb = fixUb.clone();
+            tryLb[bCol] = 0.0;
+            tryUb[bCol] = 0.0;
+            SolveResult dropRes = solveShifted(program, baseCost, tryLb, tryUb, bestBasis, budget);
+            lpSolves++;
+            totalPivots += dropRes.pivots();
+            if (dropRes.status() == Status.optimal) {
+                double[] dropPrimal = snapBinaries(program, unshiftPrimal(dropRes.primal(), tryLb));
+                double dropObj = program.evaluateTrueObjective(dropPrimal);
+                if (dropObj < bestObj - 1e-9) {
+                    fixLb = tryLb;
+                    fixUb = tryUb;
+                    bestPrimal = dropPrimal;
+                    bestObj = dropObj;
+                    bestDual = dropRes.dual();
+                    bestBasis = dropRes.basis();
+                }
+            }
+        }
+
+        long micros = (System.nanoTime() - t0) / 1_000L;
+        return new MipSolveResult(
+            MipSolveResult.Status.feasibleHeuristic,
+            bestObj,
+            bestPrimal,
+            bestDual,
+            bestBasis,
+            lpSolves,
+            totalPivots,
+            0,
+            0,
+            0,
+            micros,
+            id,
+            "indicator_all_on_incumbent"
         );
     }
 

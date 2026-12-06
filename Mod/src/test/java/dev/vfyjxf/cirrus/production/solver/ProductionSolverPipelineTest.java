@@ -546,4 +546,78 @@ class ProductionSolverPipelineTest {
         assertTrue(plan.conservationAudit().transientExactConserved());
         assertEquals(5604L, plan.worldResourcesAcquired().getOrDefault(ore, 0L));
     }
+
+    @Test
+    void indicatorGateReleasesUnderestimatedCapOnBranchAndClampsControlledColsWhenOff() {
+        // Construct a MipProgram where facility A has a DELIBERATELY tiny relaxation cap U_A = 10.0:
+        //   row 0 (product): x_A >= 8  (x_A - 1000 * y_B - s0 = 8 -> rounding y_B to 1 demands x_A = 1008 >> U_A = 10!)
+        //   row 1 (fac B act): x_B - 100 * y_B + s1 = 0, with x_B >= 1 -> in root LP y_B = 0.01 so x_A = 18? Wait:
+        //   Let x_B >= 0.002 so root LP has y_B = 0.002 -> x_A = 8 + 1000*0.002 = 10.0 <= U_A = 10.0 (root LP feasible!),
+        //   yet when y_B rounds to 1, x_A must jump to 1008 >> U_A = 10.0!
+        //   Also add an unused facility C with a cheaper recipe x_C gated by y_C (fixed cost 500) to confirm y_C = 0 clamps x_C = 0.
+        MipProgram.Builder mb = MipProgram.builder();
+        int rowProd = mb.addRow(8.0); // x_A + x_C - 1000 * y_B - surplus = 8
+        int rowDemandB = mb.addRow(0.2); // x_B - surplusB = 0.2
+        int rowActA = mb.addRow(0.0); // x_A - 10 * y_A + slackA - relA = 0
+        int rowActB = mb.addRow(0.0); // x_B - 100 * y_B + slackB - relB = 0
+        int rowActC = mb.addRow(0.0); // x_C - 10 * y_C + slackC - relC = 0
+
+        int xA = mb.addContinuousCol(1.0, Double.POSITIVE_INFINITY, new int[]{rowProd, rowActA}, new double[]{1.0, 1.0});
+        int xB = mb.addContinuousCol(1.0, Double.POSITIVE_INFINITY, new int[]{rowDemandB, rowActB}, new double[]{1.0, 1.0});
+        int xC = mb.addContinuousCol(0.1, Double.POSITIVE_INFINITY, new int[]{rowProd, rowActC}, new double[]{1.0, 1.0});
+        mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, new int[]{rowProd}, new double[]{-1.0});
+        mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, new int[]{rowDemandB}, new double[]{-1.0});
+
+        int yA = mb.addBinaryCol(10.0, new int[]{rowActA}, new double[]{-10.0}, "facA");
+        int yB = mb.addBinaryCol(10.0, new int[]{rowProd, rowActB}, new double[]{-1000.0, -100.0}, "facB");
+        int yC = mb.addBinaryCol(5000.0, new int[]{rowActC}, new double[]{-10.0}, "facC");
+
+        mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, new int[]{rowActA}, new double[]{1.0});
+        int relA = mb.addContinuousCol(0.0, 0.0, new int[]{rowActA}, new double[]{-1.0});
+        mb.addIndicatorGate(yA, relA, new int[]{xA});
+
+        mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, new int[]{rowActB}, new double[]{1.0});
+        int relB = mb.addContinuousCol(0.0, 0.0, new int[]{rowActB}, new double[]{-1.0});
+        mb.addIndicatorGate(yB, relB, new int[]{xB});
+
+        mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, new int[]{rowActC}, new double[]{1.0});
+        int relC = mb.addContinuousCol(0.0, 0.0, new int[]{rowActC}, new double[]{-1.0});
+        mb.addIndicatorGate(yC, relC, new int[]{xC});
+
+        MipProgram prog = mb.build();
+        PureJavaMipBackend backend = new PureJavaMipBackend();
+        MipSolveResult res = backend.solveMip(prog, null, 4, 32, null);
+        assertTrue(res.isFeasible(), "Indicator gate must release U_A=10 when y_A=1 so x_A=1008 is feasible");
+        double[] p = res.primalUnsafe();
+        assertEquals(1.0, p[yA], 1e-6);
+        assertEquals(1.0, p[yB], 1e-6);
+        assertEquals(0.0, p[yC], 1e-6, "Expensive unused facility C must stay OFF");
+        assertEquals(0.0, p[xC], 1e-6, "Indicator OFF must clamp controlled column x_C to 0");
+        assertEquals(1008.0, p[xA], 1e-4, "Indicator ON must allow x_A=1008 >> U_A=10");
+
+        // Extreme case: even when U_A = 1.0 makes the root LP itself infeasible (demand 500 >> 1),
+        // indicator-ON semantics still recover the exact integer feasible solution!
+        MipProgram.Builder mb2 = MipProgram.builder();
+        int rDem = mb2.addRow(500.0);
+        int rAct = mb2.addRow(0.0);
+        int rActIdle = mb2.addRow(0.0);
+        int xMain = mb2.addContinuousCol(1.0, Double.POSITIVE_INFINITY, new int[]{rDem, rAct}, new double[]{1.0, 1.0});
+        int xIdle = mb2.addContinuousCol(1.0, Double.POSITIVE_INFINITY, new int[]{rDem, rActIdle}, new double[]{1.0, 1.0});
+        mb2.addContinuousCol(0.0, Double.POSITIVE_INFINITY, new int[]{rDem}, new double[]{-1.0});
+        int yMain = mb2.addBinaryCol(10.0, new int[]{rAct}, new double[]{-1.0}, "main");
+        int yIdle = mb2.addBinaryCol(500.0, new int[]{rActIdle}, new double[]{-1.0}, "idle");
+        mb2.addContinuousCol(0.0, Double.POSITIVE_INFINITY, new int[]{rAct}, new double[]{1.0});
+        int relMain = mb2.addContinuousCol(0.0, 0.0, new int[]{rAct}, new double[]{-1.0});
+        mb2.addIndicatorGate(yMain, relMain, new int[]{xMain});
+        mb2.addContinuousCol(0.0, Double.POSITIVE_INFINITY, new int[]{rActIdle}, new double[]{1.0});
+        int relIdle = mb2.addContinuousCol(0.0, 0.0, new int[]{rActIdle}, new double[]{-1.0});
+        mb2.addIndicatorGate(yIdle, relIdle, new int[]{xIdle});
+
+        MipSolveResult res2 = backend.solveMip(mb2.build(), null, 4, 32, null);
+        assertTrue(res2.isFeasible(), "Even when U_f=1 makes root LP infeasible, indicator ON must stay feasible");
+        assertEquals(1.0, res2.primalUnsafe()[yMain], 1e-6);
+        assertEquals(0.0, res2.primalUnsafe()[yIdle], 1e-6);
+        assertEquals(500.0, res2.primalUnsafe()[xMain], 1e-4);
+        assertEquals(0.0, res2.primalUnsafe()[xIdle], 1e-6);
+    }
 }
