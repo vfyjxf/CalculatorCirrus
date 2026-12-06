@@ -152,6 +152,10 @@ public final class ProductionSession {
                 ComponentStackKey key = Objects.requireNonNull(action.resource(), "resource");
                 beliefStore.blockWorldSource(key, BeliefProvenance.playerConfirmed, action.note());
             }
+            case banResource -> {
+                ComponentStackKey key = Objects.requireNonNull(action.resource(), "resource");
+                beliefStore.banResource(key, BeliefProvenance.playerConfirmed, action.note());
+            }
             case setOwnedStock -> {
                 ComponentStackKey key = Objects.requireNonNull(action.resource(), "resource");
                 beliefStore.setOwnedStock(key, action.quantity(), BeliefProvenance.playerConfirmed, action.note());

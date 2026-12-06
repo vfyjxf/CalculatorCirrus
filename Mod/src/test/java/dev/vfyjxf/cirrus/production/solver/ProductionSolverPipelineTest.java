@@ -508,4 +508,42 @@ class ProductionSolverPipelineTest {
         assertEquals(4L, skyblockPlan.worldResourcesAcquired().getOrDefault(dirt, 0L));
         assertTrue(skyblockPlan.conservationAudit().transientExactConserved());
     }
+
+    @Test
+    void sharedHighFanInFacilityDoesNotHitArtificialCapInfeasibilityDuringMip() {
+        ComponentStackKey ore = item("testmod:raw_ore");
+        ComponentStackKey dust = item("testmod:dust");
+        ComponentStackKey plate = item("testmod:plate");
+        ComponentStackKey crusher = item("testmod:crusher");
+        ComponentStackKey assembler = item("testmod:assembler");
+        ComponentStackKey core = item("testmod:hyper_core");
+
+        RecipeUniverse.Builder b = RecipeUniverse.builder(1L)
+                .worldTruth(
+                    WorldTruthSnapshot.builder()
+                            .worldSource(ore, WorldTruthSnapshot.WorldSourceKind.blockDrop, 1.0, false)
+                            .build()
+                )
+                .metadataAvailability(MetadataAvailability.fullRuntime);
+        // Crusher is buildable by hand; assembler requires 600 dusts (made in crusher);
+        // hyper_core requires 10 sub-parts (each needing 500 dusts -> 5,000+ crusher runs total) AND assembler.
+        addHandRecipe(b, "testmod:make_crusher", List.of(amt(ore, 4)), List.of(amt(crusher, 1)));
+        addMachineRecipe(b, sysCrush, "testmod:crush_ore", crusher, false, 20L, List.of(amt(ore, 1)), List.of(amt(dust, 1)));
+        addHandRecipe(b, "testmod:make_plate", List.of(amt(dust, 500)), List.of(amt(plate, 1)));
+        addHandRecipe(b, "testmod:make_assembler", List.of(amt(dust, 600)), List.of(amt(assembler, 1)));
+        addMachineRecipe(
+            b, sysPress, "testmod:make_hyper_core", assembler, false, 40L,
+            List.of(amt(plate, 10)), List.of(amt(core, 1))
+        );
+
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(b.build());
+        MaterializedProductionPlan plan = solveAndMaterialize(
+            model,
+            ProductionBeliefSnapshot.empty(),
+            ProductionQuery.transientCraft(core, 1L)
+        );
+        assertTrue(plan.isFeasible(), "High fan-in shared facility must never return mip_infeasible");
+        assertTrue(plan.conservationAudit().transientExactConserved());
+        assertEquals(5604L, plan.worldResourcesAcquired().getOrDefault(ore, 0L));
+    }
 }

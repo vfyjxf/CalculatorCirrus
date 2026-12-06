@@ -23,6 +23,7 @@ public final class ProductionBeliefStore {
         ownedFacility,
         confirmedWorldSource,
         blockedWorldSource,
+        bannedResource,
         enabledWormhole,
         preferredSystem,
         avoidedSystem,
@@ -43,6 +44,7 @@ public final class ProductionBeliefStore {
     private final Map<ComponentStackKey, Integer> ownedFacilities = new LinkedHashMap<>();
     private final Map<ComponentStackKey, LedgerEntry> confirmedWorldSources = new LinkedHashMap<>();
     private final Map<ComponentStackKey, LedgerEntry> blockedWorldSources = new LinkedHashMap<>();
+    private final Map<ComponentStackKey, LedgerEntry> bannedResources = new LinkedHashMap<>();
     private final Map<String, LedgerEntry> enabledWormholes = new LinkedHashMap<>();
     private final Map<Namespace, LedgerEntry> preferredSystems = new LinkedHashMap<>();
     private final Map<Namespace, LedgerEntry> avoidedSystems = new LinkedHashMap<>();
@@ -61,6 +63,7 @@ public final class ProductionBeliefStore {
         ownedFacilities.clear();
         confirmedWorldSources.clear();
         blockedWorldSources.clear();
+        bannedResources.clear();
         enabledWormholes.clear();
         preferredSystems.clear();
         avoidedSystems.clear();
@@ -118,6 +121,7 @@ public final class ProductionBeliefStore {
         Objects.requireNonNull(provenance, "provenance");
         Objects.requireNonNull(note, "note");
         blockedWorldSources.remove(key);
+        bannedResources.remove(key);
         confirmedWorldSources.put(
             key,
             new LedgerEntry(
@@ -136,6 +140,22 @@ public final class ProductionBeliefStore {
             key,
             new LedgerEntry(
                 "world_block:" + key.displayId(), EntryKind.blockedWorldSource, key.displayId(), 1L, provenance, note
+            )
+        );
+        version++;
+    }
+
+    public void banResource(ComponentStackKey key, BeliefProvenance provenance, String note) {
+        Objects.requireNonNull(key, "key");
+        Objects.requireNonNull(provenance, "provenance");
+        Objects.requireNonNull(note, "note");
+        confirmedWorldSources.remove(key);
+        ownedFacilities.remove(key);
+        facilityEntries.remove(key);
+        bannedResources.put(
+            key,
+            new LedgerEntry(
+                "res_ban:" + key.displayId(), EntryKind.bannedResource, key.displayId(), 1L, provenance, note
             )
         );
         version++;
@@ -212,6 +232,7 @@ public final class ProductionBeliefStore {
                 || removeMatching(facilityEntries, ownedFacilities, entryId)
                 || removeEntryMap(confirmedWorldSources, entryId)
                 || removeEntryMap(blockedWorldSources, entryId)
+                || removeEntryMap(bannedResources, entryId)
                 || removeEntryMap(enabledWormholes, entryId)
                 || removeEntryMap(preferredSystems, entryId)
                 || removeEntryMap(avoidedSystems, entryId)
@@ -229,6 +250,7 @@ public final class ProductionBeliefStore {
         out.addAll(facilityEntries.values());
         out.addAll(confirmedWorldSources.values());
         out.addAll(blockedWorldSources.values());
+        out.addAll(bannedResources.values());
         out.addAll(enabledWormholes.values());
         out.addAll(preferredSystems.values());
         out.addAll(avoidedSystems.values());
@@ -242,6 +264,7 @@ public final class ProductionBeliefStore {
         Map<ComponentStackKey, Integer> ownedFacilities,
         Map<ComponentStackKey, LedgerEntry> confirmedWorldSources,
         Map<ComponentStackKey, LedgerEntry> blockedWorldSources,
+        Map<ComponentStackKey, LedgerEntry> bannedResources,
         Map<String, LedgerEntry> enabledWormholes,
         Map<Namespace, LedgerEntry> preferredSystems,
         Map<Namespace, LedgerEntry> avoidedSystems,
@@ -257,6 +280,7 @@ public final class ProductionBeliefStore {
             Map.copyOf(ownedFacilities),
             Map.copyOf(confirmedWorldSources),
             Map.copyOf(blockedWorldSources),
+            Map.copyOf(bannedResources),
             Map.copyOf(enabledWormholes),
             Map.copyOf(preferredSystems),
             Map.copyOf(avoidedSystems),
@@ -277,6 +301,8 @@ public final class ProductionBeliefStore {
         confirmedWorldSources.putAll(memento.confirmedWorldSources());
         blockedWorldSources.clear();
         blockedWorldSources.putAll(memento.blockedWorldSources());
+        bannedResources.clear();
+        bannedResources.putAll(memento.bannedResources());
         enabledWormholes.clear();
         enabledWormholes.putAll(memento.enabledWormholes());
         preferredSystems.clear();
@@ -300,6 +326,7 @@ public final class ProductionBeliefStore {
         ownedFacilities.forEach(b::putOwnedFacilityCount);
         confirmedWorldSources.keySet().forEach(b::confirmWorldSource);
         blockedWorldSources.keySet().forEach(b::blockWorldSource);
+        bannedResources.keySet().forEach(b::banResource);
         enabledWormholes.keySet().forEach(b::enableWormhole);
         preferredSystems.keySet().forEach(b::preferSystem);
         avoidedSystems.keySet().forEach(b::avoidSystem);

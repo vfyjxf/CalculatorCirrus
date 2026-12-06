@@ -32,6 +32,7 @@ public final class ProductionBeliefSnapshot {
     private final Map<ComponentStackKey, Integer> ownedFacilityCounts;
     private final Set<ComponentStackKey> confirmedWorldSources;
     private final Set<ComponentStackKey> blockedWorldSources;
+    private final Set<ComponentStackKey> bannedResources;
     private final Set<String> enabledWormholeIds;
     private final Set<Namespace> preferredSystems;
     private final Set<Namespace> avoidedSystems;
@@ -43,6 +44,7 @@ public final class ProductionBeliefSnapshot {
         this.ownedFacilityCounts = Collections.unmodifiableMap(new LinkedHashMap<>(builder.ownedFacilityCounts));
         this.confirmedWorldSources = Collections.unmodifiableSet(new LinkedHashSet<>(builder.confirmedWorldSources));
         this.blockedWorldSources = Collections.unmodifiableSet(new LinkedHashSet<>(builder.blockedWorldSources));
+        this.bannedResources = Collections.unmodifiableSet(new LinkedHashSet<>(builder.bannedResources));
         this.enabledWormholeIds = Collections.unmodifiableSet(new LinkedHashSet<>(builder.enabledWormholeIds));
         this.preferredSystems = Collections.unmodifiableSet(new LinkedHashSet<>(builder.preferredSystems));
         this.avoidedSystems = Collections.unmodifiableSet(new LinkedHashSet<>(builder.avoidedSystems));
@@ -92,6 +94,10 @@ public final class ProductionBeliefSnapshot {
         return blockedWorldSources;
     }
 
+    public Set<ComponentStackKey> bannedResources() {
+        return bannedResources;
+    }
+
     public Set<String> enabledWormholeIds() {
         return enabledWormholeIds;
     }
@@ -124,6 +130,7 @@ public final class ProductionBeliefSnapshot {
                 && ownedFacilityCounts.equals(other.ownedFacilityCounts)
                 && confirmedWorldSources.equals(other.confirmedWorldSources)
                 && blockedWorldSources.equals(other.blockedWorldSources)
+                && bannedResources.equals(other.bannedResources)
                 && enabledWormholeIds.equals(other.enabledWormholeIds)
                 && preferredSystems.equals(other.preferredSystems)
                 && avoidedSystems.equals(other.avoidedSystems)
@@ -138,6 +145,7 @@ public final class ProductionBeliefSnapshot {
             ownedFacilityCounts,
             confirmedWorldSources,
             blockedWorldSources,
+            bannedResources,
             enabledWormholeIds,
             preferredSystems,
             avoidedSystems,
@@ -152,6 +160,7 @@ public final class ProductionBeliefSnapshot {
         b.ownedFacilityCounts.putAll(ownedFacilityCounts);
         b.confirmedWorldSources.addAll(confirmedWorldSources);
         b.blockedWorldSources.addAll(blockedWorldSources);
+        b.bannedResources.addAll(bannedResources);
         b.enabledWormholeIds.addAll(enabledWormholeIds);
         b.preferredSystems.addAll(preferredSystems);
         b.avoidedSystems.addAll(avoidedSystems);
@@ -166,6 +175,7 @@ public final class ProductionBeliefSnapshot {
         private final Map<ComponentStackKey, Integer> ownedFacilityCounts = new LinkedHashMap<>();
         private final Set<ComponentStackKey> confirmedWorldSources = new LinkedHashSet<>();
         private final Set<ComponentStackKey> blockedWorldSources = new LinkedHashSet<>();
+        private final Set<ComponentStackKey> bannedResources = new LinkedHashSet<>();
         private final Set<String> enabledWormholeIds = new LinkedHashSet<>();
         private final Set<Namespace> preferredSystems = new LinkedHashSet<>();
         private final Set<Namespace> avoidedSystems = new LinkedHashSet<>();
@@ -209,6 +219,7 @@ public final class ProductionBeliefSnapshot {
         public Builder confirmWorldSource(ComponentStackKey key) {
             Objects.requireNonNull(key, "key");
             blockedWorldSources.remove(key);
+            bannedResources.remove(key);
             confirmedWorldSources.add(key);
             return this;
         }
@@ -217,6 +228,14 @@ public final class ProductionBeliefSnapshot {
             Objects.requireNonNull(key, "key");
             confirmedWorldSources.remove(key);
             blockedWorldSources.add(key);
+            return this;
+        }
+
+        public Builder banResource(ComponentStackKey key) {
+            Objects.requireNonNull(key, "key");
+            confirmedWorldSources.remove(key);
+            ownedFacilityCounts.remove(key);
+            bannedResources.add(key);
             return this;
         }
 

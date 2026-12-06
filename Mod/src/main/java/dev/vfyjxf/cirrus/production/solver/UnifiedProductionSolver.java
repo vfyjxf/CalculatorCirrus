@@ -368,6 +368,31 @@ public final class UnifiedProductionSolver {
         long pricingMicros = (System.nanoTime() - tPricing) / 1_000L;
 
         // 6. Final Phase B MIP solve (IRLP + light B&B on compact binary facility/seed variables).
+        // Pre-MIP saturation guard: if any transient facility binary is already >25% of its tight
+        // activity cap in the root LP, expand caps 100x before MIP so integer rounding of other
+        // facilities cannot push a shared machine over an artificial activity ceiling.
+        if (hasSaturatedTransientFacility(built, lpRes.primalUnsafe())) {
+            built = buildRmpProgram(
+                index,
+                query,
+                rmp,
+                transientDemandMacro,
+                steadyDemandMacro,
+                assumedTransientClasses,
+                assumedSteadyClasses,
+                false,
+                null,
+                100.0
+            );
+            MipSolveResult refreshedLp = backend.solveLpRelaxation(built.program, null, budget);
+            totalLpSolves += refreshedLp.lpSolves();
+            totalPivots += refreshedLp.totalPivots();
+            if (refreshedLp.isFeasible()) {
+                lpRes = refreshedLp;
+                lastBasis = refreshedLp.basis();
+            }
+        }
+
         long tMip = System.nanoTime();
         MipSolveResult mipRes = backend.solveMip(
             built.program,
@@ -376,9 +401,39 @@ public final class UnifiedProductionSolver {
             query.limits().maxBranchNodes(),
             budget
         );
-        long mipMicros = (System.nanoTime() - tMip) / 1_000L;
         totalLpSolves += mipRes.lpSolves();
         totalPivots += mipRes.totalPivots();
+
+        // Safety net: if root LP was feasible but integer rounding still hit a tight facility/breeder
+        // cap, relax all transient activity caps to maxCap (1e9) and retry MIP once cleanly.
+        if (mipRes.status() == MipSolveResult.Status.infeasible && !budget.isHardTimeExceeded() && !budget.workCapHit()) {
+            BuiltRmpProgram relaxed = buildRmpProgram(
+                index,
+                query,
+                rmp,
+                transientDemandMacro,
+                steadyDemandMacro,
+                assumedTransientClasses,
+                assumedSteadyClasses,
+                false,
+                null,
+                1.0e9
+            );
+            MipSolveResult retryMip = backend.solveMip(
+                relaxed.program,
+                null,
+                query.limits().maxReweightRounds(),
+                query.limits().maxBranchNodes(),
+                budget
+            );
+            totalLpSolves += retryMip.lpSolves();
+            totalPivots += retryMip.totalPivots();
+            if (retryMip.isFeasible()) {
+                built = relaxed;
+                mipRes = retryMip;
+            }
+        }
+        long mipMicros = (System.nanoTime() - tMip) / 1_000L;
 
         if (!mipRes.isFeasible()) {
             return failedResult(
@@ -467,6 +522,9 @@ public final class UnifiedProductionSolver {
                     );
                     for (MinimalUnreachableScc scc : b.minimalSourceSccs()) {
                         for (int mc : scc.memberClasses()) {
+                            if (index.isClassBanned(mc)) {
+                                continue;
+                            }
                             if (candTransAssume.add(mc)) {
                                 anyNew = true;
                             }
@@ -494,6 +552,9 @@ public final class UnifiedProductionSolver {
                     );
                     for (MinimalUnreachableScc scc : b.minimalSourceSccs()) {
                         for (int mc : scc.memberClasses()) {
+                            if (index.isClassBanned(mc)) {
+                                continue;
+                            }
                             if (candSteadyAssume.add(mc)) {
                                 anyNew = true;
                             }
@@ -892,7 +953,9 @@ public final class UnifiedProductionSolver {
         var it = extraAssumedSeeds.iterator();
         while (it.hasNext()) {
             int cid = it.nextInt();
-            aug.confirmWorldSource(universe.resourceOf(graph.classOf(cid).canonicalResourceId()));
+            if (!index.isClassBanned(cid)) {
+                aug.confirmWorldSource(universe.resourceOf(graph.classOf(cid).canonicalResourceId()));
+            }
         }
         for (String wh : extraWormholes) {
             aug.enableWormhole(wh);
@@ -1410,7 +1473,8 @@ public final class UnifiedProductionSolver {
             assumedTransClasses,
             assumedSteadyClasses,
             phaseAObjective,
-            null
+            null,
+            1.0
         );
     }
 
@@ -1425,6 +1489,32 @@ public final class UnifiedProductionSolver {
         boolean phaseAObjective,
         @Nullable IntOpenHashSet directFallbackClasses
     ) {
+        return buildRmpProgram(
+            index,
+            query,
+            rmp,
+            transientDemandMacro,
+            steadyDemandMacro,
+            assumedTransClasses,
+            assumedSteadyClasses,
+            phaseAObjective,
+            directFallbackClasses,
+            1.0
+        );
+    }
+
+    private BuiltRmpProgram buildRmpProgram(
+        BeliefReachabilityIndex index,
+        ProductionQuery query,
+        ActiveRmpSpace rmp,
+        Int2DoubleOpenHashMap transientDemandMacro,
+        Int2DoubleOpenHashMap steadyDemandMacro,
+        IntOpenHashSet assumedTransClasses,
+        IntOpenHashSet assumedSteadyClasses,
+        boolean phaseAObjective,
+        @Nullable IntOpenHashSet directFallbackClasses,
+        double transientFacCapScale
+    ) {
         QuotientGraph graph = index.graph();
         MipProgram.Builder mb = MipProgram.builder();
 
@@ -1437,18 +1527,18 @@ public final class UnifiedProductionSolver {
         Int2IntOpenHashMap steadyHubRow = new Int2IntOpenHashMap();
         steadyHubRow.defaultReturnValue(-1);
 
-        // Compute tight per-facility activity upper bounds via demand propagation (never global Big-M!).
-        // Normal recipes get a tight 1,000 cap (1000x sharper LP relaxation!), while deep compressed chains
-        // (e.g. 9^7 = 4.78e6 in atm_star) dynamically receive the exact headroom they require.
+        // Compute tight per-facility activity upper bounds via fan-in demand propagation (never global Big-M!).
+        // Normal recipes get a sharp cap while shared machines & deep compressed chains dynamically receive
+        // the exact headroom they require.
         double totalSteadyScale = 1.0;
         var sdIt = steadyDemandMacro.values().iterator();
         while (sdIt.hasNext()) {
             totalSteadyScale += sdIt.nextDouble();
         }
         Int2DoubleOpenHashMap facTransCapByClass = computePerFacilityTransientCaps(
-            index, rmp, transientDemandMacro, query.hasSteadyState() ? totalSteadyScale : 0.0
+            index, rmp, transientDemandMacro, query.hasSteadyState() ? totalSteadyScale : 0.0, transientFacCapScale
         );
-        double defaultFacTransCap = 10_000.0;
+        double defaultFacTransCap = Math.min(1.0e9, 16_000.0 * Math.max(1.0, transientFacCapScale));
         double facSteadyCap = Math.max(10_000.0, totalSteadyScale * 128.0);
 
         // 1. Allocate rows.
@@ -1538,7 +1628,7 @@ public final class UnifiedProductionSolver {
                 if (!hasOwnedSeed && hasAnySeedRow) {
                     breederSeedActRow.put(bIdx, mb.addRow(0.0));
                     breederSeedSupplyRow.put(bIdx, mb.addRow(0.0));
-                    breederCapByScc.put(bIdx, 1_000_000.0);
+                    breederCapByScc.put(bIdx, Math.min(1.0e9, 1_000_000.0 * Math.max(1.0, transientFacCapScale)));
                 }
             }
         }
@@ -1930,12 +2020,33 @@ public final class UnifiedProductionSolver {
         return -1;
     }
 
+    private static boolean hasSaturatedTransientFacility(BuiltRmpProgram built, double[] lpPrimal) {
+        for (Map.Entry<Integer, Integer> e : built.facilityBinaryCol.entrySet()) {
+            int col = e.getValue();
+            if (col >= 0 && col < lpPrimal.length && lpPrimal[col] > 0.25) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static Int2DoubleOpenHashMap computePerFacilityTransientCaps(
         BeliefReachabilityIndex index,
         ActiveRmpSpace rmp,
         Int2DoubleOpenHashMap transientDemandMacro,
-        double steadyMachineScale
+        double steadyMachineScale,
+        double capScale
     ) {
+        double maxCap = 1.0e9;
+        double scale = Math.max(1.0, capScale);
+        if (scale >= maxCap) {
+            Int2DoubleOpenHashMap relaxed = new Int2DoubleOpenHashMap(rmp.unownedTransientFacilities.size() + 8);
+            var fIt = rmp.unownedTransientFacilities.iterator();
+            while (fIt.hasNext()) {
+                relaxed.put(fIt.nextInt(), maxCap);
+            }
+            return relaxed;
+        }
         QuotientGraph graph = index.graph();
         Int2DoubleOpenHashMap classDemand = new Int2DoubleOpenHashMap(rmp.transientClasses.size() + 8);
         var tdIt = transientDemandMacro.int2DoubleEntrySet().fastIterator();
@@ -1949,11 +2060,18 @@ public final class UnifiedProductionSolver {
             classDemand.put(fc, Math.max(classDemand.getOrDefault(fc, 0.0), 1.0 + steadyMachineScale));
         }
 
-        double maxCap = 1.0e9;
-        for (int pass = 0; pass < 16; pass++) {
+        // Deduplicate active transient QuotientRecipes so multi-branch recipes do not double-count fan-in.
+        IntOpenHashSet uniqueRids = new IntOpenHashSet(rmp.transientBranches.size() + 8);
+        for (BranchKey bk : rmp.transientBranches) {
+            uniqueRids.add(bk.quotientRecipeId());
+        }
+        int[] activeRids = uniqueRids.toIntArray();
+
+        for (int pass = 0; pass < 48; pass++) {
             boolean changed = false;
-            for (BranchKey bk : rmp.transientBranches) {
-                QuotientRecipe qr = graph.recipeOf(bk.quotientRecipeId());
+            Int2DoubleOpenHashMap passReq = new Int2DoubleOpenHashMap(classDemand.size() + 16);
+            for (int rid : activeRids) {
+                QuotientRecipe qr = graph.recipeOf(rid);
                 double maxBatches = 0.0;
                 for (QuotientOutputSlot out : qr.outputs()) {
                     double d = classDemand.getOrDefault(out.classId(), 0.0);
@@ -1982,11 +2100,8 @@ public final class UnifiedProductionSolver {
                             maxCap,
                             maxBatches * index.toMacroUnits(mc, in.amount() * hub.memberUnitAmountsUnsafe()[0])
                         );
-                        double prev = classDemand.getOrDefault(mc, 0.0);
-                        if (req > prev * 1.05 + 1e-6) {
-                            classDemand.put(mc, req);
-                            changed = true;
-                        }
+                        double next = Math.min(maxCap, passReq.getOrDefault(mc, 0.0) + req);
+                        passReq.put(mc, next);
                     } else {
                         IntOpenHashSet members = rmp.transientHubMembers.get(hub.hubId());
                         if (members == null) {
@@ -2003,13 +2118,21 @@ public final class UnifiedProductionSolver {
                                 maxCap,
                                 maxBatches * in.amount() * index.toMacroUnits(mc, unitAmts[k])
                             );
-                            double prev = classDemand.getOrDefault(mc, 0.0);
-                            if (req > prev * 1.05 + 1e-6) {
-                                classDemand.put(mc, req);
-                                changed = true;
-                            }
+                            double next = Math.min(maxCap, passReq.getOrDefault(mc, 0.0) + req);
+                            passReq.put(mc, next);
                         }
                     }
+                }
+            }
+            var reqIt = passReq.int2DoubleEntrySet().fastIterator();
+            while (reqIt.hasNext()) {
+                var e = reqIt.next();
+                int mc = e.getIntKey();
+                double req = e.getDoubleValue();
+                double prev = classDemand.getOrDefault(mc, 0.0);
+                if (req > prev * 1.05 + 1e-6) {
+                    classDemand.put(mc, req);
+                    changed = true;
                 }
             }
             if (!changed) {
@@ -2028,7 +2151,7 @@ public final class UnifiedProductionSolver {
                     batches = Math.max(batches, d / outMacro);
                 }
             }
-            double needed = Math.min(maxCap, Math.max(1_000.0, batches * 8.0));
+            double needed = Math.min(maxCap, Math.max(4_000.0, batches * 16.0) * scale);
             int fc = rmp.branchPrimaryFacility.getOrDefault(bk, -1);
             if (fc >= 0 && rmp.unownedTransientFacilities.contains(fc)) {
                 facCap.addTo(fc, needed);
@@ -2046,7 +2169,7 @@ public final class UnifiedProductionSolver {
         var capIt = facCap.int2DoubleEntrySet().fastIterator();
         while (capIt.hasNext()) {
             var e = capIt.next();
-            e.setValue(Math.min(maxCap, Math.max(1_000.0, e.getDoubleValue())));
+            e.setValue(Math.min(maxCap, Math.max(4_000.0 * scale, e.getDoubleValue())));
         }
         return facCap;
     }
@@ -2610,9 +2733,9 @@ public final class UnifiedProductionSolver {
         if (machs.length == 0) {
             return -1;
         }
-        // Prefer an already owned machine first.
+        // Prefer an already owned non-banned machine first.
         for (int mc : machs) {
-            if (index.ownedFacilityCount(mc) > 0) {
+            if (!index.isClassBanned(mc) && index.ownedFacilityCount(mc) > 0) {
                 return mc;
             }
         }
@@ -2631,7 +2754,7 @@ public final class UnifiedProductionSolver {
         int best = -1;
         double bestCost = Double.POSITIVE_INFINITY;
         for (int c : classes) {
-            if (!isClassReachable(index, c, transientLayer, reachOverride)) {
+            if (index.isClassBanned(c) || !isClassReachable(index, c, transientLayer, reachOverride)) {
                 continue;
             }
             if (index.ownedFacilityCount(c) > 0) {

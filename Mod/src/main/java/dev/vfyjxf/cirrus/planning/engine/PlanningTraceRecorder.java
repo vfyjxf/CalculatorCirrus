@@ -222,6 +222,71 @@ public final class PlanningTraceRecorder {
         lastTrace.set(new TraceSnapshot(ts, targetSummary, result.status(), json, dumped));
     }
 
+    /**
+     * Records a trace emitted by an external planning engine (e.g. Production v2).
+     *
+     * <p>In {@link Mode#autoOnFailure}, feasible plans are still retained in memory so
+     * {@code /cirrus trace dump} can export them on demand without incurring disk I/O during
+     * normal gameplay, while non-feasible / conditional solves are automatically written to disk.
+     */
+    public static void recordExternal(
+        PlanningRequest request,
+        PlanningResult result,
+        JsonObject enginePayload,
+        @Nullable CompiledRecipeGraph compiledView
+    ) {
+        Mode m = mode;
+        if (m == Mode.off) {
+            return;
+        }
+        String ts = LocalDateTime.now().format(fileTimeFmt);
+        String targetSummary = summarizeTargets(request);
+        JsonObject root = new JsonObject();
+        root.addProperty("timestamp", ts);
+        root.addProperty("targets", targetSummary);
+        root.addProperty("status", result.status().name());
+        root.add("request", buildRequestSection(request, null, null));
+        root.add("productionV2", enginePayload);
+
+        JsonArray plansArr = new JsonArray();
+        result.paretoPlans().forEach(p -> {
+            JsonObject po = new JsonObject();
+            po.addProperty("planId", p.planId());
+            po.addProperty("conditional", false);
+            po.addProperty("steps", p.steps().size());
+            po.addProperty("machinesToProvision", p.preparation().machinesToProvision().size());
+            po.addProperty("toAcquireCount", p.preparation().toAcquireFromWorld().entries().size());
+            plansArr.add(po);
+        });
+        result.conditionalPlans().forEach(p -> {
+            JsonObject po = new JsonObject();
+            po.addProperty("planId", p.planId());
+            po.addProperty("conditional", true);
+            po.addProperty("steps", p.steps().size());
+            po.addProperty("machinesToProvision", p.preparation().machinesToProvision().size());
+            po.addProperty("toAcquireCount", p.preparation().toAcquireFromWorld().entries().size());
+            plansArr.add(po);
+        });
+        root.add("plans", plansArr);
+
+        PlanLayoutEnricher enricher = planLayoutEnricher;
+        if (enricher != null && compiledView != null) {
+            try {
+                Map<String, Object> layout = enricher.enrich(compiledView, result);
+                if (layout != null && !layout.isEmpty()) {
+                    root.add("layout", prettyGson.toJsonTree(layout));
+                }
+            } catch (RuntimeException ignored) {
+                // Layout diagnostics are best-effort.
+            }
+        }
+
+        String json = prettyGson.toJson(root);
+        boolean shouldDump = m == Mode.always || result.status() != PlanningStatus.feasible;
+        Path dumped = shouldDump ? tryWriteTraceFile(ts, json) : null;
+        lastTrace.set(new TraceSnapshot(ts, targetSummary, result.status(), json, dumped));
+    }
+
     private static JsonObject buildRequestSection(
         PlanningRequest request,
         @Nullable ResolvedWorldView world,

@@ -30,6 +30,7 @@ public record DecisionAction(
     public enum ActionKind {
         confirmWorldSource,
         blockWorldSource,
+        banResource,
         setOwnedStock,
         confirmOwnedFacility,
         enableWormhole,
@@ -52,6 +53,20 @@ public record DecisionAction(
         return new DecisionAction(
             ActionKind.confirmWorldSource,
             "Mark world-obtainable: " + resource.displayId(),
+            resource,
+            null,
+            null,
+            null,
+            1L,
+            note
+        );
+    }
+
+    public static DecisionAction banResource(ComponentStackKey resource, String note) {
+        Objects.requireNonNull(resource, "resource");
+        return new DecisionAction(
+            ActionKind.banResource,
+            "Don't use: " + resource.displayId(),
             resource,
             null,
             null,
@@ -220,6 +235,12 @@ public record DecisionAction(
                             "Marked world-obtainable from blocker card: " + blocker.decisionId()
                         )
                     );
+                    options.add(
+                        banResource(
+                            fac,
+                            "Excluded facility from blocker card: " + blocker.decisionId()
+                        )
+                    );
                 }
             }
             case unreachableSourceScc -> {
@@ -239,6 +260,12 @@ public record DecisionAction(
                             "Declared stock from blocker card: " + blocker.decisionId()
                         )
                     );
+                    options.add(
+                        banResource(
+                            rep,
+                            "Excluded route from blocker card: " + blocker.decisionId()
+                        )
+                    );
                 }
             }
             case mandatoryBreederSeed -> {
@@ -255,6 +282,12 @@ public record DecisionAction(
                         confirmWorldSource(
                             seed,
                             "Marked starter seed world-obtainable: " + blocker.decisionId()
+                        )
+                    );
+                    options.add(
+                        banResource(
+                            seed,
+                            "Excluded breeder cycle from blocker card: " + blocker.decisionId()
                         )
                     );
                 }

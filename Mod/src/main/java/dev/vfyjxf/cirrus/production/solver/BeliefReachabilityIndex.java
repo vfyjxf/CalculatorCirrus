@@ -82,6 +82,7 @@ public final class BeliefReachabilityIndex {
     private final boolean[] worldSourceClass;
     private final double[] worldAcquisitionCost;
     private final boolean[] blockedWorldClass;
+    private final boolean[] bannedClass;
 
     /** Maps quotient recipe ID -> covering detected wormhole IDs (empty if not wormhole). */
     private final Map<Integer, List<String>> wormholeIdsByRecipe;
@@ -197,7 +198,16 @@ public final class BeliefReachabilityIndex {
             }
         }
 
-        // 4. Compute world-acquirable sources & acquisition costs.
+        // 4. Compute banned classes and world-acquirable sources & acquisition costs.
+        this.bannedClass = new boolean[classCount];
+        for (ComponentStackKey key : belief.bannedResources()) {
+            int resId = universe.resourceIdOf(key);
+            if (resId >= 0) {
+                int cid = graph.classIdOfResource(resId);
+                bannedClass[cid] = true;
+                ownedFacilityCount[cid] = 0;
+            }
+        }
         this.blockedWorldClass = new boolean[classCount];
         for (ComponentStackKey key : belief.blockedWorldSources()) {
             int resId = universe.resourceIdOf(key);
@@ -218,7 +228,7 @@ public final class BeliefReachabilityIndex {
                     continue;
                 }
                 int cid = graph.classIdOfResource(resId);
-                if (blockedWorldClass[cid]) {
+                if (blockedWorldClass[cid] || bannedClass[cid]) {
                     continue;
                 }
                 worldSourceClass[cid] = true;
@@ -232,6 +242,7 @@ public final class BeliefReachabilityIndex {
             // remain obtainable even when runtime LootTable pools are private.
             for (int cid = 0; cid < classCount; cid++) {
                 if (!blockedWorldClass[cid]
+                        && !bannedClass[cid]
                         && !worldSourceClass[cid]
                         && graph.classOf(cid).memberCount() == 1
                         && graph.producersOfClass(cid).length == 0) {
@@ -249,7 +260,7 @@ public final class BeliefReachabilityIndex {
                     continue;
                 }
                 int cid = graph.classIdOfResource(resId);
-                if (blockedWorldClass[cid]) {
+                if (blockedWorldClass[cid] || bannedClass[cid]) {
                     continue;
                 }
                 worldSourceClass[cid] = true;
@@ -277,6 +288,7 @@ public final class BeliefReachabilityIndex {
             boolean[] knuthRoots = model.creationValues().rootClass();
             for (int cid = 0; cid < classCount; cid++) {
                 if (!blockedWorldClass[cid]
+                        && !bannedClass[cid]
                         && !worldSourceClass[cid]
                         && (!hasNonSelfCoreProducer[cid] || knuthRoots[cid])) {
                     worldSourceClass[cid] = true;
@@ -289,7 +301,7 @@ public final class BeliefReachabilityIndex {
             int resId = universe.resourceIdOf(key);
             if (resId >= 0) {
                 int cid = graph.classIdOfResource(resId);
-                if (!blockedWorldClass[cid]) {
+                if (!blockedWorldClass[cid] && !bannedClass[cid]) {
                     worldSourceClass[cid] = true;
                     worldAcquisitionCost[cid] = Math.min(worldAcquisitionCost[cid], playerConfirmedWorldCost);
                 }
@@ -342,6 +354,10 @@ public final class BeliefReachabilityIndex {
         return worldSourceClass[classId];
     }
 
+    boolean isClassBanned(int classId) {
+        return bannedClass[classId];
+    }
+
     double worldAcquisitionCost(int classId) {
         return worldAcquisitionCost[classId];
     }
@@ -372,20 +388,82 @@ public final class BeliefReachabilityIndex {
 
     boolean isRecipeEligible(int quotientRecipeId, boolean allowSalvage, Set<String> extraEnabledWormholes) {
         RecipeRegime reg = model.regimeOf(quotientRecipeId);
+        if (reg == RecipeRegime.excludedNonCraftable || reg == RecipeRegime.thermodynamicAnomaly) {
+            return false;
+        }
+        QuotientRecipe qr = graph.recipeOf(quotientRecipeId);
+        if (recipeTouchesBannedClass(qr)) {
+            return false;
+        }
         return switch (reg) {
             case excludedNonCraftable, thermodynamicAnomaly -> false;
             case core, generator -> hasNonBannedBranch(quotientRecipeId);
             case stockOnlySalvage -> allowSalvage
                     && hasNonBannedBranch(quotientRecipeId)
-                    && allSlotsHaveOwnedStockMember(graph.recipeOf(quotientRecipeId));
+                    && allSlotsHaveOwnedStockMember(qr);
             case wormholeInfrastructure -> hasNonBannedBranch(quotientRecipeId)
                     && (wormholeEnabledRecipe[quotientRecipeId]
                             || matchesAnyWormhole(quotientRecipeId, extraEnabledWormholes));
         };
     }
 
+    private boolean recipeTouchesBannedClass(QuotientRecipe qr) {
+        if (belief.bannedResources().isEmpty()) {
+            return false;
+        }
+        for (QuotientOutputSlot out : qr.outputs()) {
+            if (bannedClass[out.classId()]) {
+                return true;
+            }
+        }
+        for (QuotientInputSlot slot : qr.inputs()) {
+            QuotientPoolHub hub = graph.poolHubOf(slot.hubId());
+            if (hub.isSingleton()) {
+                if (bannedClass[hub.memberClassIdsUnsafe()[0]]) {
+                    return true;
+                }
+            } else {
+                boolean anyAllowed = false;
+                for (int mc : hub.memberClassIdsUnsafe()) {
+                    if (!bannedClass[mc]) {
+                        anyAllowed = true;
+                        break;
+                    }
+                }
+                if (!anyAllowed) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
     boolean isBranchBanned(QuotientBranch branch) {
-        return belief.bannedRecipes().contains(branch.key());
+        if (belief.bannedRecipes().contains(branch.key())) {
+            return true;
+        }
+        if (belief.bannedResources().isEmpty()) {
+            return false;
+        }
+        int[] machs = machineClassesOf(branch);
+        if (machs.length > 0 && allClassesBanned(machs)) {
+            return true;
+        }
+        for (int[] cg : channelClassGroupsOf(branch)) {
+            if (cg.length > 0 && allClassesBanned(cg)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean allClassesBanned(int[] classes) {
+        for (int c : classes) {
+            if (!bannedClass[c]) {
+                return false;
+            }
+        }
+        return true;
     }
 
     /**
@@ -497,6 +575,9 @@ public final class BeliefReachabilityIndex {
         IntArrayList slowQueue = new IntArrayList(Math.min(classCount, 2048));
 
         for (int cid = 0; cid < classCount; cid++) {
+            if (bannedClass[cid]) {
+                continue;
+            }
             boolean seed = worldSourceClass[cid]
                     || ownedFacilityCount[cid] > 0
                     || (includeOwnedStock && ownedStockLattice[cid] > 0L);
@@ -702,16 +783,16 @@ public final class BeliefReachabilityIndex {
 
     private int findOwnedMachine(int[] machs) {
         for (int mc : machs) {
-            if (ownedFacilityCount[mc] > 0) {
+            if (!bannedClass[mc] && ownedFacilityCount[mc] > 0) {
                 return mc;
             }
         }
         return -1;
     }
 
-    private static int firstReachable(int[] classes, boolean[] reachable) {
+    private int firstReachable(int[] classes, boolean[] reachable) {
         for (int c : classes) {
-            if (reachable[c]) {
+            if (!bannedClass[c] && reachable[c]) {
                 return c;
             }
         }
@@ -771,15 +852,18 @@ public final class BeliefReachabilityIndex {
                     }
                     if (!hubReady) {
                         allInputsReachable = false;
-                        // Follow up to 4 cheapest candidates in this blocked hub into U.
-                        int limit = Math.min(4, hub.size());
-                        for (int k = 0; k < limit; k++) {
-                            int mc = hub.memberClassIdsUnsafe()[k];
-                            if (!baseReach[mc]) {
+                        // Follow up to 4 cheapest non-banned candidates in this blocked hub into U.
+                        int followed = 0;
+                        for (int mc : hub.memberClassIdsUnsafe()) {
+                            if (followed >= 4) {
+                                break;
+                            }
+                            if (!baseReach[mc] && !bannedClass[mc]) {
                                 preds.add(mc);
                                 if (unreachableSet.size() < maxUnreachExplore && unreachableSet.add(mc)) {
                                     bfs.add(mc);
                                 }
+                                followed++;
                             }
                         }
                     }
@@ -792,20 +876,24 @@ public final class BeliefReachabilityIndex {
                         }
                         int[] machs = machineClassesOf(br);
                         if (machs.length > 0 && !anyReachable(machs, baseReach)) {
-                            int mc = machs[0];
-                            preds.add(mc);
-                            facilityOnlyClasses.add(mc);
-                            if (unreachableSet.size() < maxUnreachExplore && unreachableSet.add(mc)) {
-                                bfs.add(mc);
+                            int mc = firstNonBanned(machs);
+                            if (mc >= 0) {
+                                preds.add(mc);
+                                facilityOnlyClasses.add(mc);
+                                if (unreachableSet.size() < maxUnreachExplore && unreachableSet.add(mc)) {
+                                    bfs.add(mc);
+                                }
                             }
                         }
                         for (int[] cg : reusableCatalystGroupsOf(br)) {
                             if (!anyReachable(cg, baseReach)) {
-                                int cc = cg[0];
-                                preds.add(cc);
-                                facilityOnlyClasses.add(cc);
-                                if (unreachableSet.size() < maxUnreachExplore && unreachableSet.add(cc)) {
-                                    bfs.add(cc);
+                                int cc = firstNonBanned(cg);
+                                if (cc >= 0) {
+                                    preds.add(cc);
+                                    facilityOnlyClasses.add(cc);
+                                    if (unreachableSet.size() < maxUnreachExplore && unreachableSet.add(cc)) {
+                                        bfs.add(cc);
+                                    }
                                 }
                             }
                         }
@@ -950,9 +1038,18 @@ public final class BeliefReachabilityIndex {
         return false;
     }
 
-    private static boolean anyReachable(int[] classes, boolean[] reachable) {
+    private int firstNonBanned(int[] classes) {
         for (int c : classes) {
-            if (reachable[c]) {
+            if (!bannedClass[c]) {
+                return c;
+            }
+        }
+        return -1;
+    }
+
+    private boolean anyReachable(int[] classes, boolean[] reachable) {
+        for (int c : classes) {
+            if (!bannedClass[c] && reachable[c]) {
                 return true;
             }
         }

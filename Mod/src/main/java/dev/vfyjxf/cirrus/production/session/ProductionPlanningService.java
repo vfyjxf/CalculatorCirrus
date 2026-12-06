@@ -1,5 +1,7 @@
 package dev.vfyjxf.cirrus.production.session;
 
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
@@ -8,6 +10,7 @@ import dev.vfyjxf.cirrus.api.planning.context.OwnedMachineGroup;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningContext;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
+import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.human.AnswerPromptFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.ApplyRulesFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.DecisionOption;
@@ -45,6 +48,7 @@ import dev.vfyjxf.cirrus.api.planning.service.PlanningService;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningSession;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningStatus;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.planning.engine.PlanningTraceRecorder;
 import dev.vfyjxf.cirrus.production.algebra.AnalyzedProductionModel;
 import dev.vfyjxf.cirrus.production.belief.BeliefProvenance;
 import dev.vfyjxf.cirrus.production.belief.ProductionBeliefSnapshot;
@@ -92,6 +96,7 @@ public final class ProductionPlanningService implements PlanningService {
     private final UnifiedProductionSolver solver = new UnifiedProductionSolver();
     private final PlanMaterializer materializer = new PlanMaterializer();
     private final @Nullable ProductionRuntimeHost telemetrySink;
+    private final @Nullable CompiledRecipeGraph compiledView;
     private volatile @Nullable CachedReachability cachedReachability;
 
     private record CachedReachability(
@@ -101,7 +106,15 @@ public final class ProductionPlanningService implements PlanningService {
     ) {}
 
     public ProductionPlanningService(AnalyzedProductionModel model, ProductionBeliefStore sharedBeliefStore) {
-        this(model, sharedBeliefStore, new PureJavaMipBackend(), ProductionRuntimeHost.shared());
+        this(model, sharedBeliefStore, new PureJavaMipBackend(), ProductionRuntimeHost.shared(), null);
+    }
+
+    public ProductionPlanningService(
+        AnalyzedProductionModel model,
+        ProductionBeliefStore sharedBeliefStore,
+        @Nullable CompiledRecipeGraph compiledView
+    ) {
+        this(model, sharedBeliefStore, new PureJavaMipBackend(), ProductionRuntimeHost.shared(), compiledView);
     }
 
     public ProductionPlanningService(
@@ -110,10 +123,21 @@ public final class ProductionPlanningService implements PlanningService {
         SolverBackend backend,
         @Nullable ProductionRuntimeHost telemetrySink
     ) {
+        this(model, sharedBeliefStore, backend, telemetrySink, null);
+    }
+
+    public ProductionPlanningService(
+        AnalyzedProductionModel model,
+        ProductionBeliefStore sharedBeliefStore,
+        SolverBackend backend,
+        @Nullable ProductionRuntimeHost telemetrySink,
+        @Nullable CompiledRecipeGraph compiledView
+    ) {
         this.model = Objects.requireNonNull(model, "model");
         this.sharedBeliefStore = Objects.requireNonNull(sharedBeliefStore, "sharedBeliefStore");
         this.backend = Objects.requireNonNull(backend, "backend");
         this.telemetrySink = telemetrySink;
+        this.compiledView = compiledView;
     }
 
     @Override
@@ -145,7 +169,142 @@ public final class ProductionPlanningService implements PlanningService {
         if (telemetrySink != null) {
             telemetrySink.recordLatestPlan(plan);
         }
-        return adaptToPlanningResult(plan);
+        AdaptedSolve adapted = adaptToPlanningResult(plan);
+        if (PlanningTraceRecorder.mode() != PlanningTraceRecorder.Mode.off) {
+            PlanningTraceRecorder.recordExternal(
+                request,
+                adapted.result(),
+                buildTracePayload(belief, flow, plan),
+                compiledView
+            );
+        }
+        return adapted;
+    }
+
+    private JsonObject buildTracePayload(
+        ProductionBeliefSnapshot belief,
+        SolvedFlowResult flow,
+        MaterializedProductionPlan plan
+    ) {
+        JsonObject root = new JsonObject();
+        root.addProperty("engine", "production_v2");
+
+        JsonObject modelObj = new JsonObject();
+        modelObj.addProperty("rawResources", model.universe().resourceCount());
+        modelObj.addProperty("quotientClasses", model.quotientGraph().classCount());
+        modelObj.addProperty("rawRecipes", model.universe().recipeCount());
+        modelObj.addProperty("quotientRecipes", model.quotientGraph().recipeCount());
+        modelObj.addProperty("worldTruthSources", model.universe().worldTruth().worldSources().size());
+        modelObj.addProperty("completeWorldTruth", model.universe().metadataAvailability().hasWorldTruth());
+        modelObj.addProperty("wormholeSystems", model.wormholeAnalysis().detectedWormholes().size());
+        modelObj.addProperty("mandatoryBreeders", model.conservationAnalysis().mandatoryBreederSccs().size());
+        modelObj.addProperty("thermoAnomalies", model.conservationAnalysis().findings().size());
+        root.add("model", modelObj);
+
+        JsonObject beliefObj = new JsonObject();
+        beliefObj.addProperty("ownedStockCount", belief.ownedStock().size());
+        beliefObj.addProperty("ownedFacilityCount", belief.ownedFacilities().size());
+        beliefObj.addProperty("confirmedWorldSources", belief.confirmedWorldSources().size());
+        beliefObj.addProperty("blockedWorldSources", belief.blockedWorldSources().size());
+        beliefObj.addProperty("bannedResources", belief.bannedResources().size());
+        beliefObj.addProperty("enabledWormholes", belief.enabledWormholeIds().size());
+        beliefObj.addProperty("bannedRecipes", belief.bannedRecipes().size());
+        beliefObj.addProperty("pinnedRecipes", belief.pinnedRecipes().size());
+        if (!belief.bannedResources().isEmpty()) {
+            JsonArray bannedArr = new JsonArray();
+            for (ComponentStackKey key : belief.bannedResources()) {
+                bannedArr.add(key.displayId());
+            }
+            beliefObj.add("bannedResourceIds", bannedArr);
+        }
+        root.add("belief", beliefObj);
+
+        SolvedFlowResult.SolveTelemetry t = flow.telemetry();
+        JsonObject solverObj = new JsonObject();
+        solverObj.addProperty("status", flow.status().name());
+        solverObj.addProperty("detail", flow.detail());
+        solverObj.addProperty("backendId", t.backendId());
+        if (Double.isFinite(flow.objectiveValue())) {
+            solverObj.addProperty("objective", flow.objectiveValue());
+        }
+        solverObj.addProperty("totalMicros", t.totalMicros());
+        solverObj.addProperty("reachabilityMicros", t.reachabilityMicros());
+        solverObj.addProperty("phaseAMicros", t.phaseAMicros());
+        solverObj.addProperty("pricingMicros", t.pricingMicros());
+        solverObj.addProperty("phaseBMipMicros", t.phaseBMipMicros());
+        solverObj.addProperty("rmpRows", t.rmpRows());
+        solverObj.addProperty("rmpCols", t.rmpCols());
+        solverObj.addProperty("rmpBinaryVars", t.rmpBinaryVars());
+        solverObj.addProperty("pricingRounds", t.pricingRounds());
+        solverObj.addProperty("pricedColumnsAdded", t.pricedColumnsAdded());
+        solverObj.addProperty("totalLpSolves", t.totalLpSolves());
+        solverObj.addProperty("totalSimplexPivots", t.totalSimplexPivots());
+        solverObj.addProperty("irlpRounds", t.irlpRounds());
+        solverObj.addProperty("branchNodesExplored", t.branchNodesExplored());
+        solverObj.addProperty("maxLpConservationResidual", t.maxLpConservationResidual());
+        root.add("solver", solverObj);
+
+        ConservationAudit audit = plan.conservationAudit();
+        JsonObject consObj = new JsonObject();
+        consObj.addProperty("transientExactConserved", audit.transientExactConserved());
+        consObj.addProperty("maxTransientError", audit.maxTransientError());
+        consObj.addProperty("steadyConserved", audit.steadyConserved());
+        consObj.addProperty("maxSteadyResidual", audit.maxSteadyResidual());
+        root.add("conservation", consObj);
+
+        JsonObject summaryObj = new JsonObject();
+        summaryObj.addProperty("transientSteps", plan.transientSteps().size());
+        summaryObj.addProperty("newFacilitiesToBuild", plan.newFacilitiesToBuild().size());
+        summaryObj.addProperty("worldResourcesAcquired", plan.worldResourcesAcquired().size());
+        summaryObj.addProperty("assumedResources", plan.assumedResources().size());
+        summaryObj.addProperty("blockerCount", plan.blockerDecisions().size());
+        root.add("planSummary", summaryObj);
+
+        if (!plan.blockerDecisions().isEmpty()) {
+            JsonArray blockersArr = new JsonArray();
+            for (BlockerDecision bd : plan.blockerDecisions()) {
+                JsonObject bo = new JsonObject();
+                bo.addProperty("decisionId", bd.decisionId());
+                bo.addProperty("kind", bd.kind().name());
+                bo.addProperty("summary", bd.summary());
+                if (bd.wormholeId() != null) {
+                    bo.addProperty("wormholeId", bd.wormholeId());
+                }
+                bo.addProperty("assumedMacroAmount", bd.assumedMacroAmount());
+                JsonArray invArr = new JsonArray();
+                for (ComponentStackKey k : bd.involvedResources()) {
+                    invArr.add(k.displayId());
+                }
+                bo.add("involvedResources", invArr);
+                blockersArr.add(bo);
+            }
+            root.add("blockers", blockersArr);
+        }
+
+        if (!plan.assumedResources().isEmpty()) {
+            JsonObject assumedObj = new JsonObject();
+            int count = 0;
+            for (Map.Entry<ComponentStackKey, Long> e : plan.assumedResources().entrySet()) {
+                if (count++ >= 32) {
+                    break;
+                }
+                assumedObj.addProperty(e.getKey().displayId(), e.getValue());
+            }
+            root.add("assumedResourcesSample", assumedObj);
+        }
+
+        if (!plan.newFacilitiesToBuild().isEmpty()) {
+            JsonArray facArr = new JsonArray();
+            int count = 0;
+            for (ComponentStackKey k : plan.newFacilitiesToBuild()) {
+                if (count++ >= 32) {
+                    break;
+                }
+                facArr.add(k.displayId());
+            }
+            root.add("newFacilitiesSample", facArr);
+        }
+        return root;
     }
 
     private BeliefReachabilityIndex getOrBuildReachability(ProductionBeliefSnapshot belief, boolean allowSalvage) {
@@ -218,12 +377,14 @@ public final class ProductionPlanningService implements PlanningService {
             if (rr.treatAsFreeBaseSource() || rr.strength() == RuleStrength.hardPin) {
                 b.confirmWorldSource(rr.resource());
             } else if (rr.strength() == RuleStrength.hardBan) {
-                b.blockWorldSource(rr.resource());
+                b.banResource(rr.resource());
             }
         } else if (rule instanceof MachineRule mr) {
             mr.machine().contentKey().ifPresent(k -> {
                 if (mr.strength() == RuleStrength.hardPin || mr.strength() == RuleStrength.softPrefer) {
                     b.putOwnedFacilityCount(k, 1);
+                } else if (mr.strength() == RuleStrength.hardBan) {
+                    b.banResource(k);
                 }
             });
         } else if (rule instanceof SystemRule sr) {
@@ -510,7 +671,7 @@ public final class ProductionPlanningService implements PlanningService {
                         opts.add(
                             new DecisionOption(
                                 "world_source",
-                                "Mark world-obtainable",
+                                "World-obtainable: " + fac.displayId(),
                                 CostVector.zero,
                                 List.of(
                                     new ResourceRule(
@@ -519,6 +680,22 @@ public final class ProductionPlanningService implements PlanningService {
                                         RuleStrength.hardPin,
                                         fac,
                                         true
+                                    )
+                                )
+                            )
+                        );
+                        opts.add(
+                            new DecisionOption(
+                                "ban_facility",
+                                "Don't use facility: " + fac.displayId(),
+                                CostVector.zero,
+                                List.of(
+                                    new MachineRule(
+                                        "ban_fac:" + fac.displayId(),
+                                        GuidanceScope.worldSave,
+                                        RuleStrength.hardBan,
+                                        me,
+                                        false
                                     )
                                 )
                             )
@@ -545,6 +722,26 @@ public final class ProductionPlanningService implements PlanningService {
                                 CostVector.zero,
                                 List.of(),
                                 Optional.of(new OverrideStockFeedback(rep, qty))
+                            )
+                        );
+                        List<GuidanceRule> banRules = new ArrayList<>(bd.involvedResources().size());
+                        for (ComponentStackKey key : bd.involvedResources()) {
+                            banRules.add(
+                                new ResourceRule(
+                                    "ban:" + key.displayId(),
+                                    GuidanceScope.worldSave,
+                                    RuleStrength.hardBan,
+                                    key,
+                                    false
+                                )
+                            );
+                        }
+                        opts.add(
+                            new DecisionOption(
+                                "ban_resource",
+                                "Don't use: " + rep.displayId(),
+                                CostVector.zero,
+                                List.copyOf(banRules)
                             )
                         );
                     }
@@ -716,12 +913,20 @@ public final class ProductionPlanningService implements PlanningService {
 
         private void persistRulesToSharedBeliefs(List<GuidanceRule> rules) {
             for (GuidanceRule r : rules) {
-                if (r instanceof ResourceRule rr && rr.treatAsFreeBaseSource()) {
-                    sharedBeliefStore.confirmWorldSource(
-                        rr.resource(),
-                        BeliefProvenance.playerConfirmed,
-                        "Confirmed via decision card"
-                    );
+                if (r instanceof ResourceRule rr) {
+                    if (rr.treatAsFreeBaseSource() || rr.strength() == RuleStrength.hardPin) {
+                        sharedBeliefStore.confirmWorldSource(
+                            rr.resource(),
+                            BeliefProvenance.playerConfirmed,
+                            "Confirmed via decision card"
+                        );
+                    } else if (rr.strength() == RuleStrength.hardBan) {
+                        sharedBeliefStore.banResource(
+                            rr.resource(),
+                            BeliefProvenance.playerConfirmed,
+                            "Excluded via decision card"
+                        );
+                    }
                 } else if (r instanceof SystemRule sr && sr.optInEnabled()) {
                     sharedBeliefStore.enableWormhole(
                         sr.systemId().toString(),
@@ -735,14 +940,22 @@ public final class ProductionPlanningService implements PlanningService {
                         "Enabled via decision card"
                     );
                 } else if (r instanceof MachineRule mr) {
-                    mr.machine().contentKey().ifPresent(
-                        k -> sharedBeliefStore.confirmOwnedFacility(
-                            k,
-                            1,
-                            BeliefProvenance.playerConfirmed,
-                            "Confirmed via decision card"
-                        )
-                    );
+                    mr.machine().contentKey().ifPresent(k -> {
+                        if (mr.strength() == RuleStrength.hardBan) {
+                            sharedBeliefStore.banResource(
+                                k,
+                                BeliefProvenance.playerConfirmed,
+                                "Excluded facility via decision card"
+                            );
+                        } else if (mr.strength() == RuleStrength.hardPin || mr.strength() == RuleStrength.softPrefer) {
+                            sharedBeliefStore.confirmOwnedFacility(
+                                k,
+                                1,
+                                BeliefProvenance.playerConfirmed,
+                                "Confirmed via decision card"
+                            );
+                        }
+                    });
                 }
             }
         }

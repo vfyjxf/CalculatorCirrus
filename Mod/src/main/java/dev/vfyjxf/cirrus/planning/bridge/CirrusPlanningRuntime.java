@@ -294,7 +294,19 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
             );
             PlanningService service = new ProductionPlanningService(
                 productionModel,
-                productionHost.sharedBeliefStore()
+                productionHost.sharedBeliefStore(),
+                graph
+            );
+            logger.info(
+                "Published Production v2 model: resources={}->{} classes, recipes={}->{}, worldTruth={} (complete={}), wormholes={}, anomalies={}",
+                productionModel.universe().resourceCount(),
+                productionModel.quotientGraph().classCount(),
+                productionModel.universe().recipeCount(),
+                productionModel.quotientGraph().recipeCount(),
+                productionModel.universe().worldTruth().worldSources().size(),
+                productionModel.universe().metadataAvailability().hasWorldTruth(),
+                productionModel.wormholeAnalysis().detectedWormholes().size(),
+                productionModel.conservationAnalysis().findings().size()
             );
             PlanningContextFactory factory = new PlanningContextFactory(graph);
             PublishedSnapshot snapshot = new PublishedSnapshot(
