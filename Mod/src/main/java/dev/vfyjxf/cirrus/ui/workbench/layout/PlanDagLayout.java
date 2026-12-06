@@ -332,16 +332,117 @@ public final class PlanDagLayout {
                 }
             }
         }
-        for (String stepId : byId.keySet()) {
-            if (!layers.containsKey(stepId)) {
-                int layer = 0;
-                for (String dep : preds.getOrDefault(stepId, List.of())) {
-                    if (layers.containsKey(dep)) {
-                        layer = Math.max(layer, layers.get(dep) + 1);
+        if (layers.size() == byId.size()) {
+            return layers;
+        }
+        // Exact Tarjan SCC condensation-DAG longest-path layering fallback when a plan contains any
+        // feedback cycle: guarantees every downstream target node is still placed strictly after all
+        // upstream SCCs instead of collapsing into early layers in arbitrary map iteration order.
+        List<String> ids = new ArrayList<>(byId.keySet());
+        int n = ids.size();
+        Object2IntOpenHashMap<String> idxOf = new Object2IntOpenHashMap<>(n * 2);
+        idxOf.defaultReturnValue(-1);
+        for (int i = 0; i < n; i++) {
+            idxOf.put(ids.get(i), i);
+        }
+        int[] dfn = new int[n];
+        Arrays.fill(dfn, -1);
+        int[] low = new int[n];
+        boolean[] onStack = new boolean[n];
+        int[] stack = new int[n];
+        int[] sccOf = new int[n];
+        Arrays.fill(sccOf, -1);
+        int[] dfsNode = new int[n];
+        int[] dfsEdge = new int[n];
+        int sTop = 0;
+        int nextDfn = 0;
+        int sccCount = 0;
+        for (int start = 0; start < n; start++) {
+            if (dfn[start] >= 0) {
+                continue;
+            }
+            int dTop = 0;
+            dfsNode[0] = start;
+            dfsEdge[0] = 0;
+            dfn[start] = low[start] = nextDfn++;
+            stack[sTop++] = start;
+            onStack[start] = true;
+            while (dTop >= 0) {
+                int u = dfsNode[dTop];
+                List<String> outs = succs.getOrDefault(ids.get(u), List.of());
+                int ei = dfsEdge[dTop];
+                if (ei < outs.size()) {
+                    dfsEdge[dTop] = ei + 1;
+                    int w = idxOf.getInt(outs.get(ei));
+                    if (w < 0) {
+                        continue;
+                    }
+                    if (dfn[w] < 0) {
+                        dfn[w] = low[w] = nextDfn++;
+                        stack[sTop++] = w;
+                        onStack[w] = true;
+                        dTop++;
+                        dfsNode[dTop] = w;
+                        dfsEdge[dTop] = 0;
+                    } else if (onStack[w] && dfn[w] < low[u]) {
+                        low[u] = dfn[w];
+                    }
+                } else {
+                    if (low[u] == dfn[u]) {
+                        int sid = sccCount++;
+                        while (true) {
+                            int w = stack[--sTop];
+                            onStack[w] = false;
+                            sccOf[w] = sid;
+                            if (w == u) {
+                                break;
+                            }
+                        }
+                    }
+                    dTop--;
+                    if (dTop >= 0) {
+                        int p = dfsNode[dTop];
+                        if (low[u] < low[p]) {
+                            low[p] = low[u];
+                        }
                     }
                 }
-                layers.put(stepId, layer);
             }
+        }
+
+        // Tarjan emits SCCs in reverse topological order (sinks = 0, sources = sccCount - 1).
+        int[] sccLayer = new int[sccCount];
+        for (int sid = sccCount - 1; sid >= 0; sid--) {
+            sccLayer[sid] = 0;
+        }
+        // Build per-SCC predecessor max in topological order (sid = sccCount - 1 down to 0).
+        @SuppressWarnings("unchecked")
+        List<Integer>[] membersByScc = new List[sccCount];
+        for (int i = 0; i < n; i++) {
+            int sid = sccOf[i];
+            if (membersByScc[sid] == null) {
+                membersByScc[sid] = new ArrayList<>(2);
+            }
+            membersByScc[sid].add(i);
+        }
+        for (int sid = sccCount - 1; sid >= 0; sid--) {
+            int maxPred = -1;
+            List<Integer> mems = membersByScc[sid];
+            if (mems != null) {
+                for (int u : mems) {
+                    for (String dep : preds.getOrDefault(ids.get(u), List.of())) {
+                        int du = idxOf.getInt(dep);
+                        if (du >= 0 && sccOf[du] != sid) {
+                            maxPred = Math.max(maxPred, sccLayer[sccOf[du]]);
+                        }
+                    }
+                }
+            }
+            sccLayer[sid] = maxPred + 1;
+        }
+        layers.clear();
+        for (int i = 0; i < n; i++) {
+            layers.put(ids.get(i), sccLayer[sccOf[i]]);
         }
         return layers;
     }

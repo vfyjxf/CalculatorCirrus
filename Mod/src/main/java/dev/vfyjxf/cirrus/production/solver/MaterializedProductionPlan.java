@@ -27,8 +27,21 @@ public final class MaterializedProductionPlan {
         Map<ComponentStackKey, Long> inputs,
         Map<ComponentStackKey, Long> outputs,
         @Nullable ComponentStackKey requiredMachine,
+        List<ComponentStackKey> requiredCatalysts,
         boolean internalQuotientConversion
     ) {
+        public TransientStep(
+            CompiledRecipeKey recipeKey,
+            Namespace systemId,
+            long batches,
+            Map<ComponentStackKey, Long> inputs,
+            Map<ComponentStackKey, Long> outputs,
+            @Nullable ComponentStackKey requiredMachine,
+            boolean internalQuotientConversion
+        ) {
+            this(recipeKey, systemId, batches, inputs, outputs, requiredMachine, List.of(), internalQuotientConversion);
+        }
+
         public TransientStep {
             Objects.requireNonNull(recipeKey, "recipeKey");
             Objects.requireNonNull(systemId, "systemId");
@@ -37,6 +50,7 @@ public final class MaterializedProductionPlan {
             }
             inputs = Collections.unmodifiableMap(new LinkedHashMap<>(inputs));
             outputs = Collections.unmodifiableMap(new LinkedHashMap<>(outputs));
+            requiredCatalysts = List.copyOf(requiredCatalysts);
         }
     }
 

@@ -65,6 +65,8 @@ public final class SolvedFlowResult {
     private final List<BlockerDecision> blockerDecisions;
     private final SolveTelemetry telemetry;
     private final String detail;
+    private final Map<BranchKey, List<Integer>> branchCatalystClasses;
+    private final Map<BranchKey, Integer> branchPrimaryFacilityClasses;
 
     public SolvedFlowResult(
         Status status,
@@ -87,6 +89,101 @@ public final class SolvedFlowResult {
         SolveTelemetry telemetry,
         String detail
     ) {
+        this(
+            status,
+            objectiveValue,
+            transientBranchBatches,
+            transientHubTransfers,
+            transientStockUsed,
+            transientWorldAcquired,
+            transientAssumed,
+            transientSurplus,
+            builtFacilityClasses,
+            steadyBranchRates,
+            steadyHubTransferRates,
+            steadyWorldRates,
+            steadyAssumedRates,
+            steadySurplusRates,
+            steadyMachineCounts,
+            durationUnknownMachineClasses,
+            blockerDecisions,
+            telemetry,
+            detail,
+            Map.of(),
+            Map.of()
+        );
+    }
+
+    public SolvedFlowResult(
+        Status status,
+        double objectiveValue,
+        Map<BranchKey, Double> transientBranchBatches,
+        Map<HubTransferKey, Double> transientHubTransfers,
+        Map<Integer, Double> transientStockUsed,
+        Map<Integer, Double> transientWorldAcquired,
+        Map<Integer, Double> transientAssumed,
+        Map<Integer, Double> transientSurplus,
+        Set<Integer> builtFacilityClasses,
+        Map<BranchKey, Double> steadyBranchRates,
+        Map<HubTransferKey, Double> steadyHubTransferRates,
+        Map<Integer, Double> steadyWorldRates,
+        Map<Integer, Double> steadyAssumedRates,
+        Map<Integer, Double> steadySurplusRates,
+        Map<Integer, Double> steadyMachineCounts,
+        Set<Integer> durationUnknownMachineClasses,
+        List<BlockerDecision> blockerDecisions,
+        SolveTelemetry telemetry,
+        String detail,
+        Map<BranchKey, List<Integer>> branchCatalystClasses
+    ) {
+        this(
+            status,
+            objectiveValue,
+            transientBranchBatches,
+            transientHubTransfers,
+            transientStockUsed,
+            transientWorldAcquired,
+            transientAssumed,
+            transientSurplus,
+            builtFacilityClasses,
+            steadyBranchRates,
+            steadyHubTransferRates,
+            steadyWorldRates,
+            steadyAssumedRates,
+            steadySurplusRates,
+            steadyMachineCounts,
+            durationUnknownMachineClasses,
+            blockerDecisions,
+            telemetry,
+            detail,
+            branchCatalystClasses,
+            Map.of()
+        );
+    }
+
+    public SolvedFlowResult(
+        Status status,
+        double objectiveValue,
+        Map<BranchKey, Double> transientBranchBatches,
+        Map<HubTransferKey, Double> transientHubTransfers,
+        Map<Integer, Double> transientStockUsed,
+        Map<Integer, Double> transientWorldAcquired,
+        Map<Integer, Double> transientAssumed,
+        Map<Integer, Double> transientSurplus,
+        Set<Integer> builtFacilityClasses,
+        Map<BranchKey, Double> steadyBranchRates,
+        Map<HubTransferKey, Double> steadyHubTransferRates,
+        Map<Integer, Double> steadyWorldRates,
+        Map<Integer, Double> steadyAssumedRates,
+        Map<Integer, Double> steadySurplusRates,
+        Map<Integer, Double> steadyMachineCounts,
+        Set<Integer> durationUnknownMachineClasses,
+        List<BlockerDecision> blockerDecisions,
+        SolveTelemetry telemetry,
+        String detail,
+        Map<BranchKey, List<Integer>> branchCatalystClasses,
+        Map<BranchKey, Integer> branchPrimaryFacilityClasses
+    ) {
         this.status = Objects.requireNonNull(status, "status");
         this.objectiveValue = objectiveValue;
         this.transientBranchBatches = Collections.unmodifiableMap(new LinkedHashMap<>(transientBranchBatches));
@@ -106,6 +203,20 @@ public final class SolvedFlowResult {
         this.blockerDecisions = List.copyOf(blockerDecisions);
         this.telemetry = Objects.requireNonNull(telemetry, "telemetry");
         this.detail = Objects.requireNonNull(detail, "detail");
+        Map<BranchKey, List<Integer>> catCopy = new LinkedHashMap<>(branchCatalystClasses.size());
+        for (Map.Entry<BranchKey, List<Integer>> e : branchCatalystClasses.entrySet()) {
+            catCopy.put(e.getKey(), List.copyOf(e.getValue()));
+        }
+        this.branchCatalystClasses = Collections.unmodifiableMap(catCopy);
+        this.branchPrimaryFacilityClasses = Collections.unmodifiableMap(new LinkedHashMap<>(branchPrimaryFacilityClasses));
+    }
+
+    public Map<BranchKey, List<Integer>> branchCatalystClasses() {
+        return branchCatalystClasses;
+    }
+
+    public Map<BranchKey, Integer> branchPrimaryFacilityClasses() {
+        return branchPrimaryFacilityClasses;
     }
 
     public Status status() {

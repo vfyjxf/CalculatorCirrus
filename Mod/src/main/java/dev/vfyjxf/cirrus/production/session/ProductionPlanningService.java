@@ -506,14 +506,33 @@ public final class ProductionPlanningService implements PlanningService {
             primaryProducerByRes.putIfAbsent(e.getKey(), stepId);
         }
 
+        RecipeUniverse universe = model.universe();
         List<TransientStep> tSteps = plan.transientSteps();
         String[] craftStepIds = new String[tSteps.size()];
         for (int i = 0; i < tSteps.size(); i++) {
             String stepId = "craft_" + i;
             craftStepIds[i] = stepId;
-            for (ComponentStackKey outKey : tSteps.get(i).outputs().keySet()) {
-                craftProducersByRes.computeIfAbsent(outKey, k -> new ArrayList<>(2)).add(stepId);
-                primaryProducerByRes.put(outKey, stepId);
+            TransientStep ts = tSteps.get(i);
+            UniverseRecipe ur = universe.recipeByKey(ts.recipeKey());
+            Set<ComponentStackKey> pureContainerReturns = null;
+            if (ur != null && !ur.containerReturns().isEmpty()) {
+                pureContainerReturns = new LinkedHashSet<>(ur.containerReturns().size() * 2);
+                for (RecipeUniverse.ContainerReturnSlot ret : ur.containerReturns()) {
+                    pureContainerReturns.add(universe.resourceOf(ret.resourceId()));
+                }
+                for (RecipeUniverse.ProducedOutputSlot out : ur.outputs()) {
+                    pureContainerReturns.remove(universe.resourceOf(out.resourceId()));
+                }
+            }
+            for (ComponentStackKey outKey : ts.outputs().keySet()) {
+                if (pureContainerReturns != null && pureContainerReturns.contains(outKey)) {
+                    // Pure crafting remainder (e.g. empty bucket / glass bottle): do NOT index as a
+                    // primary causal producer so bucket-filling steps never depend backwards on their consumers!
+                    primaryProducerByRes.putIfAbsent(outKey, stepId);
+                } else {
+                    craftProducersByRes.computeIfAbsent(outKey, k -> new ArrayList<>(2)).add(stepId);
+                    primaryProducerByRes.put(outKey, stepId);
+                }
             }
         }
 
@@ -548,7 +567,10 @@ public final class ProductionPlanningService implements PlanningService {
             );
         }
 
-        RecipeUniverse universe = model.universe();
+        Map<String, Integer> craftIndexById = new HashMap<>(tSteps.size() * 2);
+        for (int i = 0; i < craftStepIds.length; i++) {
+            craftIndexById.put(craftStepIds[i], i);
+        }
         List<CraftStep> craftSteps = new ArrayList<>(tSteps.size());
         for (int i = 0; i < tSteps.size(); i++) {
             TransientStep ts = tSteps.get(i);
@@ -557,9 +579,23 @@ public final class ProductionPlanningService implements PlanningService {
             for (ComponentStackKey inKey : ts.inputs().keySet()) {
                 List<String> cProds = craftProducersByRes.get(inKey);
                 if (cProds != null) {
+                    // Wire every valid craft producer of inKey (including intra-class quotient conversions
+                    // appended after the main loop so e.g. gold_ingot_from_nuggets never floats as a sink).
+                    boolean addedEarlier = false;
                     for (String p : cProds) {
-                        if (!p.equals(stepId)) {
-                            deps.add(p);
+                        int pIdx = craftIndexById.getOrDefault(p, -1);
+                        if (pIdx >= 0 && (pIdx < i || tSteps.get(pIdx).internalQuotientConversion())) {
+                            if (!p.equals(stepId)) {
+                                deps.add(p);
+                                addedEarlier = true;
+                            }
+                        }
+                    }
+                    if (!addedEarlier) {
+                        for (String p : cProds) {
+                            if (!p.equals(stepId)) {
+                                deps.add(p);
+                            }
                         }
                     }
                 }
@@ -573,10 +609,11 @@ public final class ProductionPlanningService implements PlanningService {
             Map<Integer, ComponentStackKey> catalystBindings = buildCatalystBindings(
                 ur,
                 universe,
+                ts.requiredCatalysts(),
                 facProvisionStepByKey
             );
             // Wire every non-consumed catalyst / channel facility used by this recipe to its ProvisionMachineStep
-            // so catalyst provisioning cards (e.g. ultimate_catalyst, cooking_pot, dragon_egg) connect cleanly!
+            // (using the exact catalyst resolved by the solver so tiered catalyst pools align 1:1 with zero cycles!).
             for (ComponentStackKey catKey : catalystBindings.values()) {
                 String catProv = facProvisionStepByKey.get(catKey);
                 if (catProv != null) {
@@ -586,6 +623,12 @@ public final class ProductionPlanningService implements PlanningService {
                     if (catProd != null && !catProd.equals(stepId)) {
                         deps.add(catProd);
                     }
+                }
+            }
+            for (ComponentStackKey catKey : ts.requiredCatalysts()) {
+                String catProv = facProvisionStepByKey.get(catKey);
+                if (catProv != null) {
+                    deps.add(catProv);
                 }
             }
             Optional<MachineEntry> chosenMachine = Optional.empty();
@@ -752,12 +795,74 @@ public final class ProductionPlanningService implements PlanningService {
                 }
             }
         }
+        if (placed.size() == rawSteps.size()) {
+            return ordered;
+        }
+        // If any rare feedback edge remained (e.g. mandatory breeder loop or budget-capped causal cut),
+        // place remaining steps and strip ONLY strict DFS back-edges from dependsOnStepIds so the
+        // emitted ProductionPlan is guaranteed 100% acyclic for UI DAG layering!
         for (PlanStep s : rawSteps) {
             if (placed.add(s.stepId())) {
                 ordered.add(s);
             }
         }
-        return ordered;
+        Map<String, Integer> pos = new HashMap<>(ordered.size() * 2);
+        for (int i = 0; i < ordered.size(); i++) {
+            pos.put(ordered.get(i).stepId(), i);
+        }
+        List<PlanStep> acyclic = new ArrayList<>(ordered.size());
+        for (int i = 0; i < ordered.size(); i++) {
+            PlanStep s = ordered.get(i);
+            boolean anyBack = false;
+            for (String dep : s.dependsOnStepIds()) {
+                Integer dp = pos.get(dep);
+                if (dp != null && dp >= i) {
+                    anyBack = true;
+                    break;
+                }
+            }
+            if (!anyBack) {
+                acyclic.add(s);
+            } else {
+                List<String> cleanDeps = new ArrayList<>(s.dependsOnStepIds().size());
+                for (String dep : s.dependsOnStepIds()) {
+                    Integer dp = pos.get(dep);
+                    if (dp != null && dp < i) {
+                        cleanDeps.add(dep);
+                    }
+                }
+                acyclic.add(withFilteredDeps(s, cleanDeps));
+            }
+        }
+        return acyclic;
+    }
+
+    private static PlanStep withFilteredDeps(PlanStep step, List<String> cleanDeps) {
+        if (step instanceof CraftStep cs) {
+            return new CraftStep(
+                cs.stepId(),
+                cleanDeps,
+                cs.recipeKey(),
+                cs.batches(),
+                cs.chosenMachine(),
+                cs.executedByAutomation(),
+                cs.slotBindings(),
+                cs.catalystBindings(),
+                cs.stepCost()
+            );
+        }
+        if (step instanceof ProvisionMachineStep ps) {
+            return new ProvisionMachineStep(
+                ps.stepId(),
+                cleanDeps,
+                ps.machine(),
+                ps.satisfiedCapability(),
+                ps.countToBuild(),
+                !cleanDeps.isEmpty(),
+                ps.stepCost()
+            );
+        }
+        return step;
     }
 
     private static Map<Integer, SlotBinding> buildSlotBindings(
@@ -799,11 +904,15 @@ public final class ProductionPlanningService implements PlanningService {
     private static Map<Integer, ComponentStackKey> buildCatalystBindings(
         @Nullable UniverseRecipe ur,
         RecipeUniverse universe,
+        List<ComponentStackKey> solverChosenCatalysts,
         Map<ComponentStackKey, String> facProvisionStepByKey
     ) {
         if (ur == null || ur.channelRequirements().isEmpty()) {
             return Map.of();
         }
+        Set<ComponentStackKey> solverCatSet = solverChosenCatalysts.isEmpty()
+                ? Set.of()
+                : new LinkedHashSet<>(solverChosenCatalysts);
         Map<Integer, ComponentStackKey> out = new LinkedHashMap<>(ur.channelRequirements().size());
         for (int i = 0; i < ur.channelRequirements().size(); i++) {
             ChannelRequirement ch = ur.channelRequirements().get(i);
@@ -813,11 +922,22 @@ public final class ProductionPlanningService implements PlanningService {
                 continue;
             }
             ComponentStackKey chosen = null;
-            for (int rid : memberIds) {
-                ComponentStackKey cand = universe.resourceOf(rid);
-                if (facProvisionStepByKey.containsKey(cand)) {
-                    chosen = cand;
-                    break;
+            if (!solverCatSet.isEmpty()) {
+                for (int rid : memberIds) {
+                    ComponentStackKey cand = universe.resourceOf(rid);
+                    if (solverCatSet.contains(cand)) {
+                        chosen = cand;
+                        break;
+                    }
+                }
+            }
+            if (chosen == null) {
+                for (int rid : memberIds) {
+                    ComponentStackKey cand = universe.resourceOf(rid);
+                    if (facProvisionStepByKey.containsKey(cand)) {
+                        chosen = cand;
+                        break;
+                    }
                 }
             }
             out.put(i, chosen != null ? chosen : universe.resourceOf(memberIds[0]));

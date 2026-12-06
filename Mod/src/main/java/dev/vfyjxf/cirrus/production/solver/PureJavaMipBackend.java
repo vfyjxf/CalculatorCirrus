@@ -438,10 +438,21 @@ public final class PureJavaMipBackend implements SolverBackend {
             }
         }
 
-        // If IRLP already closed the optimality gap to root lower bound, we are proven optimal!
+        // If IRLP already closed the optimality gap to root lower bound, prune any dead indicators and return!
         if (!rootIndicatorSaturated
                 && bestIncumbentPrimal != null
                 && bestIncumbentObj <= rootLowerBound + optimalityGapTol * Math.max(1.0, Math.abs(rootLowerBound))) {
+            ProbeResult pruned = pruneUnusedIndicators(
+                program, baseCost, baseLb, baseUb, bestIncumbentPrimal, bestIncumbentDual, bestIncumbentBasis, budget, scratch
+            );
+            lpSolves += pruned.lpSolves;
+            totalPivots += pruned.pivots;
+            if (pruned.feasible) {
+                bestIncumbentObj = pruned.objective;
+                bestIncumbentPrimal = pruned.primal;
+                bestIncumbentDual = pruned.dual;
+                bestIncumbentBasis = pruned.basis;
+            }
             long micros = (System.nanoTime() - t0) / 1_000L;
             return new MipSolveResult(
                 MipSolveResult.Status.optimal,
@@ -536,8 +547,19 @@ public final class PureJavaMipBackend implements SolverBackend {
             provenOptimal = true;
         }
 
-        long micros = (System.nanoTime() - t0) / 1_000L;
         if (bestIncumbentPrimal != null) {
+            ProbeResult pruned = pruneUnusedIndicators(
+                program, baseCost, baseLb, baseUb, bestIncumbentPrimal, bestIncumbentDual, bestIncumbentBasis, budget, scratch
+            );
+            lpSolves += pruned.lpSolves;
+            totalPivots += pruned.pivots;
+            if (pruned.feasible) {
+                bestIncumbentObj = pruned.objective;
+                bestIncumbentPrimal = pruned.primal;
+                bestIncumbentDual = pruned.dual;
+                bestIncumbentBasis = pruned.basis;
+            }
+            long micros = (System.nanoTime() - t0) / 1_000L;
             return new MipSolveResult(
                 provenOptimal ? MipSolveResult.Status.optimal : MipSolveResult.Status.feasibleHeuristic,
                 bestIncumbentObj,
@@ -554,6 +576,7 @@ public final class PureJavaMipBackend implements SolverBackend {
                 provenOptimal ? "" : "branch_limit_reached_returning_incumbent"
             );
         }
+        long micros = (System.nanoTime() - t0) / 1_000L;
 
         // If every B&B branch proved infeasible (possible when root LP had fractional binary infeasibility):
         if (provenOptimal) {
@@ -810,12 +833,132 @@ public final class PureJavaMipBackend implements SolverBackend {
             return new ProbeResult(false, Double.POSITIVE_INFINITY, new double[0], finalRes.dual(), finalRes.basis(), totalSolves, totalPivots);
         }
         double[] primal = snapBinaries(program, unshiftPrimal(finalRes.primal(), fixedLb));
+        double[] bestDual = finalRes.dual();
+        WarmStartBasis bestBasis = finalRes.basis();
+
+        // Exact dead-indicator cleanup (<= 2 passes): if an indicator binary y_b was fixed ON during
+        // rounding but ended up with ZERO active controlled columns (e.g. flow shifted once another
+        // facility's cap released), turning all such unused y_b OFF in one batch LP eliminates phantom
+        // unused ProvisionMachineSteps and their entire upstream build trees while improving objective!
+        for (int cleanPass = 0; cleanPass < 2; cleanPass++) {
+            boolean anyDead = false;
+            for (IndicatorGate gate : program.indicatorGates()) {
+                int bCol = gate.binaryCol();
+                if (fixedLb[bCol] > 0.5 && lb[bCol] <= 1e-9 && !hasActiveControlledCol(gate, primal)) {
+                    fixedLb[bCol] = 0.0;
+                    fixedUb[bCol] = 0.0;
+                    anyDead = true;
+                }
+            }
+            if (!anyDead) {
+                break;
+            }
+            SolveResult cleanRes = solveShifted(program, baseCost, fixedLb, fixedUb, bestBasis, budget, scratch);
+            totalSolves++;
+            totalPivots += cleanRes.pivots();
+            if (cleanRes.status() != Status.optimal) {
+                break;
+            }
+            primal = snapBinaries(program, unshiftPrimal(cleanRes.primal(), fixedLb));
+            bestDual = cleanRes.dual();
+            bestBasis = cleanRes.basis();
+        }
+
         return new ProbeResult(
             true,
             program.evaluateTrueObjective(primal),
             primal,
-            finalRes.dual(),
-            finalRes.basis(),
+            bestDual,
+            bestBasis,
+            totalSolves,
+            totalPivots
+        );
+    }
+
+    /**
+     * Exact fixed-point dead-indicator cleanup: iteratively turns OFF any active indicator binary
+     * {@code y_b == 1} whose controlled branch columns are ALL zero, cascading through transitive
+     * sub-machine build trees in one warm-started LP per wave until zero phantom facilities remain.
+     */
+    private static ProbeResult pruneUnusedIndicators(
+        MipProgram program,
+        double[] baseCost,
+        double[] baseLb,
+        double[] baseUb,
+        double[] incumbentPrimal,
+        double[] incumbentDual,
+        @Nullable WarmStartBasis incumbentBasis,
+        @Nullable WorkBudget budget,
+        @Nullable SolverScratch scratch
+    ) {
+        List<IndicatorGate> gates = program.indicatorGates();
+        if (gates.isEmpty()) {
+            return new ProbeResult(false, Double.POSITIVE_INFINITY, incumbentPrimal, incumbentDual, incumbentBasis, 0, 0);
+        }
+        boolean anyInitialDead = false;
+        for (IndicatorGate gate : gates) {
+            int bCol = gate.binaryCol();
+            if (incumbentPrimal[bCol] > 0.5 && baseLb[bCol] <= 1e-9 && !hasActiveControlledCol(gate, incumbentPrimal)) {
+                anyInitialDead = true;
+                break;
+            }
+        }
+        if (!anyInitialDead) {
+            return new ProbeResult(false, Double.POSITIVE_INFINITY, incumbentPrimal, incumbentDual, incumbentBasis, 0, 0);
+        }
+        double[] fixedLb = baseLb.clone();
+        double[] fixedUb = baseUb.clone();
+        for (int col : program.binaryVarColsUnsafe()) {
+            if (incumbentPrimal[col] > 0.5) {
+                fixedLb[col] = 1.0;
+                fixedUb[col] = 1.0;
+            } else {
+                fixedLb[col] = 0.0;
+                fixedUb[col] = 0.0;
+            }
+        }
+        double[] primal = incumbentPrimal;
+        double[] bestDual = incumbentDual;
+        WarmStartBasis bestBasis = incumbentBasis;
+        int totalSolves = 0;
+        int totalPivots = 0;
+        boolean updated = false;
+        for (int pass = 0; pass < 8; pass++) {
+            if (budget != null && (budget.isHardTimeExceeded() || budget.workCapHit())) {
+                break;
+            }
+            boolean anyDead = false;
+            for (IndicatorGate gate : gates) {
+                int bCol = gate.binaryCol();
+                if (fixedLb[bCol] > 0.5 && baseLb[bCol] <= 1e-9 && !hasActiveControlledCol(gate, primal)) {
+                    fixedLb[bCol] = 0.0;
+                    fixedUb[bCol] = 0.0;
+                    anyDead = true;
+                }
+            }
+            if (!anyDead) {
+                break;
+            }
+            SolveResult cleanRes = solveShifted(program, baseCost, fixedLb, fixedUb, bestBasis, budget, scratch);
+            totalSolves++;
+            totalPivots += cleanRes.pivots();
+            if (cleanRes.status() != Status.optimal) {
+                break;
+            }
+            primal = snapBinaries(program, unshiftPrimal(cleanRes.primal(), fixedLb));
+            bestDual = cleanRes.dual();
+            bestBasis = cleanRes.basis();
+            updated = true;
+        }
+        if (!updated) {
+            return new ProbeResult(false, Double.POSITIVE_INFINITY, incumbentPrimal, incumbentDual, incumbentBasis, totalSolves, totalPivots);
+        }
+        return new ProbeResult(
+            true,
+            program.evaluateTrueObjective(primal),
+            primal,
+            bestDual,
+            bestBasis,
             totalSolves,
             totalPivots
         );

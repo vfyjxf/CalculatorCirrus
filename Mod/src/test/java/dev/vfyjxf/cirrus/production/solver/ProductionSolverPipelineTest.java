@@ -1,6 +1,7 @@
 package dev.vfyjxf.cirrus.production.solver;
 
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
@@ -17,6 +18,8 @@ import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan.SteadyMach
 import dev.vfyjxf.cirrus.production.solver.ProductionQuery.ObjectiveProfile;
 import dev.vfyjxf.cirrus.production.universe.MetadataAvailability;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse;
+import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ChannelKind;
+import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ChannelRequirement;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ConsumedInputSlot;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ProducedOutputSlot;
 import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot;
@@ -772,5 +775,160 @@ class ProductionSolverPipelineTest {
             "Blocker decision must surface raw_aluminum"
         );
         assertTrue(plan.conservationAudit().transientExactConserved());
+    }
+
+    @Test
+    void lazyCausalCycleEliminationBreaksUnownedMachineSelfBootstrap() {
+        ComponentStackKey iron = item("test:iron_ingot");
+        ComponentStackKey ore = item("test:star_ore");
+        ComponentStackKey blastFurnace = item("test:blast_furnace");
+        ComponentStackKey starCore = item("test:star_core");
+        ComponentStackKey product = item("test:final_alloy");
+
+        WorldTruthSnapshot truth = WorldTruthSnapshot.builder()
+                .worldSource(iron, WorldSourceKind.blockDrop, 2.0, false)
+                .worldSource(ore, WorldSourceKind.blockDrop, 0.5, false)
+                .build();
+
+        RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
+                .worldTruth(truth)
+                .metadataAvailability(MetadataAvailability.fullRuntime);
+        // Legitimate bootstrap: 10 iron -> 1 blast_furnace (more expensive than paradoxical shortcut!)
+        addHandRecipe(ub, "test:vanilla_blast_furnace", List.of(amt(iron, 10)), List.of(amt(blastFurnace, 1)));
+        // Paradoxical shortcut: 1 star_core -> 1 blast_furnace, where star_core REQUIRES blast_furnace!
+        addMachineRecipe(
+            ub, sysPress, "test:blast_star_core", blastFurnace, false, 100L, List.of(amt(ore, 1)), List.of(amt(starCore, 1))
+        );
+        addHandRecipe(ub, "test:paradox_blast_furnace", List.of(amt(starCore, 1)), List.of(amt(blastFurnace, 1)));
+        // Target requires 2 star_core (uses blast_furnace).
+        addHandRecipe(ub, "test:craft_final_alloy", List.of(amt(starCore, 2)), List.of(amt(product, 1)));
+
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(ub.build());
+        MaterializedProductionPlan plan = solveAndMaterialize(
+            model,
+            ProductionBeliefSnapshot.empty(),
+            ProductionQuery.transientCraft(product, 1L)
+        );
+        assertTrue(plan.isFeasible());
+        assertTrue(plan.conservationAudit().transientExactConserved());
+        List<String> recipeIds = plan.transientSteps().stream()
+                .map(s -> s.recipeKey().explicitRecipeId().map(Object::toString).orElse(""))
+                .toList();
+        assertFalse(recipeIds.isEmpty());
+        assertFalse(
+            recipeIds.contains("test:paradox_blast_furnace"),
+            "Causal-cycle elimination must reject paradoxical self-bootstrapping blast_furnace recipe"
+        );
+        assertTrue(
+            recipeIds.contains("test:vanilla_blast_furnace"),
+            "Must build blast_furnace cleanly from vanilla iron recipe"
+        );
+    }
+
+    @Test
+    void causalSafeCatalystSelectionAvoidsSelfLoopAndZeroFloatingFacilities() {
+        ComponentStackKey dust = item("test:soul_dust");
+        ComponentStackKey will = item("test:demonic_will");
+        ComponentStackKey gemPetty = item("test:gem_petty");
+        ComponentStackKey gemLesser = item("test:gem_lesser");
+
+        WorldTruthSnapshot truth = WorldTruthSnapshot.builder()
+                .worldSource(dust, WorldSourceKind.blockDrop, 1.0, false)
+                .worldSource(will, WorldSourceKind.blockDrop, 5.0, false)
+                .build();
+
+        RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
+                .worldTruth(truth)
+                .metadataAvailability(MetadataAvailability.fullRuntime);
+        int dustId = ub.internResource(dust);
+        int willId = ub.internResource(will);
+        int pettyId = ub.internResource(gemPetty);
+        int lesserId = ub.internResource(gemLesser);
+        int catPoolId = ub.internPool(Optional.empty(), new int[]{pettyId, lesserId, willId});
+
+        // Recipe crafting gem_petty accepts a tiered catalyst pool containing gem_petty itself AND upstream will!
+        ub.addRecipe(
+            sysMachA,
+            Optional.of(ResourceLocation.parse("test:forge_gem_petty")),
+            new MachineCapabilityId(sysMachA),
+            List.of(),
+            true,
+            RecipeEvidenceTier.tierA,
+            1.0,
+            Set.of(),
+            Set.of(),
+            false,
+            List.of(new ConsumedInputSlot(ub.internSingletonPool(dustId), 1L, SlotMatchMode.identity, Optional.empty())),
+            List.of(),
+            List.of(new ChannelRequirement(ChannelKind.catalyst, catPoolId, 1L, 0, 0)),
+            List.of(new ProducedOutputSlot(pettyId, 1L, 1.0f)),
+            40L,
+            0L
+        );
+        addHandRecipe(ub, "test:upgrade_gem_lesser", List.of(amt(gemPetty, 2)), List.of(amt(gemLesser, 1)));
+
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(ub.build());
+        MaterializedProductionPlan plan = solveAndMaterialize(
+            model,
+            ProductionBeliefSnapshot.empty(),
+            ProductionQuery.transientCraft(gemLesser, 1L)
+        );
+        assertTrue(plan.isFeasible());
+        assertTrue(plan.conservationAudit().transientExactConserved());
+        var pettyStep = plan.transientSteps().stream()
+                .filter(s -> s.outputs().containsKey(gemPetty))
+                .findFirst()
+                .orElseThrow();
+        assertFalse(
+            pettyStep.requiredCatalysts().contains(gemPetty),
+            "Crafting gem_petty must NOT pick gem_petty itself as its own catalyst"
+        );
+        assertTrue(
+            pettyStep.requiredCatalysts().contains(will),
+            "Must pick strictly upstream catalyst demonic_will"
+        );
+        // Every new facility to build must be referenced by at least one emitted TransientStep (zero floating sinks!).
+        for (ComponentStackKey fac : plan.newFacilitiesToBuild()) {
+            boolean used = plan.transientSteps().stream().anyMatch(
+                ts -> fac.equals(ts.requiredMachine()) || ts.requiredCatalysts().contains(fac)
+            );
+            assertTrue(used, "Facility " + fac.displayId() + " must be used by an active step (no floating sinks)");
+        }
+    }
+
+    @Test
+    void hardPinnedTargetRecipeWithUnreachableDisassemblyShardExpandsCleanly() {
+        ComponentStackKey star = item("test:atm_star");
+        ComponentStackKey shard = item("test:atm_star_shard");
+        ComponentStackKey glue = item("test:star_glue");
+
+        WorldTruthSnapshot truth = WorldTruthSnapshot.builder()
+                .worldSource(glue, WorldSourceKind.blockDrop, 1.0, false)
+                .build();
+
+        RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
+                .worldTruth(truth)
+                .metadataAvailability(MetadataAvailability.fullRuntime);
+        // Circular disassembly + reassembly between star and 9 shards (neither is a world source).
+        addHandRecipe(ub, "test:star_to_shards", List.of(amt(star, 1)), List.of(amt(shard, 9)));
+        addHandRecipe(ub, "test:star_from_shards", List.of(amt(shard, 9), amt(glue, 1)), List.of(amt(star, 1)));
+
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(ub.build());
+        CompiledRecipeKey pinnedKey = model.universe().recipeOf(1).key();
+        ProductionBeliefSnapshot belief = ProductionBeliefSnapshot.builder()
+                .pinRecipe(pinnedKey)
+                .build();
+
+        MaterializedProductionPlan plan = solveAndMaterialize(
+            model,
+            belief,
+            ProductionQuery.transientCraft(star, 1L)
+        );
+        assertTrue(plan.isFeasible());
+        assertTrue(plan.conservationAudit().transientExactConserved());
+        assertEquals(1, plan.transientSteps().size(), "Pinned star_from_shards recipe must execute instead of steps=0");
+        assertEquals(pinnedKey, plan.transientSteps().getFirst().recipeKey());
+        assertEquals(0L, plan.assumedResources().getOrDefault(star, 0L), "Must NOT directly assume target atm_star");
+        assertEquals(9L, plan.assumedResources().getOrDefault(shard, 0L), "Must assume the missing 9 shards");
     }
 }

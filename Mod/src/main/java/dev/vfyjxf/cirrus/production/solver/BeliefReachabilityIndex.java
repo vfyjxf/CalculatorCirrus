@@ -69,7 +69,9 @@ public final class BeliefReachabilityIndex {
         boolean[] recEligible,
         int[] unsatisfiedSlots,
         int[] recFreeBranchIdx,
-        boolean[] recFired
+        boolean[] recFired,
+        int[] reachRank,
+        int nextReachRank
     ) {}
 
     private final AnalyzedProductionModel model;
@@ -783,10 +785,13 @@ public final class BeliefReachabilityIndex {
         int[] witnessBranch = new int[classCount];
         int[] witnessFacility = new int[classCount];
         int[] witnessHubMember = new int[hubCount];
+        int[] reachRank = new int[classCount];
+        int[] rankCounter = new int[1];
         Arrays.fill(witnessRecipe, -1);
         Arrays.fill(witnessBranch, -1);
         Arrays.fill(witnessFacility, -1);
         Arrays.fill(witnessHubMember, -1);
+        Arrays.fill(reachRank, Integer.MAX_VALUE);
 
         boolean[] hubReachable = new boolean[hubCount];
         // Two-tier queue: drain hand-craftable / owned-facility / seed classes BEFORE unowned-machine outputs
@@ -803,6 +808,7 @@ public final class BeliefReachabilityIndex {
                     || (includeOwnedStock && ownedStockLattice[cid] > 0L);
             if (seed) {
                 reachable[cid] = true;
+                reachRank[cid] = rankCounter[0]++;
                 fastQueue.add(cid);
             }
         }
@@ -812,6 +818,7 @@ public final class BeliefReachabilityIndex {
                 int cid = sIt.nextInt();
                 if (!bannedClass[cid] && !hasPinnedProducerClass[cid] && !reachable[cid]) {
                     reachable[cid] = true;
+                    reachRank[cid] = rankCounter[0]++;
                     fastQueue.add(cid);
                 }
             }
@@ -868,7 +875,7 @@ public final class BeliefReachabilityIndex {
                 fireRecipe(
                     rid, qr, freeBi, -1, true,
                     reachable, witnessRecipe, witnessBranch, witnessFacility,
-                    fastQueue, slowQueue, recFired
+                    reachRank, rankCounter, fastQueue, slowQueue, recFired
                 );
             }
         }
@@ -898,7 +905,7 @@ public final class BeliefReachabilityIndex {
                     tryFireRecipe(
                         rid, qr, recFreeBranchIdx, reachable,
                         witnessRecipe, witnessBranch, witnessFacility,
-                        fastQueue, slowQueue, recFired
+                        reachRank, rankCounter, fastQueue, slowQueue, recFired
                     );
                 }
             }
@@ -925,7 +932,7 @@ public final class BeliefReachabilityIndex {
                         tryFireRecipe(
                             rid, qr, recFreeBranchIdx, reachable,
                             witnessRecipe, witnessBranch, witnessFacility,
-                            fastQueue, slowQueue, recFired
+                            reachRank, rankCounter, fastQueue, slowQueue, recFired
                         );
                     }
                 }
@@ -940,7 +947,7 @@ public final class BeliefReachabilityIndex {
                     tryFireRecipe(
                         rid, graph.recipeOf(rid), recFreeBranchIdx, reachable,
                         witnessRecipe, witnessBranch, witnessFacility,
-                        fastQueue, slowQueue, recFired
+                        reachRank, rankCounter, fastQueue, slowQueue, recFired
                     );
                 }
             }
@@ -956,7 +963,9 @@ public final class BeliefReachabilityIndex {
             recEligible,
             unsatisfiedSlots,
             recFreeBranchIdx,
-            recFired
+            recFired,
+            reachRank,
+            rankCounter[0]
         );
     }
 
@@ -995,6 +1004,8 @@ public final class BeliefReachabilityIndex {
         int[] unsatisfiedSlots = mutateInPlace ? base.unsatisfiedSlots() : base.unsatisfiedSlots().clone();
         int[] recFreeBranchIdx = mutateInPlace ? base.recFreeBranchIdx() : base.recFreeBranchIdx().clone();
         boolean[] recFired = mutateInPlace ? base.recFired() : base.recFired().clone();
+        int[] reachRank = mutateInPlace ? base.reachRank() : base.reachRank().clone();
+        int[] rankCounter = new int[]{base.nextReachRank()};
 
         IntArrayList fastQueue = new IntArrayList(256);
         IntArrayList slowQueue = new IntArrayList(128);
@@ -1005,6 +1016,7 @@ public final class BeliefReachabilityIndex {
                 int cid = sIt.nextInt();
                 if (!bannedClass[cid] && !hasPinnedProducerClass[cid] && !reachable[cid]) {
                     reachable[cid] = true;
+                    reachRank[cid] = rankCounter[0]++;
                     fastQueue.add(cid);
                 }
             }
@@ -1076,7 +1088,7 @@ public final class BeliefReachabilityIndex {
                     tryFireRecipe(
                         rid, qr, recFreeBranchIdx, reachable,
                         witnessRecipe, witnessBranch, witnessFacility,
-                        fastQueue, slowQueue, recFired
+                        reachRank, rankCounter, fastQueue, slowQueue, recFired
                     );
                 }
             }
@@ -1107,7 +1119,7 @@ public final class BeliefReachabilityIndex {
                     tryFireRecipe(
                         rid, qr, recFreeBranchIdx, reachable,
                         witnessRecipe, witnessBranch, witnessFacility,
-                        fastQueue, slowQueue, recFired
+                        reachRank, rankCounter, fastQueue, slowQueue, recFired
                     );
                 }
             }
@@ -1133,7 +1145,7 @@ public final class BeliefReachabilityIndex {
                         tryFireRecipe(
                             rid, qr, recFreeBranchIdx, reachable,
                             witnessRecipe, witnessBranch, witnessFacility,
-                            fastQueue, slowQueue, recFired
+                            reachRank, rankCounter, fastQueue, slowQueue, recFired
                         );
                     }
                 }
@@ -1147,7 +1159,7 @@ public final class BeliefReachabilityIndex {
                     tryFireRecipe(
                         rid, graph.recipeOf(rid), recFreeBranchIdx, reachable,
                         witnessRecipe, witnessBranch, witnessFacility,
-                        fastQueue, slowQueue, recFired
+                        reachRank, rankCounter, fastQueue, slowQueue, recFired
                     );
                 }
             }
@@ -1163,7 +1175,9 @@ public final class BeliefReachabilityIndex {
             recEligible,
             unsatisfiedSlots,
             recFreeBranchIdx,
-            recFired
+            recFired,
+            reachRank,
+            rankCounter[0]
         );
     }
 
@@ -1175,6 +1189,8 @@ public final class BeliefReachabilityIndex {
         int[] witnessRecipe,
         int[] witnessBranch,
         int[] witnessFacility,
+        int[] reachRank,
+        int[] rankCounter,
         IntArrayList fastQueue,
         IntArrayList slowQueue,
         boolean[] recFired
@@ -1187,7 +1203,7 @@ public final class BeliefReachabilityIndex {
             fireRecipe(
                 rid, qr, freeBi, ownedFac, true,
                 reachable, witnessRecipe, witnessBranch, witnessFacility,
-                fastQueue, slowQueue, recFired
+                reachRank, rankCounter, fastQueue, slowQueue, recFired
             );
             return;
         }
@@ -1217,7 +1233,7 @@ public final class BeliefReachabilityIndex {
                 fireRecipe(
                     rid, qr, bi, chosenFac, isFast,
                     reachable, witnessRecipe, witnessBranch, witnessFacility,
-                    fastQueue, slowQueue, recFired
+                    reachRank, rankCounter, fastQueue, slowQueue, recFired
                 );
                 return;
             }
@@ -1583,6 +1599,8 @@ public final class BeliefReachabilityIndex {
         int[] witnessRecipe,
         int[] witnessBranch,
         int[] witnessFacility,
+        int[] reachRank,
+        int[] rankCounter,
         IntArrayList fastQueue,
         IntArrayList slowQueue,
         boolean[] recFired
@@ -1597,6 +1615,7 @@ public final class BeliefReachabilityIndex {
                 witnessRecipe[oc] = rid;
                 witnessBranch[oc] = branchIdx;
                 witnessFacility[oc] = facilityClass;
+                reachRank[oc] = rankCounter[0]++;
                 targetQueue.add(oc);
             }
         }

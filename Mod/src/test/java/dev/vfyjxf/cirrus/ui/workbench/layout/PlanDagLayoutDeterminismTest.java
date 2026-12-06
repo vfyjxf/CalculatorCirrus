@@ -275,6 +275,76 @@ class PlanDagLayoutDeterminismTest {
         assertEquals(11, result.nodes().size(), "10 current steps plus one ghost");
     }
 
+    @Test
+    void cyclicUpstreamSccStillPlacesDownstreamTargetAtRightmostLayer() {
+        List<PlanStep> baseSteps = WorkbenchLayoutFixtures.sevenTypeSteps();
+        // Construct a plan where s004 and s005 form an upstream 2-cycle feeding downstream s006 -> s010,
+        // with the target s010 listed BEFORE its cyclic predecessors to verify SCC condensation layering.
+        CraftStep s004 = (CraftStep) baseSteps.get(3);
+        CraftStep s005 = (CraftStep) baseSteps.get(4);
+        ConvertStep s006 = (ConvertStep) baseSteps.get(5);
+        CraftStep s010 = (CraftStep) baseSteps.get(9);
+
+        CraftStep cycA = new CraftStep(
+            s004.stepId(),
+            List.of("s001", s005.stepId()),
+            s004.recipeKey(),
+            s004.batches(),
+            s004.chosenMachine(),
+            s004.executedByAutomation(),
+            s004.slotBindings(),
+            s004.catalystBindings(),
+            s004.stepCost()
+        );
+        CraftStep cycB = new CraftStep(
+            s005.stepId(),
+            List.of(s004.stepId()),
+            s005.recipeKey(),
+            s005.batches(),
+            s005.chosenMachine(),
+            s005.executedByAutomation(),
+            s005.slotBindings(),
+            s005.catalystBindings(),
+            s005.stepCost()
+        );
+        ConvertStep mid = new ConvertStep(
+            s006.stepId(),
+            List.of(s005.stepId()),
+            s006.conversionRecipeKey(),
+            s006.batches(),
+            s006.slotBindings(),
+            s006.stepCost()
+        );
+        CraftStep target = new CraftStep(
+            s010.stepId(),
+            List.of(s006.stepId()),
+            s010.recipeKey(),
+            s010.batches(),
+            s010.chosenMachine(),
+            s010.executedByAutomation(),
+            s010.slotBindings(),
+            s010.catalystBindings(),
+            s010.stepCost()
+        );
+        ProductionPlan cyclicPlan = WorkbenchLayoutFixtures.plan(
+            "plan-cyclic-scc",
+            List.of(baseSteps.get(0), target, mid, cycA, cycB),
+            WorkbenchLayoutFixtures.preparation(),
+            List.of()
+        );
+        PlanDagLayoutResult result = PlanDagLayout.compute(
+            cyclicPlan, null, graph, DagLayoutMode.horizontalLr, Set.of(), Map.of(), Set.of()
+        );
+        Map<String, DagNodeBox> nodes = index(result.nodes());
+        int maxLayer = result.nodes().stream().mapToInt(DagNodeBox::layer).max().orElse(0);
+        DagNodeBox targetNode = Objects.requireNonNull(nodes.get(target.stepId()));
+        DagNodeBox midNode = Objects.requireNonNull(nodes.get(mid.stepId()));
+        DagNodeBox cycANode = Objects.requireNonNull(nodes.get(cycA.stepId()));
+        assertEquals(maxLayer, targetNode.layer(), "Downstream target must sit at rightmost maxLayer even with upstream cycle");
+        assertTrue(targetNode.layer() > midNode.layer(), "Target layer must strictly exceed intermediate dependency layer");
+        assertTrue(midNode.layer() > cycANode.layer(), "Intermediate layer must strictly exceed upstream SCC layer");
+    }
+
     private static void assertSize(Map<String, DagNodeBox> nodes, String stepId, float width, float height) {
         DagNodeBox node = nodes.get(stepId);
         assertNotNull(node, "missing node " + stepId);

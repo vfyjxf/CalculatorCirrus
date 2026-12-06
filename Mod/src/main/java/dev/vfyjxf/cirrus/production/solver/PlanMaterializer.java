@@ -368,9 +368,29 @@ public final class PlanMaterializer {
             needLattice.addTo(cid, lat);
         }
 
+        // Identify facility classes genuinely referenced by at least one material active transient branch
+        // (either as primary machine or reusable catalyst) so unused facilities never float as sinks.
+        IntOpenHashSet usedTransientFacClasses = new IntOpenHashSet(flow.builtFacilityClasses().size() + 4);
+        for (Map.Entry<BranchKey, Integer> e : flow.branchPrimaryFacilityClasses().entrySet()) {
+            if (flow.transientBranchBatches().getOrDefault(e.getKey(), 0.0) > 1e-6 && e.getValue() >= 0) {
+                usedTransientFacClasses.add(e.getValue().intValue());
+            }
+        }
+        for (Map.Entry<BranchKey, List<Integer>> e : flow.branchCatalystClasses().entrySet()) {
+            if (flow.transientBranchBatches().getOrDefault(e.getKey(), 0.0) > 1e-6) {
+                for (int cc : e.getValue()) {
+                    usedTransientFacClasses.add(cc);
+                }
+            }
+        }
+        boolean hasExactFacMap = !flow.branchPrimaryFacilityClasses().isEmpty() || !flow.branchCatalystClasses().isEmpty();
+
         // Track new facilities to build (transient-only unowned facilities not already counted in coupled steady).
         for (int facClass : flow.builtFacilityClasses()) {
             if (coupledExtraMachineDemands.containsKey(facClass)) {
+                continue;
+            }
+            if (hasExactFacMap && !usedTransientFacClasses.contains(facClass)) {
                 continue;
             }
             ComponentStackKey fKey = universe.resourceOf(graph.classOf(facClass).canonicalResourceId());
@@ -399,9 +419,17 @@ public final class PlanMaterializer {
             for (QuotientOutputSlot out : qr.outputs()) {
                 activeProducersByClass.computeIfAbsent(out.classId(), k -> new ArrayList<>(2)).add(bk);
             }
+        }
+        // Only register container-return recipes as fallback producers for a class when no primary
+        // producer is active, so crafting e.g. 1 bootstrap bucket uses its real recipe rather than a
+        // recipe that merely returns an empty bucket as crafting remainder!
+        for (BranchKey bk : flow.transientBranchBatches().keySet()) {
+            QuotientRecipe qr = graph.recipeOf(bk.quotientRecipeId());
             for (ContainerReturnSlot ret : qr.containerReturns()) {
                 int rCid = graph.classIdOfResource(ret.resourceId());
-                activeProducersByClass.computeIfAbsent(rCid, k -> new ArrayList<>(2)).add(bk);
+                if (!activeProducersByClass.containsKey(rCid)) {
+                    activeProducersByClass.computeIfAbsent(rCid, k -> new ArrayList<>(2)).add(bk);
+                }
             }
         }
 
@@ -594,10 +622,21 @@ public final class PlanMaterializer {
                 universe,
                 belief,
                 flow.builtFacilityClasses(),
+                flow.branchPrimaryFacilityClasses().get(bk),
                 br
             );
+            List<Integer> catClasses = flow.branchCatalystClasses().get(bk);
+            List<ComponentStackKey> reqCats;
+            if (catClasses == null || catClasses.isEmpty()) {
+                reqCats = List.of();
+            } else {
+                reqCats = new ArrayList<>(catClasses.size());
+                for (int cc : catClasses) {
+                    reqCats.add(universe.resourceOf(graph.classOf(cc).canonicalResourceId()));
+                }
+            }
             transientSteps.add(
-                new TransientStep(br.key(), br.systemId(), batches, inMap, outMap, reqMach, false)
+                new TransientStep(br.key(), br.systemId(), batches, inMap, outMap, reqMach, reqCats, false)
             );
         }
 
@@ -674,7 +713,28 @@ public final class PlanMaterializer {
             }
         }
 
-        // 4. Final concrete settlement: any remaining negative balance is world-acquired (or assumed);
+        // 4. Prune any newFacilitiesToBuild that ended up unused by all emitted TransientSteps
+        //    (e.g. when a tiny fractional LP branch rounded to 0 batches), shifting its 1 unit into
+        //    transientSurplus so exact integer conservation (maxTransientError == 0) is preserved
+        //    with ZERO floating ProvisionMachineStep sinks!
+        if (!newFacilitiesToBuild.isEmpty()) {
+            Set<ComponentStackKey> usedInEmittedSteps = new LinkedHashSet<>(transientSteps.size());
+            for (TransientStep ts : transientSteps) {
+                if (ts.requiredMachine() != null) {
+                    usedInEmittedSteps.add(ts.requiredMachine());
+                }
+                usedInEmittedSteps.addAll(ts.requiredCatalysts());
+            }
+            newFacilitiesToBuild.removeIf(fac -> {
+                if (usedInEmittedSteps.contains(fac)) {
+                    return false;
+                }
+                concreteNet.merge(fac, 1L, Math::addExact);
+                return true;
+            });
+        }
+
+        // 5. Final concrete settlement: any remaining negative balance is world-acquired (or assumed);
         // any remaining positive balance is exact integer surplus!
         for (Map.Entry<ComponentStackKey, Long> e : concreteNet.entrySet()) {
             ComponentStackKey key = e.getKey();
@@ -999,6 +1059,7 @@ public final class PlanMaterializer {
                 universe,
                 belief,
                 flow.builtFacilityClasses(),
+                flow.branchPrimaryFacilityClasses().get(bk),
                 br
             );
             if (machKey != null) {
@@ -1007,6 +1068,13 @@ public final class PlanMaterializer {
                     int mCid = graph.classIdOfResource(mResId);
                     inClasses.add(mCid);
                     nodes.add(mCid);
+                }
+            }
+            List<Integer> catClasses = flow.branchCatalystClasses().get(bk);
+            if (catClasses != null) {
+                for (int cc : catClasses) {
+                    inClasses.add(cc);
+                    nodes.add(cc);
                 }
             }
             for (QuotientOutputSlot out : qr.outputs()) {
@@ -1235,8 +1303,29 @@ public final class PlanMaterializer {
         Set<Integer> builtFacilityClasses,
         QuotientBranch branch
     ) {
+        return resolvePrimaryMachineKey(graph, universe, belief, builtFacilityClasses, null, branch);
+    }
+
+    private static @Nullable ComponentStackKey resolvePrimaryMachineKey(
+        QuotientGraph graph,
+        RecipeUniverse universe,
+        ProductionBeliefSnapshot belief,
+        Set<Integer> builtFacilityClasses,
+        @Nullable Integer solverChosenFacilityClass,
+        QuotientBranch branch
+    ) {
         if (branch.handCraftable() || branch.compatibleMachines().isEmpty()) {
             return null;
+        }
+        if (solverChosenFacilityClass != null && solverChosenFacilityClass >= 0) {
+            ComponentStackKey exactKey = universe.resourceOf(
+                graph.classOf(solverChosenFacilityClass).canonicalResourceId()
+            );
+            if (belief.ownsFacility(exactKey)
+                    || belief.ownedStockAmount(exactKey) > 0L
+                    || builtFacilityClasses.contains(solverChosenFacilityClass)) {
+                return exactKey;
+            }
         }
         ComponentStackKey firstBuilt = null;
         ComponentStackKey first = null;
