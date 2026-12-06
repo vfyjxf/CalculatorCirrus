@@ -4,9 +4,11 @@ import appeng.core.definitions.AEBlocks;
 import appeng.core.definitions.AEItems;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystemTags;
 import dev.vfyjxf.cirrus.api.register.MachineEntryRegister;
+import dev.vfyjxf.cirrus.api.register.PlanningExtensionRegister;
 import dev.vfyjxf.cirrus.api.register.RecipeSystemRegister;
 import dev.vfyjxf.cirrus.api.register.RecipeSystemTagRegister;
 import dev.vfyjxf.cirrus.integration.common.IntegrationRegistrar;
+import dev.vfyjxf.cirrus.integration.common.IntegrationWorldKnowledge;
 import dev.vfyjxf.cirrus.integration.common.JeiCategoryNamespaces;
 import dev.vfyjxf.cirrus.integration.common.MachineEntries;
 import dev.vfyjxf.cirrus.recipe.system.CraftingRecipeSystem;
@@ -73,5 +75,27 @@ final class Ae2CoreRegistrar implements IntegrationRegistrar {
             "certus_growth",
             "condenser"
         );
+    }
+
+    @Override
+    public void registerPlanningExtension(PlanningExtensionRegister register) {
+        register.registerWorldKnowledgeProvider(() -> IntegrationWorldKnowledge.builder()
+                // AE2 meteorite presses: reusable catalysts found in world meteorites (only self-cloning via inscriber)
+                .worldLoot(AEItems.CALCULATION_PROCESSOR_PRESS, true)
+                .worldLoot(AEItems.ENGINEERING_PROCESSOR_PRESS, true)
+                .worldLoot(AEItems.LOGIC_PROCESSOR_PRESS, true)
+                .worldLoot(AEItems.SILICON_PRESS, true)
+                .worldLoot(AEItems.NAME_PRESS, true)
+                // Natural meteorite / worldgen resources
+                .naturalResource(AEBlocks.SKY_STONE_BLOCK)
+                .naturalResource(AEItems.CERTUS_QUARTZ_CRYSTAL)
+                .naturalResource(AEItems.CERTUS_QUARTZ_DUST)
+                .naturalResource(AEItems.SKY_DUST)
+                // Budding certus quartz blocks (found in meteorites / in-world transformation)
+                .inWorldFacility(AEBlocks.FLAWLESS_BUDDING_QUARTZ)
+                .inWorldFacility(AEBlocks.FLAWED_BUDDING_QUARTZ)
+                .inWorldFacility(AEBlocks.CHIPPED_BUDDING_QUARTZ)
+                .inWorldFacility(AEBlocks.DAMAGED_BUDDING_QUARTZ)
+                .build());
     }
 }

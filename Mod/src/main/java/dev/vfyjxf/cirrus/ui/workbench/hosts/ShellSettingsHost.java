@@ -1,20 +1,26 @@
 package dev.vfyjxf.cirrus.ui.workbench.hosts;
 
 import com.google.gson.JsonElement;
-import dev.vfyjxf.cirrus.api.planning.cost.ObjectivePreset;
+import com.mojang.serialization.DataResult;
 import dev.vfyjxf.cirrus.api.planning.graph.GraphCompilationStats;
 import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusCatalogAdapter;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
+import dev.vfyjxf.cirrus.planning.graph.purify.PurificationReport;
+import dev.vfyjxf.cirrus.planning.graph.purify.PurifiedRecipeGraph;
+import dev.vfyjxf.cirrus.planning.world.WorldPlanningProfile;
+import dev.vfyjxf.cirrus.planning.world.WorldPlanningProfileStore;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.workbench.settings.ProgressionPreset;
 import dev.vfyjxf.cirrus.ui.workbench.settings.SettingsHost;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagEdgeStyle;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagLayoutMode;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import org.jspecify.annotations.Nullable;
 
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
@@ -113,6 +119,42 @@ public final class ShellSettingsHost implements SettingsHost {
         return published().map(CirrusPlanningRuntime.PublishedSnapshot::graph).map(graph -> graph.stats()).orElse(null);
     }
 
+    public Optional<PurificationReport> purificationReport() {
+        return published()
+                .map(CirrusPlanningRuntime.PublishedSnapshot::purifiedGraph)
+                .map(PurifiedRecipeGraph::auditReport);
+    }
+
+    /* region Layer 2 world planning profile switching & JSON import/export */
+
+    public WorldPlanningProfileStore profileStore() {
+        return WorldPlanningProfileStore.mounted()
+                .or(() -> CirrusPlanningRuntime.shared().map(CirrusPlanningRuntime::activeProfileStore))
+                .orElseGet(WorldPlanningProfileStore::createDetached);
+    }
+
+    public List<WorldPlanningProfile> worldProfiles() {
+        return profileStore().profiles();
+    }
+
+    public WorldPlanningProfile activeWorldProfile() {
+        return profileStore().activeProfile();
+    }
+
+    public boolean switchWorldProfile(ResourceLocation profileId) {
+        return profileStore().switchActiveProfile(profileId);
+    }
+
+    public DataResult<String> exportActiveProfileJson() {
+        return WorldPlanningProfileStore.exportProfileToJsonString(profileStore().activeProfile());
+    }
+
+    public DataResult<WorldPlanningProfile> importProfileJson(String json, boolean activate) {
+        return profileStore().importProfileFromJsonString(json, activate);
+    }
+
+    /* endregion */
+
     /* endregion */
 
     /* region settings read/write (nine workbench_* options) */
@@ -165,12 +207,12 @@ public final class ShellSettingsHost implements SettingsHost {
         ExecutionOverlayClientConfig.setWorkbenchDefaultDagEdgeStyle(style);
     }
 
-    public ObjectivePreset defaultPreset() {
-        return ExecutionOverlayClientConfig.workbenchDefaultPreset();
+    public String defaultStrategyPreset() {
+        return ExecutionOverlayClientConfig.workbenchDefaultStrategyPreset();
     }
 
-    public void defaultPreset(ObjectivePreset preset) {
-        ExecutionOverlayClientConfig.setWorkbenchDefaultPreset(preset);
+    public void defaultStrategyPreset(String presetId) {
+        ExecutionOverlayClientConfig.setWorkbenchDefaultStrategyPreset(presetId);
     }
 
     public int softBudgetMs() {

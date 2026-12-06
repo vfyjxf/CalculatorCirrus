@@ -1,7 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.telemetry;
 
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
-import dev.vfyjxf.cirrus.api.planning.cost.ObjectivePreset;
 import dev.vfyjxf.cirrus.api.planning.human.DecisionPromptKind;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceScope;
 import dev.vfyjxf.cirrus.api.planning.tag.CanonicalRecipeTag;
@@ -38,7 +37,7 @@ public sealed interface PlanningTelemetryEvent permits
         String packFingerprint,
         ComponentStackKey primaryTarget,
         long targetAmount,
-        ObjectivePreset preset,
+        String strategyPresetId,
         String chosenPlanId,
         List<String> rejectedPlanIds,
         Map<String, Double> chosenTemplateFeatures,
@@ -51,7 +50,7 @@ public sealed interface PlanningTelemetryEvent permits
             Objects.requireNonNull(worldFingerprint, "worldFingerprint");
             Objects.requireNonNull(packFingerprint, "packFingerprint");
             Objects.requireNonNull(primaryTarget, "primaryTarget");
-            Objects.requireNonNull(preset, "preset");
+            Objects.requireNonNull(strategyPresetId, "strategyPresetId");
             Objects.requireNonNull(chosenPlanId, "chosenPlanId");
             rejectedPlanIds = List.copyOf(Objects.requireNonNull(rejectedPlanIds, "rejectedPlanIds"));
             chosenTemplateFeatures = Map.copyOf(Objects.requireNonNull(chosenTemplateFeatures, "chosenTemplateFeatures"));

@@ -188,6 +188,14 @@ public final class BuiltinProjectionOptions {
         "cirrus.ui.projection.opt.auto_fold_fluid_containers.desc"
     );
 
+    public static final BooleanProjectionContextOption autoFoldConservedSelfLoops = new BooleanProjectionContextOption(
+        CirrusNamespaces.ofMod("projection_opt/auto_fold_conserved_self_loops"),
+        ProjectionPlugin.builtin,
+        ProjectionKeys.autoFoldConservedSelfLoops,
+        "cirrus.ui.projection.opt.auto_fold_conserved_self_loops",
+        "cirrus.ui.projection.opt.auto_fold_conserved_self_loops.desc"
+    );
+
     public static List<ProjectionContextOption<?>> all() {
         return List.of(
             poweredToolMode,
@@ -204,7 +212,8 @@ public final class BuiltinProjectionOptions {
             parallelBatchCount,
             toolUnbreakingLevel,
             unbreakableToolAsCatalyst,
-            autoFoldFluidContainers
+            autoFoldFluidContainers,
+            autoFoldConservedSelfLoops
         );
     }
 

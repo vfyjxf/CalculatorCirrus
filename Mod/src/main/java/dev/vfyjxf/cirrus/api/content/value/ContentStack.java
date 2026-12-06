@@ -258,16 +258,18 @@ public sealed interface ContentStack<T, S> extends ContentVariant, ContentResour
             }
             DataComponentMap canonical = canonicalComponents();
             DataComponentMap otherCanonical = other.canonicalComponents();
-            if (canonical == otherCanonical) {
+            if (canonical != null && canonical == otherCanonical) {
                 // Reference-equal canonical components prove the component part of the strategy
                 // (and imply variant identity, since variant-defining data lives in components).
                 return true;
             }
-            long generation = ComponentCanonicalizer.generation();
-            if (canonicalGeneration() == generation && other.canonicalGeneration() == generation) {
-                // Same pool generation with different representatives: the pool is append-only
-                // within a generation, so the component maps provably differ.
-                return false;
+            if (canonical != null && otherCanonical != null) {
+                long generation = ComponentCanonicalizer.generation();
+                if (canonicalGeneration() == generation && other.canonicalGeneration() == generation) {
+                    // Same pool generation with different representatives: the pool is append-only
+                    // within a generation, so the component maps provably differ.
+                    return false;
+                }
             }
             // Cross-generation comparison (pool cleared in between): fall through to the exact path.
         }

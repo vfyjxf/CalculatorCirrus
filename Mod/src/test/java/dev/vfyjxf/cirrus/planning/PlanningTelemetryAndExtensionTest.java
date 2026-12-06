@@ -9,13 +9,11 @@ import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningContext;
 import dev.vfyjxf.cirrus.api.planning.context.ProgressionState;
-import dev.vfyjxf.cirrus.api.planning.cost.ObjectivePreset;
+import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
-import dev.vfyjxf.cirrus.api.planning.graph.RawIngredientSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawRecipeRecord;
 import dev.vfyjxf.cirrus.api.planning.human.DecisionPrompt;
-import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.planning.plan.ProductionPlan;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningRequest;
 import dev.vfyjxf.cirrus.api.planning.spi.AcquisitionEstimatorSpi;
@@ -35,13 +33,11 @@ import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystemTags;
 import dev.vfyjxf.cirrus.planning.bridge.DefaultDomainProfileProvider;
 import dev.vfyjxf.cirrus.planning.bridge.PlanningExtensionRegistry;
 import dev.vfyjxf.cirrus.planning.core.cost.DefaultAcquisitionOracle;
-import dev.vfyjxf.cirrus.planning.core.graph.IndexedRecipeGraph;
 import dev.vfyjxf.cirrus.planning.core.human.DefaultHumanGuidanceView;
 import dev.vfyjxf.cirrus.planning.core.learn.ExecutionFailureTracker;
-import dev.vfyjxf.cirrus.planning.core.trust.RecipeSemanticKeyBuilder;
-import dev.vfyjxf.cirrus.planning.normalize.DualTagClassifier;
+import dev.vfyjxf.cirrus.planning.graph.purify.PurifiedCompiledGraphView;
+import dev.vfyjxf.cirrus.planning.normalize.GovernanceOverlayApplier;
 import dev.vfyjxf.cirrus.planning.normalize.JeiNormalizationPatch;
-import dev.vfyjxf.cirrus.planning.normalize.JeiRecipeNormalizer;
 import dev.vfyjxf.cirrus.planning.telemetry.ExecutionTelemetryBridge;
 import dev.vfyjxf.cirrus.planning.telemetry.LocalAnalyticsAdvisor;
 import dev.vfyjxf.cirrus.planning.telemetry.PlanningTelemetryBus;
@@ -69,49 +65,13 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Covers the dual-layer canonical tagging pipeline, the 4-stage JEI normalizer,
+ * Covers Layer 0 governance patching & enrichers, Layer 1 isomorphic mirror folding,
  * the telemetry bus/advisor/execution bridge, and all seven planning SPI extension points.
  */
 class PlanningTelemetryAndExtensionTest {
 
     @Test
-    void dualTagClassifierDetectsCanonicalRolesWithoutWordlists() {
-        ComponentStackKey ingot = item("test:ingot");
-        ComponentStackKey block = item("test:block");
-        ComponentStackKey seed = item("test:seed");
-        ComponentStackKey dust = item("test:dust");
-
-        RawRecipeRecord pack = rec("minecraft:crafting", "pack", List.of(), List.of(slot(ingot, 9)), List.of(out(block, 1)));
-        RawRecipeRecord planks = rec("minecraft:crafting", "planks_from_log", List.of(), List.of(slot(item("test:log"), 1)), List.of(out(item("test:plank"), 4)));
-        RawRecipeRecord loop = rec("mod:grow", "grow", List.of("mod:chamber"), List.of(slot(seed, 1)), List.of(out(seed, 2)));
-        RawRecipeRecord gen = new RawRecipeRecord(
-            ns("mod:void_miner"), "mod_native", Optional.of(ResourceLocation.parse("gen_1")),
-            List.of(machine("mod:miner")),
-            List.of(new RawIngredientSlot(Optional.empty(), List.of(item("mod:lens")), 0L, SlotMatchMode.identity, 0, 1)),
-            List.of(out(dust, 1)), Map.of(), 0L,
-            Set.of(RecipeSystemTags.resourceGen), Set.of(),
-            RecipeEvidenceTier.tierA, 1.0, Optional.empty(), false
-        );
-
-        Set<CanonicalRecipeTag> packTags = DualTagClassifier.tagSet(DualTagClassifier.classify(pack, false, false, true));
-        Set<CanonicalRecipeTag> isolatedPackTags = DualTagClassifier.tagSet(DualTagClassifier.classify(pack, false, false, false));
-        Set<CanonicalRecipeTag> planksTags = DualTagClassifier.tagSet(DualTagClassifier.classify(planks, false, false, false));
-        Set<CanonicalRecipeTag> loopTags = DualTagClassifier.tagSet(DualTagClassifier.classify(loop, false, false));
-        Set<CanonicalRecipeTag> genTags = DualTagClassifier.tagSet(DualTagClassifier.classify(gen, false, false));
-        Set<CanonicalRecipeTag> mirrorTags = DualTagClassifier.tagSet(DualTagClassifier.classify(pack, true, false, true));
-        Set<CanonicalRecipeTag> suspectTags = DualTagClassifier.tagSet(DualTagClassifier.classify(pack, false, true, true));
-
-        assertTrue(packTags.contains(CanonicalRecipeTag.packingUnpacking));
-        assertFalse(isolatedPackTags.contains(CanonicalRecipeTag.packingUnpacking), "9:1 scaling alone must not be packing without a reverse recipe");
-        assertFalse(planksTags.contains(CanonicalRecipeTag.packingUnpacking), "1 log -> 4 planks must not be misclassified as unpacking");
-        assertTrue(loopTags.contains(CanonicalRecipeTag.catalyticLoop));
-        assertTrue(genTags.contains(CanonicalRecipeTag.resourceGeneration));
-        assertTrue(mirrorTags.contains(CanonicalRecipeTag.junkOrDuplicate));
-        assertTrue(suspectTags.contains(CanonicalRecipeTag.suspiciousJei));
-    }
-
-    @Test
-    void jeiNormalizerDedupesMirrorsAppliesJ4PatchesAndComputesFidelity() {
+    void layer0GovernanceApplierPatchesRecordsAndFeedsLayer1Purification() {
         ComponentStackKey ore = item("test:ore");
         ComponentStackKey ingot = item("test:ingot");
         ComponentStackKey catalyst = item("test:press_mold");
@@ -151,83 +111,52 @@ class PlanningTelemetryAndExtensionTest {
             RecipeEvidenceTier.tierB,
             0.92
         );
+        RecipeMetadataEnricher enricher = new RecipeMetadataEnricher() {
+            @Override
+            public String enricherId() {
+                return "test:tag_enricher";
+            }
 
-        var norm = JeiRecipeNormalizer.normalize(List.of(nativeSmelt, jeiMirror, jeiMoldRecipe), List.of(patch), List.of());
-        assertEquals(1, norm.stats().mirrorDuplicatesMarked());
-        assertEquals(1, norm.stats().patchesApplied());
+            @Override
+            public EnrichmentDelta enrich(RawRecipeRecord record) {
+                if (record.systemId().equals(ns("jei:category/mod/inscriber"))) {
+                    return new EnrichmentDelta(
+                        Set.of(RecipeSystemTags.modNative),
+                        Set.of(),
+                        Set.of(),
+                        null,
+                        null
+                    );
+                }
+                return EnrichmentDelta.none;
+            }
+        };
 
-        RawRecipeRecord outMirror = norm.normalizedRecords().get(1);
-        assertTrue(outMirror.canonicalTags().contains(CanonicalRecipeTag.junkOrDuplicate));
+        List<RawRecipeRecord> governed = GovernanceOverlayApplier.apply(
+            List.of(nativeSmelt, jeiMirror, jeiMoldRecipe),
+            List.of(patch),
+            List.of(enricher)
+        );
+        assertEquals(3, governed.size());
 
-        RawRecipeRecord outPatched = norm.normalizedRecords().get(2);
+        RawRecipeRecord outPatched = governed.get(2);
         assertTrue(outPatched.machines().contains(machine("mod:inscriber")));
-        assertTrue(outPatched.inputs().get(0).catalyst(), "J4 patch must promote slot 0 to catalyst");
+        assertTrue(outPatched.inputs().get(0).catalyst(), "Governance patch must promote slot 0 to catalyst");
         assertEquals(RecipeEvidenceTier.tierB, outPatched.evidenceTier());
         assertEquals(0.92, outPatched.structuralFidelity(), 1e-9);
-        assertFalse(outPatched.semanticKey().isPresent(), "Normalization defers SHA-256 semanticKey to on-demand graph lookup");
-        IndexedRecipeGraph compiled = (IndexedRecipeGraph) compile(norm.normalizedRecords());
-        int smeltId = compiled.producersOf(ingot).stream()
-                .filter(r -> r.key().systemId().equals(nativeSmelt.systemId()))
-                .findFirst()
-                .orElseThrow()
-                .compactId();
-        var lazyFirst = compiled.semanticKeyOf(smeltId).orElseThrow();
-        var lazySecond = compiled.semanticKeyOf(smeltId).orElseThrow();
-        assertTrue(lazyFirst == lazySecond);
-        assertEquals(RecipeSemanticKeyBuilder.build(nativeSmelt, true), lazyFirst);
-    }
+        assertTrue(outPatched.systemTags().contains(RecipeSystemTags.modNative));
 
-    @Test
-    void semanticKeyLineageAndPreHashedIoFingerprintStayLossless() {
-        ComponentStackKey a = item("test:alpha");
-        ComponentStackKey b = item("test:beta");
-        ComponentStackKey c = item("test:gamma");
-        ComponentStackKey outItem = item("test:out");
-
-        RawRecipeRecord r1 = rec(
-            "mod:alloy",
-            "mod:r1",
-            List.of("mod:z_machine", "mod:a_machine"),
-            List.of(
-                new RawIngredientSlot(Optional.empty(), List.of(b, a), 2L, SlotMatchMode.identity),
-                slot(c, 1)
-            ),
-            List.of(out(outItem, 3))
-        );
-        RawRecipeRecord r2 = rec(
-            "jei:category/mod/alloy",
-            "mod:r2",
-            List.of("mod:a_machine", "mod:z_machine"),
-            List.of(
-                slot(c, 1),
-                new RawIngredientSlot(Optional.empty(), List.of(a, b), 2L, SlotMatchMode.identity)
-            ),
-            List.of(out(outItem, 3))
-        );
-        RawRecipeRecord rDiff = rec(
-            "jei:category/mod/alloy",
-            "mod:r3",
-            List.of("mod:a_machine"),
-            List.of(
-                slot(c, 1),
-                new RawIngredientSlot(Optional.empty(), List.of(a, outItem), 2L, SlotMatchMode.identity)
-            ),
-            List.of(out(outItem, 3))
-        );
-
-        RecipeSemanticKeyBuilder.BatchCache cache = new RecipeSemanticKeyBuilder.BatchCache();
+        PurifiedCompiledGraphView compiled = (PurifiedCompiledGraphView) compile(governed);
+        var purified = compiled.purifiedGraph();
+        int ingotId = purified.resourceIdOf(ingot);
+        int[] ingotProducers = purified.mainPrimaryProducersOf(ingotId);
         assertEquals(
-            RecipeSemanticKeyBuilder.build(r1, true, cache).lineageGroup(),
-            RecipeSemanticKeyBuilder.lineageGroup(r1, cache)
+            1,
+            ingotProducers.length,
+            "Layer 1 R1 must merge isomorphic native + JEI mirror recipes into a single multi-branch primary recipe"
         );
-        assertEquals(
-            RecipeSemanticKeyBuilder.ioFingerprint(r1, cache),
-            RecipeSemanticKeyBuilder.ioFingerprint(r2, cache)
-        );
-        assertFalse(
-            RecipeSemanticKeyBuilder.ioFingerprint(r1, cache)
-                    .equals(RecipeSemanticKeyBuilder.ioFingerprint(rDiff, cache))
-        );
+        assertEquals(2, purified.mainRecipe(ingotProducers[0]).branches().size());
+        assertEquals(1, compiled.producersOf(plate).size());
 
         Set<Namespace> t1 = CompiledRecipe.internSystemTags(Set.of(RecipeSystemTags.modNative, RecipeSystemTags.vanilla));
         Set<Namespace> t2 = CompiledRecipe.internSystemTags(Set.of(RecipeSystemTags.vanilla, RecipeSystemTags.modNative));
@@ -256,7 +185,7 @@ class PlanningTelemetryAndExtensionTest {
             for (int i = 0; i < 4; i++) {
                 bus.publish(
                     new PlanningTelemetryEvent.PlanInteractionEvent(
-                        "pi-" + i, 1000L + i, "w1", "p1", gear, 8L, ObjectivePreset.autoSmart,
+                        "pi-" + i, 1000L + i, "w1", "p1", gear, 8L, PlanningProfile.defaultPresetId,
                         "plan_a", List.of("plan_b"),
                         Map.of("sys:mod:press", 1.0), List.of(Map.of("sys:mod:cast", 1.0)),
                         1.0, List.of(1.0)

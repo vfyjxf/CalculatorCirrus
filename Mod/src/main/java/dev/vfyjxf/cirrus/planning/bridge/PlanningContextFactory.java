@@ -187,7 +187,7 @@ public final class PlanningContextFactory {
             player,
             facilityRegistry,
             guidanceStore,
-            PlanningProfile.defaultAutoSmart(),
+            PlanningProfile.defaultBalanced(),
             PlanningBudget.defaultInteractive()
         );
     }

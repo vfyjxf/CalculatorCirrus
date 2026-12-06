@@ -86,6 +86,23 @@ public interface StackType<T, S> {
     }
 
     /**
+     * Checks whether this stack carries any non-default data components (including offline/custom
+     * component payloads that do not use vanilla {@link DataComponentPatch}).
+     */
+    default boolean hasComponents(S stack) {
+        return !getComponentsPatch(stack).isEmpty();
+    }
+
+    /**
+     * Optional canonical component discriminator for custom/offline stack types whose components
+     * are not represented via vanilla {@link DataComponentPatch}. Returns {@code null} for bare
+     * stacks or standard Minecraft component-backed stacks.
+     */
+    default @Nullable String customComponentsKey(S stack) {
+        return null;
+    }
+
+    /**
      * Returns the components of the stack, if the type supports components.
      * <p>
      * Use {@link DataComponentMap#EMPTY} if the stack have no components.

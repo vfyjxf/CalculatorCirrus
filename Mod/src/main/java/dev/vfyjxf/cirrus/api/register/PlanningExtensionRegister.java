@@ -7,10 +7,11 @@ import dev.vfyjxf.cirrus.api.planning.spi.DecisionDetectorExtension;
 import dev.vfyjxf.cirrus.api.planning.spi.PlanningTelemetrySink;
 import dev.vfyjxf.cirrus.api.planning.spi.RecipeMetadataEnricher;
 import dev.vfyjxf.cirrus.api.planning.spi.ScoringContributor;
+import dev.vfyjxf.cirrus.api.planning.spi.WorldKnowledgeProvider;
 import org.jetbrains.annotations.ApiStatus;
 
 /**
- * Plugin registration entrypoint for all 7 Planning v3 extension SPIs.
+ * Plugin registration entrypoint for Planning extension SPIs.
  */
 @ApiStatus.NonExtendable
 public interface PlanningExtensionRegister {
@@ -20,6 +21,8 @@ public interface PlanningExtensionRegister {
     void registerRecipeMetadataEnricher(RecipeMetadataEnricher enricher);
 
     void registerBaseBoundaryProvider(BaseBoundaryProvider provider);
+
+    void registerWorldKnowledgeProvider(WorldKnowledgeProvider provider);
 
     void registerAcquisitionEstimator(AcquisitionEstimatorSpi estimator);
 

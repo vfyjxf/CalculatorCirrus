@@ -19,8 +19,8 @@ import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystem;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
 import dev.vfyjxf.cirrus.planning.bridge.ExecutionPlanBridge;
-import dev.vfyjxf.cirrus.planning.core.graph.DefaultRecipeGraphCompiler;
 import dev.vfyjxf.cirrus.planning.core.graph.DefaultSystemAdmissionPolicy;
+import dev.vfyjxf.cirrus.planning.graph.purify.PurifiedCompiledGraphView;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.resources.ResourceLocation;
 import org.eclipse.collections.api.RichIterable;
@@ -68,7 +68,7 @@ class PrimaryRecipePinBridgeTest {
             Map.of(),
             2L
         );
-        return new DefaultRecipeGraphCompiler().compile(
+        return PurifiedCompiledGraphView.fromCatalog(
             new RawRecipeCatalogSnapshot(1L, List.of(r1, r2)),
             DefaultSystemAdmissionPolicy.defaults()
         );

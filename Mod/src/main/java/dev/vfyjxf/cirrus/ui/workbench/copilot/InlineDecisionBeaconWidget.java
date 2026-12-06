@@ -1,8 +1,8 @@
 package dev.vfyjxf.cirrus.ui.workbench.copilot;
 
-import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
+import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cirrus.ui.workbench.paint.WorkbenchPaint;
 import dev.vfyjxf.cirrus.ui.workbench.state.ResolvedPrompt;
 import dev.vfyjxf.cloudlib.api.event.EventDispatch;
@@ -54,12 +54,12 @@ public class InlineDecisionBeaconWidget extends Widget {
         });
         setClickGroup(this);
         onClickOutside(context -> scheduleCloseCard());
-        onHoverTooltip(
-            Tooltip.create().add(Component.translatable(prompt.raw().titleKey())).add(
-                CirrusLangs.Workbench.Copilot.leverage
-                        .get(CoPilotPaint.percent(PromptDeltaFormat.leverageFraction(prompt.raw().leverageScore())))
-            )
-        );
+        Tooltip tip = Tooltip.create();
+        if (prompt.primaryResource() != null) {
+            tip.add(CoPilotPaint.resourceName(prompt.primaryResource()));
+        }
+        tip.add(Component.translatable(prompt.raw().titleKey()));
+        onHoverTooltip(tip);
         onKeyPressed((input, context) -> {
             if (input.isKey(GLFW.GLFW_KEY_ESCAPE) && expanded()) {
                 closeCardNow();
@@ -172,17 +172,15 @@ public class InlineDecisionBeaconWidget extends Widget {
         if (size <= 0) {
             return;
         }
-        int color = beaconColor();
-        int alive = beaconAlpha(System.currentTimeMillis());
-        float mid = size / 2f;
-        float radius = mid - 2f;
-        canvas.circle(mid, mid, radius + (hovered() ? 1.5f : 0.5f), alive, 1f, color);
-        canvas.line(mid, 1f, size - 1f, mid, 1.5f, color);
-        canvas.line(size - 1f, mid, mid, size - 1f, 1.5f, color);
-        canvas.line(mid, size - 1f, 1f, mid, 1.5f, color);
-        canvas.line(1f, mid, mid, 1f, 1.5f, color);
+        boolean blocking = prompt.raw().routeFork().map(f -> f.blockingPause()).orElse(highLeverage());
+        int accent = blocking ? palette.costH() : palette.focusRing();
         if (expanded()) {
-            canvas.strokeRect(0, 0, size, size, palette.focusRing(), 1);
+            OreUiPaint.selectedToggle(canvas, 0, 0, size, size, palette, hovered());
+        } else {
+            OreUiPaint.raisedButton(canvas, 0, 0, size, size, palette, false, hovered(), false, false);
         }
+        int inner = Math.max(4, size / 2 - 2);
+        int cx = (size - inner) / 2;
+        canvas.fill(cx, cx, inner, inner, accent);
     }
 }

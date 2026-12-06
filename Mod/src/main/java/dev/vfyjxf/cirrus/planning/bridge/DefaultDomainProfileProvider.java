@@ -4,6 +4,7 @@ import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.planning.context.BaseBoundarySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.BaseContract;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningContext;
+import dev.vfyjxf.cirrus.api.planning.context.WorldKnowledgeSnapshot;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.spi.BaseBoundaryProvider;
 import net.minecraft.world.item.Items;
@@ -27,6 +28,7 @@ public final class DefaultDomainProfileProvider implements BaseBoundaryProvider 
     public static final DefaultDomainProfileProvider instance = new DefaultDomainProfileProvider();
 
     private static volatile @Nullable BaseBoundarySnapshot cachedDefaultSnapshot;
+    private static volatile @Nullable WorldKnowledgeSnapshot cachedDefaultWorldKnowledge;
 
     private DefaultDomainProfileProvider() {}
 
@@ -51,6 +53,78 @@ public final class DefaultDomainProfileProvider implements BaseBoundaryProvider 
             }
             return cachedDefaultSnapshot;
         }
+    }
+
+    /**
+     * Vanilla world acquisition knowledge (bucket-to-fluid equivalents, structure loot templates,
+     * and common combat/boss drops). Returns {@link WorldKnowledgeSnapshot#empty} if vanilla
+     * item/fluid registries are not bootstrapped in an offline test harness.
+     */
+    public static WorldKnowledgeSnapshot defaultWorldKnowledgeSafe() {
+        WorldKnowledgeSnapshot snap = cachedDefaultWorldKnowledge;
+        if (snap != null) {
+            return snap;
+        }
+        synchronized (DefaultDomainProfileProvider.class) {
+            if (cachedDefaultWorldKnowledge == null) {
+                try {
+                    cachedDefaultWorldKnowledge = buildDefaultWorldKnowledge();
+                } catch (RuntimeException | LinkageError ignored) {
+                    cachedDefaultWorldKnowledge = WorldKnowledgeSnapshot.empty;
+                }
+            }
+            return cachedDefaultWorldKnowledge;
+        }
+    }
+
+    private static WorldKnowledgeSnapshot buildDefaultWorldKnowledge() {
+        return WorldKnowledgeSnapshot.builder()
+                .naturalFluid(ComponentStackKey.ofFluid(Fluids.WATER))
+                .naturalFluid(ComponentStackKey.ofFluid(Fluids.LAVA))
+                .containerFluidEquivalent(ComponentStackKey.ofItem(Items.WATER_BUCKET), ComponentStackKey.ofFluid(Fluids.WATER))
+                .containerFluidEquivalent(ComponentStackKey.ofItem(Items.LAVA_BUCKET), ComponentStackKey.ofFluid(Fluids.LAVA))
+                // Vanilla structure / archaeology loot templates (self-cloning once found)
+                .worldLoot(ComponentStackKey.ofItem(Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.SENTRY_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.DUNE_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.COAST_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.WILD_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.WARD_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.EYE_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.VEX_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.TIDE_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.SNOUT_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.RIB_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.SPIRE_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.WAYFINDER_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.SHAPER_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.SILENCE_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.RAISER_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.HOST_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.FLOW_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.BOLT_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.HEART_OF_THE_SEA), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.HEAVY_CORE), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.ECHO_SHARD), false)
+                .worldLoot(ComponentStackKey.ofItem(Items.ELYTRA), false)
+                // Vanilla combat / mob-farm / boss drops
+                .mobDrop(ComponentStackKey.ofItem(Items.ZOMBIE_HEAD))
+                .mobDrop(ComponentStackKey.ofItem(Items.SKELETON_SKULL))
+                .mobDrop(ComponentStackKey.ofItem(Items.WITHER_SKELETON_SKULL))
+                .mobDrop(ComponentStackKey.ofItem(Items.CREEPER_HEAD))
+                .mobDrop(ComponentStackKey.ofItem(Items.PIGLIN_HEAD))
+                .mobDrop(ComponentStackKey.ofItem(Items.DRAGON_HEAD))
+                .mobDrop(ComponentStackKey.ofItem(Items.DRAGON_BREATH))
+                .mobDrop(ComponentStackKey.ofItem(Items.NETHER_STAR))
+                .mobDrop(ComponentStackKey.ofItem(Items.TOTEM_OF_UNDYING))
+                .mobDrop(ComponentStackKey.ofItem(Items.SHULKER_SHELL))
+                .mobDrop(ComponentStackKey.ofItem(Items.BLAZE_ROD))
+                .mobDrop(ComponentStackKey.ofItem(Items.BREEZE_ROD))
+                .mobDrop(ComponentStackKey.ofItem(Items.ENDER_PEARL))
+                .mobDrop(ComponentStackKey.ofItem(Items.GHAST_TEAR))
+                .mobDrop(ComponentStackKey.ofItem(Items.PHANTOM_MEMBRANE))
+                .mobDrop(ComponentStackKey.ofItem(Items.NAUTILUS_SHELL))
+                .build();
     }
 
     private static BaseBoundarySnapshot buildDefaultSnapshot() {

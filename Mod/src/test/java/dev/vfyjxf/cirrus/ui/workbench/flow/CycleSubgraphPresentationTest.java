@@ -26,6 +26,9 @@ import dev.vfyjxf.cirrus.ui.workbench.layout.PlanDagLayout;
 import dev.vfyjxf.cirrus.ui.workbench.layout.PlanDagLayoutResult;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagLayoutMode;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
+import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltipOverlayWidget;
+import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltipRenderer;
+import dev.vfyjxf.cloudlib.api.math.Rect;
 import dev.vfyjxf.cloudlib.api.ui.base.Scene;
 import dev.vfyjxf.cloudlib.api.ui.base.SceneContext;
 import dev.vfyjxf.cloudlib.api.ui.base.SceneHost;
@@ -33,14 +36,18 @@ import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
 import net.minecraft.client.gui.Font;
+import net.minecraft.network.chat.Component;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -993,6 +1000,387 @@ final class CycleSubgraphPresentationTest {
                 dag.richTooltipAt(blankScreen[0], blankScreen[1]),
                 "blank interior space inside expanded loop subgraph must NOT trigger any tooltip"
             );
+        } finally {
+            scene.destroy();
+        }
+    }
+
+    @Test
+    void collapsedCycleCardEnablesScrollOnlyWhenInputsOrOutputsOverflow() {
+        ComponentStackKey seed = OfflineContentTypes.item("test:catalyst_seed");
+        MachineEntry reactor = OfflineContentTypes.machine("test:reactor");
+
+        // 1. Small cycle (1 feed, 1 net output): fits easily -> zero scroll enabled.
+        ComponentStackKey smallFeed = OfflineContentTypes.item("test:small_feed");
+        ComponentStackKey smallOut = OfflineContentTypes.item("test:small_out");
+        CompiledRecipeKey smallKey = SpatialDagFixtures.key("test:reactor", "small_loop");
+        CompiledRecipe smallRec = recipe(
+            0,
+            smallKey,
+            List.of(
+                new InputSlot(0, 1L, Optional.empty(), List.of(seed), SlotMatchMode.identity),
+                new InputSlot(1, 1L, Optional.empty(), List.of(smallFeed), SlotMatchMode.identity)
+            ),
+            List.of(new OutputSlot(seed, 1L), new OutputSlot(smallOut, 1L)),
+            reactor
+        );
+        CompiledRecipeGraph smallGraph = SpatialDagFixtures.graphOf(smallRec);
+        CraftStep smallInner = craft(
+            "s1",
+            smallKey,
+            1L,
+            reactor,
+            Map.of(0, new SlotBinding(seed, List.of()), 1, new SlotBinding(smallFeed, List.of()))
+        );
+        CycleLoopStep smallLoop = new CycleLoopStep(
+            "loop_small",
+            List.of(),
+            new CompiledCycleMacroKey("macro_small"),
+            2L,
+            Map.of(seed, 1L),
+            List.of(smallInner),
+            Map.of(smallFeed, -1L, smallOut, 1L),
+            new CostVector(1.0, 2.0, 0.0, 0.0, 0.0)
+        );
+        PlanDagLayoutResult smallLayout = PlanDagLayout.compute(
+            SpatialDagFixtures.plan("small-plan", List.of(smallLoop), List.of()),
+            null,
+            smallGraph,
+            DagLayoutMode.horizontalLr,
+            Set.of(),
+            Map.of(),
+            Set.of()
+        );
+        DagNodeBox smallBox = smallLayout.nodes().get(0);
+        StepNodeCardRenderer.StepVisuals smallVis = StepNodeCardRenderer.resolve(smallLoop, smallGraph, null, false);
+        StepNodeCardRenderer.CardScrollRegions smallRegions = StepNodeCardRenderer.scrollRegions(smallBox, smallVis, null);
+        assertEquals(0.0f, smallRegions.inputMaxScroll(), "small loop feed well must not enable scroll");
+        assertEquals(0.0f, smallRegions.outputMaxScroll(), "small loop output well must not enable scroll");
+
+        // 2. Large cycle (9 feeds, 9 net outputs): overflows both wells -> enables adaptive scroll with zero +N truncation.
+        List<ComponentStackKey> feeds = new ArrayList<>();
+        List<ComponentStackKey> outs = new ArrayList<>();
+        List<InputSlot> inSlots = new ArrayList<>();
+        Map<Integer, SlotBinding> bindings = new LinkedHashMap<>();
+        inSlots.add(new InputSlot(0, 1L, Optional.empty(), List.of(seed), SlotMatchMode.identity));
+        bindings.put(0, new SlotBinding(seed, List.of()));
+        Map<ComponentStackKey, Long> netDelta = new LinkedHashMap<>();
+        for (int i = 0; i < 9; i++) {
+            ComponentStackKey f = OfflineContentTypes.item("test:feed_" + i);
+            feeds.add(f);
+            inSlots.add(new InputSlot(i + 1, 1L, Optional.empty(), List.of(f), SlotMatchMode.identity));
+            bindings.put(i + 1, new SlotBinding(f, List.of()));
+            netDelta.put(f, -1L);
+        }
+        List<OutputSlot> outSlots = new ArrayList<>();
+        outSlots.add(new OutputSlot(seed, 1L));
+        for (int i = 0; i < 9; i++) {
+            ComponentStackKey o = OfflineContentTypes.item("test:out_" + i);
+            outs.add(o);
+            outSlots.add(new OutputSlot(o, 1L));
+            netDelta.put(o, 1L);
+        }
+        CompiledRecipeKey largeKey = SpatialDagFixtures.key("test:reactor", "large_loop");
+        CompiledRecipe largeRec = recipe(0, largeKey, inSlots, outSlots, reactor);
+        CompiledRecipeGraph largeGraph = SpatialDagFixtures.graphOf(largeRec);
+        CraftStep largeInner = craft("l1", largeKey, 1L, reactor, bindings);
+        CycleLoopStep largeLoop = new CycleLoopStep(
+            "loop_large",
+            List.of(),
+            new CompiledCycleMacroKey("macro_large"),
+            3L,
+            Map.of(seed, 1L),
+            List.of(largeInner),
+            netDelta,
+            new CostVector(2.0, 5.0, 0.0, 0.0, 0.0)
+        );
+        ProductionPlan largePlan = SpatialDagFixtures.plan("large-plan", List.of(largeLoop), List.of());
+        PlanDagLayoutResult largeLayout = PlanDagLayout.compute(
+            largePlan,
+            null,
+            largeGraph,
+            DagLayoutMode.horizontalLr,
+            Set.of(),
+            Map.of(),
+            Set.of()
+        );
+        DagNodeBox largeBox = largeLayout.nodes().get(0);
+        StepNodeCardRenderer.StepVisuals largeVis = StepNodeCardRenderer.resolve(largeLoop, largeGraph, null, false);
+        StepNodeCardRenderer.CardScrollRegions largeRegions = StepNodeCardRenderer.scrollRegions(largeBox, largeVis, null);
+        assertTrue(largeRegions.inputMaxScroll() > 0.0f, "overflowing feed well must enable vertical scroll");
+        assertTrue(largeRegions.outputMaxScroll() > 0.0f, "overflowing output well must enable vertical scroll");
+
+        // Scrolling reveals the bottom entries for hit-testing (proving all 8 feeds & 6 outputs are accessible).
+        DagHitTester.RectF feedBox = largeRegions.inputBox();
+        StepNodeCardRenderer.CardSubRegion topHit = StepNodeCardRenderer.hitTestSubRegion(
+            largeBox,
+            largeVis,
+            StepNodeCardRenderer.CardScrollOffsets.zero,
+            null,
+            feedBox.x() + 10.0f,
+            feedBox.y() + 15.0f
+        );
+        assertNotNull(topHit);
+        assertTrue(topHit instanceof StepNodeCardRenderer.CardSubRegion.ResourceSlot);
+        assertEquals(feeds.get(0), ((StepNodeCardRenderer.CardSubRegion.ResourceSlot) topHit).resource());
+
+        StepNodeCardRenderer.CardSubRegion scrolledHit = StepNodeCardRenderer.hitTestSubRegion(
+            largeBox,
+            largeVis,
+            new StepNodeCardRenderer.CardScrollOffsets(largeRegions.inputMaxScroll(), largeRegions.outputMaxScroll(), 0.0f),
+            null,
+            feedBox.x() + 10.0f,
+            feedBox.maxY() - 8.0f
+        );
+        assertNotNull(scrolledHit);
+        assertTrue(scrolledHit instanceof StepNodeCardRenderer.CardSubRegion.ResourceSlot);
+        int scrolledIndex = ((StepNodeCardRenderer.CardSubRegion.ResourceSlot) scrolledHit).index();
+        assertTrue(scrolledIndex >= 4, "scrolled feed well must expose lower items instead of +N truncation, got idx=" + scrolledIndex);
+
+        // Wheel events over the overflowing feed well are consumed by SpatialDagCanvasWidget card scroll.
+        SpatialDagFixtures.RecordingHost host = new SpatialDagFixtures.RecordingHost(
+            SpatialDagFixtures.snapshot(largePlan, DagLayoutMode.horizontalLr, Set.of(), Set.of())
+        );
+        SpatialDagCanvasWidget dag = SpatialDagCanvasWidget.create().host(host).graph(largeGraph);
+        dag.embeddedInStageHeader(true);
+        WidgetGroup<Widget> root = new WidgetGroup<>();
+        root.useStyle(UIStyles.sizeOf(900, 650));
+        root.addWidget(dag);
+        Scene scene = new Scene(root);
+        scene.init();
+        scene.mount(SceneContext.create(new SceneHost() {
+            @Override
+            @SuppressWarnings("NullAway")
+            public Font font() {
+                return null;
+            }
+
+            @Override
+            public int width() {
+                return 900;
+            }
+
+            @Override
+            public int height() {
+                return 650;
+            }
+        }));
+        try {
+            scene.setLayoutArea(900, 650);
+            scene.stabilize();
+            scene.layout();
+            root.applyLayout();
+            DagNodeBox mountedBox = dag.dagLayout().nodes().get(0);
+            dag.camera().setZoom(1.0f);
+            dag.camera().centerOnWorld(mountedBox.centerX(), mountedBox.centerY(), 900, 650);
+            StepNodeCardRenderer.CardScrollRegions mountedRegions = StepNodeCardRenderer.scrollRegions(
+                mountedBox,
+                StepNodeCardRenderer.resolve(largeLoop, largeGraph, null, false),
+                null
+            );
+            float[] feedScreen = dag.camera().worldToScreen(
+                mountedRegions.inputBox().centerX(),
+                mountedRegions.inputBox().centerY()
+            );
+            assertTrue(
+                dag.handleScroll(feedScreen[0], feedScreen[1], 0.0, -1.0, false, false),
+                "mouse wheel over overflowing collapsed loop feed well must scroll the card"
+            );
+        } finally {
+            scene.destroy();
+        }
+    }
+
+    @Test
+    void expandedLongWideLoopTooltipSupportsShiftPinVerticalAndHorizontalScrollWithoutTruncation() {
+        MachineEntry lcr = OfflineContentTypes.machine("gtceu:large_chemical_reactor");
+        List<CompiledRecipe> allRecipes = new ArrayList<>();
+        List<CraftStep> innerSteps = new ArrayList<>();
+        List<ComponentStackKey> chainTokens = new ArrayList<>();
+        for (int i = 0; i < 12; i++) {
+            chainTokens.add(OfflineContentTypes.item("test:stage_token_" + i));
+        }
+
+        Map<ComponentStackKey, Long> netDelta = new LinkedHashMap<>();
+        List<ComponentStackKey> step0ExtraInputs = new ArrayList<>();
+        List<ComponentStackKey> step0ExtraOutputs = new ArrayList<>();
+        for (int stepIdx = 0; stepIdx < 12; stepIdx++) {
+            ComponentStackKey curToken = chainTokens.get(stepIdx);
+            ComponentStackKey nextToken = chainTokens.get((stepIdx + 1) % 12);
+            List<InputSlot> ins = new ArrayList<>();
+            Map<Integer, SlotBinding> binds = new LinkedHashMap<>();
+            ins.add(new InputSlot(0, 1L, Optional.empty(), List.of(curToken), SlotMatchMode.identity));
+            binds.put(0, new SlotBinding(curToken, List.of()));
+            List<OutputSlot> outs = new ArrayList<>();
+            outs.add(new OutputSlot(nextToken, 1L));
+
+            // Step #1 has 10 total inputs and 8 total outputs (must horizontally scroll with zero +N truncation!).
+            // Steps #2..#12 have 1 input and 1 output (must NOT add horizontal scrollbars!).
+            if (stepIdx == 0) {
+                for (int k = 0; k < 9; k++) {
+                    ComponentStackKey f = OfflineContentTypes.item("test:reagent_" + k);
+                    step0ExtraInputs.add(f);
+                    ins.add(new InputSlot(k + 1, 2L, Optional.empty(), List.of(f), SlotMatchMode.identity));
+                    binds.put(k + 1, new SlotBinding(f, List.of()));
+                    netDelta.put(f, -2L);
+                }
+                for (int k = 0; k < 7; k++) {
+                    ComponentStackKey p = OfflineContentTypes.item("test:product_" + k);
+                    step0ExtraOutputs.add(p);
+                    outs.add(new OutputSlot(p, 1L));
+                    netDelta.put(p, 1L);
+                }
+            }
+            CompiledRecipeKey rKey = SpatialDagFixtures.key("gtceu:large_chemical_reactor", "step_" + stepIdx);
+            allRecipes.add(recipe(stepIdx, rKey, ins, outs, lcr));
+            innerSteps.add(craft("st_" + stepIdx, rKey, 1L, lcr, binds));
+        }
+        CompiledRecipeGraph graph = SpatialDagFixtures.graphOf(allRecipes.toArray(new CompiledRecipe[0]));
+        CycleLoopStep longLoop = new CycleLoopStep(
+            "loop_mega",
+            List.of(),
+            new CompiledCycleMacroKey("macro_mega"),
+            4L,
+            Map.of(chainTokens.get(0), 1L),
+            innerSteps,
+            netDelta,
+            new CostVector(8.0, 40.0, 0.0, 0.0, 0.0)
+        );
+        ProductionPlan plan = SpatialDagFixtures.plan("mega-loop-plan", List.of(longLoop), List.of());
+
+        Set<String> expandedIds = new TreeSet<>(Set.of("loop_mega"));
+        SpatialDagFixtures.RecordingHost host = new SpatialDagFixtures.RecordingHost(
+            SpatialDagFixtures.snapshot(plan, DagLayoutMode.horizontalLr, Set.of(), expandedIds)
+        );
+        SpatialDagCanvasWidget dag = SpatialDagCanvasWidget.create().host(host).graph(graph);
+        dag.embeddedInStageHeader(true);
+        AtomicBoolean shiftHeld = new AtomicBoolean(false);
+        OreUiRichTooltipOverlayWidget overlay = new OreUiRichTooltipOverlayWidget(
+            () -> CirrusPalette.obsidianBlueprint,
+            () -> false
+        );
+        overlay.setShiftHeldSupplier(shiftHeld::get);
+
+        WidgetGroup<Widget> root = new WidgetGroup<>();
+        root.useStyle(UIStyles.sizeOf(960, 680));
+        root.addWidget(dag);
+        root.addWidget(overlay);
+        Scene scene = new Scene(root);
+        scene.init();
+        scene.mount(SceneContext.create(new SceneHost() {
+            @Override
+            @SuppressWarnings("NullAway")
+            public Font font() {
+                return null;
+            }
+
+            @Override
+            public int width() {
+                return 960;
+            }
+
+            @Override
+            public int height() {
+                return 680;
+            }
+        }));
+        try {
+            scene.setLayoutArea(960, 680);
+            scene.stabilize();
+            scene.layout();
+            root.applyLayout();
+
+            DagNodeBox expandedBox = dag.dagLayout().nodes().get(0);
+            assertTrue(expandedBox.expandedLoop());
+            dag.camera().setZoom(1.0f);
+            dag.camera().centerOnWorld(expandedBox.x() + 28.0f, expandedBox.y() + 10.0f, 960, 680);
+
+            float[] headerScreen = dag.camera().worldToScreen(expandedBox.x() + 28.0f, expandedBox.y() + 10.0f);
+            OreUiRichTooltip tip = dag.richTooltipAt(headerScreen[0], headerScreen[1]);
+            assertNotNull(tip, "expanded loop header must produce loop flow tooltip");
+            assertTrue(tip.hasInteractiveRecipeFlow(), "loop flow tooltip must expose Shift-pinnable interactive RecipeFlowRows");
+            assertTrue(tip.hasInteractiveContent());
+
+            OreUiRichTooltip.Block.RecipeFlowRows flowBlock = tip.interactiveRecipeFlow();
+            assertNotNull(flowBlock);
+            assertEquals(12, flowBlock.rows().size());
+            assertEquals(10, flowBlock.rows().get(0).inputs().size(), "step #1 must retain all 10 inputs without truncation");
+            assertEquals(8, flowBlock.rows().get(0).outputs().size(), "step #1 must retain all 8 outputs without truncation");
+
+            OreUiRichTooltipRenderer.RecipeRowsMetrics metrics = OreUiRichTooltipRenderer
+                    .measureRecipeFlowRows(flowBlock, null, OreUiRichTooltipRenderer.maxWidth - OreUiRichTooltipRenderer.padX * 2);
+            assertTrue(metrics.hasVerticalScrollbar(), "12-step loop (>8 visible) must enable vertical scrollbar");
+            assertTrue(metrics.anyHorizontalOverflow(), "10-input / 8-output step must enable horizontal strip scroll");
+            assertEquals(OreUiRichTooltipRenderer.recipeScrollRowHeight, metrics.rowHeight());
+
+            // Verify hover sub-tooltips for the 10th input, 8th output, and machine.
+            CycleTopologyModel.Analysis megaAnalysis = CycleTopologyModel.analyze(longLoop, graph);
+            List<ComponentStackKey> orderedStep0Ins = List.copyOf(megaAnalysis.steps().get(0).inputsPerIter().keySet());
+            List<ComponentStackKey> orderedStep0Outs = List.copyOf(megaAnalysis.steps().get(0).outputsPerIter().keySet());
+            OreUiRichTooltip.RecipeFlowInteraction interaction = flowBlock.interaction();
+            assertNotNull(interaction);
+            OreUiRichTooltip lastInTip = interaction.tooltipForBadge(0, false, 9, flowBlock.rows().get(0).inputs().get(9));
+            assertNotNull(lastInTip, "10th input badge must resolve a rich sub-tooltip");
+            assertEquals(Component.literal(orderedStep0Ins.get(9).displayId()), lastInTip.subtitle());
+            OreUiRichTooltip lastOutTip = interaction.tooltipForBadge(0, true, 7, flowBlock.rows().get(0).outputs().get(7));
+            assertNotNull(lastOutTip, "8th output badge must resolve a rich sub-tooltip");
+            assertEquals(Component.literal(orderedStep0Outs.get(7).displayId()), lastOutTip.subtitle());
+            OreUiRichTooltip machineTip = interaction.tooltipForMachine(0, flowBlock.rows().get(0).machine());
+            assertNotNull(machineTip, "step machine icon must resolve a rich sub-tooltip");
+            assertEquals(Component.literal(lcr.contentKey().orElseThrow().displayId()), machineTip.subtitle());
+
+            // Shift-pin lifecycle on OreUiRichTooltipOverlayWidget!
+            shiftHeld.set(true);
+            overlay.syncInteractivePinAt(Math.round(headerScreen[0]), Math.round(headerScreen[1]), null);
+            assertTrue(overlay.isInteractiveTooltipPinned(), "holding Shift over expanded loop header must pin the flow tooltip");
+
+            OreUiRichTooltipRenderer.RecipeFlowGeometry geom = overlay.pinnedRecipeFlowGeometry();
+            assertNotNull(geom, "pinned flow tooltip must immediately provide RecipeFlowGeometry");
+            assertTrue(geom.isVerticallyScrollable(), "12-step pinned flow tooltip must be vertically scrollable");
+            assertNotNull(geom.verticalScrollbarRect());
+
+            // Row 0's input & output strips must be horizontally scrollable; Row 1's must NOT!
+            OreUiRichTooltipRenderer.RecipeStripGeometry row0In = geom.visibleStrips().stream()
+                    .filter(s -> s.rowIndex() == 0 && !s.output())
+                    .findFirst()
+                    .orElseThrow();
+            OreUiRichTooltipRenderer.RecipeStripGeometry row0Out = geom.visibleStrips().stream()
+                    .filter(s -> s.rowIndex() == 0 && s.output())
+                    .findFirst()
+                    .orElseThrow();
+            OreUiRichTooltipRenderer.RecipeStripGeometry row1In = geom.visibleStrips().stream()
+                    .filter(s -> s.rowIndex() == 1 && !s.output())
+                    .findFirst()
+                    .orElseThrow();
+            assertTrue(row0In.isScrollable(), "row 0 (10 inputs) must have horizontal scroll");
+            assertNotNull(row0In.scrollbarRect());
+            assertTrue(row0Out.isScrollable(), "row 0 (8 outputs) must have horizontal scroll");
+            assertNotNull(row0Out.scrollbarRect());
+            assertFalse(row1In.isScrollable(), "row 1 (1 input) must NOT have horizontal scroll");
+            assertNull(row1In.scrollbarRect(), "row 1 (1 input) must NOT render a horizontal scrollbar");
+
+            // Verify all 10 inputs & 8 outputs on row 0 are hit-testable via horizontal scroll (0 -> maxScrollPx).
+            Rect r0InRect = row0In.stripRect();
+            assertEquals(0, row0In.badgeIndexAtPx(r0InRect.x() + 4, r0InRect.y() + 4, 0f));
+            assertEquals(9, row0In.badgeIndexAtPx(r0InRect.right() - 4, r0InRect.y() + 4, row0In.maxScrollPx()));
+            Rect r0OutRect = row0Out.stripRect();
+            assertEquals(0, row0Out.badgeIndexAtPx(r0OutRect.x() + 4, r0OutRect.y() + 4, 0f));
+            assertEquals(7, row0Out.badgeIndexAtPx(r0OutRect.right() - 4, r0OutRect.y() + 4, row0Out.maxScrollPx()));
+
+            // Wheel scroll over row 0's input strip scrolls horizontally FIRST without moving vertical scroll.
+            assertTrue(overlay.scrollPinnedAt(r0InRect.x() + 8, r0InRect.y() + 8, 0.0, -1.0));
+            assertTrue(overlay.pinnedRecipeFlowRowScrollX(0, false) > 0f, "wheel over overflowing input strip must scroll it horizontally");
+            assertEquals(0f, overlay.pinnedRecipeFlowScrollY(), "horizontal strip scroll must not shift vertical list while strip has room");
+
+            // Wheel scroll over row 1 (non-overflowing) scrolls the 12-step list vertically!
+            Rect r1InRect = row1In.stripRect();
+            assertTrue(overlay.scrollPinnedAt(r1InRect.x() + 4, r1InRect.y() + 4, 0.0, -1.0));
+            assertTrue(overlay.pinnedRecipeFlowScrollY() > 0f, "wheel outside overflowing strips must scroll the loop steps vertically");
+
+            // Releasing Shift immediately unpins the tooltip.
+            shiftHeld.set(false);
+            overlay.syncInteractivePinAt(Math.round(headerScreen[0]), Math.round(headerScreen[1]), null);
+            assertFalse(overlay.isInteractiveTooltipPinned(), "releasing Shift must unpin the loop flow tooltip");
         } finally {
             scene.destroy();
         }

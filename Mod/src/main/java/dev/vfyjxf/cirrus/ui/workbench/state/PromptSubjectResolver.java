@@ -12,6 +12,8 @@ import dev.vfyjxf.cirrus.api.planning.human.GuidanceRule;
 import dev.vfyjxf.cirrus.api.planning.human.MachineRule;
 import dev.vfyjxf.cirrus.api.planning.human.RecipeRule;
 import dev.vfyjxf.cirrus.api.planning.human.ResourceRule;
+import dev.vfyjxf.cirrus.api.planning.human.RouteForkDescriptor;
+import dev.vfyjxf.cirrus.api.planning.human.RouteForkDescriptor.RouteOptionSummary;
 import dev.vfyjxf.cirrus.api.planning.human.SystemRule;
 import dev.vfyjxf.cirrus.api.planning.human.TagDefaultRule;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
@@ -100,12 +102,122 @@ public final class PromptSubjectResolver {
         @Nullable ProductionPlan plan,
         CompiledRecipeGraph graph
     ) {
+        if (prompt.routeFork().isPresent()) {
+            return resolveRouteFork(prompt, prompt.routeFork().get(), plan, graph);
+        }
         return switch (prompt.kind()) {
             case machineAvailability -> resolveMachineFork(prompt, plan);
             case materialFamilyAnchor -> resolveTagChoice(prompt, plan, graph);
             case baseOrSupplyBoundary, reusableCatalystCheck, fieldTripConfirm -> resolveResourcePrompt(prompt, plan);
             case suspiciousJeiVerify, ruleConflictResolution -> resolveRecipePrompt(prompt, plan, graph);
+            case routeComparison, sourceBoundaryChoice, facilityReadiness -> resolveRouteForkFallback(prompt, plan, graph);
         };
+    }
+
+    private static ResolvedPrompt resolveRouteFork(
+        DecisionPrompt prompt,
+        RouteForkDescriptor fork,
+        @Nullable ProductionPlan plan,
+        CompiledRecipeGraph graph
+    ) {
+        ComponentStackKey primaryRes = fork.divergenceResource();
+        CompiledRecipeKey primaryRecipe = fork.options().isEmpty() ? null : fork.options().get(0).divergenceRecipe();
+        Namespace primarySystem = fork.options().isEmpty() ? null : fork.options().get(0).systemId();
+        MachineEntry singleMachine = null;
+        if (!fork.options().isEmpty() && fork.options().get(0).unownedFacilityItems().size() == 1) {
+            singleMachine = MachineEntry.fromKey(fork.options().get(0).unownedFacilityItems().get(0));
+        }
+        Set<String> anchors = plan == null ? Set.of() : anchoredByRouteFork(plan, graph, fork);
+        return new ResolvedPrompt(
+            prompt,
+            primaryRes,
+            singleMachine,
+            null,
+            primaryRecipe,
+            primarySystem,
+            anchors,
+            resolveOptions(prompt, false)
+        );
+    }
+
+    private static ResolvedPrompt resolveRouteForkFallback(
+        DecisionPrompt prompt,
+        @Nullable ProductionPlan plan,
+        CompiledRecipeGraph graph
+    ) {
+        CompiledRecipeKey recipeKey = recipeFromRules(prompt);
+        ComponentStackKey resource = resourceFromRules(prompt);
+        if (resource == null && recipeKey != null) {
+            Optional<CompiledRecipe> rec = graph.recipeByKey(recipeKey);
+            if (rec.isPresent() && !rec.get().outputs().isEmpty()) {
+                resource = rec.get().outputs().get(0).resource();
+            }
+        }
+        Namespace sysId = recipeKey != null ? recipeKey.systemId() : systemFromRules(prompt);
+        Set<String> anchors = Set.of();
+        if (plan != null) {
+            if (recipeKey != null) {
+                anchors = anchoredByRecipe(plan, graph, recipeKey);
+            }
+            if (anchors.isEmpty() && resource != null) {
+                anchors = anchoredByResource(plan, resource);
+            }
+        }
+        return new ResolvedPrompt(prompt, resource, null, null, recipeKey, sysId, anchors, resolveOptions(prompt, false));
+    }
+
+    private static Set<String> anchoredByRouteFork(
+        ProductionPlan plan,
+        CompiledRecipeGraph graph,
+        RouteForkDescriptor fork
+    ) {
+        Set<String> anchors = new LinkedHashSet<>();
+        ComponentStackKey divRes = fork.divergenceResource();
+        Set<CompiledRecipeKey> forkRecipes = new LinkedHashSet<>();
+        Set<ComponentStackKey> facilityItems = new LinkedHashSet<>();
+        for (RouteOptionSummary opt : fork.options()) {
+            forkRecipes.add(opt.divergenceRecipe());
+            facilityItems.addAll(opt.unownedFacilityItems());
+        }
+        for (PlanStep step : plan.steps()) {
+            if (step instanceof CraftStep craft) {
+                if (forkRecipes.contains(craft.recipeKey()) || recipeProduces(graph, craft.recipeKey(), divRes)) {
+                    anchors.add(step.stepId());
+                }
+            } else if (step instanceof ConvertStep convert) {
+                if (forkRecipes.contains(convert.conversionRecipeKey())
+                        || recipeProduces(graph, convert.conversionRecipeKey(), divRes)) {
+                    anchors.add(step.stepId());
+                }
+            } else if (step instanceof AcquireStep acquire && acquire.resource().sameContent(divRes)) {
+                anchors.add(step.stepId());
+            } else if (step instanceof LinePullStep pull && pull.resource().sameContent(divRes)) {
+                anchors.add(step.stepId());
+            } else if (step instanceof ProvisionMachineStep prov) {
+                Optional<ComponentStackKey> mKey = prov.machine().contentKey();
+                if (mKey.isPresent() && facilityItems.contains(mKey.get())) {
+                    anchors.add(step.stepId());
+                }
+            }
+        }
+        return anchors;
+    }
+
+    private static boolean recipeProduces(
+        CompiledRecipeGraph graph,
+        CompiledRecipeKey recipeKey,
+        ComponentStackKey resource
+    ) {
+        Optional<CompiledRecipe> rec = graph.recipeByKey(recipeKey);
+        if (rec.isEmpty()) {
+            return false;
+        }
+        for (var out : rec.get().outputs()) {
+            if (out.resource().sameContent(resource)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static ResolvedPrompt resolveMachineFork(DecisionPrompt prompt, @Nullable ProductionPlan plan) {

@@ -4,9 +4,11 @@ import com.klikli_dev.occultism.registry.OccultismBlocks;
 import com.klikli_dev.occultism.registry.OccultismItems;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystemTags;
 import dev.vfyjxf.cirrus.api.register.MachineEntryRegister;
+import dev.vfyjxf.cirrus.api.register.PlanningExtensionRegister;
 import dev.vfyjxf.cirrus.api.register.RecipeSystemRegister;
 import dev.vfyjxf.cirrus.api.register.RecipeSystemTagRegister;
 import dev.vfyjxf.cirrus.integration.common.IntegrationRegistrar;
+import dev.vfyjxf.cirrus.integration.common.IntegrationWorldKnowledge;
 import dev.vfyjxf.cirrus.integration.common.JeiCategoryNamespaces;
 import dev.vfyjxf.cirrus.integration.common.MachineEntries;
 import dev.vfyjxf.cirrus.recipe.system.CraftingRecipeSystem;
@@ -95,5 +97,36 @@ final class OccultismRegistrar implements IntegrationRegistrar {
             "spirit_fire",
             "spirit_trade"
         );
+    }
+
+    @Override
+    public void registerPlanningExtension(PlanningExtensionRegister register) {
+        register.registerWorldKnowledgeProvider(() -> IntegrationWorldKnowledge.builder()
+                .naturalResource(OccultismItems.DATURA_SEEDS)
+                .naturalResource(OccultismItems.DATURA)
+                .naturalResource(OccultismItems.RAW_IESNIUM)
+                .naturalResource(OccultismBlocks.OTHERSTONE)
+                .mobDrop(OccultismItems.TALLOW)
+                // Bound books of binding are crafted via Occultism's dynamic BoundBookOfBindingRecipe (book + Dictionary of Spirits)
+                .worldLoot(OccultismItems.BOOK_OF_BINDING_BOUND_FOLIOT, false)
+                .worldLoot(OccultismItems.BOOK_OF_BINDING_BOUND_DJINNI, false)
+                .worldLoot(OccultismItems.BOOK_OF_BINDING_BOUND_AFRIT, false)
+                .worldLoot(OccultismItems.BOOK_OF_BINDING_BOUND_MARID, false)
+                // Spirit fire is lit in-world by burning Demon's Dream Fruit; ritual spirit dummies are summoned in-world
+                .inWorldFacility(OccultismBlocks.SPIRIT_FIRE)
+                .inWorldFacility(OccultismItems.RITUAL_DUMMY_SUMMON_FOLIOT_CRUSHER)
+                .inWorldFacility(OccultismItems.RITUAL_DUMMY_SUMMON_DJINNI_CRUSHER)
+                .inWorldFacility(OccultismItems.RITUAL_DUMMY_SUMMON_AFRIT_CRUSHER)
+                .inWorldFacility(OccultismItems.RITUAL_DUMMY_SUMMON_MARID_CRUSHER)
+                .inWorldFacility(OccultismItems.RITUAL_DUMMY_SUMMON_FOLIOT_CRYSTALLIZER)
+                .inWorldFacility(OccultismItems.RITUAL_DUMMY_SUMMON_DJINNI_CRYSTALLIZER)
+                .inWorldFacility(OccultismItems.RITUAL_DUMMY_SUMMON_AFRIT_CRYSTALLIZER)
+                .inWorldFacility(OccultismItems.RITUAL_DUMMY_SUMMON_MARID_CRYSTALLIZER)
+                .inWorldFacility(OccultismItems.RITUAL_DUMMY_SUMMON_FOLIOT_OTHERSTONE_TRADER)
+                .inWorldFacility(OccultismItems.RITUAL_DUMMY_SUMMON_FOLIOT_OTHERROCK_TRADER)
+                .inWorldFacility(OccultismItems.RITUAL_DUMMY_SUMMON_FOLIOT_SAPLING_TRADER)
+                .inWorldFacility(OccultismItems.RITUAL_DUMMY_SUMMON_DJINNI_GAMBLER)
+                .inWorldFacility(OccultismItems.RITUAL_DUMMY_SUMMON_WONDERING_TRADER)
+                .build());
     }
 }

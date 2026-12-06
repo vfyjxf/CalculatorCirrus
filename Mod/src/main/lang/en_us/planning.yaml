@@ -14,6 +14,42 @@ cirrus:
     relax_rule: One rule blocks all feasible routes. Relax it to restore planning.
     relax_rule_set: These rules jointly block all feasible routes. Relax them to restore planning.
     too_many_rules_to_localize: Too many active rules (>16) to pinpoint the conflict automatically. Check or clear your temporary rules.
+  planning:
+    conflict:
+      allow_build_channels: Building new machines or catalysts is currently disabled. Allow building channels or mark them owned.
+      channel_bootstrap_cycle: Required machines or catalysts form a bootstrap cycle. Mark one facility as already owned to break the loop.
+    pause:
+      closeChannelRoutes: Competing routes have similar total cost
+      cutRoundsExceeded: Route search hit cut round limit
+      softTimeLimitExceeded: Route search hit time budget
+      unreachableSourceBlocker: Missing root resource or facility in recipe graph
+    prompt:
+      close_routes:
+        desc: Multiple routes have close total cost when including new facility setup. Pick the route you prefer.
+        title: Choose a production route
+      early_stop:
+        desc: Search paused at the configured cut or time limit. Pick a branch to continue immediately.
+        title: Pick a route to continue
+      facility_readiness:
+        desc: This route requires building several new facilities. Confirm if you already own them in your base.
+        title: Confirm required facilities
+      option:
+        already_own_facilities: I Already Own These Facilities
+        direct_supply: Supply Directly
+        exotic_shortcut: Use Shortcut / Opt-In System
+        ignore_blocker: Ignore / Keep Blocked
+        mark_facility_available: I Own / Can Build This Facility
+        mark_world_obtainable: Mark Obtainable in World
+        recommended_route: Use Recommended Route
+      source_boundary:
+        desc: An alternative route uses a direct source, mob drop, or high-time shortcut (such as bee breeding). Choose how to obtain it.
+        title: Choose source or shortcut
+      unreachable_facility:
+        desc: The recipe graph has no crafting starting point for this required facility (or facilities interlock). Confirm if you already have or can build it in-world.
+        title: Confirm missing facility
+      unreachable_resource:
+        desc: No crafting starting point exists in the recipe graph for this root resource or closed loop. Mark it obtainable in-world to remember it for this save.
+        title: Confirm missing root source
   prompt:
     expensive_leaf:
       explanation: Acquiring this raw resource dominates plan cost. Adjust how easy it is for you.

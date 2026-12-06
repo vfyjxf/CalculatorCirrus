@@ -1,7 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.chrome;
 
 import dev.vfyjxf.cirrus.api.planning.cost.CostWeights;
-import dev.vfyjxf.cirrus.api.planning.cost.ObjectivePreset;
 import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.api.planning.human.ApplyRulesFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceScope;
@@ -13,6 +12,8 @@ import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystem;
 import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
+import dev.vfyjxf.cirrus.planning.world.StrategyConfig;
+import dev.vfyjxf.cirrus.planning.world.StrategyConfig.StrategyPreset;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.workbench.state.SessionTabState;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -43,32 +44,41 @@ class ChromeTopDockTest {
     }
 
     @Test
-    void presetSelectionWritesAnObjectivePresetProfile() {
+    void presetSelectionWritesAComposableStrategyPresetProfile() {
         ChromeTestContext ctx = new ChromeTestContext(1280f, 720f, List.of(demand(ironIngot, 2L)));
         TopCommandDockWidget dock = new TopCommandDockWidget(ctx);
         ctx.publishGraph();
-        PlanningProfile base = ctx.controller().state().profile();
 
-        assertTrue(dock.selectPreset(ObjectivePreset.quickHandcraft));
+        StrategyConfig customCfg = StrategyConfig.builder()
+                .allowBuildNewChannels(false)
+                .materialWeight(2.5)
+                .newChannelSetupWeight(1.8)
+                .build();
+        StrategyPreset customPreset = new StrategyPreset(
+            ResourceLocation.fromNamespaceAndPath("user", "no_machines_frugal"),
+            "No Machines",
+            customCfg
+        );
+
+        assertTrue(dock.selectPreset(customPreset));
 
         PlanningProfile profile = ctx.controller().state().profile();
-        assertEquals(ObjectivePreset.quickHandcraft, profile.preset());
-        assertEquals("preset_quickhandcraft", profile.profileId());
-        assertEquals(CostWeights.forPreset(ObjectivePreset.quickHandcraft), profile.weights());
-        assertEquals(base.diversityThreshold(), profile.diversityThreshold());
-        assertEquals(base.maxMachineRecursionDepth(), profile.maxMachineRecursionDepth());
-        assertEquals(ObjectivePreset.quickHandcraft, dock.currentPreset());
+        assertEquals("user:no_machines_frugal", profile.profileId());
+        assertEquals("No Machines", profile.presetName());
+        assertEquals(customCfg, profile.strategy());
+        assertEquals(CostWeights.fromStrategy(customCfg), profile.weights());
+        assertEquals("user:no_machines_frugal", dock.currentPresetId());
         assertEquals(
-            ObjectivePreset.quickHandcraft,
-            ctx.backend.requests.get(ctx.backend.requests.size() - 1).profile().preset()
+            customCfg,
+            ctx.backend.requests.get(ctx.backend.requests.size() - 1).profile().strategy()
         );
         assertFalse(dock.selectPreset(null));
-        assertEquals(ObjectivePreset.quickHandcraft, ctx.controller().state().profile().preset());
+        assertEquals("user:no_machines_frugal", ctx.controller().state().profile().profileId());
 
         ChromeTestContext bare = new ChromeTestContext(1280f, 720f, List.of());
         bare.tabManager().closeAll();
         TopCommandDockWidget noController = new TopCommandDockWidget(bare);
-        assertFalse(noController.selectPreset(ObjectivePreset.autoSmart));
+        assertFalse(noController.selectPreset(ChromeProfiles.balancedPreset));
     }
 
     @Test

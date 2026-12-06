@@ -1868,7 +1868,17 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         float wy = (float) viewport.screenToWorldY(localY);
         for (int i = current.nodes().size() - 1; i >= 0; i--) {
             DagNodeBox node = current.nodes().get(i);
-            if (!(node.step() instanceof CraftStep)) {
+            if (node.step() instanceof CycleLoopStep && node.expandedLoop()) {
+                List<DagNodeBox> innerNodes = node.innerLoopNodes();
+                for (int j = innerNodes.size() - 1; j >= 0; j--) {
+                    DagNodeBox inner = innerNodes.get(j);
+                    if (tryScrollNodeCard(inner, inner, font, wx, wy, scrollX, scrollY)) {
+                        return true;
+                    }
+                }
+                continue;
+            }
+            if (!(node.step() instanceof CraftStep) && !(node.step() instanceof CycleLoopStep)) {
                 continue;
             }
             FloatPos delta = visualDragDelta(node.stepId());
@@ -1876,28 +1886,43 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
             if (wx < box.x() || wx > box.maxX() || wy < box.y() || wy > box.maxY()) {
                 continue;
             }
-            StepNodeCardRenderer.StepVisuals data = visuals.get(node.stepId());
-            if (data == null || font == null) {
-                return false;
-            }
-            StepNodeCardRenderer.CardScrollRegions regions = StepNodeCardRenderer.scrollRegions(box, data, font);
-            if (regions.inputMaxScroll() > 0.5f && regions.inputBox().contains(wx, wy)) {
-                cardScrollAxes.computeIfAbsent(node.stepId() + ":in", k -> new SmoothScrollAxis())
-                        .scrollBy((float) (-scrollY * 18.0), regions.inputMaxScroll());
-                return true;
-            }
-            if (regions.outputMaxScroll() > 0.5f && regions.outputBox().contains(wx, wy)) {
-                cardScrollAxes.computeIfAbsent(node.stepId() + ":out", k -> new SmoothScrollAxis())
-                        .scrollBy((float) (-scrollY * 18.0), regions.outputMaxScroll());
-                return true;
-            }
-            if (regions.valueMaxScroll() > 0.5f && regions.valueBox().contains(wx, wy)) {
-                double primary = Math.abs(scrollX) > 1e-4 ? -scrollX : -scrollY;
-                cardScrollAxes.computeIfAbsent(node.stepId() + ":val", k -> new SmoothScrollAxis())
-                        .scrollBy((float) (primary * 24.0), regions.valueMaxScroll());
-                return true;
-            }
+            return tryScrollNodeCard(node, box, font, wx, wy, scrollX, scrollY);
+        }
+        return false;
+    }
+
+    private boolean tryScrollNodeCard(
+        DagNodeBox node,
+        DagNodeBox box,
+        @Nullable Font font,
+        float wx,
+        float wy,
+        double scrollX,
+        double scrollY
+    ) {
+        if (wx < box.x() || wx > box.maxX() || wy < box.y() || wy > box.maxY()) {
             return false;
+        }
+        StepNodeCardRenderer.StepVisuals data = visuals.get(node.stepId());
+        if (data == null) {
+            return false;
+        }
+        StepNodeCardRenderer.CardScrollRegions regions = StepNodeCardRenderer.scrollRegions(box, data, font);
+        if (regions.inputMaxScroll() > 0.5f && regions.inputBox().contains(wx, wy)) {
+            cardScrollAxes.computeIfAbsent(node.stepId() + ":in", k -> new SmoothScrollAxis())
+                    .scrollBy((float) (-scrollY * 18.0), regions.inputMaxScroll());
+            return true;
+        }
+        if (regions.outputMaxScroll() > 0.5f && regions.outputBox().contains(wx, wy)) {
+            cardScrollAxes.computeIfAbsent(node.stepId() + ":out", k -> new SmoothScrollAxis())
+                    .scrollBy((float) (-scrollY * 18.0), regions.outputMaxScroll());
+            return true;
+        }
+        if (regions.valueMaxScroll() > 0.5f && regions.valueBox().contains(wx, wy)) {
+            double primary = Math.abs(scrollX) > 1e-4 ? -scrollX : -scrollY;
+            cardScrollAxes.computeIfAbsent(node.stepId() + ":val", k -> new SmoothScrollAxis())
+                    .scrollBy((float) (primary * 24.0), regions.valueMaxScroll());
+            return true;
         }
         return false;
     }

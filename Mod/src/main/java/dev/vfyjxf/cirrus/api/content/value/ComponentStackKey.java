@@ -49,6 +49,7 @@ public final class ComponentStackKey implements Comparable<ComponentStackKey> {
     private final Object content;
     private final @Nullable DataComponentMap components;
     private final @Nullable DataComponentMap canonicalComponents;
+    private final @Nullable String customComponentsKey;
     private final ContentStack<?, ?> stack;
     private final int hash;
     private transient volatile @Nullable String cachedCanonicalKey;
@@ -59,6 +60,7 @@ public final class ComponentStackKey implements Comparable<ComponentStackKey> {
         Object content,
         @Nullable DataComponentMap components,
         @Nullable DataComponentMap canonicalComponents,
+        @Nullable String customComponentsKey,
         ContentStack<?, ?> stack,
         int hash
     ) {
@@ -66,6 +68,7 @@ public final class ComponentStackKey implements Comparable<ComponentStackKey> {
         this.content = content;
         this.components = components;
         this.canonicalComponents = canonicalComponents;
+        this.customComponentsKey = customComponentsKey;
         this.stack = stack;
         this.hash = hash;
     }
@@ -78,9 +81,14 @@ public final class ComponentStackKey implements Comparable<ComponentStackKey> {
         StackType<?, ?> type = stack.type();
         Object content = stack.content();
         DataComponentMap components = stack.components();
+        String customComp = customComponentsKeyOf(type, stack.value());
         int componentsHash = components == null ? 0 : components.hashCode();
-        int hash = 31 * System.identityHashCode(type) + 31 * contentTypeOf(type).hash(content) + componentsHash;
-        return new ComponentStackKey(type, content, components, stack.canonicalComponents(), stack, hash);
+        int customHash = customComp == null ? 0 : customComp.hashCode();
+        int hash = 31 * System.identityHashCode(type)
+                + 31 * contentTypeOf(type).hash(content)
+                + componentsHash
+                + 31 * customHash;
+        return new ComponentStackKey(type, content, components, stack.canonicalComponents(), customComp, stack, hash);
     }
 
     public static ComponentStackKey ofNormalized(ContentStack<?, ?> stack) {
@@ -170,7 +178,7 @@ public final class ComponentStackKey implements Comparable<ComponentStackKey> {
     }
 
     public boolean hasComponents() {
-        return !stack.componentsPatch().isEmpty();
+        return customComponentsKey != null || hasStackComponents(type, stack.value());
     }
 
     public ComponentStackKey withoutComponents() {
@@ -192,6 +200,9 @@ public final class ComponentStackKey implements Comparable<ComponentStackKey> {
             return cached;
         }
         String base = cachedBaseKey();
+        if (customComponentsKey != null) {
+            base = base + "|" + customComponentsKey;
+        }
         DataComponentPatch patch = stack.componentsPatch();
         if (patch.isEmpty()) {
             cachedCanonicalKey = base;
@@ -305,7 +316,15 @@ public final class ComponentStackKey implements Comparable<ComponentStackKey> {
      * remain valid for the new stack reference.
      */
     ComponentStackKey forStack(ContentStack<?, ?> stack) {
-        ComponentStackKey copy = new ComponentStackKey(type, content, components, canonicalComponents, stack, hash);
+        ComponentStackKey copy = new ComponentStackKey(
+            type,
+            content,
+            components,
+            canonicalComponents,
+            customComponentsKey,
+            stack,
+            hash
+        );
         copy.cachedDisplayId = cachedDisplayId;
         copy.cachedCanonicalKey = cachedCanonicalKey;
         return copy;
@@ -336,6 +355,7 @@ public final class ComponentStackKey implements Comparable<ComponentStackKey> {
         if (!(o instanceof ComponentStackKey key)) return false;
         if (hash != key.hash || type != key.type) return false;
         if (!contentTypeOf(type).matches(content, key.content)) return false;
+        if (!Objects.equals(customComponentsKey, key.customComponentsKey)) return false;
         if (canonicalComponents == key.canonicalComponents) return true;
         // Canonical representatives from different pool generations: fall back to exact comparison.
         return Objects.equals(components, key.components);
@@ -354,5 +374,15 @@ public final class ComponentStackKey implements Comparable<ComponentStackKey> {
     @SuppressWarnings("unchecked")
     private static ContentType<Object> contentTypeOf(StackType<?, ?> type) {
         return (ContentType<Object>) type.contentType();
+    }
+
+    @SuppressWarnings("unchecked")
+    private static @Nullable String customComponentsKeyOf(StackType<?, ?> type, Object stackValue) {
+        return ((StackType<Object, Object>) type).customComponentsKey(stackValue);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static boolean hasStackComponents(StackType<?, ?> type, Object stackValue) {
+        return ((StackType<Object, Object>) type).hasComponents(stackValue);
     }
 }

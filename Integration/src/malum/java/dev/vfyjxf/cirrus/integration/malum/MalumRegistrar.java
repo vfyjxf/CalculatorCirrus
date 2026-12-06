@@ -3,9 +3,11 @@ package dev.vfyjxf.cirrus.integration.malum;
 import com.sammy.malum.registry.common.block.MalumBlocks;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystemTags;
 import dev.vfyjxf.cirrus.api.register.MachineEntryRegister;
+import dev.vfyjxf.cirrus.api.register.PlanningExtensionRegister;
 import dev.vfyjxf.cirrus.api.register.RecipeSystemRegister;
 import dev.vfyjxf.cirrus.api.register.RecipeSystemTagRegister;
 import dev.vfyjxf.cirrus.integration.common.IntegrationRegistrar;
+import dev.vfyjxf.cirrus.integration.common.IntegrationWorldKnowledge;
 import dev.vfyjxf.cirrus.integration.common.JeiCategoryNamespaces;
 import dev.vfyjxf.cirrus.integration.common.MachineEntries;
 
@@ -77,5 +79,13 @@ final class MalumRegistrar implements IntegrationRegistrar {
             "spirit_transmutation",
             "weeping_well"
         );
+    }
+
+    @Override
+    public void registerPlanningExtension(PlanningExtensionRegister register) {
+        register.registerWorldKnowledgeProvider(() -> IntegrationWorldKnowledge.builder()
+                .inWorldFacility(MalumBlocks.VOID_CONDUIT.get())
+                .inWorldFacility(MalumBlocks.WEEPING_WELL_CENTER.get())
+                .build());
     }
 }

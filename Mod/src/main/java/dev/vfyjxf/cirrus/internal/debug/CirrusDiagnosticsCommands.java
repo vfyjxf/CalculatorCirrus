@@ -11,7 +11,7 @@ import dev.vfyjxf.cirrus.api.planning.human.HumanGuidanceStore;
 import dev.vfyjxf.cirrus.planning.adapter.DropReason;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusCatalogAdapter;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
-import dev.vfyjxf.cirrus.planning.core.service.PlanningTraceRecorder;
+import dev.vfyjxf.cirrus.planning.engine.PlanningTraceRecorder;
 import dev.vfyjxf.cirrus.planning.governance.ModpackGovernanceRegistry;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;

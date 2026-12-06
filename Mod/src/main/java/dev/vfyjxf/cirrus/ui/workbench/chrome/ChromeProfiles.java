@@ -2,15 +2,24 @@ package dev.vfyjxf.cirrus.ui.workbench.chrome;
 
 import dev.vfyjxf.cirrus.api.planning.context.PlanningBudget;
 import dev.vfyjxf.cirrus.api.planning.cost.CostWeights;
-import dev.vfyjxf.cirrus.api.planning.cost.ObjectivePreset;
 import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
+import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
+import dev.vfyjxf.cirrus.planning.world.StrategyConfig;
+import dev.vfyjxf.cirrus.planning.world.StrategyConfig.StrategyPreset;
+import dev.vfyjxf.cirrus.planning.world.WorldPlanningProfile;
+import dev.vfyjxf.cirrus.planning.world.WorldPlanningProfileStore;
+import dev.vfyjxf.cirrus.util.CirrusNamespaces;
+import net.minecraft.resources.ResourceLocation;
+import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
 /**
- * Pure preset, weight and budget conversions shared by the chrome widgets.
+ * Pure composable strategy preset, weight, and budget conversions shared by workbench chrome widgets.
  */
 public final class ChromeProfiles {
 
@@ -20,38 +29,100 @@ public final class ChromeProfiles {
     private static final double budgetScale = 2.0;
     private static final int planLimitStep = 2;
 
+    public static final ResourceLocation balancedPresetId = ResourceLocation
+            .fromNamespaceAndPath(CirrusNamespaces.internal, "balanced");
+    public static final StrategyPreset balancedPreset = new StrategyPreset(
+        balancedPresetId,
+        PlanningProfile.defaultPresetName,
+        StrategyConfig.balanced
+    );
+
     private ChromeProfiles() {}
 
-    public static PlanningProfile forPreset(ObjectivePreset preset, PlanningProfile current) {
+    /**
+     * Returns the default Balanced preset followed by all user-saved custom strategy presets
+     * from the active {@link WorldPlanningProfileStore}.
+     */
+    public static List<StrategyPreset> availablePresets() {
+        List<StrategyPreset> out = new ArrayList<>();
+        out.add(balancedPreset);
+        WorldPlanningProfileStore store = resolveProfileStore();
+        if (store != null) {
+            for (StrategyPreset custom : store.activeProfile().savedStrategyPresets()) {
+                if (!custom.id().equals(balancedPresetId)) {
+                    out.add(custom);
+                }
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    public static StrategyPreset findPresetById(@Nullable String presetId) {
+        if (presetId == null
+                || presetId.isBlank()
+                || PlanningProfile.defaultPresetId.equals(presetId)
+                || balancedPresetId.toString().equals(presetId)) {
+            return balancedPreset;
+        }
+        for (StrategyPreset p : availablePresets()) {
+            if (p.id().toString().equals(presetId) || p.id().getPath().equals(presetId)) {
+                return p;
+            }
+        }
+        return balancedPreset;
+    }
+
+    public static PlanningProfile forStrategyPreset(StrategyPreset preset, @Nullable PlanningProfile current) {
         Objects.requireNonNull(preset, "preset");
         PlanningProfile base = current == null ? PlanningProfile.defaultBalanced() : current;
+        StrategyConfig cfg = preset.config();
         return new PlanningProfile(
-            presetId(preset),
-            preset,
-            CostWeights.forPreset(preset),
-            base.diversityThreshold(),
-            base.maxMachineRecursionDepth()
+            preset.id().equals(balancedPresetId) ? PlanningProfile.defaultPresetId : preset.id().toString(),
+            preset.displayName(),
+            cfg,
+            CostWeights.fromStrategy(cfg),
+            base.modifiers(),
+            Math.max(0.0, Math.min(1.0, cfg.closeCostRatioThreshold())),
+            cfg.allowBuildNewChannels() ? Math.max(1, base.maxMachineRecursionDepth()) : 0,
+            base.retainWorkingSeed()
         );
     }
 
-    public static PlanningProfile withWeights(PlanningProfile current, CostWeights weights) {
+    public static PlanningProfile withStrategy(@Nullable PlanningProfile current, StrategyConfig strategy) {
+        Objects.requireNonNull(strategy, "strategy");
+        PlanningProfile base = current == null ? PlanningProfile.defaultBalanced() : current;
+        return base.withStrategy(strategy);
+    }
+
+    public static PlanningProfile withWeights(@Nullable PlanningProfile current, CostWeights weights) {
         Objects.requireNonNull(weights, "weights");
         PlanningProfile base = current == null ? PlanningProfile.defaultBalanced() : current;
-        return new PlanningProfile(
-            base.profileId(),
-            base.preset(),
-            weights,
-            base.diversityThreshold(),
-            base.maxMachineRecursionDepth()
-        );
+        return base.withWeights(weights);
     }
 
-    public static String presetId(ObjectivePreset preset) {
-        return "preset_" + Objects.requireNonNull(preset, "preset").name().toLowerCase(Locale.ROOT);
+    /**
+     * Persists a user-defined composable strategy preset into the active {@link WorldPlanningProfileStore}.
+     */
+    public static StrategyPreset saveCustomPreset(String displayName, StrategyConfig config) {
+        Objects.requireNonNull(displayName, "displayName");
+        Objects.requireNonNull(config, "config");
+        String cleanName = displayName.trim().isEmpty() ? "Custom" : displayName.trim();
+        String path = sanitizePath(cleanName);
+        ResourceLocation id = ResourceLocation.fromNamespaceAndPath(CirrusNamespaces.internal, "custom/" + path);
+        StrategyPreset preset = new StrategyPreset(id, cleanName, config);
+        WorldPlanningProfileStore store = resolveProfileStore();
+        if (store != null) {
+            WorldPlanningProfile updated = store.activeProfile().toBuilder()
+                    .strategy(config)
+                    .saveStrategyPreset(preset)
+                    .build();
+            store.putProfile(updated);
+        }
+        return preset;
     }
 
-    public static double axisWeight(CostWeights weights, int axis) {
-        CostWeights source = weights == null ? CostWeights.forPreset(ObjectivePreset.autoSmart) : weights;
+    public static double axisWeight(@Nullable CostWeights weights, int axis) {
+        CostWeights source = weights == null ? CostWeights.balanced : weights;
         return switch (axis) {
             case 0 -> source.humanActiveWeight();
             case 1 -> source.passiveWaitWeight();
@@ -62,7 +133,7 @@ public final class ChromeProfiles {
         };
     }
 
-    public static CostWeights replaceAxis(CostWeights weights, int axis, double value) {
+    public static CostWeights replaceAxis(@Nullable CostWeights weights, int axis, double value) {
         double[] axes = new double[weightAxes];
         for (int index = 0; index < weightAxes; index++) {
             axes[index] = axisWeight(weights, index);
@@ -78,7 +149,7 @@ public final class ChromeProfiles {
         return Math.max(weightMin, Math.min(weightMax, value));
     }
 
-    public static PlanningBudget deepened(PlanningBudget budget) {
+    public static PlanningBudget deepened(@Nullable PlanningBudget budget) {
         PlanningBudget base = budget == null ? PlanningBudget.defaultInteractive() : budget;
         Duration soft = scale(base.softTimeLimit());
         Duration hard = scale(base.hardTimeLimit());
@@ -94,6 +165,26 @@ public final class ChromeProfiles {
             base.maxProducersPerResource(),
             base.searchWorkBudget()
         );
+    }
+
+    private static @Nullable WorldPlanningProfileStore resolveProfileStore() {
+        return WorldPlanningProfileStore.mounted()
+                .or(() -> CirrusPlanningRuntime.shared().map(CirrusPlanningRuntime::activeProfileStore))
+                .orElse(null);
+    }
+
+    private static String sanitizePath(String raw) {
+        String lower = raw.toLowerCase(Locale.ROOT);
+        StringBuilder sb = new StringBuilder(lower.length());
+        for (int i = 0; i < lower.length(); i++) {
+            char ch = lower.charAt(i);
+            if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-') {
+                sb.append(ch);
+            } else if (ch == ' ') {
+                sb.append('_');
+            }
+        }
+        return sb.isEmpty() ? "custom" : sb.toString();
     }
 
     private static Duration scale(Duration value) {

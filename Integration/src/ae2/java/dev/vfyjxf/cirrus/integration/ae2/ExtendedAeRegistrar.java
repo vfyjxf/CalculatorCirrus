@@ -3,9 +3,11 @@ package dev.vfyjxf.cirrus.integration.ae2;
 import com.glodblock.github.extendedae.common.EAESingletons;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystemTags;
 import dev.vfyjxf.cirrus.api.register.MachineEntryRegister;
+import dev.vfyjxf.cirrus.api.register.PlanningExtensionRegister;
 import dev.vfyjxf.cirrus.api.register.RecipeSystemRegister;
 import dev.vfyjxf.cirrus.api.register.RecipeSystemTagRegister;
 import dev.vfyjxf.cirrus.integration.common.IntegrationRegistrar;
+import dev.vfyjxf.cirrus.integration.common.IntegrationWorldKnowledge;
 import dev.vfyjxf.cirrus.integration.common.JeiCategoryNamespaces;
 import dev.vfyjxf.cirrus.integration.common.MachineEntries;
 
@@ -39,5 +41,18 @@ final class ExtendedAeRegistrar implements IntegrationRegistrar {
         register.registerSystemTagEntry(RecipeSystemTags.worldInteraction, CrystalFixerRecipeSystem.systemId);
         register.registerSystemTagEntry(RecipeSystemTags.automatable, CrystalFixerRecipeSystem.systemId);
         JeiCategoryNamespaces.markMirrorDuplicate(register, modId, "circuit_cutter", "crystal_assembler", "crystal_fixer");
+    }
+
+    @Override
+    public void registerPlanningExtension(PlanningExtensionRegister register) {
+        register.registerWorldKnowledgeProvider(() -> IntegrationWorldKnowledge.builder()
+                .worldLoot(EAESingletons.CONCURRENT_PROCESSOR_PRESS, true)
+                .naturalResource(EAESingletons.ENTRO_CRYSTAL)
+                .naturalResource(EAESingletons.ENTRO_SHARD)
+                .inWorldFacility(EAESingletons.FULLY_ENTROIZED_FLUIX_BUDDING)
+                .inWorldFacility(EAESingletons.MOSTLY_ENTROIZED_FLUIX_BUDDING)
+                .inWorldFacility(EAESingletons.HALF_ENTROIZED_FLUIX_BUDDING)
+                .inWorldFacility(EAESingletons.HARDLY_ENTROIZED_FLUIX_BUDDING)
+                .build());
     }
 }

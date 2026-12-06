@@ -26,11 +26,11 @@ import dev.vfyjxf.cirrus.api.planning.service.PlanningResult;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
 import dev.vfyjxf.cirrus.planning.core.cost.DefaultAcquisitionOracle;
-import dev.vfyjxf.cirrus.planning.core.graph.DefaultRecipeGraphCompiler;
 import dev.vfyjxf.cirrus.planning.core.graph.DefaultSystemAdmissionPolicy;
 import dev.vfyjxf.cirrus.planning.core.graph.MachineCapabilityGroups;
 import dev.vfyjxf.cirrus.planning.core.human.DefaultHumanGuidanceView;
-import dev.vfyjxf.cirrus.planning.core.service.DefaultPlanningService;
+import dev.vfyjxf.cirrus.planning.engine.CirrusPlanningService;
+import dev.vfyjxf.cirrus.planning.graph.purify.PurifiedCompiledGraphView;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
@@ -142,7 +142,7 @@ final class PlanningTestSupport {
     }
 
     static CompiledRecipeGraph compile(List<RawRecipeRecord> records, SystemAdmissionPolicy policy) {
-        return new DefaultRecipeGraphCompiler().compile(new RawRecipeCatalogSnapshot(1L, records), policy);
+        return PurifiedCompiledGraphView.fromCatalog(new RawRecipeCatalogSnapshot(1L, records), policy);
     }
 
     static OwnedMachineGroup owned(String machineId, MachineCapabilityId cap, int count) {
@@ -211,7 +211,7 @@ final class PlanningTestSupport {
             PlanningProfile.defaultBalanced(),
             generousBudget()
         );
-        return new DefaultPlanningService(graph).planOnce(req);
+        return CirrusPlanningService.fromCompiledGraph(graph, null, null, null).planOnce(req);
     }
 
     static void warmUpJvm() {

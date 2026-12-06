@@ -80,10 +80,22 @@ cirrus:
           catalyst: Reusable Tool
           leaf: Supply Source
           machine: Machine Choice
+          readiness: Facility Check
           recipe: Recipe Check
+          route: Route Choice
+          source: Source Choice
           tag: Material Choice
           trip: Field Gather
         route_actions: Route Controls
+        route_apply: Use Route
+        route_ban: Ban
+        route_for_target: 'for %s'
+        route_hidden_shortcut: Shortcut
+        route_new_facilities: '+%s new'
+        route_own_all: 'Own (%s)'
+        route_owned_only: Owned
+        route_recommended: Best
+        route_steps: '%s steps'
         scope_session: This Plan
         scope_world: World Save
         select_step_hint: Click a step to view details or pick another recipe
@@ -311,6 +323,8 @@ cirrus:
           cycle_seed_conserved: '×%s recycled'
           cycle_expand_hint: 'Click [+] or double-click to open cycle subgraph'
           cycle_collapse_hint: 'Click [-] or double-click to collapse subgraph'
+          cycle_expand_pin_hint: 'Hold [Shift] to pin & scroll · Click [+] or double-click to open'
+          cycle_collapse_pin_hint: 'Hold [Shift] to pin & scroll · Click [-] or double-click to collapse'
           cycle_focus_hint: 'Zoom & fit this cycle subgraph'
           cycle_feed_heading: 'Feed In (Net Consumed)'
           cycle_seed_heading: 'Working Seed / Circulating Carriers'

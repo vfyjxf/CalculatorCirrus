@@ -14,6 +14,42 @@ cirrus:
     relax_rule: 有 1 条规则阻断了全部可行路线，放宽该规则即可恢复规划。
     relax_rule_set: 以下规则共同阻断了全部可行路线，放宽其中规则即可恢复规划。
     too_many_rules_to_localize: 生效的规则太多（超过 16 条），没法自动找出冲突项，请检查或清空临时规则。
+  planning:
+    conflict:
+      allow_build_channels: 当前策略禁止建造新机器或催化剂，请允许建造新设施或将已有设施标记为已拥有。
+      channel_bootstrap_cycle: 所需机器或催化剂存在循环自举依赖，请先将其中一台设施标记为已拥有以打破死锁。
+    pause:
+      closeChannelRoutes: 多条候选路线总成本接近
+      cutRoundsExceeded: 求解达到切割轮数上限
+      softTimeLimitExceeded: 求解达到时间软上限
+      unreachableSourceBlocker: 配方图中缺少起点资源或设施
+    prompt:
+      close_routes:
+        desc: 计入新建机器与催化剂成本后，以下路线总代价相近，请选择你偏好的工艺路径。
+        title: 选择生产路线
+      early_stop:
+        desc: 搜索已达到切割轮数或耗时上限，请选择一条候选分支继续规划。
+        title: 选择分支继续规划
+      facility_readiness:
+        desc: 该路线需要新建多项设施。如果基地里已经建好，可直接一键标记为已拥有以省去筹备步骤。
+        title: 确认所需设施
+      option:
+        already_own_facilities: 我已拥有这些设施
+        direct_supply: 直接提供该原料
+        exotic_shortcut: 启用高耗时/捷径系统
+        ignore_blocker: 忽略（暂不解锁）
+        mark_facility_available: 已有 / 可在世界建造该设施
+        mark_world_obtainable: 标记为可世界获取（设为起点）
+        recommended_route: 采用推荐路线
+      source_boundary:
+        desc: 存在直接获取、生物掉落或高隐性耗时捷径（如养蜂离心）与常规合成的分叉，请由你决定采用哪种来源。
+        title: 选择获取来源或捷径
+      unreachable_facility:
+        desc: 配方图中找不到该设施的合成起点（或存在设施互锁环）。如果你已有或在世界中可直接建造，确认后将记住到当前存档。
+        title: 确认缺失设施
+      unreachable_resource:
+        desc: 配方图中找不到该根源物品或闭环的合成起点。如果可在世界中获取（掉落/探索/挖掘），标记后将记住到当前存档。
+        title: 确认缺失起点资源
   prompt:
     expensive_leaf:
       explanation: 这种原料在本次计算里占比很高，可以告诉计算器你手头拿它方不方便。

@@ -166,6 +166,18 @@ public final class ProjectionKeys {
         false
     );
 
+    /**
+     * When {@code true}, automatically folds conserved input/output self-loops
+     * ({@code in_amt == out_amt}, deterministic output, non-fluid-container, not repair/upgrade)
+     * into a non-consumed catalyst slot so UI preview, {@code ProjectionDiff}, user overrides,
+     * and the planning graph stay consistent.
+     */
+    public static final ExecutionContextKey<Boolean> autoFoldConservedSelfLoops = ctxKey(
+        "auto_fold_conserved_self_loops",
+        Boolean.class,
+        true
+    );
+
     /** Recipe-level inline {@link ProjectionEffect}s executed alongside pipeline-registered effects. */
     @SuppressWarnings({"unchecked", "rawtypes"})
     public static final ProjectionAttributeKey<List<ProjectionEffect>> localEffects = attr(
@@ -211,6 +223,9 @@ public final class ProjectionKeys {
 
         /** Marks a non-consumed catalyst slot. */
         public static final Namespace catalyst = tag("catalyst");
+
+        /** Marks a catalyst slot folded from a conserved ({@code in_amt == out_amt}) self-loop. */
+        public static final Namespace conservedSelfLoop = tag("conserved_self_loop");
 
         /** Marks a recipe whose inputs occupy a 2D shaped grid. */
         public static final Namespace gridShaped = tag("grid_shaped");

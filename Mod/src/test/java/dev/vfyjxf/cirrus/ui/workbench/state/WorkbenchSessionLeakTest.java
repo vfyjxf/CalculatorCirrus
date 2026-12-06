@@ -1,8 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.state;
 
 import dev.vfyjxf.cirrus.api.planning.context.PlanningBudget;
-import dev.vfyjxf.cirrus.api.planning.cost.CostWeights;
-import dev.vfyjxf.cirrus.api.planning.cost.ObjectivePreset;
 import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.api.planning.human.ApplyRulesFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceScope;
@@ -10,6 +8,7 @@ import dev.vfyjxf.cirrus.api.planning.human.MachineRule;
 import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningStatus;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
+import dev.vfyjxf.cirrus.planning.world.StrategyConfig;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
@@ -61,12 +60,10 @@ class WorkbenchSessionLeakTest {
         controller.onGraphVersionChanged(2L);
         controller.replan();
         controller.setProfile(
-            new PlanningProfile(
-                "profile.min_human",
-                ObjectivePreset.quickHandcraft,
-                CostWeights.forPreset(ObjectivePreset.quickHandcraft),
-                0.25,
-                3
+            PlanningProfile.fromStrategy(
+                "user:custom_low_setup",
+                "Low Setup",
+                StrategyConfig.builder().newChannelSetupWeight(2.0).build()
             )
         );
         controller.setBudget(

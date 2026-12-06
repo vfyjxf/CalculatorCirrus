@@ -89,46 +89,52 @@ public final class CommandPaletteEngine {
         command("layout.lr", "Horizontal Layout", "horizontal", "lr", "布局", "横向", "水平"), // NOPMD - Chinese search alias
         command("layout.tb", "Vertical Layout", "vertical", "tb", "布局", "纵向", "垂直"), // NOPMD - Chinese search alias
         command("layout.swimlane", "Swimlane Layout", "swimlane", "lane", "布局", "泳道"), // NOPMD - Chinese search alias
-        command("preset.balanced", "Preset: Balanced", "preset", "balanced", "预设", "均衡", "平衡"), // NOPMD - Chinese search alias
+        command("preset.balanced", "Strategy: Balanced Default", "preset", "strategy", "balanced", "预设", "均衡", "策略"), // NOPMD - Chinese search alias
         command(
-            "preset.min_human_time",
-            "Preset: Min Active Time",
-            "preset",
-            "human",
-            "active",
-            "time",
-            "预设", // NOPMD - Chinese search alias
-            "人工", // NOPMD - Chinese search alias
-            "最少人工" // NOPMD - Chinese search alias
-        ),
-        command(
-            "preset.no_new_machines",
-            "Preset: No New Machines",
-            "preset",
+            "strategy.toggle_build_channels",
+            "Strategy: Toggle New Machines / Channels",
+            "strategy",
             "machines",
-            "machine",
-            "预设", // NOPMD - Chinese search alias
+            "channels",
+            "build",
             "机器", // NOPMD - Chinese search alias
-            "不建新机" // NOPMD - Chinese search alias
+            "信道", // NOPMD - Chinese search alias
+            "新建", // NOPMD - Chinese search alias
+            "策略" // NOPMD - Chinese search alias
         ),
         command(
-            "preset.invest_automation",
-            "Preset: Invest Automation",
-            "preset",
-            "automation",
-            "预设", // NOPMD - Chinese search alias
-            "自动化", // NOPMD - Chinese search alias
-            "投资" // NOPMD - Chinese search alias
+            "strategy.toggle_exotic",
+            "Strategy: Toggle Exotic / Shop Routes",
+            "strategy",
+            "exotic",
+            "shop",
+            "transmutation",
+            "奇异", // NOPMD - Chinese search alias
+            "商店", // NOPMD - Chinese search alias
+            "转化", // NOPMD - Chinese search alias
+            "策略" // NOPMD - Chinese search alias
         ),
         command(
-            "preset.min_raw_materials",
-            "Preset: Min Raw Materials",
+            "strategy.toggle_stock_wakeup",
+            "Strategy: Toggle Stock-Wakeup Recycling",
+            "strategy",
+            "stock",
+            "wakeup",
+            "recycle",
+            "回收", // NOPMD - Chinese search alias
+            "库存唤醒", // NOPMD - Chinese search alias
+            "策略" // NOPMD - Chinese search alias
+        ),
+        command(
+            "strategy.open_editor",
+            "Strategy: Customize Weights & Presets",
+            "strategy",
+            "weights",
             "preset",
-            "materials",
-            "raw",
-            "预设", // NOPMD - Chinese search alias
-            "材料", // NOPMD - Chinese search alias
-            "原料" // NOPMD - Chinese search alias
+            "custom",
+            "自定义", // NOPMD - Chinese search alias
+            "权重", // NOPMD - Chinese search alias
+            "策略" // NOPMD - Chinese search alias
         ),
         command("theme.toggle", "Toggle Theme", "theme", "dark", "light", "主题", "暗色", "亮色", "切换主题"), // NOPMD - Chinese search alias
         command("zen.toggle", "Toggle Zen Mode", "zen", "focus", "禅", "专注", "沉浸"), // NOPMD - Chinese search alias

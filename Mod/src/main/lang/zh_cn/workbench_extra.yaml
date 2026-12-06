@@ -582,8 +582,11 @@ cirrus:
         status_ready: 就绪
       tooltip:
         pinned_filter: 悬停查看 · 点击筛选
+        pinned_inspect: 悬停查看物品详情 · 松开 [Shift] 关闭
         pinned_recipe: 悬停查看 · 点击看配方
+        pinned_scroll_both: 滚轮纵向浏览步骤 · 悬停输入/输出条可横向滚动
         pinned_scroll_filter: 悬停查看 · 滚轮滚动 · 点击筛选
+        pinned_scroll_flow: 悬停查看 · 滚轮滚动浏览 · 松开 [Shift] 关闭
         pinned_scroll_recipe: 悬停查看 · 滚轮滚动 · 点击看配方
       scatter:
         pick_x_axis: X 轴指标

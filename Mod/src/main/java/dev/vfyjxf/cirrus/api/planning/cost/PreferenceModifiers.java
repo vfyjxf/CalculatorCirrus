@@ -3,7 +3,7 @@ package dev.vfyjxf.cirrus.api.planning.cost;
 import java.util.Objects;
 
 /**
- * Four orthogonal preference modifiers composable on top of any {@link ObjectivePreset} (M5).
+ * Four orthogonal preference modifiers composable on top of any {@link PlanningProfile}.
  */
 public record PreferenceModifiers(
     double fieldTripAversion,

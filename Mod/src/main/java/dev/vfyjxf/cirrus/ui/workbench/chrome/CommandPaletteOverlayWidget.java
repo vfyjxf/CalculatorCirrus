@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.ui.workbench.chrome;
 
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
-import dev.vfyjxf.cirrus.api.planning.cost.ObjectivePreset;
+import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.human.ApplyRulesFeedback;
@@ -10,6 +10,8 @@ import dev.vfyjxf.cirrus.api.planning.human.ModNamespaceRule;
 import dev.vfyjxf.cirrus.api.planning.human.PinResourceRecipeFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
+import dev.vfyjxf.cirrus.planning.world.StrategyConfig;
+import dev.vfyjxf.cirrus.planning.world.StrategyConfig.StrategyPreset;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
@@ -48,6 +50,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
 
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.background;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.heightOf;
@@ -548,12 +551,11 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
             case "layout.rl" -> setLayout(DagLayoutMode.horizontalRl);
             case "layout.bt" -> setLayout(DagLayoutMode.verticalBt);
             case "layout.swimlane" -> setLayout(DagLayoutMode.systemSwimlane);
-            case "preset.auto_smart", "preset.balanced" -> setPreset(ObjectivePreset.autoSmart);
-            case "preset.stay_at_base", "preset.no_new_machines" -> setPreset(ObjectivePreset.stayAtBase);
-            case "preset.quick_handcraft", "preset.min_human_time" -> setPreset(ObjectivePreset.quickHandcraft);
-            case "preset.factory_scale", "preset.invest_automation" -> setPreset(ObjectivePreset.factoryScale);
-            case "preset.frugal_materials", "preset.min_raw_materials" -> setPreset(ObjectivePreset.frugalMaterials);
-            case "preset.low_cognitive" -> setPreset(ObjectivePreset.lowCognitive);
+            case "preset.balanced" -> applyStrategyPreset(ChromeProfiles.balancedPreset);
+            case "strategy.toggle_build_channels" -> toggleStrategy(s -> s.toBuilder().allowBuildNewChannels(!s.allowBuildNewChannels()).build());
+            case "strategy.toggle_exotic" -> toggleStrategy(s -> s.toBuilder().allowExoticTransmutation(!s.allowExoticTransmutation()).build());
+            case "strategy.toggle_stock_wakeup" -> toggleStrategy(s -> s.toBuilder().allowStockWakeupOverlays(!s.allowStockWakeupOverlays()).build());
+            case "strategy.open_editor" -> openStrategyEditor();
             case "theme.toggle" -> {
                 shellContext.setTheme(
                     shellContext.theme() == WorkbenchThemeMode.obsidianBlueprint
@@ -604,12 +606,31 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
         return true;
     }
 
-    private boolean setPreset(ObjectivePreset preset) {
+    private boolean applyStrategyPreset(StrategyPreset preset) {
         PlannerWorkbenchController controller = shellContext.activeController();
         if (controller == null) {
             return false;
         }
-        controller.setProfile(ChromeProfiles.forPreset(preset, shellContext.activeSnapshot().profile()));
+        controller.setProfile(ChromeProfiles.forStrategyPreset(preset, shellContext.activeSnapshot().profile()));
+        return true;
+    }
+
+    private boolean toggleStrategy(UnaryOperator<StrategyConfig> mutator) {
+        PlannerWorkbenchController controller = shellContext.activeController();
+        if (controller == null) {
+            return false;
+        }
+        PlanningProfile current = shellContext.activeSnapshot().profile();
+        controller.setProfile(ChromeProfiles.withStrategy(current, mutator.apply(current.strategy())));
+        return true;
+    }
+
+    private boolean openStrategyEditor() {
+        ProfileWeightsPopoverWidget popover = ChromeLookup.find(this, ProfileWeightsPopoverWidget.class);
+        if (popover == null) {
+            return false;
+        }
+        popover.show();
         return true;
     }
 
@@ -1064,28 +1085,28 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
             y += row1H + 8;
         }
 
-        // 2. Solver Presets (5 visual tiles with colored semantic dot)
+        // 2. Composable Strategy Controls (Balanced + quick toggles + custom editor)
         if (y + 30 <= bottomLimit) {
-            ChromeText.draw(canvas, Component.literal("SOLVER PRESET"), innerX, y, palette.textMuted());
+            ChromeText.draw(canvas, Component.literal("STRATEGY CONTROLS"), innerX, y, palette.textMuted());
             y += 11;
             int presetH = 19;
-            ObjectivePreset activePreset = snapshot.profile().preset();
-            record PresetDef(String label, String cmdId, ObjectivePreset preset, int dotColor) {}
-            PresetDef[] presets = {
-                    new PresetDef("Balanced", "preset.auto_smart", ObjectivePreset.autoSmart, palette.focusRing()),
-                    new PresetDef("Min Time", "preset.quick_handcraft", ObjectivePreset.quickHandcraft, palette.costH()),
-                    new PresetDef("No Mach", "preset.stay_at_base", ObjectivePreset.stayAtBase, palette.costK()),
-                    new PresetDef("Automate", "preset.factory_scale", ObjectivePreset.factoryScale, palette.costC()),
-                    new PresetDef("Min Raw", "preset.frugal_materials", ObjectivePreset.frugalMaterials, palette.costS())
+            StrategyConfig activeStrategy = snapshot.profile().strategy();
+            record StrategyTile(String label, String cmdId, boolean active, int dotColor) {}
+            StrategyTile[] tiles = {
+                    new StrategyTile("Balanced", "preset.balanced", PlanningProfile.defaultPresetId.equals(snapshot.profile().profileId()), palette.focusRing()),
+                    new StrategyTile("New Mach", "strategy.toggle_build_channels", activeStrategy.allowBuildNewChannels(), palette.costK()),
+                    new StrategyTile("Exotic", "strategy.toggle_exotic", activeStrategy.allowExoticTransmutation(), palette.costS()),
+                    new StrategyTile("Wakeup", "strategy.toggle_stock_wakeup", activeStrategy.allowStockWakeupOverlays(), palette.costH()),
+                    new StrategyTile("Custom...", "strategy.open_editor", false, palette.costC())
             };
             int gap = 4;
-            int tileW = Math.max(40, (innerW - gap * (presets.length - 1)) / presets.length);
+            int tileW = Math.max(40, (innerW - gap * (tiles.length - 1)) / tiles.length);
             int px = innerX;
-            for (int i = 0; i < presets.length; i++) {
-                PresetDef def = presets[i];
-                int w = (i == presets.length - 1) ? Math.max(tileW, innerX + innerW - px) : tileW;
+            for (int i = 0; i < tiles.length; i++) {
+                StrategyTile tile = tiles[i];
+                int w = (i == tiles.length - 1) ? Math.max(tileW, innerX + innerW - px) : tileW;
                 Rect r = new Rect(px, y, w, presetH);
-                boolean active = def.preset() == activePreset;
+                boolean active = tile.active();
                 boolean hover = r.contains(mouseX, mouseY);
                 if (active) {
                     OreUiPaint.selectedSolid(canvas, r.x(), r.y(), r.width(), r.height(), palette, hover);
@@ -1094,17 +1115,17 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
                 }
                 boolean cobalt = active || OreUiPaint.isInvertedHover(palette, hover);
                 int dotY = r.y() + Math.max(2, (r.height() - 2 - 4) / 2);
-                canvas.fill(r.x() + 5, dotY, 4, 4, cobalt ? palette.textOnAccent() : def.dotColor());
+                canvas.fill(r.x() + 5, dotY, 4, 4, cobalt ? palette.textOnAccent() : tile.dotColor());
                 ChromeText.drawFitted(
                     canvas,
-                    Component.literal(def.label()),
+                    Component.literal(tile.label()),
                     r.x() + 12,
                     ChromeText.centeredButtonY(r.y(), r.height(), canvas),
                     Math.max(12, r.width() - 15),
                     active ? OreUiPaint.selectedSolidTextColor(palette) : OreUiPaint.buttonTextColor(palette, hover)
                 );
                 previewActionHits.add(new PreviewActionHit(r, () -> {
-                    executeCommand(def.cmdId());
+                    executeCommand(tile.cmdId());
                     close();
                 }));
                 px += w + gap;

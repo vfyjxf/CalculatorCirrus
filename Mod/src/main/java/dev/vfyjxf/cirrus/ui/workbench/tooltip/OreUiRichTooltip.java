@@ -192,11 +192,24 @@ public final class OreUiRichTooltip {
             }
         }
 
-        record RecipeFlowRows(@Nullable Component heading, List<RecipeRow> rows, int maxVisible) implements Block {
+        record RecipeFlowRows(
+            @Nullable Component heading,
+            List<RecipeRow> rows,
+            int maxVisible,
+            @Nullable RecipeFlowInteraction interaction
+        ) implements Block {
+
+            public RecipeFlowRows(@Nullable Component heading, List<RecipeRow> rows, int maxVisible) {
+                this(heading, rows, maxVisible, null);
+            }
 
             public RecipeFlowRows {
                 rows = rows == null ? List.of() : List.copyOf(rows);
                 maxVisible = Math.max(1, maxVisible);
+            }
+
+            public boolean isInteractive() {
+                return interaction != null && !rows.isEmpty();
             }
         }
 
@@ -240,6 +253,37 @@ public final class OreUiRichTooltip {
                         ? "cirrus.ui.workbench.tooltip.pinned_scroll_filter"
                         : "cirrus.ui.workbench.tooltip.pinned_filter"
             );
+        }
+    }
+
+    /**
+     * JEI-style interaction hooks for an embedded {@link Block.RecipeFlowRows} once the tooltip is
+     * pinned via {@code Shift}: supplies per-badge / per-machine sub-tooltips on hover and
+     * contextual pinned footer hints for vertical &amp; per-row horizontal scrolling.
+     */
+    public interface RecipeFlowInteraction {
+
+        default @Nullable OreUiRichTooltip tooltipForBadge(
+            int rowIndex,
+            boolean output,
+            int badgeIndex,
+            ItemBadge badge
+        ) {
+            return null;
+        }
+
+        default @Nullable OreUiRichTooltip tooltipForMachine(int rowIndex, @Nullable ContentStack<?, ?> machine) {
+            return null;
+        }
+
+        default Component pinnedFooterHint(boolean verticalScrollable, boolean horizontalScrollable) {
+            if (verticalScrollable && horizontalScrollable) {
+                return Component.translatable("cirrus.ui.workbench.tooltip.pinned_scroll_both");
+            }
+            if (verticalScrollable || horizontalScrollable) {
+                return Component.translatable("cirrus.ui.workbench.tooltip.pinned_scroll_flow");
+            }
+            return Component.translatable("cirrus.ui.workbench.tooltip.pinned_inspect");
         }
     }
 
@@ -323,6 +367,23 @@ public final class OreUiRichTooltip {
 
     public boolean hasInteractiveGrid() {
         return interactiveGrid() != null;
+    }
+
+    public Block.@Nullable RecipeFlowRows interactiveRecipeFlow() {
+        for (Block block : blocks) {
+            if (block instanceof Block.RecipeFlowRows flow && flow.isInteractive()) {
+                return flow;
+            }
+        }
+        return null;
+    }
+
+    public boolean hasInteractiveRecipeFlow() {
+        return interactiveRecipeFlow() != null;
+    }
+
+    public boolean hasInteractiveContent() {
+        return hasInteractiveGrid() || hasInteractiveRecipeFlow();
     }
 
     public static final class Builder {
@@ -470,8 +531,17 @@ public final class OreUiRichTooltip {
         }
 
         public Builder recipeFlowRows(@Nullable Component heading, List<RecipeRow> rows, int maxVisible) {
+            return recipeFlowRows(heading, rows, maxVisible, null);
+        }
+
+        public Builder recipeFlowRows(
+            @Nullable Component heading,
+            List<RecipeRow> rows,
+            int maxVisible,
+            @Nullable RecipeFlowInteraction interaction
+        ) {
             if (rows != null && !rows.isEmpty()) {
-                blocks.add(new Block.RecipeFlowRows(heading, rows, maxVisible));
+                blocks.add(new Block.RecipeFlowRows(heading, rows, maxVisible, interaction));
             }
             return this;
         }

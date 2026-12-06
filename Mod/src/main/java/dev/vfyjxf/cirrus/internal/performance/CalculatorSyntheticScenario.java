@@ -25,8 +25,8 @@ import dev.vfyjxf.cirrus.api.recipe.system.ResolveContext;
 import dev.vfyjxf.cirrus.api.recipe.system.ResolveResult;
 import dev.vfyjxf.cirrus.api.recipe.system.RoutingRecipeView;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
-import dev.vfyjxf.cirrus.planning.core.graph.DefaultRecipeGraphCompiler;
 import dev.vfyjxf.cirrus.planning.core.graph.DefaultSystemAdmissionPolicy;
+import dev.vfyjxf.cirrus.planning.graph.purify.PurifiedCompiledGraphView;
 import dev.vfyjxf.cirrus.recipe.RecipeApiImpl;
 import dev.vfyjxf.cirrus.recipe.RecipeApiRegistryBuilder;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -438,7 +438,7 @@ public final class CalculatorSyntheticScenario {
             }
             DefaultSystemAdmissionPolicy policy = DefaultSystemAdmissionPolicy.defaults()
                     .withExternalVerdicts(admissions, advisories);
-            return new DefaultRecipeGraphCompiler().compile(new RawRecipeCatalogSnapshot(1L, records), policy);
+            return PurifiedCompiledGraphView.fromCatalog(new RawRecipeCatalogSnapshot(1L, records), policy);
         }
     }
 

@@ -582,8 +582,11 @@ cirrus:
         status_ready: READY
       tooltip:
         pinned_filter: Hover to view · Click to filter
+        pinned_inspect: Hover items to inspect · Release [Shift] to close
         pinned_recipe: Hover to view · Click for recipes
+        pinned_scroll_both: Scroll steps · Hover input/output strip to scroll horizontally
         pinned_scroll_filter: Hover · Scroll · Click to filter
+        pinned_scroll_flow: Hover to inspect · Scroll to browse · Release [Shift] to close
         pinned_scroll_recipe: Hover · Scroll · Click for recipes
       scatter:
         pick_x_axis: X Axis Metric

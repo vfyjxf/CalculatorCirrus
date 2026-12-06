@@ -54,10 +54,10 @@ import dev.vfyjxf.cirrus.planning.bridge.CirrusCatalogAdapter;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
 import dev.vfyjxf.cirrus.planning.bridge.PlanningContextFactory;
 import dev.vfyjxf.cirrus.planning.bridge.WorldFacilityRegistry;
-import dev.vfyjxf.cirrus.planning.core.cost.DefaultCostMetadataProvider;
 import dev.vfyjxf.cirrus.planning.core.human.DefaultHumanGuidanceView;
 import dev.vfyjxf.cirrus.planning.core.human.LayeredHumanGuidanceStore;
-import dev.vfyjxf.cirrus.planning.core.service.DefaultPlanningService;
+import dev.vfyjxf.cirrus.planning.engine.CirrusPlanningService;
+import dev.vfyjxf.cirrus.planning.world.WorldPlanningProfileStore;
 import dev.vfyjxf.cirrus.ui.widget.calculator.page.DatabasePage;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchIntegrationProvider;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchMode;
@@ -366,9 +366,9 @@ final class WorkbenchVisualFixture {
 
     private static CirrusPlanningRuntime.PublishedSnapshot buildPublishedSnapshot(VisualGraph graph) {
         LayeredHumanGuidanceStore store = new LayeredHumanGuidanceStore();
-        DefaultPlanningService service = new DefaultPlanningService(
+        CirrusPlanningService service = CirrusPlanningService.fromCompiledGraph(
             graph,
-            DefaultCostMetadataProvider.instance,
+            WorldPlanningProfileStore.createDetached(),
             store,
             fb -> {}
         );

@@ -16,6 +16,8 @@ import dev.vfyjxf.cirrus.api.planning.human.MachineRule;
 import dev.vfyjxf.cirrus.api.planning.human.OverrideStockFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.PinResourceRecipeFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.ResourceRule;
+import dev.vfyjxf.cirrus.api.planning.human.RouteForkDescriptor;
+import dev.vfyjxf.cirrus.api.planning.human.RouteForkDescriptor.RouteOptionSummary;
 import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
 import dev.vfyjxf.cirrus.api.planning.human.TagDefaultRule;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
@@ -31,9 +33,7 @@ import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
-import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiMotion;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
-import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiSlotAmount;
 import dev.vfyjxf.cirrus.ui.workbench.state.ResolvedPrompt;
 import dev.vfyjxf.cirrus.ui.workbench.state.ResolvedPromptOption;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
@@ -44,14 +44,8 @@ import dev.vfyjxf.cloudlib.api.math.Rect;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
-import dev.vfyjxf.cloudlib.data.lang.LangEntry;
-import dev.vfyjxf.cloudlib.ui.widget.CellRowWidget;
-import dev.vfyjxf.cloudlib.ui.widget.InfoBarWidget;
-import dev.vfyjxf.cloudlib.ui.widget.RingWidget;
-import dev.vfyjxf.cloudlib.ui.widget.ToggleWidget;
 import dev.vfyjxf.taffy.style.TaffyDimension;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 import net.minecraft.util.FormattedCharSequence;
 import org.jspecify.annotations.Nullable;
@@ -62,6 +56,7 @@ import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -69,31 +64,42 @@ import java.util.function.Consumer;
 
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexShrink;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.heightOf;
-import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.insetLeft;
-import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.insetRight;
-import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.insetTop;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.minWidth;
-import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.positionAbsolute;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.positionRelative;
-import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.sizeOf;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.widthOf;
 
 /**
- * Rich decision card for one DecisionPrompt: subject icon, leverage bar, cost delta tags, a body per prompt type and a scope rocker.
+ * Modern OreUI decision card for a {@link ResolvedPrompt}: compact subject header, multi-channel
+ * route comparison cards (with facility icon strips, net material diff chips, and one-click
+ * ownership/ban actions) or clean legacy controls, and a tactile session/world scope bar —
+ * strictly free of indicator bars or gauge meters.
  */
 public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiTooltipProvider {
 
     public static final int hoverPreviewMs = 120;
     public static final int fullWidth = 296;
-    public static final int compactWidth = 216;
-    public static final int headerBandHeight = 18;
-    public static final int headerIcon = 24;
-    public static final int optionHeight = 23;
-    public static final int pad = 7;
-    public static final int leverageHeight = 6;
+    public static final int compactWidth = 224;
+    public static final int headerHeight = 30;
+    public static final int headerIcon = 20;
+    public static final int optionHeight = 22;
+    public static final int pad = 6;
     public static final int footerHeight = 22;
-    public static final int rockerWidth = 28;
-    public static final int rockerHeight = 12;
+
+    private static final int routeCardHeaderH = 16;
+    private static final int routeCardStripH = 22;
+    private static final int routeCardActionH = 19;
+    private static final int routeCardPad = 5;
+    private static final int routeCardGap = 5;
+    private static final int facilitySlotSize = 18;
+    private static final int maxFacilityIcons = 4;
+
+    private static final int tagSlotSize = 20;
+    private static final int tagSlotGap = 3;
+    private static final int tagSearchHeight = 16;
+    private static final int maxVisibleTagRows = 4;
+    private static final int inlineControlHeight = 16;
+    private static final int altRecipeRowHeight = 18;
+    private static final int wrappedOptionHeight = 32;
 
     public enum PreviewKind {
         banRecipe, ownMachine, buildMachine, pickVariant, treatFree
@@ -129,19 +135,6 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
     private final CoPilotHost host;
     private final ResolvedPrompt prompt;
     private final boolean compact;
-    private final CellRowWidget leverageRow;
-    private final RingWidget costRing;
-    private final ToggleWidget rocker;
-
-    private static final int tagSlotSize = 20;
-    private static final int tagSlotGap = 3;
-    private static final int tagSearchHeight = 16;
-    private static final int maxVisibleTagRows = 4;
-    private static final int inlineControlHeight = 16;
-    private static final int altRecipeRowHeight = 18;
-    private static final int explanationLineHeight = 10;
-    private static final int maxExplanationLines = 4;
-    private static final int wrappedOptionHeight = 33;
 
     private @Nullable PreviewListener previewListener;
     private @Nullable Consumer<TagKey<?>> candidateRequestListener;
@@ -163,12 +156,9 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
     private long hoverStartedAtMs;
     private int renderedMouseX = -1;
     private int renderedMouseY = -1;
-    private int measuredExplanationHeight = 24;
     private int[] measuredOptionHeights = new int[0];
     private int lastMeasuredWidth = -1;
     private int lastSyncedHeight = -1;
-    private final long createdAtMs = OreUiMotion.nowMs();
-    private final OreUiMotion.SmoothValue scopeIndicatorX = new OreUiMotion.SmoothValue();
 
     public PromptCardWidget(CoPilotHost host, ResolvedPrompt prompt, boolean compact, boolean defaultPersistToWorld) {
         this.host = Objects.requireNonNull(host, "host");
@@ -183,45 +173,6 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
             positionRelative()
         );
 
-        this.leverageRow = CellRowWidget
-                .of(
-                    PromptDeltaFormat.leverageCells,
-                    () -> PromptDeltaFormat.leverageFraction(prompt.raw().leverageScore())
-                )
-                .setZones(
-                    List.of(
-                        new CellRowWidget.Zone(0.5, InfoBarWidget.styleInfo),
-                        new CellRowWidget.Zone(0.75, InfoBarWidget.styleWarn),
-                        new CellRowWidget.Zone(1.0, InfoBarWidget.styleDanger)
-                    )
-                );
-        leverageRow.useStyle(
-            positionAbsolute(),
-            insetLeft(pad + headerIcon + 9),
-            insetRight(pad + 2),
-            insetTop(headerBandHeight + 23),
-            heightOf(leverageHeight)
-        );
-        leverageRow.setVisible(false);
-        addWidget(leverageRow);
-
-        this.costRing = RingWidget.of(this::costShare).setThickness(3);
-        costRing.addStyleClass("warn");
-        costRing.useStyle(positionAbsolute(), insetRight(pad + 4), insetTop(bodyTop() + 4), sizeOf(22, 22));
-        costRing.setVisible(false);
-        addWidget(costRing);
-
-        this.rocker = ToggleWidget.create(persistToWorld)
-                .setColors(host.palette().textDisabled(), host.palette().focusRing()).onToggle(this::setPersistToWorld);
-        rocker.useStyle(
-            positionAbsolute(),
-            insetLeft(rockerLeft()),
-            insetTop(preferredHeight() - 2 - footerHeight + (footerHeight - rockerHeight) / 2),
-            sizeOf(rockerWidth, rockerHeight)
-        );
-        rocker.setVisible(false);
-        addWidget(rocker);
-
         onMouseClick((input, clickCount, context) -> {
             FloatPos local = input.mouseRelative(this);
             int lx = (int) local.x();
@@ -230,16 +181,9 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
                 if (kind() == DecisionPromptKind.materialFamilyAnchor
                         && tagSearchRect != null
                         && tagSearchRect.contains(lx, ly)) {
-                    if (!tagSearchQuery.isEmpty()) {
-                        tagSearchQuery = "";
-                        tagScrollY = 0;
-                        CirrusUiSound.playClickSound();
-                    }
-                    tagSearchFocused = true;
-                    if (scene() != null) {
-                        scene().requestFocus(this);
-                    }
-                    context.consume();
+                    tagSearchQuery = "";
+                    tagScrollY = 0;
+                    CirrusUiSound.playClickSound();
                     return EventDispatch.consumed;
                 }
                 return EventDispatch.pass;
@@ -247,29 +191,30 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
             if (!input.isLeftClick()) {
                 return EventDispatch.pass;
             }
-            int footerTop = preferredHeight() - 2 - footerHeight;
-            if (ly >= footerTop) {
-                int midX = cardWidth() / 2;
-                setPersistToWorld(lx >= midX);
+            if (handleFooterClick(lx, ly)) {
                 CirrusUiSound.playClickSound();
-                context.consume();
                 return EventDispatch.consumed;
             }
-            if (handleInteractiveBodyClick(lx, ly)) {
-                CirrusUiSound.playClickSound();
-                context.consume();
-                return EventDispatch.consumed;
-            }
-            tagSearchFocused = false;
-            int index = optionIndexAt(lx, ly);
-            if (index < 0) {
+            if (isRouteForkCard()) {
+                if (handleRouteForkClick(lx, ly)) {
+                    CirrusUiSound.playClickSound();
+                    return EventDispatch.consumed;
+                }
                 return EventDispatch.pass;
             }
-            choose(index);
-            CirrusUiSound.playClickSound();
-            context.consume();
-            return EventDispatch.consumed;
+            if (handleLegacyBodyClick(lx, ly)) {
+                CirrusUiSound.playClickSound();
+                return EventDispatch.consumed;
+            }
+            int optIndex = optionIndexAt(lx, ly);
+            if (optIndex >= 0) {
+                choose(optIndex);
+                CirrusUiSound.playClickSound();
+                return EventDispatch.consumed;
+            }
+            return EventDispatch.pass;
         });
+
         onMouseScrolled((mouseX, mouseY, scrollX, scrollYDelta, ctx) -> {
             Rect viewport = tagGridViewportRect;
             if (kind() != DecisionPromptKind.materialFamilyAnchor || viewport == null) {
@@ -292,38 +237,25 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
             ctx.consume();
             return EventDispatch.consumed;
         });
-        onKeyPressed((input, ctx) -> {
+
+        onKeyPressed((input, context) -> {
             if (!tagSearchFocused || kind() != DecisionPromptKind.materialFamilyAnchor) {
                 return EventDispatch.pass;
             }
-            int key = input.key().getValue();
-            if (key == GLFW.GLFW_KEY_ESCAPE) {
-                if (!tagSearchQuery.isEmpty()) {
-                    tagSearchQuery = "";
-                } else {
-                    tagSearchFocused = false;
-                }
-                tagScrollY = 0;
-                ctx.consume();
-                return EventDispatch.consumed;
-            }
-            if (key == GLFW.GLFW_KEY_BACKSPACE) {
-                if (input.isCtrlDown()) {
-                    tagSearchQuery = "";
-                } else if (!tagSearchQuery.isEmpty()) {
-                    tagSearchQuery = tagSearchQuery.substring(0, tagSearchQuery.length() - 1);
-                }
-                tagScrollY = 0;
-                ctx.consume();
-                return EventDispatch.consumed;
-            }
-            if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
+            if (input.isKey(GLFW.GLFW_KEY_ESCAPE)) {
                 tagSearchFocused = false;
-                ctx.consume();
+                return EventDispatch.consumed;
+            }
+            if (input.isKey(GLFW.GLFW_KEY_BACKSPACE)) {
+                if (!tagSearchQuery.isEmpty()) {
+                    tagSearchQuery = tagSearchQuery.substring(0, tagSearchQuery.length() - 1);
+                    tagScrollY = 0;
+                }
                 return EventDispatch.consumed;
             }
             return EventDispatch.pass;
         });
+
         onCharTyped((codePoint, modifiers, ctx) -> {
             if (!tagSearchFocused || kind() != DecisionPromptKind.materialFamilyAnchor) {
                 return EventDispatch.pass;
@@ -347,107 +279,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         return prompt;
     }
 
-    @Override
-    public @Nullable OreUiRichTooltip richTooltipAt(double localX, double localY) {
-        CirrusPalette palette = host.palette();
-        double impact = PromptDeltaFormat.leverageFraction(prompt.raw().leverageScore());
-        ComponentStackKey subjectIcon = prompt.primaryResource() != null
-                ? prompt.primaryResource()
-                : prompt.primaryMachine() != null ? prompt.primaryMachine().contentKey().orElse(null) : null;
-        Component subjectName = prompt.primaryResource() != null
-                ? CoPilotPaint.resourceName(prompt.primaryResource())
-                : prompt.primaryMachine() != null
-                        ? CoPilotPaint.machineName(prompt.primaryMachine())
-                        : Component.literal(CoPilotPaint.humanizeId(kind().name()));
-        if (kind() == DecisionPromptKind.materialFamilyAnchor) {
-            ComponentStackKey hoveredCandidate = tagCandidateAt((int) localX, (int) localY);
-            if (hoveredCandidate != null) {
-                String tag = prompt.tag() == null ? "-" : PlanningTagKeys.format(prompt.tag());
-                return OreUiRichTooltip.builder(CoPilotPaint.resourceName(hoveredCandidate)).icon(hoveredCandidate)
-                        .badge("#" + tag, OreUiRichTooltip.Tone.accent).subtitle(hoveredCandidate.displayId())
-                        .text(
-                            CirrusLangs.Workbench.Copilot.tagCandidateTooltip.get(tag),
-                            OreUiRichTooltip.Tone.secondary
-                        ).build();
-            }
-        }
-        int optIndex = optionIndexAt((int) localX, (int) localY);
-        if (optIndex >= 0 && optIndex < prompt.options().size()) {
-            ResolvedPromptOption opt = prompt.options().get(optIndex);
-            OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(optionLabel(optIndex))
-                    .icon(subjectIcon)
-                    .badge(
-                        CirrusLangs.Workbench.Copilot.tooltipChoiceBadge.get().getString(),
-                        OreUiRichTooltip.Tone.accent
-                    )
-                    .subtitle(subjectName);
-            List<OreUiRichTooltip.Pill> pills = new ArrayList<>();
-            for (PromptDeltaFormat.Chip chip : PromptDeltaFormat.deltaChips(opt.delta())) {
-                pills.add(OreUiRichTooltip.Pill.colored(chip.label(), CoPilotPaint.inkFor(palette, chip.styleClass())));
-            }
-            if (!pills.isEmpty()) {
-                builder.pills(pills);
-            }
-            builder.keyValue(
-                CirrusLangs.Workbench.Copilot.tooltipRuleScope.get(),
-                persistToWorld
-                        ? CirrusLangs.Workbench.Copilot.tooltipScopeWorld.get()
-                        : CirrusLangs.Workbench.Copilot.tooltipScopeSession.get(),
-                persistToWorld ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.accent
-            );
-            builder.footer(CirrusLangs.Workbench.Copilot.tooltipClickApply.get());
-            return builder.build();
-        }
-        if ((kind() == DecisionPromptKind.baseOrSupplyBoundary
-                || kind() == DecisionPromptKind.reusableCatalystCheck
-                || kind() == DecisionPromptKind.fieldTripConfirm)
-                && localY >= stockBarY()
-                && localY < stockBarY() + inlineControlHeight) {
-            return OreUiRichTooltip.builder(CirrusLangs.Workbench.Copilot.tooltipStockBarTitle.get())
-                    .icon(subjectIcon)
-                    .subtitle(subjectName)
-                    .text(CirrusLangs.Workbench.Copilot.tooltipStockBarDesc.get(), OreUiRichTooltip.Tone.secondary)
-                    .build();
-        }
-        int footerTop = preferredHeight() - 2 - footerHeight;
-        if (localY >= footerTop) {
-            return OreUiRichTooltip.builder(
-                persistToWorld
-                        ? CirrusLangs.Workbench.Copilot.tooltipScopeWorldTitle.get()
-                        : CirrusLangs.Workbench.Copilot.tooltipScopeSessionTitle.get()
-            )
-                    .badge(
-                        (persistToWorld
-                                ? CirrusLangs.Workbench.Copilot.tooltipScopeWorldBadge.get()
-                                : CirrusLangs.Workbench.Copilot.tooltipScopeSessionBadge.get()).getString(),
-                        persistToWorld ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.accent
-                    )
-                    .text(
-                        persistToWorld
-                                ? CirrusLangs.Workbench.Copilot.tooltipScopeWorldDesc.get()
-                                : CirrusLangs.Workbench.Copilot.tooltipScopeSessionDesc.get(),
-                        OreUiRichTooltip.Tone.secondary
-                    )
-                    .footer(CirrusLangs.Workbench.Copilot.tooltipScopeFooter.get())
-                    .build();
-        }
-        String impactPct = Long.toString(Math.round(impact * 100.0));
-        OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(subjectName).icon(subjectIcon)
-                .badge(
-                    CirrusLangs.Workbench.Copilot.impactPercent.get(impactPct).getString(),
-                    impact >= 0.65 ? OreUiRichTooltip.Tone.warning : OreUiRichTooltip.Tone.accent
-                )
-                .subtitle(title())
-                .text(subtitle(), OreUiRichTooltip.Tone.secondary);
-        builder.meter(
-            CirrusLangs.Workbench.Copilot.leverage.get(),
-            impact,
-            Component.literal(impactPct + "%"),
-            impact >= 0.65 ? OreUiRichTooltip.Tone.warning : OreUiRichTooltip.Tone.accent
-        );
-        builder.footer(CirrusLangs.Workbench.Copilot.tooltipCardFooter.get());
-        return builder.build();
-    }
+    //region public API & test/host hooks
 
     public boolean compact() {
         return compact;
@@ -474,71 +306,11 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
 
     public PromptCardWidget setPersistToWorld(boolean persistToWorld) {
         this.persistToWorld = persistToWorld;
-        if (rocker.toggled() != persistToWorld) {
-            rocker.setToggled(persistToWorld);
-        }
         return this;
     }
 
     public int preferredWidth() {
         return compact ? compactWidth : fullWidth;
-    }
-
-    private int cardWidth() {
-        int current = width();
-        return current > 0 ? current : preferredWidth();
-    }
-
-    public int optionTop() {
-        return bodyTop() + bodyHeight() + 6;
-    }
-
-    public int optionRowCount() {
-        return kind() == DecisionPromptKind.materialFamilyAnchor ? 0 : prompt.options().size();
-    }
-
-    private int optionRowHeight(int index) {
-        if (index >= 0 && index < measuredOptionHeights.length && measuredOptionHeights[index] > 0) {
-            return measuredOptionHeights[index];
-        }
-        return optionHeight;
-    }
-
-    private int totalOptionsHeight() {
-        int count = optionRowCount();
-        int sum = 0;
-        for (int i = 0; i < count; i++) {
-            sum += optionRowHeight(i);
-        }
-        return sum;
-    }
-
-    public int preferredHeight() {
-        int optionsH = totalOptionsHeight();
-        return optionTop() + optionsH + footerHeight + (optionsH > 0 ? 8 : 4);
-    }
-
-    public Rect optionRect(int index) {
-        int width = Math.max(24, cardWidth() - pad * 2);
-        int y = optionTop();
-        for (int i = 0; i < index; i++) {
-            y += optionRowHeight(i);
-        }
-        return new Rect(pad, y, width, optionRowHeight(index) - 3);
-    }
-
-    public int optionIndexAt(int localX, int localY) {
-        for (int index = 0; index < optionRowCount(); index++) {
-            if (optionRect(index).contains(localX, localY)) {
-                return index;
-            }
-        }
-        return -1;
-    }
-
-    public int rockerLeft() {
-        int labelWidth = renderedLabelWidth(CirrusLangs.Workbench.Copilot.scopeSession) + 4;
-        return Math.max(pad, Math.min(cardWidth() - pad - rockerWidth - labelWidth - 4, pad + 92));
     }
 
     public @Nullable String answeredOptionId() {
@@ -565,6 +337,18 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
             return;
         }
         host.refine(new AnswerPromptFeedback(prompt.raw().promptId(), option.raw().optionId(), persistToWorld), null);
+    }
+
+    /**
+     * Dispatches a secondary contextual action registered on the prompt (such as one-click bulk
+     * facility ownership declaration or banning a route option).
+     */
+    public void chooseActionId(String actionOptionId) {
+        if (actionOptionId == null || actionOptionId.isEmpty()) {
+            return;
+        }
+        answeredOptionId = actionOptionId;
+        host.refine(new AnswerPromptFeedback(prompt.raw().promptId(), actionOptionId, persistToWorld), null);
     }
 
     public HumanFeedback scoped(HumanFeedback feedback) {
@@ -623,17 +407,69 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         }
     }
 
-    private void syncCardHeight() {
-        useStyle(heightOf(preferredHeight()));
-        rocker.useStyle(
-            positionAbsolute(),
-            insetLeft(rockerLeft()),
-            insetTop(preferredHeight() - 2 - footerHeight + (footerHeight - rockerHeight) / 2),
-            sizeOf(rockerWidth, rockerHeight)
-        );
+    public int preferredHeight() {
+        if (isRouteForkCard()) {
+            RouteForkDescriptor fork = routeFork();
+            int y = headerHeight + pad;
+            int count = Math.min(3, fork.options().size());
+            for (int i = 0; i < count; i++) {
+                y += routeOptionCardHeight(fork.options().get(i));
+                if (i + 1 < count) {
+                    y += routeCardGap;
+                }
+            }
+            return y + pad + footerHeight + 3;
+        }
+        int optionsH = totalLegacyOptionsHeight();
+        return legacyOptionTop() + optionsH + footerHeight + (optionsH > 0 ? 7 : 4);
+    }
+
+    public Rect optionRect(int index) {
+        int width = Math.max(24, cardWidth() - pad * 2);
+        if (isRouteForkCard()) {
+            RouteForkDescriptor fork = routeFork();
+            int count = Math.min(3, fork.options().size());
+            if (index < 0 || index >= count) {
+                return new Rect(pad, headerHeight + pad, width, 0);
+            }
+            int y = headerHeight + pad;
+            for (int i = 0; i < index; i++) {
+                y += routeOptionCardHeight(fork.options().get(i)) + routeCardGap;
+            }
+            return new Rect(pad, y, width, routeOptionCardHeight(fork.options().get(index)));
+        }
+        int y = legacyOptionTop();
+        for (int i = 0; i < index; i++) {
+            y += legacyOptionRowHeight(i);
+        }
+        return new Rect(pad, y, width, legacyOptionRowHeight(index) - 3);
+    }
+
+    public int optionIndexAt(int localX, int localY) {
+        int count = isRouteForkCard() ? Math.min(3, routeFork().options().size()) : legacyOptionRowCount();
+        for (int index = 0; index < count; index++) {
+            if (optionRect(index).contains(localX, localY)) {
+                return index;
+            }
+        }
+        return -1;
     }
 
     public @Nullable PreviewSubject previewFor(int index) {
+        if (isRouteForkCard()) {
+            RouteForkDescriptor fork = routeFork();
+            if (index < 0 || index >= fork.options().size()) {
+                return null;
+            }
+            RouteOptionSummary opt = fork.options().get(index);
+            MachineEntry machine = opt.unownedFacilityItems().isEmpty()
+                    ? null
+                    : MachineEntry.fromKey(opt.unownedFacilityItems().get(0));
+            PreviewKind pk = opt.unownedFacilityItems().isEmpty()
+                    ? PreviewKind.treatFree
+                    : PreviewKind.buildMachine;
+            return new PreviewSubject(pk, prompt.anchoredStepIds(), machine, opt.divergenceRecipe(), fork.divergenceResource());
+        }
         if (index < 0 || index >= prompt.options().size()) {
             return null;
         }
@@ -641,8 +477,8 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         Set<String> anchors = prompt.anchoredStepIds();
         for (GuidanceRule rule : option.raw().compiledRules()) {
             if (rule instanceof MachineRule machineRule) {
-                PreviewKind kind = machineRule.willingToBuildNew() ? PreviewKind.buildMachine : PreviewKind.ownMachine;
-                return new PreviewSubject(kind, anchors, machineRule.machine(), null, null);
+                PreviewKind pk = machineRule.willingToBuildNew() ? PreviewKind.buildMachine : PreviewKind.ownMachine;
+                return new PreviewSubject(pk, anchors, machineRule.machine(), null, null);
             }
         }
         if (option.raw().followUp().orElse(null) instanceof DeclareOwnedMachineFeedback owned) {
@@ -656,8 +492,8 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
                 return new PreviewSubject(PreviewKind.pickVariant, anchors, null, null, tagDefault.preferredMember());
             }
             if (rule instanceof ResourceRule resourceRule) {
-                PreviewKind kind = resourceRule.treatAsFreeBaseSource() ? PreviewKind.treatFree : PreviewKind.banRecipe;
-                return new PreviewSubject(kind, anchors, null, null, resourceRule.resource());
+                PreviewKind pk = resourceRule.treatAsFreeBaseSource() ? PreviewKind.treatFree : PreviewKind.banRecipe;
+                return new PreviewSubject(pk, anchors, null, null, resourceRule.resource());
             }
         }
         if (prompt.recipeKey() != null) {
@@ -720,27 +556,6 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         return total;
     }
 
-    public double costShare() {
-        ComponentStackKey resource = prompt.primaryResource();
-        Optional<ProductionPlan> plan = host.snapshot().selectedPlan();
-        if (resource == null || plan.isEmpty()) {
-            return 0.0;
-        }
-        double totalActive = plan.get().totalCost().totalActiveSeconds();
-        double totalScarcity = plan.get().totalCost().materialScarcity();
-        double gatheredActive = 0.0;
-        double gatheredScarcity = 0.0;
-        for (PlanStep step : plan.get().steps()) {
-            if (step instanceof AcquireStep acquire && acquire.resource().sameContent(resource)) {
-                gatheredActive += acquire.stepCost().totalActiveSeconds();
-                gatheredScarcity += acquire.stepCost().materialScarcity();
-            }
-        }
-        double activeShare = totalActive > 0.0 ? gatheredActive / totalActive : 0.0;
-        double scarcityShare = totalScarcity > 0.0 ? gatheredScarcity / totalScarcity : 0.0;
-        return ParetoGeometry.clamp01(Math.max(activeShare, scarcityShare));
-    }
-
     public List<ComponentStackKey> tagCandidates() {
         Set<ComponentStackKey> candidates = new LinkedHashSet<>();
         for (ResolvedPromptOption option : prompt.options()) {
@@ -773,18 +588,6 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
             }
         }
         return List.copyOf(candidates);
-    }
-
-    private static void collectTagSlotCandidates(
-        CompiledRecipe recipe,
-        TagKey<?> tag,
-        Set<ComponentStackKey> out
-    ) {
-        for (InputSlot slot : recipe.inputs()) {
-            if (slot.tagKey().isPresent() && tag.equals(slot.tagKey().get())) {
-                out.addAll(slot.candidates());
-            }
-        }
     }
 
     public List<CompiledRecipe> alternativeRecipes() {
@@ -839,51 +642,1264 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         return runtime == null ? null : runtime.currentGraph().orElse(null);
     }
 
+    //endregion
+
+    //region tooltips (rich OreUI context on hover; zero indicator meters)
+
+    @Override
+    public @Nullable OreUiRichTooltip richTooltipAt(double localX, double localY) {
+        int lx = (int) localX;
+        int ly = (int) localY;
+        int footerTop = preferredHeight() - 2 - footerHeight;
+        if (ly >= footerTop) {
+            return OreUiRichTooltip.builder(
+                persistToWorld
+                        ? CirrusLangs.Workbench.Copilot.tooltipScopeWorldTitle.get()
+                        : CirrusLangs.Workbench.Copilot.tooltipScopeSessionTitle.get()
+            )
+                    .badge(
+                        (persistToWorld
+                                ? CirrusLangs.Workbench.Copilot.tooltipScopeWorldBadge.get()
+                                : CirrusLangs.Workbench.Copilot.tooltipScopeSessionBadge.get()).getString(),
+                        persistToWorld ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.accent
+                    )
+                    .text(
+                        persistToWorld
+                                ? CirrusLangs.Workbench.Copilot.tooltipScopeWorldDesc.get()
+                                : CirrusLangs.Workbench.Copilot.tooltipScopeSessionDesc.get(),
+                        OreUiRichTooltip.Tone.secondary
+                    )
+                    .footer(CirrusLangs.Workbench.Copilot.tooltipScopeFooter.get())
+                    .build();
+        }
+
+        if (isRouteForkCard()) {
+            return routeForkTooltipAt(lx, ly);
+        }
+
+        if (kind() == DecisionPromptKind.materialFamilyAnchor) {
+            ComponentStackKey hoveredCandidate = tagCandidateAt(lx, ly);
+            if (hoveredCandidate != null) {
+                String tag = prompt.tag() == null ? "-" : PlanningTagKeys.format(prompt.tag());
+                return OreUiRichTooltip.builder(CoPilotPaint.resourceName(hoveredCandidate))
+                        .icon(hoveredCandidate)
+                        .badge("#" + tag, OreUiRichTooltip.Tone.accent)
+                        .subtitle(hoveredCandidate.displayId())
+                        .text(
+                            CirrusLangs.Workbench.Copilot.tagCandidateTooltip.get(tag),
+                            OreUiRichTooltip.Tone.secondary
+                        )
+                        .build();
+            }
+        }
+
+        ComponentStackKey subjectIcon = subjectResource();
+        Component subjectName = subjectDisplayName();
+        int optIndex = optionIndexAt(lx, ly);
+        if (optIndex >= 0 && optIndex < prompt.options().size()) {
+            return OreUiRichTooltip.builder(optionLabel(optIndex))
+                    .icon(subjectIcon)
+                    .badge(kindLabel().getString(), OreUiRichTooltip.Tone.accent)
+                    .subtitle(subjectName)
+                    .keyValue(
+                        CirrusLangs.Workbench.Copilot.tooltipRuleScope.get(),
+                        persistToWorld
+                                ? CirrusLangs.Workbench.Copilot.tooltipScopeWorld.get()
+                                : CirrusLangs.Workbench.Copilot.tooltipScopeSession.get(),
+                        persistToWorld ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.accent
+                    )
+                    .footer(CirrusLangs.Workbench.Copilot.tooltipClickApply.get())
+                    .build();
+        }
+
+        return OreUiRichTooltip.builder(subjectName)
+                .icon(subjectIcon)
+                .badge(kindLabel().getString(), OreUiRichTooltip.Tone.accent)
+                .subtitle(title())
+                .text(subtitle(), OreUiRichTooltip.Tone.secondary)
+                .footer(CirrusLangs.Workbench.Copilot.tooltipCardFooter.get())
+                .build();
+    }
+
+    private OreUiRichTooltip routeForkTooltipAt(int lx, int ly) {
+        RouteForkDescriptor fork = routeFork();
+        int optIndex = optionIndexAt(lx, ly);
+        if (optIndex >= 0 && optIndex < fork.options().size()) {
+            RouteOptionSummary opt = fork.options().get(optIndex);
+            OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(CoPilotPaint.systemDisplayName(opt.systemId()))
+                    .icon(fork.divergenceResource())
+                    .badge(routeOptionBadgeText(opt).getString(), routeOptionBadgeTone(opt))
+                    .subtitle(CoPilotPaint.resourceName(fork.divergenceResource()));
+            if (!opt.unownedFacilityItems().isEmpty()) {
+                StringBuilder facs = new StringBuilder();
+                for (int i = 0; i < opt.unownedFacilityItems().size(); i++) {
+                    if (i > 0) facs.append(", ");
+                    facs.append(CoPilotPaint.resourceName(opt.unownedFacilityItems().get(i)).getString());
+                }
+                builder.keyValue(
+                    CirrusLangs.Workbench.Copilot.routeNewFacilities.get(opt.unownedFacilityItems().size()),
+                    Component.literal(facs.toString()),
+                    OreUiRichTooltip.Tone.warning
+                );
+            }
+            if (!opt.baseMaterialDelta().isEmpty()) {
+                for (Map.Entry<ComponentStackKey, Long> e : opt.baseMaterialDelta().entrySet()) {
+                    long d = e.getValue();
+                    String sign = d > 0 ? "+" : "";
+                    builder.keyValue(
+                        CoPilotPaint.resourceName(e.getKey()),
+                        Component.literal(sign + d),
+                        d < 0 ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.secondary
+                    );
+                }
+            }
+            if (!opt.unpromotedLeafSources().isEmpty()) {
+                StringBuilder leaves = new StringBuilder();
+                int cap = Math.min(3, opt.unpromotedLeafSources().size());
+                for (int i = 0; i < cap; i++) {
+                    if (i > 0) leaves.append(", ");
+                    leaves.append(CoPilotPaint.resourceName(opt.unpromotedLeafSources().get(i)).getString());
+                }
+                builder.keyValue(
+                    CirrusLangs.Workbench.Copilot.promptKindSource.get(),
+                    Component.literal(leaves.toString()),
+                    OreUiRichTooltip.Tone.warning
+                );
+            }
+            builder.keyValue(
+                CirrusLangs.Workbench.Copilot.tooltipRuleScope.get(),
+                persistToWorld
+                        ? CirrusLangs.Workbench.Copilot.tooltipScopeWorld.get()
+                        : CirrusLangs.Workbench.Copilot.tooltipScopeSession.get(),
+                persistToWorld ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.accent
+            );
+            builder.footer(CirrusLangs.Workbench.Copilot.tooltipClickApply.get());
+            return builder.build();
+        }
+        return OreUiRichTooltip.builder(headerSubjectTitle())
+                .icon(fork.divergenceResource())
+                .badge(kindLabel().getString(), fork.blockingPause() ? OreUiRichTooltip.Tone.warning : OreUiRichTooltip.Tone.accent)
+                .subtitle(title())
+                .text(subtitle(), OreUiRichTooltip.Tone.secondary)
+                .footer(CirrusLangs.Workbench.Copilot.tooltipCardFooter.get())
+                .build();
+    }
+
+    //endregion
+
+    //region rendering
+
+    @Override
+    protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
+        renderedMouseX = mouseX;
+        renderedMouseY = mouseY;
+        int width = width();
+        int height = height();
+        if (width <= 0 || height <= 0) {
+            return;
+        }
+        syncDynamicMetrics(canvas, width);
+        CirrusPalette palette = host.palette();
+
+        // Outer sharp OreUI card frame
+        OreUiPaint.raisedCard(canvas, 0, 0, width, height, palette, false, false);
+        renderHeader(canvas, palette, width);
+
+        if (isRouteForkCard()) {
+            renderRouteForkBody(canvas, palette, width, mouseX, mouseY);
+        } else {
+            renderLegacyBody(canvas, palette, width, mouseX, mouseY);
+            renderLegacyOptions(canvas, palette, mouseX, mouseY);
+        }
+
+        renderFooter(canvas, palette, width, mouseX, mouseY);
+    }
+
+    private void renderHeader(SceneCanvas canvas, CirrusPalette palette, int width) {
+        OreUiPaint.headerBand(canvas, 0, 0, width, headerHeight, palette, false);
+        int iconX = pad;
+        int iconY = (headerHeight - headerIcon) / 2;
+        ComponentStackKey subjectRes = subjectResource();
+        if (subjectRes != null) {
+            CoPilotPaint.renderSlotItem(canvas, CoPilotPaint.stackOf(subjectRes, 1L), iconX, iconY, headerIcon, palette);
+        } else {
+            OreUiPaint.slot(canvas, iconX, iconY, headerIcon, palette);
+        }
+
+        Component badge = kindLabel();
+        int badgeW = canvas.font().width(badge) + 10;
+        int badgeX = Math.max(iconX + headerIcon + 28, width - pad - badgeW);
+        int badgeY = (headerHeight - 13) / 2;
+        OreUiPaint.tagPill(canvas, badgeX, badgeY, 13, badge, kindAccent(palette), palette);
+
+        int titleX = iconX + headerIcon + 6;
+        int titleMaxW = Math.max(16, badgeX - titleX - 6);
+        Component subjectTitle = headerSubjectTitle();
+        CoPilotPaint.text(
+            canvas,
+            CoPilotPaint.fit(canvas, subjectTitle, titleMaxW),
+            titleX,
+            ChromeText.centeredY(0, headerHeight, canvas),
+            palette.textPrimary()
+        );
+    }
+
+    private void renderRouteForkBody(
+        SceneCanvas canvas,
+        CirrusPalette palette,
+        int width,
+        int mouseX,
+        int mouseY
+    ) {
+        RouteForkDescriptor fork = routeFork();
+        int count = Math.min(3, fork.options().size());
+        int cardX = pad;
+        int cardW = Math.max(40, width - pad * 2);
+        int curY = headerHeight + pad;
+
+        for (int i = 0; i < count; i++) {
+            RouteOptionSummary opt = fork.options().get(i);
+            int cardH = routeOptionCardHeight(opt);
+            Rect cardRect = new Rect(cardX, curY, cardW, cardH);
+            boolean cardHovered = cardRect.contains(mouseX, mouseY);
+            boolean isChosen = Objects.equals(answeredOptionId, opt.optionId())
+                    || (opt.bulkOwnOptionId() != null && Objects.equals(answeredOptionId, opt.bulkOwnOptionId()));
+
+            // Crisp OreUI sub-card container (zero indicator bars!)
+            if (isChosen) {
+                OreUiPaint.selectedToggle(canvas, cardX, curY, cardW, cardH, palette, cardHovered);
+            } else {
+                canvas.fill(cardX, curY, cardW, cardH, OreUiPaint.cardFooter(palette));
+                canvas.strokeRect(
+                    cardX,
+                    curY,
+                    cardW,
+                    cardH,
+                    cardHovered ? palette.focusRing() : OreUiPaint.cardDivider(palette),
+                    1
+                );
+            }
+
+            int innerX = cardX + routeCardPad;
+            int innerW = Math.max(24, cardW - routeCardPad * 2);
+            int rowY = curY + routeCardPad;
+
+            // Row 1: Process system name + single crisp badge pill
+            Component badgeText = routeOptionBadgeText(opt);
+            int badgeW = canvas.font().width(badgeText) + 8;
+            int badgeX = Math.max(innerX + 24, innerX + innerW - badgeW);
+            OreUiPaint.tagPill(canvas, badgeX, rowY, 13, badgeText, routeOptionBadgeColor(opt, palette), palette);
+
+            Component sysName = CoPilotPaint.systemDisplayName(opt.systemId());
+            CoPilotPaint.text(
+                canvas,
+                CoPilotPaint.fit(canvas, sysName, Math.max(16, badgeX - innerX - 4)),
+                innerX,
+                ChromeText.centeredY(rowY, 13, canvas),
+                isChosen ? palette.focusRing() : palette.textPrimary()
+            );
+            rowY += routeCardHeaderH;
+
+            // Row 2: Visual strip (unowned facility icons | net material diff chips)
+            if (hasVisualStrip(opt)) {
+                renderRouteVisualStrip(canvas, palette, opt, innerX, rowY, innerW);
+                rowY += routeCardStripH;
+            }
+
+            // Row 3: Tactile OreUI action buttons (Use Route | Own All (N) | Ban)
+            RouteActionRects buttons = routeActionRects(cardX, curY, cardW, cardH, opt);
+            boolean primaryAnswered = Objects.equals(answeredOptionId, opt.optionId());
+            Component primaryLabel = primaryActionLabel(opt);
+            drawMiniButton(
+                canvas,
+                buttons.primary,
+                primaryLabel.getString(),
+                palette,
+                buttons.primary.contains(mouseX, mouseY),
+                primaryAnswered || opt.recommended()
+            );
+            if (buttons.bulkOwn != null && opt.bulkOwnOptionId() != null) {
+                boolean ownAnswered = Objects.equals(answeredOptionId, opt.bulkOwnOptionId());
+                Component ownLabel = CirrusLangs.Workbench.Copilot.routeOwnAll.get(opt.unownedFacilityItems().size());
+                drawMiniButton(
+                    canvas,
+                    buttons.bulkOwn,
+                    ownLabel.getString(),
+                    palette,
+                    buttons.bulkOwn.contains(mouseX, mouseY),
+                    ownAnswered
+                );
+            }
+            if (buttons.ban != null && opt.banOptionId() != null) {
+                boolean banAnswered = Objects.equals(answeredOptionId, opt.banOptionId());
+                drawMiniButton(
+                    canvas,
+                    buttons.ban,
+                    CirrusLangs.Workbench.Copilot.routeBan.get().getString(),
+                    palette,
+                    buttons.ban.contains(mouseX, mouseY),
+                    banAnswered
+                );
+            }
+
+            curY += cardH + routeCardGap;
+        }
+    }
+
+    private void renderRouteVisualStrip(
+        SceneCanvas canvas,
+        CirrusPalette palette,
+        RouteOptionSummary opt,
+        int x,
+        int y,
+        int width
+    ) {
+        int cursor = x;
+        int limit = x + width;
+        List<ComponentStackKey> slotItems = !opt.unownedFacilityItems().isEmpty()
+                ? opt.unownedFacilityItems()
+                : opt.unpromotedLeafSources();
+        boolean hasLeftIcons = !slotItems.isEmpty();
+
+        if (hasLeftIcons) {
+            int shown = Math.min(maxFacilityIcons, slotItems.size());
+            for (int i = 0; i < shown; i++) {
+                if (cursor + facilitySlotSize > limit - 24) {
+                    break;
+                }
+                CoPilotPaint.renderSlotItem(
+                    canvas,
+                    CoPilotPaint.stackOf(slotItems.get(i), 1L),
+                    cursor,
+                    y + 1,
+                    facilitySlotSize,
+                    palette
+                );
+                cursor += facilitySlotSize + 2;
+            }
+            if (slotItems.size() > shown) {
+                Component more = Component.literal("+" + (slotItems.size() - shown));
+                int moreW = canvas.font().width(more) + 4;
+                if (cursor + moreW <= limit) {
+                    CoPilotPaint.text(
+                        canvas,
+                        more,
+                        cursor + 1,
+                        ChromeText.centeredY(y, routeCardStripH, canvas),
+                        palette.textSecondary()
+                    );
+                    cursor += moreW + 2;
+                }
+            }
+        }
+
+        boolean hasRightDiffs = !opt.baseMaterialDelta().isEmpty() || opt.craftStepCount() > 0;
+        if (hasLeftIcons && hasRightDiffs && cursor + 8 < limit) {
+            cursor += 2;
+            canvas.fill(cursor, y + 3, 1, routeCardStripH - 6, OreUiPaint.cardDivider(palette));
+            cursor += 5;
+        }
+
+        if (!opt.baseMaterialDelta().isEmpty()) {
+            int shownDiffs = 0;
+            for (Map.Entry<ComponentStackKey, Long> e : opt.baseMaterialDelta().entrySet()) {
+                if (shownDiffs >= 3) {
+                    break;
+                }
+                long delta = e.getValue();
+                Component txt = Component.literal((delta > 0 ? "+" : "") + delta);
+                int chipW = 14 + canvas.font().width(txt) + 4;
+                if (cursor + chipW > limit) {
+                    break;
+                }
+                CoPilotPaint.icon(canvas, CoPilotPaint.stackOf(e.getKey(), 1L), cursor, y + 4, 12, palette);
+                CoPilotPaint.text(
+                    canvas,
+                    txt,
+                    cursor + 14,
+                    ChromeText.centeredY(y, routeCardStripH, canvas),
+                    delta < 0 ? palette.costS() : palette.textSecondary()
+                );
+                cursor += chipW + 2;
+                shownDiffs++;
+            }
+        } else if (opt.craftStepCount() > 0) {
+            Component stepsLabel = CirrusLangs.Workbench.Copilot.routeSteps.get(opt.craftStepCount());
+            CoPilotPaint.text(
+                canvas,
+                CoPilotPaint.fit(canvas, stepsLabel, Math.max(12, limit - cursor)),
+                cursor,
+                ChromeText.centeredY(y, routeCardStripH, canvas),
+                palette.textSecondary()
+            );
+        }
+    }
+
+    private void renderFooter(SceneCanvas canvas, CirrusPalette palette, int width, int mouseX, int mouseY) {
+        int footerY = preferredHeight() - 3 - footerHeight;
+        OreUiPaint.footerBand(canvas, 0, footerY, width, footerHeight, palette, false);
+        int segH = Math.max(15, footerHeight - 4);
+        int segY = footerY + Math.max(2, (footerHeight - segH) / 2);
+        int innerW = Math.max(24, width - pad * 2);
+        int half = Math.max(12, (innerW - 4) / 2);
+        int rightW = Math.max(12, innerW - half - 4);
+
+        renderScopeSegment(
+            canvas,
+            palette,
+            pad,
+            segY,
+            half,
+            segH,
+            CirrusLangs.Workbench.Copilot.scopeSession.get(),
+            !persistToWorld,
+            ChromeText.hit(mouseX, mouseY, pad, segY, half, segH)
+        );
+        renderScopeSegment(
+            canvas,
+            palette,
+            pad + half + 4,
+            segY,
+            rightW,
+            segH,
+            CirrusLangs.Workbench.Copilot.scopeWorld.get(),
+            persistToWorld,
+            ChromeText.hit(mouseX, mouseY, pad + half + 4, segY, rightW, segH)
+        );
+    }
+
+    private void renderScopeSegment(
+        SceneCanvas canvas,
+        CirrusPalette palette,
+        int x,
+        int y,
+        int width,
+        int height,
+        Component label,
+        boolean selected,
+        boolean hovered
+    ) {
+        if (selected) {
+            OreUiPaint.selectedToggle(canvas, x, y, width, height, palette, hovered);
+        } else {
+            OreUiPaint.raisedButton(canvas, x, y, width, height, palette, false, hovered, false, false);
+        }
+        Component fitted = CoPilotPaint.fit(canvas, label, Math.max(8, width - 8));
+        int textW = canvas.font().width(fitted);
+        canvas.drawString(
+            fitted,
+            x + Math.max(4, (width - textW) / 2),
+            selected ? ChromeText.centeredY(y, height, canvas) : ChromeText.centeredButtonY(y, height, canvas),
+            selected ? palette.focusRing() : (hovered ? palette.textPrimary() : palette.textSecondary()),
+            false
+        );
+    }
+
+    //endregion
+
+    //region legacy single-subject prompt rendering & controls (indicator-bar free)
+
+    private int legacyBodyTop() {
+        return headerHeight + pad;
+    }
+
+    private int legacyBodyHeight() {
+        return switch (kind()) {
+            case machineAvailability -> 8 + 14 + inlineControlHeight + 4;
+            case materialFamilyAnchor -> {
+                int searchSpace = showTagSearchBar() ? tagSearchHeight + 4 : 0;
+                yield 8 + searchSpace + tagGridVisibleRows() * (tagSlotSize + tagSlotGap) + 4;
+            }
+            case baseOrSupplyBoundary, reusableCatalystCheck, fieldTripConfirm ->
+                8 + 14 + inlineControlHeight + 4;
+            case suspiciousJeiVerify, ruleConflictResolution ->
+                8 + 18 + alternativeRecipes().size() * altRecipeRowHeight + 4;
+            case routeComparison, sourceBoundaryChoice, facilityReadiness -> 24;
+        };
+    }
+
+    private int legacyOptionTop() {
+        return legacyBodyTop() + legacyBodyHeight() + 5;
+    }
+
+    private int legacyOptionRowCount() {
+        return kind() == DecisionPromptKind.materialFamilyAnchor ? 0 : prompt.options().size();
+    }
+
+    private int legacyOptionRowHeight(int index) {
+        if (index >= 0 && index < measuredOptionHeights.length && measuredOptionHeights[index] > 0) {
+            return measuredOptionHeights[index];
+        }
+        return optionHeight;
+    }
+
+    private int totalLegacyOptionsHeight() {
+        int count = legacyOptionRowCount();
+        int sum = 0;
+        for (int i = 0; i < count; i++) {
+            sum += legacyOptionRowHeight(i);
+        }
+        return sum;
+    }
+
+    private void renderLegacyBody(SceneCanvas canvas, CirrusPalette palette, int width, int mouseX, int mouseY) {
+        int bodyY = legacyBodyTop();
+        int bodyH = legacyBodyHeight();
+        int bodyW = Math.max(24, width - pad * 2);
+        canvas.fill(pad, bodyY, bodyW, bodyH, OreUiPaint.cardFooter(palette));
+        canvas.strokeRect(pad, bodyY, bodyW, bodyH, OreUiPaint.cardDivider(palette), 1);
+
+        int left = pad + 5;
+        int innerW = Math.max(20, bodyW - 10);
+        int contentTop = bodyY + 5;
+        switch (kind()) {
+            case machineAvailability -> {
+                Component machine = CoPilotPaint.machineName(prompt.primaryMachine());
+                CoPilotPaint.text(
+                    canvas,
+                    CoPilotPaint.fit(canvas, machine, innerW),
+                    left,
+                    contentTop,
+                    palette.textPrimary()
+                );
+                renderOwnedMachineStepper(canvas, palette, left, contentTop + 14, innerW, mouseX, mouseY);
+            }
+            case materialFamilyAnchor -> {
+                tagSearchRect = null;
+                tagSearchClearRect = null;
+                int gridTop = contentTop;
+                if (showTagSearchBar()) {
+                    renderTagSearchBar(canvas, palette, left, contentTop, innerW, mouseX, mouseY);
+                    gridTop += tagSearchHeight + 4;
+                }
+                renderTagMembers(canvas, palette, left, gridTop, innerW, mouseX, mouseY);
+            }
+            case baseOrSupplyBoundary, reusableCatalystCheck, fieldTripConfirm -> {
+                long gather = gatherTotal();
+                Component summary = gather > 0L
+                        ? CirrusLangs.Workbench.Copilot.needGatherLine
+                                .get(WorkbenchFormatters.formatResourceAmount(prompt.primaryResource(), gather))
+                        : title();
+                CoPilotPaint.text(
+                    canvas,
+                    CoPilotPaint.fit(canvas, summary, innerW),
+                    left,
+                    contentTop,
+                    palette.textPrimary()
+                );
+                renderStockOverrideBar(canvas, palette, left, contentTop + 14, innerW, mouseX, mouseY);
+            }
+            case suspiciousJeiVerify, ruleConflictResolution -> {
+                renderRecipePreview(canvas, palette, left, contentTop, innerW);
+                renderAlternativeRecipes(canvas, palette, left, contentTop + 18, innerW, mouseX, mouseY);
+            }
+            case routeComparison, sourceBoundaryChoice, facilityReadiness ->
+                CoPilotPaint.text(canvas, CoPilotPaint.fit(canvas, title(), innerW), left, contentTop, palette.textSecondary());
+        }
+    }
+
+    private void renderLegacyOptions(SceneCanvas canvas, CirrusPalette palette, int mouseX, int mouseY) {
+        int hovered = optionIndexAt(mouseX, mouseY);
+        for (int index = 0; index < legacyOptionRowCount(); index++) {
+            Rect rect = optionRect(index);
+            boolean isHover = index == hovered;
+            boolean isAnswered = Objects.equals(answeredOptionId, prompt.options().get(index).raw().optionId());
+            OreUiPaint.raisedButton(
+                canvas,
+                rect.x(),
+                rect.y(),
+                rect.width(),
+                rect.height(),
+                palette,
+                false,
+                isHover,
+                isAnswered,
+                false
+            );
+            Component label = optionLabel(index);
+            int ink = isAnswered ? palette.textOnAccent() : palette.textPrimary();
+            int innerW = Math.max(12, rect.width() - 12);
+            int appliedReserve = isAnswered ? canvas.font().width(CirrusLangs.Workbench.Copilot.appliedOption.get()) + 10 : 0;
+            int textMaxW = Math.max(12, innerW - appliedReserve);
+            if (canvas.font().width(label) <= textMaxW) {
+                CoPilotPaint.text(
+                    canvas,
+                    label,
+                    rect.x() + 6,
+                    ChromeText.centeredButtonY(rect.y(), rect.height(), canvas),
+                    ink
+                );
+            } else {
+                List<FormattedCharSequence> lines = wrapLines(canvas, label, textMaxW, 2);
+                int totalTextH = lines.size() * 9 + Math.max(0, lines.size() - 1);
+                int startY = rect.y() + Math.max(2, (rect.height() - 2 - totalTextH) / 2);
+                for (int li = 0; li < lines.size(); li++) {
+                    canvas.drawString(lines.get(li), rect.x() + 6, startY + li * 10, ink, false);
+                }
+            }
+            if (isAnswered) {
+                CoPilotPaint.textRight(
+                    canvas,
+                    CirrusLangs.Workbench.Copilot.appliedOption.get(),
+                    rect.right() - 6,
+                    ChromeText.centeredButtonY(rect.y(), rect.height(), canvas),
+                    palette.textOnAccent()
+                );
+            }
+        }
+    }
+
+    private void renderTagSearchBar(
+        SceneCanvas canvas,
+        CirrusPalette palette,
+        int x,
+        int y,
+        int width,
+        int mouseX,
+        int mouseY
+    ) {
+        tagSearchRect = new Rect(x, y, width, tagSearchHeight);
+        OreUiPaint.searchField(canvas, x, y, width, tagSearchHeight, palette, tagSearchFocused);
+        boolean hasQuery = !tagSearchQuery.isEmpty();
+        int textMaxW = Math.max(12, width - (hasQuery ? 20 : 8));
+        Component display = hasQuery
+                ? Component.literal(tagSearchQuery)
+                : CirrusLangs.Workbench.Copilot.tagSearchPlaceholder.get();
+        CoPilotPaint.text(
+            canvas,
+            CoPilotPaint.fit(canvas, display, textMaxW),
+            x + 4,
+            ChromeText.centeredY(y, tagSearchHeight, canvas),
+            hasQuery ? palette.textPrimary() : palette.textMuted()
+        );
+        if (hasQuery) {
+            Rect clear = new Rect(x + width - 14, y + 1, 13, tagSearchHeight - 2);
+            tagSearchClearRect = clear;
+            CoPilotPaint.text(
+                canvas,
+                Component.literal("×"),
+                clear.x() + 3,
+                ChromeText.centeredY(clear.y(), clear.height(), canvas),
+                clear.contains(mouseX, mouseY) ? palette.focusRing() : palette.textMuted()
+            );
+        }
+    }
+
+    private void renderTagMembers(
+        SceneCanvas canvas,
+        CirrusPalette palette,
+        int x,
+        int y,
+        int maxWidth,
+        int mouseX,
+        int mouseY
+    ) {
+        List<ComponentStackKey> candidates = filteredTagCandidates();
+        int viewportH = tagGridVisibleRows() * (tagSlotSize + tagSlotGap);
+        tagGridViewportRect = new Rect(x, y, maxWidth, viewportH);
+        if (candidates.isEmpty()) {
+            CoPilotPaint.text(
+                canvas,
+                CirrusLangs.Workbench.Copilot.tagNoMatch.get(),
+                x + 2,
+                y + 4,
+                palette.textMuted()
+            );
+            return;
+        }
+        int maxScroll = tagGridMaxScroll();
+        tagScrollY = Math.max(0, Math.min(maxScroll, tagScrollY));
+        int cols = tagGridColumns();
+        canvas.withClip(x, y, maxWidth, viewportH, () -> {
+            for (int index = 0; index < candidates.size(); index++) {
+                int col = index % cols;
+                int row = index / cols;
+                int sx = x + col * (tagSlotSize + tagSlotGap);
+                int sy = y + row * (tagSlotSize + tagSlotGap) - tagScrollY;
+                if (sy + tagSlotSize < y || sy > y + viewportH) {
+                    continue;
+                }
+                ComponentStackKey candidate = candidates.get(index);
+                boolean hover = mouseX >= sx
+                        && mouseX < sx + tagSlotSize
+                        && mouseY >= sy
+                        && mouseY < sy + tagSlotSize
+                        && mouseY >= y
+                        && mouseY < y + viewportH;
+                boolean picked = Objects.equals(answeredOptionId, "pick:" + candidate.canonicalKey());
+                CoPilotPaint.renderSlotItem(canvas, CoPilotPaint.stackOf(candidate, 1L), sx, sy, tagSlotSize, palette);
+                if (picked) {
+                    canvas.strokeRect(sx, sy, tagSlotSize, tagSlotSize, palette.costS(), 1);
+                } else if (hover) {
+                    canvas.strokeRect(sx, sy, tagSlotSize, tagSlotSize, palette.focusRing(), 1);
+                }
+            }
+        });
+        if (maxScroll > 0 && viewportH > 12) {
+            int barW = 5;
+            OreUiPaint.scrollbarVertical(
+                canvas,
+                x + maxWidth - barW,
+                y,
+                barW,
+                viewportH,
+                tagScrollY,
+                maxScroll,
+                viewportH,
+                viewportH + maxScroll,
+                palette,
+                1.0f
+            );
+        }
+    }
+
+    private void renderOwnedMachineStepper(
+        SceneCanvas canvas,
+        CirrusPalette palette,
+        int x,
+        int y,
+        int width,
+        int mouseX,
+        int mouseY
+    ) {
+        Rect[] controls = ownedStepperRects(x, y, width);
+        drawMiniButton(canvas, controls[0], "-", palette, controls[0].contains(mouseX, mouseY), false);
+        CoPilotPaint.text(
+            canvas,
+            Component.literal("x" + ownedMachineCount),
+            controls[0].right() + 4,
+            ChromeText.centeredY(y, inlineControlHeight, canvas),
+            palette.textPrimary()
+        );
+        drawMiniButton(canvas, controls[1], "+", palette, controls[1].contains(mouseX, mouseY), false);
+        Component applyLabel = CirrusLangs.Workbench.Copilot.declareOwnedAction.get(ownedMachineCount);
+        drawMiniButton(canvas, controls[2], applyLabel.getString(), palette, controls[2].contains(mouseX, mouseY), false);
+    }
+
+    private Rect[] ownedStepperRects(int x, int y, int width) {
+        int btnW = 16;
+        int countW = 24;
+        Rect minus = new Rect(x, y, btnW, inlineControlHeight);
+        Rect plus = new Rect(x + btnW + countW, y, btnW, inlineControlHeight);
+        int applyX = plus.right() + 4;
+        int applyW = Math.max(36, x + width - applyX);
+        return new Rect[]{minus, plus, new Rect(applyX, y, applyW, inlineControlHeight)};
+    }
+
+    private void renderStockOverrideBar(
+        SceneCanvas canvas,
+        CirrusPalette palette,
+        int x,
+        int y,
+        int width,
+        int mouseX,
+        int mouseY
+    ) {
+        Rect[] controls = stockOverrideRects(x, y, width);
+        boolean fluid = WorkbenchFormatters.isFluid(prompt.primaryResource());
+        Component value = CirrusLangs.Workbench.Copilot.declareStockShort
+                .get(WorkbenchFormatters.formatResourceAmount(prompt.primaryResource(), declaredStockAmount()));
+        CoPilotPaint.text(
+            canvas,
+            CoPilotPaint.fit(canvas, value, Math.max(24, controls[0].x() - x - 4)),
+            x,
+            ChromeText.centeredY(y, inlineControlHeight, canvas),
+            palette.textPrimary()
+        );
+        drawMiniButton(canvas, controls[0], fluid ? "+1B" : "+16", palette, controls[0].contains(mouseX, mouseY), false);
+        drawMiniButton(canvas, controls[1], fluid ? "+10B" : "+64", palette, controls[1].contains(mouseX, mouseY), false);
+        drawMiniButton(
+            canvas,
+            controls[2],
+            CirrusLangs.Workbench.Copilot.declareStockApply.get().getString(),
+            palette,
+            controls[2].contains(mouseX, mouseY),
+            false
+        );
+    }
+
+    private Rect[] stockOverrideRects(int x, int y, int width) {
+        int applyW = 36;
+        int stepW = 24;
+        int applyX = x + width - applyW;
+        int plus64X = applyX - stepW - 3;
+        int plus16X = plus64X - stepW - 3;
+        return new Rect[]{
+                new Rect(plus16X, y, stepW, inlineControlHeight),
+                new Rect(plus64X, y, stepW, inlineControlHeight),
+                new Rect(applyX, y, applyW, inlineControlHeight)
+        };
+    }
+
+    private void renderRecipePreview(SceneCanvas canvas, CirrusPalette palette, int x, int y, int maxWidth) {
+        RecipePreview preview = recipePreview();
+        if (preview.isEmpty()) {
+            CoPilotPaint.text(
+                canvas,
+                CoPilotPaint.fit(
+                    canvas,
+                    CoPilotPaint.systemDisplayName(prompt.systemId()),
+                    maxWidth
+                ),
+                x,
+                y + 3,
+                palette.textSecondary()
+            );
+            return;
+        }
+        int cursor = x;
+        int limit = x + maxWidth;
+        for (ComponentStackKey input : preview.inputs()) {
+            if (cursor + CoPilotPaint.iconSmall > limit - 28) {
+                break;
+            }
+            CoPilotPaint.icon(canvas, CoPilotPaint.stackOf(input, 1L), cursor, y, CoPilotPaint.iconSmall, palette);
+            cursor += CoPilotPaint.iconSmall + 1;
+        }
+        cursor += 2;
+        if (cursor + 10 <= limit) {
+            canvas.fill(cursor, y + 7, 6, 1, palette.textMuted());
+            canvas.fill(cursor + 4, y + 5, 1, 5, palette.textMuted());
+            cursor += 10;
+        }
+        for (ComponentStackKey output : preview.outputs()) {
+            if (cursor + CoPilotPaint.iconSmall > limit) {
+                break;
+            }
+            CoPilotPaint.icon(canvas, CoPilotPaint.stackOf(output, 1L), cursor, y, CoPilotPaint.iconSmall, palette);
+            cursor += CoPilotPaint.iconSmall + 1;
+        }
+    }
+
+    private void renderAlternativeRecipes(
+        SceneCanvas canvas,
+        CirrusPalette palette,
+        int x,
+        int y,
+        int width,
+        int mouseX,
+        int mouseY
+    ) {
+        List<CompiledRecipe> alts = alternativeRecipes();
+        for (int index = 0; index < alts.size(); index++) {
+            CompiledRecipe alt = alts.get(index);
+            int ry = y + index * altRecipeRowHeight;
+            Rect row = new Rect(x, ry, width, altRecipeRowHeight - 2);
+            boolean hover = row.contains(mouseX, mouseY);
+            OreUiPaint.raisedButton(canvas, row.x(), row.y(), row.width(), row.height(), palette, false, hover, false, false);
+            String label = CirrusLangs.Workbench.Copilot.switchAltRecipe.get().getString()
+                    + ": " + CoPilotPaint.systemDisplayName(alt.key().systemId()).getString();
+            CoPilotPaint.text(
+                canvas,
+                CoPilotPaint.fit(canvas, Component.literal(label), Math.max(16, row.width() - 8)),
+                row.x() + 4,
+                ChromeText.centeredButtonY(row.y(), row.height(), canvas),
+                hover ? palette.focusRing() : palette.textSecondary()
+            );
+        }
+    }
+
+    //endregion
+
+    //region click handling & geometry helpers
+
+    private record RouteActionRects(Rect primary, @Nullable Rect bulkOwn, @Nullable Rect ban) {}
+
+    private RouteActionRects routeActionRects(int cardX, int cardY, int cardW, int cardH, RouteOptionSummary opt) {
+        int x = cardX + routeCardPad;
+        int w = Math.max(32, cardW - routeCardPad * 2);
+        int y = cardY + cardH - routeCardPad - routeCardActionH;
+        boolean hasOwn = opt.bulkOwnOptionId() != null && !opt.unownedFacilityItems().isEmpty();
+        boolean hasBan = opt.banOptionId() != null && w >= 150;
+        int banW = hasBan ? 34 : 0;
+        int ownW = hasOwn ? Math.min(72, Math.max(46, w / 3)) : 0;
+        int gaps = (hasOwn ? 3 : 0) + (hasBan ? 3 : 0);
+        int primaryW = Math.max(40, w - ownW - banW - gaps);
+
+        Rect primary = new Rect(x, y, primaryW, routeCardActionH);
+        int cursor = primary.right() + 3;
+        Rect bulkOwn = null;
+        if (hasOwn) {
+            bulkOwn = new Rect(cursor, y, ownW, routeCardActionH);
+            cursor = bulkOwn.right() + 3;
+        }
+        Rect ban = hasBan ? new Rect(cursor, y, Math.max(24, x + w - cursor), routeCardActionH) : null;
+        return new RouteActionRects(primary, bulkOwn, ban);
+    }
+
+    private boolean handleRouteForkClick(int lx, int ly) {
+        RouteForkDescriptor fork = routeFork();
+        int count = Math.min(3, fork.options().size());
+        int cardW = Math.max(40, cardWidth() - pad * 2);
+        int curY = headerHeight + pad;
+        for (int i = 0; i < count; i++) {
+            RouteOptionSummary opt = fork.options().get(i);
+            int cardH = routeOptionCardHeight(opt);
+            Rect cardRect = new Rect(pad, curY, cardW, cardH);
+            if (cardRect.contains(lx, ly)) {
+                RouteActionRects buttons = routeActionRects(pad, curY, cardW, cardH, opt);
+                if (buttons.bulkOwn != null && buttons.bulkOwn.contains(lx, ly) && opt.bulkOwnOptionId() != null) {
+                    chooseActionId(opt.bulkOwnOptionId());
+                    return true;
+                }
+                if (buttons.ban != null && buttons.ban.contains(lx, ly) && opt.banOptionId() != null) {
+                    chooseActionId(opt.banOptionId());
+                    return true;
+                }
+                choose(i);
+                return true;
+            }
+            curY += cardH + routeCardGap;
+        }
+        return false;
+    }
+
+    private boolean handleFooterClick(int lx, int ly) {
+        int footerY = preferredHeight() - 3 - footerHeight;
+        int segH = Math.max(15, footerHeight - 4);
+        int segY = footerY + Math.max(2, (footerHeight - segH) / 2);
+        int innerW = Math.max(24, cardWidth() - pad * 2);
+        int half = Math.max(12, (innerW - 4) / 2);
+        int rightW = Math.max(12, innerW - half - 4);
+        if (ChromeText.hit(lx, ly, pad, segY, half, segH)) {
+            setPersistToWorld(false);
+            return true;
+        }
+        if (ChromeText.hit(lx, ly, pad + half + 4, segY, rightW, segH)) {
+            setPersistToWorld(true);
+            return true;
+        }
+        return false;
+    }
+
+    private boolean handleLegacyBodyClick(int lx, int ly) {
+        int left = pad + 5;
+        int innerW = Math.max(20, cardWidth() - pad * 2 - 10);
+        int contentTop = legacyBodyTop() + 5;
+        return switch (kind()) {
+            case materialFamilyAnchor -> {
+                if (tagSearchClearRect != null && tagSearchClearRect.contains(lx, ly)) {
+                    tagSearchQuery = "";
+                    tagScrollY = 0;
+                    tagSearchFocused = true;
+                    if (scene() != null) scene().requestFocus(this);
+                    yield true;
+                }
+                if (tagSearchRect != null && tagSearchRect.contains(lx, ly)) {
+                    tagSearchFocused = true;
+                    if (scene() != null) scene().requestFocus(this);
+                    yield true;
+                }
+                tagSearchFocused = false;
+                ComponentStackKey member = tagCandidateAt(lx, ly);
+                if (member != null) {
+                    pickTagCandidate(member);
+                    yield true;
+                }
+                yield false;
+            }
+            case machineAvailability -> {
+                Rect[] controls = ownedStepperRects(left, contentTop + 14, innerW);
+                if (controls[0].contains(lx, ly)) {
+                    ownedMachineCount = Math.max(1, ownedMachineCount - 1);
+                    yield true;
+                }
+                if (controls[1].contains(lx, ly)) {
+                    ownedMachineCount = Math.min(64, ownedMachineCount + 1);
+                    yield true;
+                }
+                if (controls[2].contains(lx, ly) && prompt.primaryMachine() != null) {
+                    answeredOptionId = "declare_owned:" + ownedMachineCount;
+                    host.refine(new DeclareOwnedMachineFeedback(prompt.primaryMachine(), ownedMachineCount, persistToWorld), null);
+                    yield true;
+                }
+                yield false;
+            }
+            case baseOrSupplyBoundary, reusableCatalystCheck, fieldTripConfirm -> {
+                Rect[] controls = stockOverrideRects(left, contentTop + 14, innerW);
+                boolean fluid = WorkbenchFormatters.isFluid(prompt.primaryResource());
+                if (controls[0].contains(lx, ly)) {
+                    declaredStockAmount = declaredStockAmount() + (fluid ? 1_000L : 16L);
+                    yield true;
+                }
+                if (controls[1].contains(lx, ly)) {
+                    declaredStockAmount = declaredStockAmount() + (fluid ? 10_000L : 64L);
+                    yield true;
+                }
+                if (controls[2].contains(lx, ly) && prompt.primaryResource() != null) {
+                    answeredOptionId = "override_stock:" + declaredStockAmount();
+                    host.refine(new OverrideStockFeedback(prompt.primaryResource(), declaredStockAmount()), null);
+                    yield true;
+                }
+                yield false;
+            }
+            case suspiciousJeiVerify, ruleConflictResolution -> {
+                List<CompiledRecipe> alts = alternativeRecipes();
+                int altStart = contentTop + 18;
+                for (int index = 0; index < alts.size(); index++) {
+                    Rect row = new Rect(left, altStart + index * altRecipeRowHeight, innerW, altRecipeRowHeight - 2);
+                    if (row.contains(lx, ly)) {
+                        CompiledRecipe alt = alts.get(index);
+                        if (!alt.outputs().isEmpty()) {
+                            ComponentStackKey output = alt.outputs().get(0).resource();
+                            answeredOptionId = "pin_alt:" + alt.key().shortString();
+                            host.refine(new PinResourceRecipeFeedback(output, alt.key(), persistToWorld), null);
+                            yield true;
+                        }
+                    }
+                }
+                yield false;
+            }
+            case routeComparison, sourceBoundaryChoice, facilityReadiness -> false;
+        };
+    }
+
+    private void drawMiniButton(
+        SceneCanvas canvas,
+        Rect rect,
+        String label,
+        CirrusPalette palette,
+        boolean hover,
+        boolean primary
+    ) {
+        OreUiPaint.raisedButton(
+            canvas,
+            rect.x(),
+            rect.y(),
+            rect.width(),
+            rect.height(),
+            palette,
+            false,
+            hover,
+            primary,
+            false
+        );
+        Component fitted = CoPilotPaint.fit(canvas, Component.literal(label), Math.max(6, rect.width() - 6));
+        int tw = canvas.font().width(fitted);
+        canvas.drawString(
+            fitted,
+            rect.x() + Math.max(3, (rect.width() - tw) / 2),
+            ChromeText.centeredButtonY(rect.y(), rect.height(), canvas),
+            primary ? palette.textOnAccent() : (hover ? palette.focusRing() : palette.textPrimary()),
+            false
+        );
+    }
+
+    private void syncDynamicMetrics(SceneCanvas canvas, int width) {
+        if (isRouteForkCard()) {
+            int wanted = preferredHeight();
+            if (wanted != lastSyncedHeight) {
+                lastSyncedHeight = wanted;
+                syncCardHeight();
+            }
+            return;
+        }
+        int count = legacyOptionRowCount();
+        if (width == lastMeasuredWidth && measuredOptionHeights.length == count) {
+            return;
+        }
+        int[] optHeights = new int[count];
+        Arrays.fill(optHeights, optionHeight);
+        int optInnerW = Math.max(24, width - pad * 2 - 12);
+        for (int i = 0; i < count; i++) {
+            if (canvas.font().width(optionLabel(i)) > optInnerW) {
+                optHeights[i] = wrappedOptionHeight;
+            }
+        }
+        measuredOptionHeights = optHeights;
+        lastMeasuredWidth = width;
+        int wanted = preferredHeight();
+        if (wanted != lastSyncedHeight) {
+            lastSyncedHeight = wanted;
+            syncCardHeight();
+        }
+    }
+
+    private void syncCardHeight() {
+        useStyle(heightOf(preferredHeight()));
+    }
+
+    private int cardWidth() {
+        int current = width();
+        return current > 0 ? current : preferredWidth();
+    }
+
     private DecisionPromptKind kind() {
         return prompt.raw().kind();
     }
 
-    private int bodyTop() {
-        return headerBandHeight + headerIcon + 18;
+    private boolean isRouteForkCard() {
+        return prompt.raw().routeFork().isPresent() && !prompt.raw().routeFork().get().options().isEmpty();
     }
 
-    private int explanationBlockHeight() {
-        return Math.max(0, measuredExplanationHeight);
+    private RouteForkDescriptor routeFork() {
+        return prompt.raw().routeFork().orElseThrow();
     }
 
-    private int bodyContentTop() {
-        return bodyTop() + 5 + explanationBlockHeight();
+    private static boolean hasVisualStrip(RouteOptionSummary opt) {
+        return !opt.unownedFacilityItems().isEmpty()
+                || !opt.unpromotedLeafSources().isEmpty()
+                || !opt.baseMaterialDelta().isEmpty()
+                || opt.craftStepCount() > 0;
     }
 
-    private int ownedStepperY() {
-        return bodyContentTop() + 18;
+    private static int routeOptionCardHeight(RouteOptionSummary opt) {
+        return routeCardPad * 2 + routeCardHeaderH + (hasVisualStrip(opt) ? routeCardStripH : 0) + routeCardActionH + 2;
     }
 
-    private int stockBarY() {
-        return bodyContentTop() + 14;
+    private Component routeOptionBadgeText(RouteOptionSummary opt) {
+        if (opt.usesHiddenTimeOrExotic()) {
+            return CirrusLangs.Workbench.Copilot.routeHiddenShortcut.get();
+        }
+        if (opt.recommended()) {
+            return CirrusLangs.Workbench.Copilot.routeRecommended.get();
+        }
+        if (opt.unownedFacilityItems().isEmpty()) {
+            return CirrusLangs.Workbench.Copilot.routeOwnedOnly.get();
+        }
+        int pct = (int) Math.round(opt.relativeGapToBest() * 100.0);
+        if (pct > 0) {
+            return Component.literal("+" + pct + "%");
+        }
+        return CirrusLangs.Workbench.Copilot.routeNewFacilities.get(opt.unownedFacilityItems().size());
     }
 
-    private int altRecipeStartY() {
-        return bodyContentTop() + 20;
+    private int routeOptionBadgeColor(RouteOptionSummary opt, CirrusPalette palette) {
+        if (opt.usesHiddenTimeOrExotic()) {
+            return palette.costH();
+        }
+        if (opt.recommended()) {
+            return palette.costS();
+        }
+        if (opt.unownedFacilityItems().isEmpty()) {
+            return palette.focusRing();
+        }
+        return palette.textSecondary();
     }
 
-    private int tagGridTopY() {
-        return bodyContentTop() + (showTagSearchBar() ? tagSearchHeight + 4 : 0);
+    private OreUiRichTooltip.Tone routeOptionBadgeTone(RouteOptionSummary opt) {
+        if (opt.usesHiddenTimeOrExotic()) {
+            return OreUiRichTooltip.Tone.warning;
+        }
+        if (opt.recommended()) {
+            return OreUiRichTooltip.Tone.positive;
+        }
+        return OreUiRichTooltip.Tone.accent;
     }
 
-    private int bodyHeight() {
-        int expH = explanationBlockHeight();
-        return switch (kind()) {
-            case machineAvailability -> 5 + expH + 18 + inlineControlHeight + 5;
-            case materialFamilyAnchor -> {
-                int searchSpace = showTagSearchBar() ? tagSearchHeight + 4 : 0;
-                yield 5 + expH + searchSpace + tagGridVisibleRows() * (tagSlotSize + tagSlotGap) + 5;
+    private Component primaryActionLabel(RouteOptionSummary opt) {
+        if (kind() == DecisionPromptKind.facilityReadiness && opt.unownedFacilityItems().isEmpty()) {
+            return Component.translatable("cirrus.planning.prompt.option.already_own_facilities");
+        }
+        if (opt.usesHiddenTimeOrExotic()) {
+            return Component.translatable("cirrus.planning.prompt.option.exotic_shortcut");
+        }
+        return CirrusLangs.Workbench.Copilot.routeApply.get();
+    }
+
+    private Component headerSubjectTitle() {
+        if (isRouteForkCard()) {
+            RouteForkDescriptor fork = routeFork();
+            Component divName = CoPilotPaint.resourceName(fork.divergenceResource());
+            if (fork.divergesUpstreamFromTarget()) {
+                return divName.copy()
+                        .append(Component.literal(" · "))
+                        .append(CirrusLangs.Workbench.Copilot.routeForTarget.get(CoPilotPaint.resourceName(fork.primaryTarget())));
             }
-            case baseOrSupplyBoundary, reusableCatalystCheck, fieldTripConfirm ->
-                5 + expH + 14 + inlineControlHeight + 5;
-            case suspiciousJeiVerify, ruleConflictResolution ->
-                5 + expH + 20 + alternativeRecipes().size() * altRecipeRowHeight + 5;
+            return divName;
+        }
+        return subjectDisplayName();
+    }
+
+    private Component subjectDisplayName() {
+        if (kind() == DecisionPromptKind.materialFamilyAnchor) {
+            return Component.literal("#" + (prompt.tag() == null ? "-" : PlanningTagKeys.format(prompt.tag())));
+        }
+        if (prompt.primaryResource() != null) {
+            return CoPilotPaint.resourceName(prompt.primaryResource());
+        }
+        if (prompt.primaryMachine() != null) {
+            return CoPilotPaint.machineName(prompt.primaryMachine());
+        }
+        RecipePreview preview = recipePreview();
+        if (!preview.outputs().isEmpty()) {
+            return CoPilotPaint.resourceName(preview.outputs().get(0));
+        }
+        CompiledRecipeKey key = prompt.recipeKey();
+        if (key != null) {
+            return CoPilotPaint.systemDisplayName(key.systemId());
+        }
+        return title();
+    }
+
+    private Component kindLabel() {
+        return switch (kind()) {
+            case machineAvailability -> CirrusLangs.Workbench.Copilot.promptKindMachine.get();
+            case materialFamilyAnchor -> CirrusLangs.Workbench.Copilot.promptKindTag.get();
+            case baseOrSupplyBoundary -> CirrusLangs.Workbench.Copilot.promptKindLeaf.get();
+            case reusableCatalystCheck -> CirrusLangs.Workbench.Copilot.promptKindCatalyst.get();
+            case fieldTripConfirm -> CirrusLangs.Workbench.Copilot.promptKindTrip.get();
+            case suspiciousJeiVerify, ruleConflictResolution -> CirrusLangs.Workbench.Copilot.promptKindRecipe.get();
+            case routeComparison -> CirrusLangs.Workbench.Copilot.promptKindRoute.get();
+            case sourceBoundaryChoice -> CirrusLangs.Workbench.Copilot.promptKindSource.get();
+            case facilityReadiness -> CirrusLangs.Workbench.Copilot.promptKindReadiness.get();
         };
+    }
+
+    private int kindAccent(CirrusPalette palette) {
+        return switch (kind()) {
+            case machineAvailability, facilityReadiness -> palette.provisionMachineStep().accent();
+            case materialFamilyAnchor, routeComparison -> palette.craftStep().accent();
+            case baseOrSupplyBoundary, reusableCatalystCheck, fieldTripConfirm, sourceBoundaryChoice ->
+                palette.acquireStep().accent();
+            case suspiciousJeiVerify, ruleConflictResolution -> palette.cycleLoopStep().accent();
+        };
+    }
+
+    private Component title() {
+        return Component.translatable(prompt.raw().titleKey());
+    }
+
+    private Component subtitle() {
+        return Component.translatable(prompt.raw().explanationKey());
+    }
+
+    private @Nullable ComponentStackKey subjectResource() {
+        if (isRouteForkCard()) {
+            return routeFork().divergenceResource();
+        }
+        if (kind() == DecisionPromptKind.materialFamilyAnchor) {
+            if (pickedTagMember != null) {
+                return pickedTagMember;
+            }
+            List<ComponentStackKey> candidates = tagCandidates();
+            if (!candidates.isEmpty()) {
+                return candidates.get(0);
+            }
+        }
+        if (prompt.primaryResource() != null) {
+            return prompt.primaryResource();
+        }
+        if (prompt.primaryMachine() != null) {
+            return prompt.primaryMachine().contentKey().orElse(null);
+        }
+        if (prompt.recipeKey() != null) {
+            RecipePreview preview = recipePreview();
+            if (!preview.outputs().isEmpty()) {
+                return preview.outputs().get(0);
+            }
+        }
+        return null;
+    }
+
+    private Component optionLabel(int index) {
+        ResolvedPromptOption option = prompt.options().get(index);
+        Component base = Component.translatable(option.raw().labelKey());
+        if (option.variantResource() != null) {
+            base = base.copy().append(Component.literal(": "))
+                    .append(CoPilotPaint.resourceName(option.variantResource()));
+        }
+        return base;
     }
 
     private boolean showTagSearchBar() {
@@ -933,507 +1949,12 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         return (totalRows - visibleRows) * (tagSlotSize + tagSlotGap);
     }
 
-    private int renderedLabelWidth(LangEntry entry) {
-        return entry.get().getString().length() * 5;
-    }
-
-    private static List<FormattedCharSequence> wrapLines(
-        SceneCanvas canvas,
-        Component text,
-        int maxWidth,
-        int maxLines
-    ) {
-        if (text == null || text.getString().isEmpty()) {
-            return List.of();
-        }
-        List<FormattedCharSequence> split = canvas.font().split(text, Math.max(36, maxWidth));
-        if (split.size() <= maxLines) {
-            return split;
-        }
-        return split.subList(0, maxLines);
-    }
-
-    private void syncDynamicMetrics(SceneCanvas canvas, int width) {
-        int count = optionRowCount();
-        if (width == lastMeasuredWidth && measuredOptionHeights.length == count) {
-            return;
-        }
-        int bodyInnerW = Math.max(48, width - pad * 2 - 10);
-        List<FormattedCharSequence> expLines = wrapLines(canvas, subtitle(), bodyInnerW, maxExplanationLines);
-        measuredExplanationHeight = expLines.isEmpty() ? 0 : expLines.size() * explanationLineHeight + 5;
-
-        int[] optHeights = new int[count];
-        Arrays.fill(optHeights, optionHeight);
-        int optInnerW = Math.max(24, width - pad * 2 - 12);
-        for (int i = 0; i < count; i++) {
-            Component label = i >= prompt.options().size()
-                    ? (allCandidatesExpanded
-                            ? CirrusLangs.Workbench.Copilot.collapseTagCandidates.get()
-                            : CirrusLangs.Workbench.Copilot.allTagCandidates.get())
-                    : optionLabel(i);
-            if (canvas.font().width(label) > optInnerW) {
-                optHeights[i] = wrappedOptionHeight;
-            }
-        }
-        measuredOptionHeights = optHeights;
-        lastMeasuredWidth = width;
-        int wanted = preferredHeight();
-        if (wanted != lastSyncedHeight) {
-            lastSyncedHeight = wanted;
-            syncCardHeight();
-        }
-    }
-
-    @Override
-    protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
-        renderedMouseX = mouseX;
-        renderedMouseY = mouseY;
-        int width = width();
-        int height = height();
-        if (width <= 0 || height <= 0) {
-            return;
-        }
-        syncDynamicMetrics(canvas, width);
-        CirrusPalette palette = host.palette();
-        boolean high = PromptDeltaFormat.isHighLeverage(prompt.raw().leverageScore());
-        OreUiPaint.raisedCard(canvas, 0, 0, width, height, palette, false, false);
-        OreUiPaint.headerBand(canvas, 0, 0, width, headerBandHeight, palette, false);
-
-        int kindAccent = kindAccent(palette);
-        Component kindLabel = kindLabel();
-        String impactPct = Integer
-                .toString(Math.round(PromptDeltaFormat.leverageFraction(prompt.raw().leverageScore()) * 100f));
-        Component impactBadge = CirrusLangs.Workbench.Copilot.impactPercent.get(impactPct);
-        int pillW = canvas.font().width(impactBadge) + 10;
-        int pillX = Math.max(24, width - pillW - 6);
-        OreUiPaint.tagPill(canvas, pillX, 3, 13, impactBadge, high ? palette.costH() : palette.focusRing(), palette);
-        canvas.fill(7, 7, 5, 5, kindAccent);
-        CoPilotPaint.text(
-            canvas,
-            CoPilotPaint.fit(canvas, kindLabel, Math.max(12, pillX - 18)),
-            15,
-            ChromeText.centeredY(1, headerBandHeight, canvas),
-            kindAccent
-        );
-
-        int iconX = pad + 1;
-        int iconY = headerBandHeight + 7;
-        renderSubjectIcon(canvas, palette, iconX, iconY);
-        int textLeft = iconX + headerIcon + 7;
-        int textWidth = Math.max(10, width - textLeft - pad);
-        if (kind() == DecisionPromptKind.materialFamilyAnchor) {
-            String tag = prompt.tag() == null ? "-" : PlanningTagKeys.format(prompt.tag());
-            List<ComponentStackKey> all = tagCandidates();
-            Component countBadge = Component.literal(Integer.toString(all.size()));
-            int countW = canvas.font().width(countBadge) + 8;
-            int countX = Math.max(textLeft + 24, width - pad - countW);
-            OreUiPaint.tagPill(canvas, countX, iconY - 1, 12, countBadge, palette.focusRing(), palette);
-            CoPilotPaint.text(
-                canvas,
-                CoPilotPaint.fit(canvas, Component.literal("#" + tag), Math.max(12, countX - textLeft - 4)),
-                textLeft,
-                iconY,
-                palette.textPrimary()
-            );
-            Component sub = pickedTagMember != null
-                    ? CoPilotPaint.resourceName(pickedTagMember)
-                    : title();
-            CoPilotPaint.text(
-                canvas,
-                CoPilotPaint.fit(canvas, sub, textWidth),
-                textLeft,
-                iconY + 12,
-                pickedTagMember != null ? palette.costS() : palette.textSecondary()
-            );
-        } else {
-            CoPilotPaint.text(
-                canvas,
-                CoPilotPaint.fit(canvas, subjectDisplayName(), textWidth),
-                textLeft,
-                iconY - 1,
-                palette.textPrimary()
-            );
-            CoPilotPaint.text(
-                canvas,
-                CoPilotPaint.fit(canvas, title(), textWidth),
-                textLeft,
-                iconY + 10,
-                palette.textSecondary()
-            );
-            renderLeverageMeter(canvas, textLeft, iconY + 21, textWidth, 5, palette);
-        }
-
-        // Structured recessed well for the prompt detail body
-        int bodyY = bodyTop();
-        int bodyH = bodyHeight();
-        canvas.fill(pad, bodyY, Math.max(16, width - pad * 2), bodyH, OreUiPaint.cardFooter(palette));
-        canvas.strokeRect(pad, bodyY, Math.max(16, width - pad * 2), bodyH, OreUiPaint.cardDivider(palette), 1);
-
-        renderBody(canvas, palette, mouseX, mouseY);
-        renderOptions(canvas, palette, mouseX, mouseY);
-        renderFooter(canvas, palette, mouseX, mouseY);
-    }
-
-    private Component subjectDisplayName() {
-        if (kind() == DecisionPromptKind.materialFamilyAnchor) {
-            return Component.literal("#" + (prompt.tag() == null ? "-" : PlanningTagKeys.format(prompt.tag())));
-        }
-        if (prompt.primaryResource() != null) {
-            return CoPilotPaint.resourceName(prompt.primaryResource());
-        }
-        if (prompt.primaryMachine() != null) {
-            return CoPilotPaint.machineName(prompt.primaryMachine());
-        }
-        RecipePreview preview = recipePreview();
-        if (!preview.outputs().isEmpty()) {
-            return CoPilotPaint.resourceName(preview.outputs().get(0));
-        }
-        CompiledRecipeKey key = prompt.recipeKey();
-        if (key != null) {
-            return Component.literal(key.explicitRecipeId().map(ResourceLocation::toString).orElseGet(key::shortString));
-        }
-        return title();
-    }
-
-    private Component kindLabel() {
-        return switch (kind()) {
-            case machineAvailability -> CirrusLangs.Workbench.Copilot.promptKindMachine.get();
-            case materialFamilyAnchor -> CirrusLangs.Workbench.Copilot.promptKindTag.get();
-            case baseOrSupplyBoundary -> CirrusLangs.Workbench.Copilot.promptKindLeaf.get();
-            case reusableCatalystCheck -> CirrusLangs.Workbench.Copilot.promptKindCatalyst.get();
-            case fieldTripConfirm -> CirrusLangs.Workbench.Copilot.promptKindTrip.get();
-            case suspiciousJeiVerify, ruleConflictResolution -> CirrusLangs.Workbench.Copilot.promptKindRecipe.get();
-        };
-    }
-
-    private int kindAccent(CirrusPalette palette) {
-        return switch (kind()) {
-            case machineAvailability -> palette.provisionMachineStep().accent();
-            case materialFamilyAnchor -> palette.craftStep().accent();
-            case baseOrSupplyBoundary, reusableCatalystCheck, fieldTripConfirm -> palette.acquireStep().accent();
-            case suspiciousJeiVerify, ruleConflictResolution -> palette.cycleLoopStep().accent();
-        };
-    }
-
-    private Component title() {
-        return Component.translatable(prompt.raw().titleKey());
-    }
-
-    private Component subtitle() {
-        return Component.translatable(prompt.raw().explanationKey());
-    }
-
-    private void renderSubjectIcon(SceneCanvas canvas, CirrusPalette palette, int x, int y) {
-        ComponentStackKey resource = subjectResource();
-        if (resource != null) {
-            CoPilotPaint.renderSlotItem(canvas, CoPilotPaint.stackOf(resource, 1L), x, y, headerIcon, palette);
-            return;
-        }
-        OreUiPaint.slot(canvas, x, y, headerIcon, palette);
-        canvas.fill(
-            x + 6,
-            y + 6,
-            headerIcon - 12,
-            headerIcon - 12,
-            PromptDeltaFormat.isHighLeverage(prompt.raw().leverageScore()) ? palette.costH() : palette.costC()
-        );
-    }
-
-    private @Nullable ComponentStackKey subjectResource() {
-        if (kind() == DecisionPromptKind.materialFamilyAnchor) {
-            if (pickedTagMember != null) {
-                return pickedTagMember;
-            }
-            List<ComponentStackKey> candidates = tagCandidates();
-            if (!candidates.isEmpty()) {
-                return candidates.get(0);
-            }
-        }
-        if (prompt.primaryResource() != null) {
-            return prompt.primaryResource();
-        }
-        if (prompt.primaryMachine() != null) {
-            return prompt.primaryMachine().contentKey().orElse(null);
-        }
-        if (prompt.recipeKey() != null) {
-            RecipePreview preview = recipePreview();
-            if (!preview.outputs().isEmpty()) {
-                return preview.outputs().get(0);
-            }
-        }
-        return null;
-    }
-
-    private void renderBody(SceneCanvas canvas, CirrusPalette palette, int mouseX, int mouseY) {
-        int left = pad + 5;
-        int expTop = bodyTop() + 5;
-        int width = Math.max(24, cardWidth() - pad * 2 - 10);
-        List<FormattedCharSequence> expLines = wrapLines(canvas, subtitle(), width, maxExplanationLines);
-        for (int i = 0; i < expLines.size(); i++) {
-            canvas.drawString(expLines.get(i), left, expTop + i * explanationLineHeight, palette.textSecondary(), false);
-        }
-        int contentTop = bodyContentTop();
-        switch (kind()) {
-            case machineAvailability -> {
-                Component machine = CoPilotPaint.machineName(prompt.primaryMachine());
-                RecipePreview preview = recipePreview();
-                boolean showMini = !preview.isEmpty() && width >= 140;
-                int titleMaxW = showMini ? Math.max(48, width - 76) : width;
-                CoPilotPaint.text(
-                    canvas,
-                    CoPilotPaint.fit(canvas, Component.literal(machine.getString()), titleMaxW),
-                    left,
-                    contentTop + 2,
-                    palette.textPrimary()
-                );
-                if (showMini) {
-                    renderMiniInlineFlow(canvas, palette, preview, left + width, contentTop);
-                }
-                renderOwnedMachineStepper(canvas, palette, left, ownedStepperY(), width, mouseX, mouseY);
-            }
-            case materialFamilyAnchor -> {
-                tagSearchRect = null;
-                tagSearchClearRect = null;
-                if (showTagSearchBar()) {
-                    renderTagSearchBar(canvas, palette, left, contentTop, width, mouseX, mouseY);
-                }
-                renderTagMembers(canvas, palette, left, tagGridTopY(), width, mouseX, mouseY);
-            }
-            case baseOrSupplyBoundary, reusableCatalystCheck, fieldTripConfirm -> {
-                long gather = gatherTotal();
-                Component summary = gather > 0L
-                        ? CirrusLangs.Workbench.Copilot.needGatherLine
-                                .get(WorkbenchFormatters.formatResourceAmount(prompt.primaryResource(), gather))
-                        : subjectDisplayName();
-                CoPilotPaint.text(
-                    canvas,
-                    CoPilotPaint.fit(canvas, summary, width),
-                    left,
-                    contentTop,
-                    palette.textPrimary()
-                );
-                renderStockOverrideBar(canvas, palette, left, stockBarY(), width, mouseX, mouseY);
-            }
-            case suspiciousJeiVerify, ruleConflictResolution -> {
-                renderRecipePreview(canvas, palette, left, contentTop, width);
-                renderAlternativeRecipes(canvas, palette, left, altRecipeStartY(), width, mouseX, mouseY);
-            }
-        }
-    }
-
-    private void renderLeverageMeter(SceneCanvas canvas, int x, int y, int width, int height, CirrusPalette palette) {
-        OreUiPaint.searchField(canvas, x, y, width, height, palette, false);
-        int cells = Math.max(1, PromptDeltaFormat.leverageCells);
-        double fraction = PromptDeltaFormat.leverageFraction(prompt.raw().leverageScore());
-        int targetLit = Math.max(0, Math.min(cells, (int) Math.round(fraction * cells)));
-        boolean reduced = OreUiMotion.reducedMotion();
-        long nowMs = OreUiMotion.nowMs();
-        float sweep = OreUiMotion.cubicOut(nowMs - createdAtMs, 240L, reduced);
-        int lit = Math.max(0, Math.min(targetLit, (int) Math.ceil(targetLit * sweep)));
-        float leadPulse = fraction >= 0.75 ? OreUiMotion.pulse01(nowMs, 1400L, reduced) : 0f;
-        int gap = 2;
-        int innerX = x + 2;
-        int innerY = y + 2;
-        int innerW = Math.max(cells, width - 4);
-        int innerH = Math.max(2, height - 4);
-        int cellW = Math.max(2, (innerW - gap * (cells - 1)) / cells);
-        boolean dark = OreUiPaint.isDark(palette);
-        for (int index = 0; index < cells; index++) {
-            int cx = innerX + index * (cellW + gap);
-            int cw = index == cells - 1 ? Math.max(2, innerX + innerW - cx) : cellW;
-            if (index < lit) {
-                double ratio = (index + 1) / (double) cells;
-                int fill = ratio > 0.75 ? palette.ruleHardBan() : ratio > 0.5 ? palette.costH() : palette.focusRing();
-                if (index == lit - 1 && leadPulse > 0f) {
-                    fill = OreUiPaint.lighten(fill, 0.18f * leadPulse);
-                }
-                canvas.fill(cx, innerY, cw, innerH, fill);
-                if (innerH >= 4) {
-                    canvas.fill(cx, innerY, cw, 1, OreUiPaint.lighten(fill, dark ? 0.32f : 0.24f));
-                }
-            } else {
-                canvas.fill(cx, innerY, cw, innerH, OreUiPaint.meterTrack(palette));
-            }
-        }
-    }
-
-    private void renderMiniInlineFlow(
-        SceneCanvas canvas,
-        CirrusPalette palette,
-        RecipePreview preview,
-        int rightX,
-        int y
-    ) {
-        int slotDim = 14;
-        int step = slotDim - 1;
-        int inCount = Math.min(2, preview.inputs().size());
-        int outCount = Math.min(1, preview.outputs().size());
-        int totalW = (inCount > 0 ? inCount * step + 1 : 0) + 12 + (outCount > 0 ? outCount * step + 1 : 0);
-        int fx = rightX - totalW;
-        for (int i = 0; i < inCount; i++) {
-            OreUiSlotAmount.drawSlot(canvas, preview.inputs().get(i), 1L, fx, y - 1, slotDim, palette);
-            fx += step;
-        }
-        if (inCount > 0) {
-            fx += 1;
-        }
-        CoPilotPaint.text(canvas, Component.literal("\u2192"), fx + 2, y + 2, palette.focusRing());
-        fx += 12;
-        for (int i = 0; i < outCount; i++) {
-            OreUiSlotAmount.drawSlot(canvas, preview.outputs().get(i), 1L, fx, y - 1, slotDim, palette);
-            fx += step;
-        }
-    }
-
-    private void renderChips(SceneCanvas canvas, CirrusPalette palette, int x, int y, int maxWidth) {
-        if (prompt.options().isEmpty()) {
-            return;
-        }
-        int cursor = x;
-        int limit = x + maxWidth;
-        for (PromptDeltaFormat.Chip chip : PromptDeltaFormat
-                .deltaChips(prompt.options().get(0).raw().estimatedDelta())) {
-            int chipWidth = CoPilotPaint.chipWidth(canvas, chip.label());
-            if (cursor + chipWidth > limit) {
-                return;
-            }
-            CoPilotPaint.chip(canvas, cursor, y, chip.label(), palette, chip.styleClass());
-            cursor += chipWidth + 3;
-        }
-    }
-
-    private void renderTagSearchBar(
-        SceneCanvas canvas,
-        CirrusPalette palette,
-        int x,
-        int y,
-        int width,
-        int mouseX,
-        int mouseY
-    ) {
-        tagSearchRect = new Rect(x, y, width, tagSearchHeight);
-        OreUiPaint.searchField(canvas, x, y, width, tagSearchHeight, palette, tagSearchFocused);
-        int textRight = x + width - 4;
-        if (!tagSearchQuery.isEmpty()) {
-            tagSearchClearRect = new Rect(x + width - 14, y + 1, 13, tagSearchHeight - 2);
-            boolean clearHov = tagSearchClearRect.contains(mouseX, mouseY);
-            CoPilotPaint.text(
-                canvas,
-                Component.literal("\u00d7"),
-                tagSearchClearRect.x() + 3,
-                ChromeText.centeredY(y, tagSearchHeight, canvas),
-                clearHov ? palette.textPrimary() : palette.textMuted()
-            );
-            textRight = tagSearchClearRect.x() - 2;
-        }
-        int textX = x + 5;
-        int textW = Math.max(12, textRight - textX);
-        if (tagSearchQuery.isEmpty()) {
-            Component placeholder = CirrusLangs.Workbench.Copilot.tagSearchPlaceholder.get();
-            CoPilotPaint.text(
-                canvas,
-                CoPilotPaint.fit(canvas, placeholder, textW),
-                textX,
-                ChromeText.centeredY(y, tagSearchHeight, canvas),
-                palette.textMuted()
-            );
-        } else {
-            String shown = tagSearchQuery;
-            boolean blink = tagSearchFocused && ((OreUiMotion.nowMs() / 500L) % 2L == 0L);
-            Component queryComp = Component.literal(blink ? shown + "|" : shown);
-            CoPilotPaint.text(
-                canvas,
-                CoPilotPaint.fit(canvas, queryComp, textW),
-                textX,
-                ChromeText.centeredY(y, tagSearchHeight, canvas),
-                palette.textPrimary()
-            );
-        }
-    }
-
-    private void renderTagMembers(
-        SceneCanvas canvas,
-        CirrusPalette palette,
-        int x,
-        int y,
-        int maxWidth,
-        int mouseX,
-        int mouseY
-    ) {
-        List<ComponentStackKey> candidates = filteredTagCandidates();
-        int cols = tagGridColumns();
-        int visibleRows = tagGridVisibleRows();
-        int viewportH = visibleRows * (tagSlotSize + tagSlotGap);
-        int maxScroll = tagGridMaxScroll();
-        if (tagScrollY > maxScroll) {
-            tagScrollY = maxScroll;
-        }
-        tagGridViewportRect = new Rect(x, y, maxWidth, viewportH);
-        int barReserve = maxScroll > 0 ? 7 : 0;
-        canvas.withClip(x, y, Math.max(12, maxWidth - barReserve), viewportH, () -> {
-            if (candidates.isEmpty()) {
-                CoPilotPaint.text(
-                    canvas,
-                    CoPilotPaint.fit(
-                        canvas,
-                        CirrusLangs.Workbench.Copilot.tagNoMatch.get(),
-                        Math.max(16, maxWidth - barReserve - 4)
-                    ),
-                    x + 2,
-                    ChromeText.centeredY(y, viewportH, canvas),
-                    palette.textMuted()
-                );
-                return;
-            }
-            for (int index = 0; index < candidates.size(); index++) {
-                int col = index % cols;
-                int row = index / cols;
-                int sx = x + col * (tagSlotSize + tagSlotGap);
-                int sy = y + row * (tagSlotSize + tagSlotGap) - tagScrollY;
-                if (sy + tagSlotSize < y || sy > y + viewportH) {
-                    continue;
-                }
-                ComponentStackKey candidate = candidates.get(index);
-                boolean hover = mouseX >= sx
-                        && mouseX < sx + tagSlotSize
-                        && mouseY >= sy
-                        && mouseY < sy + tagSlotSize
-                        && mouseY >= y
-                        && mouseY < y + viewportH;
-                boolean picked = Objects.equals(answeredOptionId, "pick:" + candidate.canonicalKey());
-                CoPilotPaint.renderSlotItem(canvas, CoPilotPaint.stackOf(candidate, 1L), sx, sy, tagSlotSize, palette);
-                if (picked) {
-                    canvas.strokeRect(sx, sy, tagSlotSize, tagSlotSize, palette.costS(), 1);
-                } else if (hover) {
-                    canvas.strokeRect(sx, sy, tagSlotSize, tagSlotSize, palette.focusRing(), 1);
-                }
-            }
-        });
-        if (maxScroll > 0 && viewportH > 12) {
-            int barW = 5;
-            int trackX = x + maxWidth - barW;
-            OreUiPaint.scrollbarVertical(
-                canvas,
-                trackX,
-                y,
-                barW,
-                viewportH,
-                tagScrollY,
-                maxScroll,
-                viewportH,
-                viewportH + maxScroll,
-                palette,
-                1.0f
-            );
-        }
-    }
-
     private @Nullable ComponentStackKey tagCandidateAt(int localX, int localY) {
         if (kind() != DecisionPromptKind.materialFamilyAnchor) {
             return null;
         }
         int x = pad + 5;
-        int y = tagGridTopY();
+        int y = legacyBodyTop() + 5 + (showTagSearchBar() ? tagSearchHeight + 4 : 0);
         int viewportH = tagGridVisibleRows() * (tagSlotSize + tagSlotGap);
         if (localY < y || localY >= y + viewportH) {
             return null;
@@ -1452,467 +1973,30 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         return null;
     }
 
-    private void renderOwnedMachineStepper(
-        SceneCanvas canvas,
-        CirrusPalette palette,
-        int x,
-        int y,
-        int width,
-        int mouseX,
-        int mouseY
+    private static void collectTagSlotCandidates(
+        CompiledRecipe recipe,
+        TagKey<?> tag,
+        Set<ComponentStackKey> out
     ) {
-        Rect[] controls = ownedStepperRects(x, y, width);
-        drawMiniButton(canvas, controls[0], "-", palette, controls[0].contains(mouseX, mouseY), false);
-        CoPilotPaint.text(
-            canvas,
-            Component.literal("x" + ownedMachineCount),
-            controls[0].right() + 4,
-            ChromeText.centeredY(y, inlineControlHeight, canvas),
-            palette.textPrimary()
-        );
-        drawMiniButton(canvas, controls[1], "+", palette, controls[1].contains(mouseX, mouseY), false);
-        Component applyLabel = CirrusLangs.Workbench.Copilot.declareOwnedAction.get(ownedMachineCount);
-        drawMiniButton(
-            canvas,
-            controls[2],
-            applyLabel.getString(),
-            palette,
-            controls[2].contains(mouseX, mouseY),
-            false
-        );
+        for (InputSlot slot : recipe.inputs()) {
+            if (slot.tagKey().isPresent() && tag.equals(slot.tagKey().get())) {
+                out.addAll(slot.candidates());
+            }
+        }
     }
 
-    private Rect[] ownedStepperRects(int x, int y, int width) {
-        int btnW = 16;
-        int countW = 24;
-        Rect minus = new Rect(x, y, btnW, inlineControlHeight);
-        Rect plus = new Rect(x + btnW + countW, y, btnW, inlineControlHeight);
-        int applyX = plus.right() + 4;
-        int applyW = Math.max(36, x + width - applyX);
-        Rect apply = new Rect(applyX, y, applyW, inlineControlHeight);
-        return new Rect[]{minus, plus, apply};
-    }
-
-    private void renderStockOverrideBar(
+    private static List<FormattedCharSequence> wrapLines(
         SceneCanvas canvas,
-        CirrusPalette palette,
-        int x,
-        int y,
-        int width,
-        int mouseX,
-        int mouseY
+        Component text,
+        int maxWidth,
+        int maxLines
     ) {
-        Rect[] controls = stockOverrideRects(x, y, width);
-        boolean fluid = WorkbenchFormatters.isFluid(prompt.primaryResource());
-        Component value = CirrusLangs.Workbench.Copilot.declareStockShort
-                .get(WorkbenchFormatters.formatResourceAmount(prompt.primaryResource(), declaredStockAmount()));
-        CoPilotPaint.text(
-            canvas,
-            CoPilotPaint.fit(canvas, value, Math.max(24, controls[0].x() - x - 4)),
-            x,
-            ChromeText.centeredY(y, inlineControlHeight, canvas),
-            palette.textPrimary()
-        );
-        drawMiniButton(canvas, controls[0], fluid ? "+1B" : "+16", palette, controls[0].contains(mouseX, mouseY), false);
-        drawMiniButton(canvas, controls[1], fluid ? "+10B" : "+64", palette, controls[1].contains(mouseX, mouseY), false);
-        drawMiniButton(
-            canvas,
-            controls[2],
-            CirrusLangs.Workbench.Copilot.declareStockApply.get().getString(),
-            palette,
-            controls[2].contains(mouseX, mouseY),
-            false
-        );
+        if (text == null || text.getString().isEmpty()) {
+            return List.of();
+        }
+        List<FormattedCharSequence> split = canvas.font().split(text, Math.max(36, maxWidth));
+        return split.size() <= maxLines ? split : split.subList(0, maxLines);
     }
 
-    private Rect[] stockOverrideRects(int x, int y, int width) {
-        int applyW = 36;
-        int stepW = 24;
-        int applyX = x + width - applyW;
-        int plus64X = applyX - stepW - 3;
-        int plus16X = plus64X - stepW - 3;
-        return new Rect[]{new Rect(plus16X, y, stepW, inlineControlHeight),
-                new Rect(plus64X, y, stepW, inlineControlHeight), new Rect(applyX, y, applyW, inlineControlHeight)};
-    }
-
-    private void renderAlternativeRecipes(
-        SceneCanvas canvas,
-        CirrusPalette palette,
-        int x,
-        int y,
-        int width,
-        int mouseX,
-        int mouseY
-    ) {
-        List<CompiledRecipe> alts = alternativeRecipes();
-        for (int index = 0; index < alts.size(); index++) {
-            CompiledRecipe alt = alts.get(index);
-            int ry = y + index * altRecipeRowHeight;
-            Rect row = new Rect(x, ry, width, altRecipeRowHeight - 2);
-            boolean hover = row.contains(mouseX, mouseY);
-            OreUiPaint.raisedButton(
-                canvas,
-                row.x(),
-                row.y(),
-                row.width(),
-                row.height(),
-                palette,
-                false,
-                hover,
-                false,
-                false
-            );
-            Component prefix = CirrusLangs.Workbench.Copilot.switchAltRecipe.get();
-            String recipeName = alt.key().explicitRecipeId()
-                    .map(ResourceLocation::toString)
-                    .orElseGet(() -> alt.key().shortString());
-            String label = prefix.getString() + ": " + recipeName;
-            CoPilotPaint.text(
-                canvas,
-                CoPilotPaint.fit(canvas, Component.literal(label), Math.max(16, row.width() - 8)),
-                row.x() + 4,
-                ChromeText.centeredButtonY(row.y(), row.height(), canvas),
-                hover ? palette.focusRing() : palette.textSecondary()
-            );
-        }
-    }
-
-    private void drawMiniButton(
-        SceneCanvas canvas,
-        Rect rect,
-        String label,
-        CirrusPalette palette,
-        boolean hover,
-        boolean primary
-    ) {
-        OreUiPaint.raisedButton(
-            canvas,
-            rect.x(),
-            rect.y(),
-            rect.width(),
-            rect.height(),
-            palette,
-            false,
-            hover,
-            primary,
-            false
-        );
-        Component fitted = CoPilotPaint.fit(canvas, Component.literal(label), Math.max(6, rect.width() - 4));
-        int tw = canvas.font().width(fitted);
-        canvas.drawString(
-            fitted,
-            rect.x() + Math.max(2, (rect.width() - tw) / 2),
-            ChromeText.centeredButtonY(rect.y(), rect.height(), canvas),
-            primary ? palette.textOnAccent() : (hover ? palette.focusRing() : palette.textPrimary()),
-            false
-        );
-    }
-
-    private boolean handleInteractiveBodyClick(int lx, int ly) {
-        int left = pad + 5;
-        int top = bodyTop() + 4;
-        int width = Math.max(24, cardWidth() - pad * 2 - 10);
-        return switch (kind()) {
-            case materialFamilyAnchor -> {
-                if (tagSearchClearRect != null && tagSearchClearRect.contains(lx, ly)) {
-                    tagSearchQuery = "";
-                    tagScrollY = 0;
-                    tagSearchFocused = true;
-                    if (scene() != null) {
-                        scene().requestFocus(this);
-                    }
-                    yield true;
-                }
-                if (tagSearchRect != null && tagSearchRect.contains(lx, ly)) {
-                    tagSearchFocused = true;
-                    if (scene() != null) {
-                        scene().requestFocus(this);
-                    }
-                    yield true;
-                }
-                tagSearchFocused = false;
-                ComponentStackKey member = tagCandidateAt(lx, ly);
-                if (member != null) {
-                    pickTagCandidate(member);
-                    yield true;
-                }
-                yield false;
-            }
-            case machineAvailability -> {
-                Rect[] controls = ownedStepperRects(left, ownedStepperY(), width);
-                if (controls[0].contains(lx, ly)) {
-                    ownedMachineCount = Math.max(1, ownedMachineCount - 1);
-                    yield true;
-                }
-                if (controls[1].contains(lx, ly)) {
-                    ownedMachineCount = Math.min(64, ownedMachineCount + 1);
-                    yield true;
-                }
-                if (controls[2].contains(lx, ly) && prompt.primaryMachine() != null) {
-                    answeredOptionId = "declare_owned:" + ownedMachineCount;
-                    host.refine(
-                        new DeclareOwnedMachineFeedback(prompt.primaryMachine(), ownedMachineCount, persistToWorld),
-                        null
-                    );
-                    yield true;
-                }
-                yield false;
-            }
-            case baseOrSupplyBoundary, reusableCatalystCheck, fieldTripConfirm -> {
-                Rect[] controls = stockOverrideRects(left, stockBarY(), width);
-                boolean fluid = WorkbenchFormatters.isFluid(prompt.primaryResource());
-                if (controls[0].contains(lx, ly)) {
-                    declaredStockAmount = declaredStockAmount() + (fluid ? 1_000L : 16L);
-                    yield true;
-                }
-                if (controls[1].contains(lx, ly)) {
-                    declaredStockAmount = declaredStockAmount() + (fluid ? 10_000L : 64L);
-                    yield true;
-                }
-                if (controls[2].contains(lx, ly) && prompt.primaryResource() != null) {
-                    answeredOptionId = "override_stock:" + declaredStockAmount();
-                    host.refine(new OverrideStockFeedback(prompt.primaryResource(), declaredStockAmount()), null);
-                    yield true;
-                }
-                yield false;
-            }
-            case suspiciousJeiVerify, ruleConflictResolution -> {
-                List<CompiledRecipe> alts = alternativeRecipes();
-                int altStart = altRecipeStartY();
-                for (int index = 0; index < alts.size(); index++) {
-                    Rect row = new Rect(left, altStart + index * altRecipeRowHeight, width, altRecipeRowHeight - 2);
-                    if (row.contains(lx, ly)) {
-                        CompiledRecipe alt = alts.get(index);
-                        if (!alt.outputs().isEmpty()) {
-                            ComponentStackKey output = alt.outputs().get(0).resource();
-                            answeredOptionId = "pin_alt:" + alt.key().shortString();
-                            host.refine(new PinResourceRecipeFeedback(output, alt.key(), persistToWorld), null);
-                            yield true;
-                        }
-                    }
-                }
-                yield false;
-            }
-        };
-    }
-
-    private void renderRecipePreview(SceneCanvas canvas, CirrusPalette palette, int x, int y, int maxWidth) {
-        RecipePreview preview = recipePreview();
-        if (preview.isEmpty()) {
-            CoPilotPaint.text(
-                canvas,
-                CoPilotPaint.fit(
-                    canvas,
-                    Component.literal(prompt.recipeKey() == null ? "-" : prompt.recipeKey().shortString()),
-                    maxWidth
-                ),
-                x,
-                y + 4,
-                palette.textSecondary()
-            );
-            return;
-        }
-        int cursor = x;
-        int limit = x + maxWidth;
-        for (ComponentStackKey input : preview.inputs()) {
-            if (cursor + CoPilotPaint.iconSmall > limit - 28) {
-                break;
-            }
-            CoPilotPaint.icon(canvas, CoPilotPaint.stackOf(input, 1L), cursor, y, CoPilotPaint.iconSmall, palette);
-            cursor += CoPilotPaint.iconSmall + 1;
-        }
-        cursor += 2;
-        if (cursor + 10 <= limit) {
-            canvas.fill(cursor, y + 7, 6, 1, palette.textMuted());
-            canvas.fill(cursor + 4, y + 5, 1, 5, palette.textMuted());
-            cursor += 10;
-        }
-        for (ComponentStackKey output : preview.outputs()) {
-            if (cursor + CoPilotPaint.iconSmall > limit) {
-                break;
-            }
-            CoPilotPaint.icon(canvas, CoPilotPaint.stackOf(output, 1L), cursor, y, CoPilotPaint.iconSmall, palette);
-            cursor += CoPilotPaint.iconSmall + 1;
-        }
-        if (prompt.systemId() != null) {
-            Component sys = Component.literal(prompt.systemId().toString());
-            int chipW = CoPilotPaint.chipWidth(canvas, sys);
-            if (cursor + 4 + chipW <= limit) {
-                CoPilotPaint.chip(canvas, cursor + 4, y + 2, sys, palette, "danger");
-            }
-        }
-    }
-
-    private void renderOptions(SceneCanvas canvas, CirrusPalette palette, int mouseX, int mouseY) {
-        int hovered = optionIndexAt(mouseX, mouseY);
-        for (int index = 0; index < optionRowCount(); index++) {
-            Rect rect = optionRect(index);
-            boolean isHover = index == hovered;
-            boolean isPseudo = index >= prompt.options().size();
-            boolean isAnswered = !isPseudo
-                    && Objects.equals(answeredOptionId, prompt.options().get(index).raw().optionId());
-            if (isAnswered) {
-                OreUiPaint.raisedButton(
-                    canvas,
-                    rect.x(),
-                    rect.y(),
-                    rect.width(),
-                    rect.height(),
-                    palette,
-                    false,
-                    isHover,
-                    true,
-                    false
-                );
-            } else {
-                OreUiPaint.raisedButton(
-                    canvas,
-                    rect.x(),
-                    rect.y(),
-                    rect.width(),
-                    rect.height(),
-                    palette,
-                    false,
-                    isHover,
-                    false,
-                    false
-                );
-            }
-            Component label = isPseudo
-                    ? (allCandidatesExpanded
-                            ? CirrusLangs.Workbench.Copilot.collapseTagCandidates.get()
-                            : CirrusLangs.Workbench.Copilot.allTagCandidates.get())
-                    : optionLabel(index);
-            int ink = isAnswered ? palette.textOnAccent() : isPseudo ? palette.textMuted() : palette.textPrimary();
-            int innerW = Math.max(12, rect.width() - 12);
-            int labelW = canvas.font().width(label);
-            Component timeBadge = (!isPseudo && !isAnswered) ? optionTimeSavingBadge(index) : null;
-            int badgeW = timeBadge != null ? CoPilotPaint.chipWidth(canvas, timeBadge) : 0;
-            boolean showTimeBadge = timeBadge != null && labelW + badgeW + 10 <= innerW;
-            int appliedReserve = isAnswered ? canvas.font().width(CirrusLangs.Workbench.Copilot.appliedOption.get()) + 10 : 0;
-            int textMaxW = Math.max(12, innerW - (isAnswered ? appliedReserve : showTimeBadge ? badgeW + 6 : 0));
-
-            if (labelW <= textMaxW) {
-                CoPilotPaint.text(
-                    canvas,
-                    label,
-                    rect.x() + 6,
-                    ChromeText.centeredButtonY(rect.y(), rect.height(), canvas),
-                    ink
-                );
-            } else {
-                List<FormattedCharSequence> lines = wrapLines(canvas, label, textMaxW, 2);
-                int totalTextH = lines.size() * 9 + Math.max(0, lines.size() - 1);
-                int startY = rect.y() + Math.max(2, (rect.height() - 2 - totalTextH) / 2);
-                for (int li = 0; li < lines.size(); li++) {
-                    canvas.drawString(lines.get(li), rect.x() + 6, startY + li * 10, ink, false);
-                }
-            }
-            if (!isPseudo) {
-                if (isAnswered) {
-                    CoPilotPaint.textRight(
-                        canvas,
-                        CirrusLangs.Workbench.Copilot.appliedOption.get(),
-                        rect.right() - 6,
-                        ChromeText.centeredButtonY(rect.y(), rect.height(), canvas),
-                        palette.textOnAccent()
-                    );
-                } else if (showTimeBadge && timeBadge != null) {
-                    CoPilotPaint.chip(
-                        canvas,
-                        rect.x() + rect.width() - badgeW - 5,
-                        rect.y() + Math.max(2, (rect.height() - 2 - CoPilotPaint.chipHeight) / 2),
-                        timeBadge,
-                        palette,
-                        "h"
-                    );
-                }
-            }
-        }
-    }
-
-    private @Nullable Component optionTimeSavingBadge(int index) {
-        if (index < 0 || index >= prompt.options().size()) {
-            return null;
-        }
-        double savedSec = prompt.options().get(index).raw().estimatedDelta().passiveWaitSeconds();
-        if (savedSec < 1.0) {
-            return null;
-        }
-        return Component.literal("-" + Math.round(savedSec) + "s");
-    }
-
-    private Component optionLabel(int index) {
-        ResolvedPromptOption option = prompt.options().get(index);
-        Component base = Component.translatable(option.raw().labelKey());
-        if (option.variantResource() != null) {
-            base = base.copy().append(Component.literal(": "))
-                    .append(CoPilotPaint.resourceName(option.variantResource()));
-        }
-        return base;
-    }
-
-    private void renderFooter(SceneCanvas canvas, CirrusPalette palette, int mouseX, int mouseY) {
-        int footerY = preferredHeight() - 3 - footerHeight;
-        int w = cardWidth();
-        OreUiPaint.footerBand(canvas, 0, footerY, w, footerHeight, palette, false);
-        int segH = Math.max(15, footerHeight - 4);
-        int segY = footerY + Math.max(2, (footerHeight - segH) / 2);
-        int innerW = Math.max(24, w - pad * 2);
-        int half = Math.max(12, (innerW - 4) / 2);
-        int rightW = Math.max(12, innerW - half - 4);
-        renderScopeSegment(
-            canvas,
-            palette,
-            pad,
-            segY,
-            half,
-            segH,
-            CirrusLangs.Workbench.Copilot.scopeSession.get(),
-            !persistToWorld,
-            ChromeText.hit(mouseX, mouseY, pad, segY, half, segH)
-        );
-        renderScopeSegment(
-            canvas,
-            palette,
-            pad + half + 4,
-            segY,
-            rightW,
-            segH,
-            CirrusLangs.Workbench.Copilot.scopeWorld.get(),
-            persistToWorld,
-            ChromeText.hit(mouseX, mouseY, pad + half + 4, segY, rightW, segH)
-        );
-        int targetX = persistToWorld ? pad + half + 6 : pad + 2;
-        int targetW = Math.max(6, (persistToWorld ? rightW : half) - 4);
-        int glideX = Math.round(scopeIndicatorX.update(targetX, 22f));
-        canvas.fill(glideX, segY + segH - 2, targetW, 2, palette.focusRing());
-    }
-
-    private void renderScopeSegment(
-        SceneCanvas canvas,
-        CirrusPalette palette,
-        int x,
-        int y,
-        int width,
-        int height,
-        Component label,
-        boolean selected,
-        boolean hovered
-    ) {
-        if (selected) {
-            OreUiPaint.selectedToggle(canvas, x, y, width, height, palette, hovered);
-        } else {
-            OreUiPaint.raisedButton(canvas, x, y, width, height, palette, false, hovered, false, false);
-        }
-        Component fitted = CoPilotPaint.fit(canvas, label, Math.max(8, width - 8));
-        int textW = canvas.font().width(fitted);
-        canvas.drawString(
-            fitted,
-            x + Math.max(4, (width - textW) / 2),
-            selected ? ChromeText.centeredY(y, height, canvas) : ChromeText.centeredButtonY(y, height, canvas),
-            selected ? palette.focusRing() : (hovered ? palette.textPrimary() : palette.textSecondary()),
-            false
-        );
-    }
+    //endregion
 }

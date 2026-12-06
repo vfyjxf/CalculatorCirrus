@@ -80,10 +80,22 @@ cirrus:
           catalyst: 复用工具
           leaf: 原料来源
           machine: 机器选择
+          readiness: 设施确认
           recipe: 配方确认
+          route: 路线选择
+          source: 来源选择
           tag: 材料选择
           trip: 外出采集
         route_actions: 路径控制
+        route_apply: 采用此路线
+        route_ban: 屏蔽
+        route_for_target: '用于 %s'
+        route_hidden_shortcut: 捷径/耗时
+        route_new_facilities: '+%s 新设施'
+        route_own_all: '已有 (%s)'
+        route_owned_only: 现有设施
+        route_recommended: 推荐
+        route_steps: '%s 步'
         scope_session: 仅本次
         scope_world: 世界存档
         select_step_hint: 点击任意步骤查看详情或更换配方
@@ -311,6 +323,8 @@ cirrus:
           cycle_seed_conserved: '×%s 闭环回收'
           cycle_expand_hint: '点击 [+] 或双击展开循环子图'
           cycle_collapse_hint: '点击 [-] 或双击收起循环子图'
+          cycle_expand_pin_hint: '按住 [Shift] 固定并滚动流程 · 点击 [+] 或双击展开子图'
+          cycle_collapse_pin_hint: '按住 [Shift] 固定并滚动流程 · 点击 [-] 或双击收起子图'
           cycle_focus_hint: '缩放并居中聚焦此循环子图'
           cycle_feed_heading: '持续进料（净消耗）'
           cycle_seed_heading: '工作种子 / 闭环载体'

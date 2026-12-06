@@ -1,5 +1,7 @@
 package dev.vfyjxf.cirrus.api.planning.cost;
 
+import dev.vfyjxf.cirrus.planning.world.StrategyConfig;
+
 import java.util.Objects;
 
 /**
@@ -105,49 +107,17 @@ public record CostWeights(
                 + cognitiveFrictionWeight * (v.cognitiveFriction() * stepToSeconds);
     }
 
-    public CostWeights withEffectiveModifiers(
-        ObjectivePreset preset,
-        StageDistribution stage,
-        PreferenceModifiers modifiers
-    ) {
-        Objects.requireNonNull(preset, "preset");
-        Objects.requireNonNull(stage, "stage");
-        Objects.requireNonNull(modifiers, "modifiers");
+    public static final CostWeights balanced = new CostWeights(1.0, 1.4, 0.25, 1.0, 1.0, 0.65);
 
-        double kStageMult = preset == ObjectivePreset.autoSmart
-                ? stage.early() * 1.35 + stage.mid() * 1.00 + stage.late() * 0.75
-                : 1.0;
-        double wStageMult = preset == ObjectivePreset.autoSmart
-                ? stage.early() * 1.20 + stage.mid() * 1.00 + stage.late() * 0.85
-                : 1.0;
-
-        double effTrip = tripActiveWeight * modifiers.fieldTripAversion();
-        double effCap = (machineSetupWeight * kStageMult) / modifiers.newMachineTolerance();
-        double effPassive = passiveWaitWeight * wStageMult;
-
+    public static CostWeights fromStrategy(StrategyConfig strategy) {
+        Objects.requireNonNull(strategy, "strategy");
         return new CostWeights(
-            humanActiveWeight,
-            effTrip,
-            effPassive,
-            effCap,
-            materialScarcityWeight,
-            cognitiveFrictionWeight,
-            capitalToSeconds,
-            scarcityToSeconds,
-            stepToSeconds
+            Math.max(0.0, strategy.stepWeight()),
+            Math.max(0.0, strategy.stepWeight() * 1.4),
+            0.25,
+            Math.max(0.0, strategy.newChannelSetupWeight()),
+            Math.max(0.0, strategy.materialWeight()),
+            Math.max(0.0, strategy.stepWeight())
         );
-    }
-
-    /** Frozen M5 preset weight matrix (base-equivalent seconds). */
-    public static CostWeights forPreset(ObjectivePreset preset) {
-        Objects.requireNonNull(preset, "preset");
-        return switch (preset) {
-            case autoSmart -> new CostWeights(1.00, 1.40, 0.25, 1.00, 0.80, 0.65);
-            case stayAtBase -> new CostWeights(1.00, 4.00, 0.30, 0.90, 0.85, 0.65);
-            case quickHandcraft -> new CostWeights(1.00, 2.00, 0.75, 1.80, 0.60, 0.80);
-            case factoryScale -> new CostWeights(1.40, 1.40, 0.15, 0.55, 0.90, 0.45);
-            case frugalMaterials -> new CostWeights(1.00, 1.25, 0.20, 0.95, 2.60, 0.60);
-            case lowCognitive -> new CostWeights(1.00, 1.50, 0.25, 1.15, 0.80, 2.40);
-        };
     }
 }

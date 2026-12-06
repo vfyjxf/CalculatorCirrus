@@ -413,8 +413,13 @@ public final class CirrusContentBridge {
                     );
                 }
             }
-            RawOutputSlot returnOut = catalyst ? new RawOutputSlot(key, amount) : null;
-            return InputMapping.slot(new RawIngredientSlot(Optional.empty(), List.of(key), amount, mode), returnOut);
+            if (catalyst) {
+                return InputMapping.slot(
+                    new RawIngredientSlot(Optional.empty(), List.of(key), 0L, mode, 0, 1),
+                    null
+                );
+            }
+            return InputMapping.slot(new RawIngredientSlot(Optional.empty(), List.of(key), amount, mode), null);
         }
 
         if (input instanceof TagStackContent<?> tagContent) {
@@ -610,21 +615,6 @@ public final class CirrusContentBridge {
             );
         }
         if (catalyst) {
-            if (candidates.size() == 1) {
-                ComponentStackKey only = candidates.get(0);
-                return InputMapping.slot(
-                    new RawIngredientSlot(
-                        Optional.empty(),
-                        candidates,
-                        amount,
-                        SlotMatchMode.identityAndComponent,
-                        0,
-                        0,
-                        Optional.of(predicate)
-                    ),
-                    new RawOutputSlot(only, amount)
-                );
-            }
             return InputMapping.slot(
                 new RawIngredientSlot(
                     Optional.empty(),
@@ -718,14 +708,15 @@ public final class CirrusContentBridge {
         if (output == null || output.isEmpty() || output instanceof EmptyRecipeContent) {
             return OutputMapping.empty();
         }
-        if (output.chance() == 0f) {
+        float chance = output.chance();
+        if (!Float.isFinite(chance) || chance <= 0f) {
             return OutputMapping.empty();
         }
-        if (!output.constantly()) {
-            return OutputMapping.dropped(DropReason.probabilistic);
+        if (chance > 1.0f) {
+            chance = 1.0f;
         }
         if (output instanceof ValueContent<?> value) {
-            return OutputMapping.value(value.type().typeId(), (double) value.amount());
+            return OutputMapping.value(value.type().typeId(), (double) value.amount() * chance);
         }
         if (output instanceof StackContent<?, ?> stackContent) {
             long amount = stackContent.amount();
@@ -736,7 +727,7 @@ public final class CirrusContentBridge {
             if (key == null) {
                 return OutputMapping.dropped(DropReason.invalidStack);
             }
-            return OutputMapping.slot(new RawOutputSlot(key, amount));
+            return OutputMapping.slot(new RawOutputSlot(key, amount, chance));
         }
         return OutputMapping.dropped(DropReason.unknownKind);
     }
@@ -1024,13 +1015,6 @@ public final class CirrusContentBridge {
     ) {
         SlotMatchMode mode = listSlotMatchMode(candidates);
         if (catalyst) {
-            if (candidates.size() == 1) {
-                ComponentStackKey only = candidates.get(0);
-                return InputMapping.slot(
-                    new RawIngredientSlot(Optional.empty(), candidates, amount, mode),
-                    new RawOutputSlot(only, amount)
-                );
-            }
             return InputMapping.slot(new RawIngredientSlot(tag, candidates, 0L, mode, 0, 1), null);
         }
         return InputMapping.slot(new RawIngredientSlot(tag, candidates, amount, mode), null);

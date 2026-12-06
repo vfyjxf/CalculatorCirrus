@@ -6,10 +6,10 @@ import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.planning.context.BaseBoundarySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
+import dev.vfyjxf.cirrus.api.planning.context.OwnedMachineGroup;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningBudget;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningContext;
 import dev.vfyjxf.cirrus.api.planning.context.ProgressionState;
-import dev.vfyjxf.cirrus.api.planning.cost.ObjectivePreset;
 import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.graph.RawIngredientSlot;
@@ -37,12 +37,12 @@ import dev.vfyjxf.cirrus.planning.bridge.CirrusContentBridge;
 import dev.vfyjxf.cirrus.planning.bridge.ConcreteStackIndex;
 import dev.vfyjxf.cirrus.planning.bridge.PredicateUniversePropagator;
 import dev.vfyjxf.cirrus.planning.core.cost.DefaultAcquisitionOracle;
-import dev.vfyjxf.cirrus.planning.core.cost.DefaultCostMetadataProvider;
-import dev.vfyjxf.cirrus.planning.core.graph.DefaultRecipeGraphCompiler;
 import dev.vfyjxf.cirrus.planning.core.graph.DefaultSystemAdmissionPolicy;
+import dev.vfyjxf.cirrus.planning.core.graph.MachineCapabilityGroups;
 import dev.vfyjxf.cirrus.planning.core.human.DefaultHumanGuidanceView;
-import dev.vfyjxf.cirrus.planning.core.service.DefaultPlanningService;
-import dev.vfyjxf.cirrus.planning.core.service.PlanningTraceRecorder;
+import dev.vfyjxf.cirrus.planning.engine.CirrusPlanningService;
+import dev.vfyjxf.cirrus.planning.engine.PlanningTraceRecorder;
+import dev.vfyjxf.cirrus.planning.graph.purify.PurifiedCompiledGraphView;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.network.chat.Component;
@@ -79,7 +79,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Verifies non-enumerable {@link dev.vfyjxf.cirrus.api.recipe.content.ComplexContent} semantics,
  * finite-universe predicate resolution via {@link ConcreteStackIndex} (Phase 1), and live-inventory
- * dynamic predicate binding inside {@link DefaultPlanningService} (Phase 2).
+ * dynamic predicate binding inside {@link CirrusPlanningService} (Phase 2).
  */
 @ExtendWith(EphemeralTestServerProvider.class)
 class ComplexPredicateResolutionTest {
@@ -208,7 +208,7 @@ class ComplexPredicateResolutionTest {
 
     @Test
     void plannerMatchesExtraComponentLiveInventoryForZeroStaticCandidatePredicateSlot(MinecraftServer server) {
-        PlanningTraceRecorder.setFileOutputEnabled(false);
+        PlanningTraceRecorder.setMode(PlanningTraceRecorder.Mode.off);
 
         ItemStack requiredPrototype = new ItemStack(Items.DIAMOND_SWORD);
         requiredPrototype.set(DataComponents.UNBREAKABLE, new Unbreakable(true));
@@ -243,16 +243,16 @@ class ComplexPredicateResolutionTest {
             1L
         );
 
-        CompiledRecipeGraph graph = new DefaultRecipeGraphCompiler().compile(
+        CompiledRecipeGraph graph = PurifiedCompiledGraphView.fromCatalog(
             new RawRecipeCatalogSnapshot(1L, List.of(recipe)),
             DefaultSystemAdmissionPolicy.defaults()
         );
         assertEquals(1, graph.stats().compiledRecipes(), "Predicate-backed recipe must compile cleanly");
 
-        DefaultPlanningService service = new DefaultPlanningService(graph, DefaultCostMetadataProvider.instance);
+        CirrusPlanningService service = CirrusPlanningService.fromCompiledGraph(graph, null, null, null);
         BaseBoundarySnapshot boundary = new BaseBoundarySnapshot(Map.of(), Set.of(), Set.of(), Set.of(), List.of());
         DefaultAcquisitionOracle oracle = new DefaultAcquisitionOracle(graph, boundary, null, true);
-        PlanningProfile profile = PlanningProfile.forPreset(ObjectivePreset.autoSmart);
+        PlanningProfile profile = PlanningProfile.defaultBalanced();
         PlanningBudget budget = new PlanningBudget(
             Duration.ofSeconds(2),
             Duration.ofSeconds(5),
@@ -264,10 +264,25 @@ class ComplexPredicateResolutionTest {
             false
         );
 
+        FacilitySnapshot ownedTable = new FacilitySnapshot(
+            List.of(
+                new OwnedMachineGroup(
+                    MachineEntry.fromItemStack(new ItemStack(Items.CRAFTING_TABLE)),
+                    MachineCapabilityGroups.capabilityOf(Namespace.of("minecraft", "crafting")),
+                    1,
+                    1.0,
+                    true
+                )
+            ),
+            List.of(),
+            List.of(),
+            Set.of()
+        );
+
         // 1. Without inventory: must NOT fabricate a fake leaf; target is infeasible!
         PlanningContext emptyCtx = new PlanningContext(
             InventorySnapshot.empty,
-            FacilitySnapshot.empty,
+            ownedTable,
             oracle,
             DefaultHumanGuidanceView.empty(),
             ProgressionState.overworldDefault
@@ -291,7 +306,7 @@ class ComplexPredicateResolutionTest {
         InventorySnapshot stock = new InventorySnapshot(new StockLedger(Map.of(playerSwordKey, 1L)), StockLedger.empty);
         PlanningContext withStockCtx = new PlanningContext(
             stock,
-            FacilitySnapshot.empty,
+            ownedTable,
             oracle,
             DefaultHumanGuidanceView.empty(),
             ProgressionState.overworldDefault
@@ -522,7 +537,7 @@ class ComplexPredicateResolutionTest {
 
     @Test
     void plannerSolvesMultiHopLiveInventoryComplexChain(MinecraftServer server) {
-        PlanningTraceRecorder.setFileOutputEnabled(false);
+        PlanningTraceRecorder.setMode(PlanningTraceRecorder.Mode.off);
 
         // Two chained complex recipes, BOTH having 0 static candidates in the catalog:
         //   R1: [non-strict unbreakable IRON_SWORD] -> unbreakable DIAMOND_SWORD (with custom glint)
@@ -570,16 +585,16 @@ class ComplexPredicateResolutionTest {
             1L
         );
 
-        CompiledRecipeGraph graph = new DefaultRecipeGraphCompiler().compile(
+        CompiledRecipeGraph graph = PurifiedCompiledGraphView.fromCatalog(
             new RawRecipeCatalogSnapshot(1L, List.of(r1, r2)),
             DefaultSystemAdmissionPolicy.defaults()
         );
         assertEquals(2, graph.stats().compiledRecipes());
 
-        DefaultPlanningService service = new DefaultPlanningService(graph, DefaultCostMetadataProvider.instance);
+        CirrusPlanningService service = CirrusPlanningService.fromCompiledGraph(graph, null, null, null);
         BaseBoundarySnapshot boundary = new BaseBoundarySnapshot(Map.of(), Set.of(), Set.of(), Set.of(), List.of());
         DefaultAcquisitionOracle oracle = new DefaultAcquisitionOracle(graph, boundary, null, true);
-        PlanningProfile profile = PlanningProfile.forPreset(ObjectivePreset.autoSmart);
+        PlanningProfile profile = PlanningProfile.defaultBalanced();
         PlanningBudget budget = new PlanningBudget(
             Duration.ofSeconds(2),
             Duration.ofSeconds(5),
@@ -597,9 +612,23 @@ class ComplexPredicateResolutionTest {
         playerIron.set(DataComponents.CUSTOM_NAME, Component.literal("Heirloom Blade"));
         ComponentStackKey playerIronKey = ComponentStackKey.fromItemStack(playerIron).orElseThrow();
 
+        FacilitySnapshot ownedTable = new FacilitySnapshot(
+            List.of(
+                new OwnedMachineGroup(
+                    MachineEntry.fromItemStack(new ItemStack(Items.CRAFTING_TABLE)),
+                    MachineCapabilityGroups.capabilityOf(Namespace.of("minecraft", "crafting")),
+                    1,
+                    1.0,
+                    true
+                )
+            ),
+            List.of(),
+            List.of(),
+            Set.of()
+        );
         PlanningContext ctx = new PlanningContext(
             new InventorySnapshot(new StockLedger(Map.of(playerIronKey, 1L)), StockLedger.empty),
-            FacilitySnapshot.empty,
+            ownedTable,
             oracle,
             DefaultHumanGuidanceView.empty(),
             ProgressionState.overworldDefault

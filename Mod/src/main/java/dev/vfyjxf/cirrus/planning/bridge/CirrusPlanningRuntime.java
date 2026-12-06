@@ -9,11 +9,22 @@ import dev.vfyjxf.cirrus.api.planning.service.PlanningService;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.api.recipe.projection.profile.ProjectionProfileStore;
 import dev.vfyjxf.cirrus.planning.core.cost.DefaultCostMetadataProvider;
-import dev.vfyjxf.cirrus.planning.core.graph.DefaultRecipeGraphCompiler;
 import dev.vfyjxf.cirrus.planning.core.human.LayeredHumanGuidanceStore;
-import dev.vfyjxf.cirrus.planning.core.service.DefaultPlanningService;
+import dev.vfyjxf.cirrus.planning.engine.CirrusPlanningEngine;
+import dev.vfyjxf.cirrus.planning.engine.CirrusPlanningService;
+import dev.vfyjxf.cirrus.planning.engine.DecisionFork;
+import dev.vfyjxf.cirrus.planning.engine.PlanOutcome;
+import dev.vfyjxf.cirrus.planning.engine.PlanningQuery;
 import dev.vfyjxf.cirrus.planning.governance.ModpackGovernanceRegistry;
+import dev.vfyjxf.cirrus.planning.graph.purify.PurifiedCompiledGraphView;
+import dev.vfyjxf.cirrus.planning.graph.purify.PurifiedRecipeGraph;
+import dev.vfyjxf.cirrus.planning.graph.purify.RawRecipeGraph;
+import dev.vfyjxf.cirrus.planning.graph.purify.RecipeGraphPurifier;
+import dev.vfyjxf.cirrus.planning.world.PlanningInventoryView;
+import dev.vfyjxf.cirrus.planning.world.WorldPlanningProfile;
+import dev.vfyjxf.cirrus.planning.world.WorldPlanningProfileStore;
 import dev.vfyjxf.cirrus.recipe.RecipeApiImpl;
+import net.minecraft.world.entity.player.Player;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -38,11 +49,24 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
         long version,
         long attachEpoch,
         CompiledRecipeGraph graph,
-        DefaultPlanningService service,
+        PlanningService service,
         PlanningContextFactory contextFactory,
         List<RecipeEntry<?>> entriesBySourceRef,
-        CirrusCatalogAdapter.CaptureStats captureStats
+        CirrusCatalogAdapter.CaptureStats captureStats,
+        @Nullable PurifiedRecipeGraph purifiedGraph
     ) {
+        public PublishedSnapshot(
+            long version,
+            long attachEpoch,
+            CompiledRecipeGraph graph,
+            PlanningService service,
+            PlanningContextFactory contextFactory,
+            List<RecipeEntry<?>> entriesBySourceRef,
+            CirrusCatalogAdapter.CaptureStats captureStats
+        ) {
+            this(version, attachEpoch, graph, service, contextFactory, entriesBySourceRef, captureStats, null);
+        }
+
         public Optional<RecipeEntry<?>> resolveEntry(CompiledRecipeKey key) {
             return ExecutionPlanBridge.resolveEntry(graph, key, entriesBySourceRef);
         }
@@ -53,7 +77,8 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
     }
 
     private final CirrusCatalogAdapter catalogAdapter;
-    private final DefaultRecipeGraphCompiler compiler;
+    private final RecipeGraphPurifier graphPurifier;
+    private final WorldPlanningProfileStore detachedProfileStore;
     private final CostMetadataProvider costMetadata;
     private final LayeredHumanGuidanceStore guidanceStore;
     private final Consumer<DeclareOwnedMachineFeedback> machinePersistenceListener;
@@ -72,7 +97,8 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
 
     public CirrusPlanningRuntime(CostMetadataProvider costMetadata) {
         this.catalogAdapter = new CirrusCatalogAdapter();
-        this.compiler = new DefaultRecipeGraphCompiler();
+        this.graphPurifier = RecipeGraphPurifier.defaults();
+        this.detachedProfileStore = WorldPlanningProfileStore.createDetached();
         this.costMetadata = Objects.requireNonNull(costMetadata, "costMetadata");
         this.guidanceStore = new LayeredHumanGuidanceStore(
             rule -> WorldFacilityRegistry.installed().ifPresent(reg -> reg.worldSaveListener().accept(rule)),
@@ -141,6 +167,34 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
     public Optional<CompiledRecipeGraph> currentGraph() {
         PublishedSnapshot snap = published.get();
         return snap == null ? Optional.empty() : Optional.of(snap.graph());
+    }
+
+    public Optional<PurifiedRecipeGraph> currentPurifiedGraph() {
+        PublishedSnapshot snap = published.get();
+        return snap == null ? Optional.empty() : Optional.ofNullable(snap.purifiedGraph());
+    }
+
+    public WorldPlanningProfileStore activeProfileStore() {
+        return WorldPlanningProfileStore.mounted().orElse(detachedProfileStore);
+    }
+
+    public Optional<PlanOutcome> plan(PlanningQuery query, @Nullable Player player) {
+        Objects.requireNonNull(query, "query");
+        Optional<PurifiedRecipeGraph> purified = currentPurifiedGraph();
+        if (purified.isEmpty()) {
+            return Optional.empty();
+        }
+        WorldPlanningProfile profile = activeProfileStore().activeProfile();
+        PlanningInventoryView inventory = PlanningInventoryView.captureFromStorageApi(player);
+        return Optional.of(CirrusPlanningEngine.instance().plan(purified.get(), profile, inventory, query));
+    }
+
+    public WorldPlanningProfile applyDecisionWriteback(DecisionFork.DecisionWriteback writeback) {
+        Objects.requireNonNull(writeback, "writeback");
+        WorldPlanningProfileStore store = activeProfileStore();
+        WorldPlanningProfile updated = writeback.applyTo(store.activeProfile());
+        store.putProfile(updated);
+        return updated;
     }
 
     public Optional<PlanningService> currentService() {
@@ -216,22 +270,22 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
                 return;
             }
             CirrusCatalogAdapter.CapturedCatalog captured = capturedOpt.get();
-            long tCompileStart = System.nanoTime();
-            CompiledRecipeGraph graph = compiler.compile(captured.snapshot(), captured.policy());
+            long tPurifyStart = System.nanoTime();
+            RawRecipeGraph layer0 = RawRecipeGraph.fromCatalog(captured.snapshot(), captured.policy());
+            PurifiedRecipeGraph purifiedGraph = graphPurifier.run(layer0);
+            CompiledRecipeGraph graph = PurifiedCompiledGraphView.of(purifiedGraph, captured.policy());
             long tCompileDone = System.nanoTime();
             if (isSuperseded(gen, plan.attachEpoch())) {
                 future.complete(Optional.empty());
                 return;
             }
             long version = publishedVersionCounter.incrementAndGet();
-            PlanningExtensionRegistry ext = PlanningExtensionRegistry.instance();
-            DefaultPlanningService service = new DefaultPlanningService(
+            PlanningService service = new CirrusPlanningService(
+                purifiedGraph,
                 graph,
-                costMetadata,
+                activeProfileStore(),
                 guidanceStore,
-                machinePersistenceListener,
-                ext.scoringContributors(),
-                ext.decisionDetectors()
+                machinePersistenceListener
             );
             PlanningContextFactory factory = new PlanningContextFactory(graph);
             PublishedSnapshot snapshot = new PublishedSnapshot(
@@ -241,7 +295,8 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
                 service,
                 factory,
                 captured.entriesBySourceRef(),
-                captured.stats()
+                captured.stats(),
+                purifiedGraph
             );
             if (isSuperseded(gen, plan.attachEpoch())) {
                 future.complete(Optional.empty());
@@ -249,17 +304,17 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
             }
             published.set(snapshot);
             long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
-            long captureMs = (tCompileStart - t0) / 1_000_000L;
-            long compileMs = (tCompileDone - tCompileStart) / 1_000_000L;
+            long captureMs = (tPurifyStart - t0) / 1_000_000L;
+            long purifyMs = (tCompileDone - tPurifyStart) / 1_000_000L;
             logger.info(
-                "Published planner graph v{} in {} ms (capture={} ms, compile={} ms, recipes={}, producible={}, macros={})",
+                "Published purified planner graph v{} in {} ms (capture={} ms, layer1Purify={} ms, mainLogical={}, branches={}, quarantined={})",
                 version,
                 elapsedMs,
                 captureMs,
-                compileMs,
-                graph.stats().compiledRecipes(),
-                graph.allProducibleResources().size(),
-                graph.stats().cycleMacrosMined()
+                purifyMs,
+                purifiedGraph.mainRecipes().size(),
+                purifiedGraph.auditReport().mainBranchCount(),
+                purifiedGraph.auditReport().totalQuarantined()
             );
             future.complete(Optional.of(snapshot));
         } catch (Throwable t) {

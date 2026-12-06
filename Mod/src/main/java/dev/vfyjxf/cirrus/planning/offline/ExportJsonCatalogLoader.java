@@ -16,7 +16,7 @@ import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
 import dev.vfyjxf.cirrus.planning.adapter.RawRecordMapper;
 import dev.vfyjxf.cirrus.planning.core.graph.DefaultSystemAdmissionPolicy;
 import dev.vfyjxf.cirrus.planning.governance.ModpackGovernanceRegistry;
-import dev.vfyjxf.cirrus.planning.normalize.JeiRecipeNormalizer;
+import dev.vfyjxf.cirrus.planning.normalize.GovernanceOverlayApplier;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.tags.TagKey;
 import org.jspecify.annotations.Nullable;
@@ -1020,11 +1020,11 @@ public final class ExportJsonCatalogLoader {
         private LoadedCatalog finish(long catalogVersion) {
             List<RawRecipeRecord> finalRecords = keptRecords;
             if (runClassifier && !keptRecords.isEmpty()) {
-                finalRecords = JeiRecipeNormalizer.normalize(
+                finalRecords = GovernanceOverlayApplier.apply(
                     keptRecords,
                     ModpackGovernanceRegistry.instance().activePatches(),
                     List.of()
-                ).normalizedRecords();
+                );
             }
             RawRecipeCatalogSnapshot snapshot = new RawRecipeCatalogSnapshot(catalogVersion, finalRecords, Set.of());
             ExportLoadStats stats = new ExportLoadStats(rawCount, finalRecords.size(), drops);

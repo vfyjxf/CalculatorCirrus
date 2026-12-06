@@ -1,13 +1,17 @@
 package dev.vfyjxf.cirrus.ui.workbench.settings;
 
+import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import dev.vfyjxf.cirrus.api.planning.cost.ObjectivePreset;
+import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.api.planning.graph.GraphCompilationStats;
 import dev.vfyjxf.cirrus.api.recipe.execution.ExecutionObservedStockPolicy;
 import dev.vfyjxf.cirrus.config.CalculatorRuleSelection;
 import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusCatalogAdapter;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
+import dev.vfyjxf.cirrus.planning.world.StrategyConfig.StrategyPreset;
+import dev.vfyjxf.cirrus.planning.world.WorldPlanningProfile;
+import dev.vfyjxf.cirrus.planning.world.WorldPlanningProfileStore;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusThemeTextures;
@@ -22,6 +26,7 @@ import dev.vfyjxf.cirrus.ui.widget.common.CirrusSectionWidget;
 import dev.vfyjxf.cirrus.ui.widget.common.CirrusSegmentedControlWidget;
 import dev.vfyjxf.cirrus.ui.widget.toggle.sw.Slide;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellContext;
+import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeProfiles;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagEdgeStyle;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagLayoutMode;
@@ -35,6 +40,7 @@ import dev.vfyjxf.cloudlib.ui.widget.RingWidget;
 import dev.vfyjxf.taffy.style.LengthPercentage;
 import dev.vfyjxf.taffy.style.TaffyDimension;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
@@ -332,16 +338,29 @@ public class SettingsAndDiagnosticsWorkspace extends CompositeWidget<Widget> {
         );
 
         CirrusSectionWidget planner = column.section(CirrusLangs.Workbench.Settings.planner);
-        CirrusChoiceBoxWidget<ObjectivePreset> presetChoice = new CirrusChoiceBoxWidget<ObjectivePreset>(choiceWidth)
-                .option(ObjectivePreset.autoSmart, CirrusLangs.Planning.Strategy.balanced)
-                .option(ObjectivePreset.stayAtBase, CirrusLangs.Planning.Strategy.noNewMachines)
-                .option(ObjectivePreset.quickHandcraft, CirrusLangs.Planning.Strategy.minHumanTime)
-                .option(ObjectivePreset.factoryScale, CirrusLangs.Planning.Strategy.investAutomation)
-                .option(ObjectivePreset.frugalMaterials, CirrusLangs.Planning.Strategy.minRawMaterials)
-                .option(ObjectivePreset.lowCognitive, CirrusLangs.Planning.Strategy.alternative);
-        presetChoice.value(ExecutionOverlayClientConfig.workbenchDefaultPreset())
-                .onChanged(ExecutionOverlayClientConfig::setWorkbenchDefaultPreset);
+        CirrusChoiceBoxWidget<String> presetChoice = new CirrusChoiceBoxWidget<String>(choiceWidth);
+        for (StrategyPreset sp : ChromeProfiles.availablePresets()) {
+            String key = sp.id().equals(ChromeProfiles.balancedPresetId)
+                    ? PlanningProfile.defaultPresetId
+                    : sp.id().toString();
+            presetChoice.option(key, Component.literal(sp.displayName()));
+        }
+        presetChoice.value(ExecutionOverlayClientConfig.workbenchDefaultStrategyPreset())
+                .onChanged(ExecutionOverlayClientConfig::setWorkbenchDefaultStrategyPreset);
         planner.addContent(labelRow(tr("default_preset"), presetChoice));
+
+        WorldPlanningProfileStore profileStore = WorldPlanningProfileStore.mounted()
+                .or(() -> CirrusPlanningRuntime.shared().map(CirrusPlanningRuntime::activeProfileStore))
+                .orElse(null);
+        if (profileStore != null) {
+            CirrusChoiceBoxWidget<ResourceLocation> worldProfileChoice = new CirrusChoiceBoxWidget<>(choiceWidth);
+            for (WorldPlanningProfile wp : profileStore.profiles()) {
+                worldProfileChoice.option(wp.profileId(), Component.literal(wp.displayName()));
+            }
+            worldProfileChoice.value(profileStore.activeProfileId())
+                    .onChanged(profileStore::switchActiveProfile);
+            planner.addContent(labelRow(Component.literal("World Profile"), worldProfileChoice));
+        }
         planner.addContent(
             numberRow(
                 CirrusLangs.Workbench.Settings.softBudget,
@@ -514,6 +533,10 @@ public class SettingsAndDiagnosticsWorkspace extends CompositeWidget<Widget> {
                 .label(CirrusLangs.Workbench.Settings.exportStats).onPress(this::exportDiagnostics);
         exportBtn.useStyle(flexShrink(0));
         actions.addWidget(exportBtn);
+        CirrusButtonWidget exportProfileBtn = new CirrusButtonWidget(92, rowHeight)
+                .label(Component.literal("Export Profile")).onPress(this::exportWorldProfile);
+        exportProfileBtn.useStyle(flexShrink(0));
+        actions.addWidget(exportProfileBtn);
         actions.addWidget(
             new LiveText(
                 () -> host.compiling()
@@ -535,6 +558,19 @@ public class SettingsAndDiagnosticsWorkspace extends CompositeWidget<Widget> {
     private void exportDiagnostics() {
         JsonObject root = diagnosticsJson();
         SettingsHost.Transfer transfer = host.writeDiagnostics(root);
+        host.toast(transfer.message());
+    }
+
+    private void exportWorldProfile() {
+        WorldPlanningProfileStore store = WorldPlanningProfileStore.mounted()
+                .or(() -> CirrusPlanningRuntime.shared().map(CirrusPlanningRuntime::activeProfileStore))
+                .orElseGet(WorldPlanningProfileStore::createDetached);
+        JsonElement encoded = WorldPlanningProfileStore.exportProfileJson(store.activeProfile()).result().orElse(null);
+        if (encoded == null) {
+            host.toast(Component.literal("Failed to encode active world planning profile."));
+            return;
+        }
+        SettingsHost.Transfer transfer = host.writeDiagnostics("cirrus_world_profile.json", encoded);
         host.toast(transfer.message());
     }
 

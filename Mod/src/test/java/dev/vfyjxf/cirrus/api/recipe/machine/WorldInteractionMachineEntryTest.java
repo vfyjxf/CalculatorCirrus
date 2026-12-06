@@ -1,9 +1,8 @@
 package dev.vfyjxf.cirrus.api.recipe.machine;
 
-import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
-import dev.vfyjxf.cirrus.api.planning.context.MachineReadiness;
-import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
-import dev.vfyjxf.cirrus.api.planning.graph.RawRecipeCatalogSnapshot;
+import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
+import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
 import dev.vfyjxf.cirrus.api.recipe.RecipeApi;
 import dev.vfyjxf.cirrus.api.recipe.content.constraint.MachineConstraint;
 import dev.vfyjxf.cirrus.api.recipe.database.DatabaseCategoryTree;
@@ -12,10 +11,15 @@ import dev.vfyjxf.cirrus.api.recipe.database.DatabaseKind;
 import dev.vfyjxf.cirrus.api.recipe.database.RecipeDatabaseIndex;
 import dev.vfyjxf.cirrus.api.recipe.database.RecipeDatabaseRecord;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystem;
-import dev.vfyjxf.cirrus.planning.core.cost.MachineReadinessClassifier;
-import dev.vfyjxf.cirrus.planning.core.graph.DefaultRecipeGraphCompiler;
-import dev.vfyjxf.cirrus.planning.core.graph.DefaultSystemAdmissionPolicy;
 import dev.vfyjxf.cirrus.planning.core.graph.MachineCapabilityGroups;
+import dev.vfyjxf.cirrus.planning.graph.purify.PurifiedRecipeGraph;
+import dev.vfyjxf.cirrus.planning.graph.purify.RawRecipeGraph;
+import dev.vfyjxf.cirrus.planning.graph.purify.RecipeGraphPurifier;
+import dev.vfyjxf.cirrus.planning.world.ChannelStatus;
+import dev.vfyjxf.cirrus.planning.world.PlanningInventoryView;
+import dev.vfyjxf.cirrus.planning.world.ResolvedWorldView;
+import dev.vfyjxf.cirrus.planning.world.ReusableChannel;
+import dev.vfyjxf.cirrus.planning.world.WorldPlanningProfile;
 import dev.vfyjxf.cirrus.recipe.system.WorldInteractionRecipeSystem;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.CoPilotPaint;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -32,6 +36,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -102,24 +107,61 @@ class WorldInteractionMachineEntryTest {
             true
         );
 
-        CompiledRecipeGraph emptyGraph = new DefaultRecipeGraphCompiler()
-                .compile(new RawRecipeCatalogSnapshot(1L, List.of()), new DefaultSystemAdmissionPolicy());
-        Map<MachineEntry, MachineReadiness.Classification> classified = MachineReadinessClassifier.classifyAll(
-            emptyGraph,
-            FacilitySnapshot.empty,
-            Map.of(),
-            60.0,
-            Set.of(stripping, customAltar),
-            Map.of()
+        ComponentStackKey oakLog = ComponentStackKey.ofItem(Items.OAK_LOG);
+        ComponentStackKey strippedLog = ComponentStackKey.ofItem(Items.STRIPPED_OAK_LOG);
+        ComponentStackKey star = ComponentStackKey.ofItem(Items.NETHER_STAR);
+
+        RawRecipeGraph.Builder b = RawRecipeGraph.builder(1L);
+        int oakId = b.internResource(oakLog);
+        int strippedId = b.internResource(strippedLog);
+        int starId = b.internResource(star);
+        b.addRecipe(
+            WorldInteractionRecipeSystem.strippingSystemId,
+            Optional.empty(),
+            MachineCapabilityGroups.capabilityOfMachine(stripping),
+            List.of(stripping),
+            false,
+            RecipeEvidenceTier.tierA,
+            1.0,
+            Set.of(),
+            List.of(new RawRecipeGraph.ConsumedInputSlot(Optional.empty(), new int[]{oakId}, 1L, SlotMatchMode.identity, Optional.empty())),
+            List.of(),
+            List.of(new RawRecipeGraph.OutputSlot(strippedId, 1L, 1.0f)),
+            0L,
+            0L,
+            0L,
+            false
+        );
+        b.addRecipe(
+            Namespace.ofMc("world_interaction/custom_altar"),
+            Optional.empty(),
+            MachineCapabilityGroups.capabilityOfMachine(customAltar),
+            List.of(customAltar),
+            false,
+            RecipeEvidenceTier.tierA,
+            1.0,
+            Set.of(),
+            List.of(new RawRecipeGraph.ConsumedInputSlot(Optional.empty(), new int[]{oakId}, 1L, SlotMatchMode.identity, Optional.empty())),
+            List.of(),
+            List.of(new RawRecipeGraph.OutputSlot(starId, 1L, 1.0f)),
+            0L,
+            0L,
+            0L,
+            false
         );
 
-        MachineReadiness.Classification strippingClass = classified.get(stripping);
-        MachineReadiness.Classification altarClass = classified.get(customAltar);
-        assertNotNull(strippingClass);
-        assertNotNull(altarClass);
-        assertEquals(MachineReadiness.owned, strippingClass.readiness());
-        assertEquals(0.0, strippingClass.buildCostSeconds());
-        assertEquals(MachineReadiness.heavyInvestment, altarClass.readiness());
+        PurifiedRecipeGraph purified = RecipeGraphPurifier.defaults().run(b.build());
+        ResolvedWorldView world = ResolvedWorldView.resolve(purified, WorldPlanningProfile.defaults(), PlanningInventoryView.empty);
+
+        ChannelStatus strippingStatus = world.channelStatus(
+            new ReusableChannel.MachineChannelKey(MachineCapabilityGroups.capabilityOfMachine(stripping))
+        ).orElseThrow();
+        ChannelStatus altarStatus = world.channelStatus(
+            new ReusableChannel.MachineChannelKey(MachineCapabilityGroups.capabilityOfMachine(customAltar))
+        ).orElseThrow();
+
+        assertTrue(strippingStatus.isOwned(), "Non-provisioning world interaction must be Owned at Tier 0");
+        assertTrue(altarStatus instanceof ChannelStatus.Unbootstrappable, "Provisioning uncraftable altar must be Unbootstrappable");
     }
 
     @Test

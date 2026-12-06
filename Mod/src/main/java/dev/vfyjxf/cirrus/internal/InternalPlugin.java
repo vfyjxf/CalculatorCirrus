@@ -241,6 +241,7 @@ public class InternalPlugin implements CirrusPlugin, ModPlugin {
         register.registerProjectionEffect(BuiltinProjectionEffects.heuristicDiscovery);
         register.registerProjectionEffect(BuiltinProjectionEffects.fluidContainerUnpack);
         register.registerProjectionEffect(BuiltinProjectionEffects.fluidContainerReturnFold);
+        register.registerProjectionEffect(BuiltinProjectionEffects.conservedSelfLoopToCatalyst);
         register.registerProjectionEffect(BuiltinProjectionEffects.nonConsumedCatalyst);
         register.registerProjectionEffect(BuiltinProjectionEffects.durabilityCost);
         register.registerProjectionEffect(BuiltinProjectionEffects.poweredToolCost);

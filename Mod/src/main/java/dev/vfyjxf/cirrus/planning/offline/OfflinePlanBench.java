@@ -35,11 +35,14 @@ import dev.vfyjxf.cirrus.api.planning.service.PlanningStatus;
 import dev.vfyjxf.cirrus.planning.adapter.DropReason;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
 import dev.vfyjxf.cirrus.planning.core.cost.DefaultAcquisitionOracle;
-import dev.vfyjxf.cirrus.planning.core.cost.DefaultCostMetadataProvider;
-import dev.vfyjxf.cirrus.planning.core.graph.DefaultRecipeGraphCompiler;
 import dev.vfyjxf.cirrus.planning.core.graph.MachineCapabilityGroups;
 import dev.vfyjxf.cirrus.planning.core.human.DefaultHumanGuidanceView;
-import dev.vfyjxf.cirrus.planning.core.service.DefaultPlanningService;
+import dev.vfyjxf.cirrus.planning.engine.CirrusPlanningService;
+import dev.vfyjxf.cirrus.planning.graph.purify.PurifiedCompiledGraphView;
+import dev.vfyjxf.cirrus.planning.graph.purify.PurifiedRecipeGraph;
+import dev.vfyjxf.cirrus.planning.graph.purify.RawRecipeGraph;
+import dev.vfyjxf.cirrus.planning.graph.purify.RecipeGraphPurifier;
+import dev.vfyjxf.cirrus.planning.world.WorldPlanningProfileStore;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import org.jspecify.annotations.Nullable;
 
@@ -207,8 +210,9 @@ public final class OfflinePlanBench {
                     : loader.loadFromDirectory(Objects.requireNonNull(cfg.exportDir()), pack, cfg.runClassifier());
             long t1 = System.nanoTime();
 
-            DefaultRecipeGraphCompiler compiler = new DefaultRecipeGraphCompiler();
-            CompiledRecipeGraph graph = compiler.compile(loaded.snapshot(), loaded.policy());
+            RawRecipeGraph layer0 = RawRecipeGraph.fromCatalog(loaded.snapshot(), loaded.policy());
+            PurifiedRecipeGraph purified = RecipeGraphPurifier.defaults().run(layer0);
+            CompiledRecipeGraph graph = PurifiedCompiledGraphView.of(purified, loaded.policy());
             long t2 = System.nanoTime();
 
             long loadMs = (t1 - t0) / 1_000_000L;
@@ -230,9 +234,12 @@ public final class OfflinePlanBench {
 
             if (!cfg.compileOnly()) {
                 List<TargetDemand> targets = selectTargets(cfg, graph);
-                DefaultPlanningService service = new DefaultPlanningService(
+                CirrusPlanningService service = new CirrusPlanningService(
+                    purified,
                     graph,
-                    DefaultCostMetadataProvider.instance
+                    WorldPlanningProfileStore.createDetached(),
+                    null,
+                    null
                 );
                 DefaultAcquisitionOracle oracle = new DefaultAcquisitionOracle(graph);
                 FacilitySnapshot defaultFac = defaultBenchFacilities();

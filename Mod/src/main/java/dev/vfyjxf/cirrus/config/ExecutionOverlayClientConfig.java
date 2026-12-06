@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.config;
 
 import dev.vfyjxf.cirrus.CirrusConstants;
-import dev.vfyjxf.cirrus.api.planning.cost.ObjectivePreset;
+import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.api.recipe.execution.ExecutionObservedStockPolicy;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.workbench.settings.ProgressionPreset;
@@ -40,7 +40,7 @@ public final class ExecutionOverlayClientConfig {
     public static final boolean workbenchReducedMotionDefault = false;
     public static final DagLayoutMode workbenchDefaultDagLayoutDefault = DagLayoutMode.horizontalLr;
     public static final DagEdgeStyle workbenchDefaultDagEdgeStyleDefault = DagEdgeStyle.orthogonal;
-    public static final ObjectivePreset workbenchDefaultPresetDefault = ObjectivePreset.autoSmart;
+    public static final String workbenchDefaultStrategyPresetDefault = PlanningProfile.defaultPresetId;
     public static final int workbenchSoftBudgetMsDefault = 80;
     public static final int workbenchSoftBudgetMsMin = 20;
     public static final int workbenchSoftBudgetMsMax = 2000;
@@ -88,7 +88,7 @@ public final class ExecutionOverlayClientConfig {
     private static final ModConfigSpec.BooleanValue workbenchReducedMotionValue;
     private static final ModConfigSpec.EnumValue<DagLayoutMode> workbenchDefaultDagLayoutValue;
     private static final ModConfigSpec.EnumValue<DagEdgeStyle> workbenchDefaultDagEdgeStyleValue;
-    private static final ModConfigSpec.EnumValue<ObjectivePreset> workbenchDefaultPresetValue;
+    private static final ModConfigSpec.ConfigValue<String> workbenchDefaultStrategyPresetValue;
     private static final ModConfigSpec.IntValue workbenchSoftBudgetMsValue;
     private static final ModConfigSpec.IntValue workbenchHardBudgetMsValue;
     private static final ModConfigSpec.BooleanValue workbenchDefaultPersistWorldValue;
@@ -123,7 +123,7 @@ public final class ExecutionOverlayClientConfig {
     private static volatile DagLayoutMode workbenchDefaultDagLayout = workbenchDefaultDagLayoutDefault;
     private static volatile DagEdgeStyle workbenchDefaultDagEdgeStyle = workbenchDefaultDagEdgeStyleDefault;
     private static volatile int workbenchDefaultDagEdgeStyleVersion = 0;
-    private static volatile ObjectivePreset workbenchDefaultPreset = workbenchDefaultPresetDefault;
+    private static volatile String workbenchDefaultStrategyPreset = workbenchDefaultStrategyPresetDefault;
     private static volatile int workbenchSoftBudgetMs = workbenchSoftBudgetMsDefault;
     private static volatile int workbenchHardBudgetMs = workbenchHardBudgetMsDefault;
     private static volatile boolean workbenchDefaultPersistWorld = workbenchDefaultPersistWorldDefault;
@@ -206,8 +206,9 @@ public final class ExecutionOverlayClientConfig {
         workbenchDefaultDagEdgeStyleValue = builder
                 .comment("Default DAG edge routing style (orthogonal, straight, or curved).")
                 .defineEnum("workbench_default_dag_edge_style", workbenchDefaultDagEdgeStyleDefault);
-        workbenchDefaultPresetValue = builder.comment("Default objective preset for new planning requests.")
-                .defineEnum("workbench_default_preset", workbenchDefaultPresetDefault);
+        workbenchDefaultStrategyPresetValue = builder
+                .comment("Default composable strategy preset ID for new planning sessions ('balanced' or a custom preset ID).")
+                .define("workbench_default_strategy_preset", workbenchDefaultStrategyPresetDefault);
         workbenchSoftBudgetMsValue = builder.comment("Interactive soft planning budget in milliseconds.").defineInRange(
             "workbench_soft_budget_ms",
             workbenchSoftBudgetMsDefault,
@@ -453,14 +454,17 @@ public final class ExecutionOverlayClientConfig {
         workbenchDefaultDagEdgeStyleValue.save();
     }
 
-    public static ObjectivePreset workbenchDefaultPreset() {
-        return workbenchDefaultPreset;
+    public static String workbenchDefaultStrategyPreset() {
+        return workbenchDefaultStrategyPreset;
     }
 
-    public static void setWorkbenchDefaultPreset(ObjectivePreset preset) {
-        workbenchDefaultPreset = preset == null ? workbenchDefaultPresetDefault : preset;
-        workbenchDefaultPresetValue.set(workbenchDefaultPreset);
-        workbenchDefaultPresetValue.save();
+    public static void setWorkbenchDefaultStrategyPreset(String presetId) {
+        String normalized = presetId == null || presetId.isBlank()
+                ? workbenchDefaultStrategyPresetDefault
+                : presetId.trim();
+        workbenchDefaultStrategyPreset = normalized;
+        workbenchDefaultStrategyPresetValue.set(normalized);
+        workbenchDefaultStrategyPresetValue.save();
     }
 
     public static int workbenchSoftBudgetMs() {
@@ -671,7 +675,10 @@ public final class ExecutionOverlayClientConfig {
             workbenchDefaultDagEdgeStyle = loadedEdgeStyle;
             workbenchDefaultDagEdgeStyleVersion++;
         }
-        workbenchDefaultPreset = workbenchDefaultPresetValue.get();
+        String loadedPreset = workbenchDefaultStrategyPresetValue.get();
+        workbenchDefaultStrategyPreset = loadedPreset == null || loadedPreset.isBlank()
+                ? workbenchDefaultStrategyPresetDefault
+                : loadedPreset.trim();
         workbenchSoftBudgetMs = Math
                 .max(workbenchSoftBudgetMsMin, Math.min(workbenchSoftBudgetMsMax, workbenchSoftBudgetMsValue.get()));
         workbenchHardBudgetMs = Math

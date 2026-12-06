@@ -2,6 +2,9 @@ package dev.vfyjxf.cirrus.ui.workbench.chrome;
 
 import dev.vfyjxf.cirrus.api.planning.cost.CostWeights;
 import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
+import dev.vfyjxf.cirrus.planning.world.StrategyConfig;
+import dev.vfyjxf.cirrus.planning.world.StrategyConfig.StrategyPreset;
+import dev.vfyjxf.cirrus.planning.world.StrategyConfig.ThroughputConfig;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
@@ -36,7 +39,7 @@ import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.sizeOf;
  */
 public class ProfileWeightsPopoverWidget extends WidgetGroup<Widget> {
     public static final float width = 260f;
-    public static final float height = 220f;
+    public static final float height = 278f;
     public static final int axes = ChromeProfiles.weightAxes;
     public static final double sliderMin = 0.0;
     public static final double sliderMax = 2.0;
@@ -50,9 +53,11 @@ public class ProfileWeightsPopoverWidget extends WidgetGroup<Widget> {
     public static final int sliderLeft = pad + labelWidth + 4;
     public static final int sliderWidth = 148;
     public static final int sliderHeight = 12;
-    public static final int footerTop = 186;
+    public static final int togglesTop = 156;
+    public static final int toggleRowHeight = 16;
+    public static final int footerTop = 248;
     public static final int footerHeight = 20;
-    public static final int buttonWidth = 100;
+    public static final int buttonWidth = 76;
     public static final long outsideClickGraceMillis = 120L;
 
     private final WorkbenchShellContext shellContext;
@@ -61,6 +66,14 @@ public class ProfileWeightsPopoverWidget extends WidgetGroup<Widget> {
     private final boolean[] touched = new boolean[axes];
     private final AtomicBoolean pendingRefresh = new AtomicBoolean(false);
     private final Runnable contextListener = this::scheduleRefresh;
+
+    private boolean allowBuildNewChannels = true;
+    private boolean allowExoticTransmutation;
+    private boolean allowStockWakeupOverlays = true;
+    private double closeCostRatioThreshold = StrategyConfig.balanced.closeCostRatioThreshold();
+    private int maxCutRounds = StrategyConfig.balanced.maxCutRounds();
+    private long softTimeLimitMs = StrategyConfig.balanced.softTimeLimitMs();
+    private @Nullable ThroughputConfig throughputConfig;
 
     private boolean open;
     private boolean dirty;
@@ -114,6 +127,29 @@ public class ProfileWeightsPopoverWidget extends WidgetGroup<Widget> {
                 return EventDispatch.pass;
             }
             var local = input.mouseRelative(this);
+            if (contains(toggleRect(0), local.x(), local.y())) {
+                allowBuildNewChannels = !allowBuildNewChannels;
+                dirty = true;
+                clickContext.consume();
+                return EventDispatch.consumed;
+            }
+            if (contains(toggleRect(1), local.x(), local.y())) {
+                allowExoticTransmutation = !allowExoticTransmutation;
+                dirty = true;
+                clickContext.consume();
+                return EventDispatch.consumed;
+            }
+            if (contains(toggleRect(2), local.x(), local.y())) {
+                allowStockWakeupOverlays = !allowStockWakeupOverlays;
+                dirty = true;
+                clickContext.consume();
+                return EventDispatch.consumed;
+            }
+            if (contains(savePresetRect(), local.x(), local.y())) {
+                saveCustomPreset("Custom");
+                clickContext.consume();
+                return EventDispatch.consumed;
+            }
             if (contains(resetRect(), local.x(), local.y())) {
                 reset();
                 clickContext.consume();
@@ -177,14 +213,23 @@ public class ProfileWeightsPopoverWidget extends WidgetGroup<Widget> {
     }
 
     public void refresh() {
-        refresh(shellContext.activeSnapshot().profile().weights());
+        PlanningProfile prof = activeProfile();
+        StrategyConfig s = prof.strategy();
+        this.allowBuildNewChannels = s.allowBuildNewChannels();
+        this.allowExoticTransmutation = s.allowExoticTransmutation();
+        this.allowStockWakeupOverlays = s.allowStockWakeupOverlays();
+        this.closeCostRatioThreshold = s.closeCostRatioThreshold();
+        this.maxCutRounds = s.maxCutRounds();
+        this.softTimeLimitMs = s.softTimeLimitMs();
+        this.throughputConfig = s.throughputConfig().orElse(null);
+        refresh(prof.weights());
     }
 
     /**
      * Reloads the five sliders from the given weights; a raw value beyond a slider's range is kept until the user touches that axis.
      */
     public void refresh(CostWeights weights) {
-        CostWeights source = weights == null ? CostWeights.forPreset(activeProfile().preset()) : weights;
+        CostWeights source = weights == null ? CostWeights.balanced : weights;
         dirty = false;
         refreshing = true;
         try {
@@ -202,6 +247,79 @@ public class ProfileWeightsPopoverWidget extends WidgetGroup<Widget> {
         refresh();
     }
 
+    public boolean allowBuildNewChannels() {
+        return allowBuildNewChannels;
+    }
+
+    public void setAllowBuildNewChannels(boolean allow) {
+        this.allowBuildNewChannels = allow;
+        this.dirty = true;
+    }
+
+    public boolean allowExoticTransmutation() {
+        return allowExoticTransmutation;
+    }
+
+    public void setAllowExoticTransmutation(boolean allow) {
+        this.allowExoticTransmutation = allow;
+        this.dirty = true;
+    }
+
+    public boolean allowStockWakeupOverlays() {
+        return allowStockWakeupOverlays;
+    }
+
+    public void setAllowStockWakeupOverlays(boolean allow) {
+        this.allowStockWakeupOverlays = allow;
+        this.dirty = true;
+    }
+
+    public double closeCostRatioThreshold() {
+        return closeCostRatioThreshold;
+    }
+
+    public void setCloseCostRatioThreshold(double threshold) {
+        if (Double.isFinite(threshold)) {
+            this.closeCostRatioThreshold = Math.max(0.0, Math.min(1.0, threshold));
+            this.dirty = true;
+        }
+    }
+
+    public @Nullable ThroughputConfig throughputConfig() {
+        return throughputConfig;
+    }
+
+    public void setThroughputConfig(@Nullable ThroughputConfig config) {
+        this.throughputConfig = config;
+        this.dirty = true;
+    }
+
+    public StrategyConfig buildStrategyConfig() {
+        return StrategyConfig.builder()
+                .allowBuildNewChannels(allowBuildNewChannels)
+                .materialWeight(Math.max(0.05, values[3]))
+                .newChannelSetupWeight(Math.max(0.05, values[2]))
+                .stepWeight(Math.max(0.05, values[4]))
+                .closeCostRatioThreshold(closeCostRatioThreshold)
+                .maxCutRounds(maxCutRounds)
+                .softTimeLimitMs(softTimeLimitMs)
+                .allowExoticTransmutation(allowExoticTransmutation)
+                .allowStockWakeupOverlays(allowStockWakeupOverlays)
+                .throughputConfig(throughputConfig)
+                .build();
+    }
+
+    public StrategyPreset saveCustomPreset(String presetName) {
+        StrategyConfig cfg = buildStrategyConfig();
+        StrategyPreset saved = ChromeProfiles.saveCustomPreset(presetName, cfg);
+        PlannerWorkbenchController controller = shellContext.activeController();
+        if (controller != null) {
+            dirty = false;
+            controller.setProfile(ChromeProfiles.forStrategyPreset(saved, activeProfile()));
+        }
+        return saved;
+    }
+
     public boolean apply() {
         PlannerWorkbenchController controller = shellContext.activeController();
         if (controller == null) {
@@ -215,12 +333,16 @@ public class ProfileWeightsPopoverWidget extends WidgetGroup<Widget> {
 
     public PlanningProfile buildProfile() {
         PlanningProfile current = activeProfile();
+        StrategyConfig cfg = buildStrategyConfig();
         return new PlanningProfile(
             current.profileId(),
-            current.preset(),
+            current.presetName(),
+            cfg,
             currentWeights(),
-            current.diversityThreshold(),
-            current.maxMachineRecursionDepth()
+            current.modifiers(),
+            cfg.closeCostRatioThreshold(),
+            cfg.allowBuildNewChannels() ? Math.max(1, current.maxMachineRecursionDepth()) : 0,
+            current.retainWorkingSeed()
         );
     }
 
@@ -377,8 +499,16 @@ public class ProfileWeightsPopoverWidget extends WidgetGroup<Widget> {
         );
     }
 
+    public Rect toggleRect(int index) {
+        return new Rect(pad, togglesTop + index * toggleRowHeight, (int) width - pad * 2, toggleRowHeight - 2);
+    }
+
     public Rect resetRect() {
         return new Rect(pad, footerTop, buttonWidth, footerHeight);
+    }
+
+    public Rect savePresetRect() {
+        return new Rect(pad + buttonWidth + 8, footerTop, buttonWidth, footerHeight);
     }
 
     public Rect applyRect() {
@@ -452,6 +582,9 @@ public class ProfileWeightsPopoverWidget extends WidgetGroup<Widget> {
                 axisOverflowsSlider(axis) ? palette.costK() : palette.textSecondary()
             );
         }
+        renderToggleRow(canvas, palette, toggleRect(0), "Allow New Machines / Channels", allowBuildNewChannels, mouseX, mouseY);
+        renderToggleRow(canvas, palette, toggleRect(1), "Enable Exotic / Shop Routes", allowExoticTransmutation, mouseX, mouseY);
+        renderToggleRow(canvas, palette, toggleRect(2), "Enable Stock-Wakeup Recycling", allowStockWakeupOverlays, mouseX, mouseY);
         renderButton(
             canvas,
             palette,
@@ -464,11 +597,49 @@ public class ProfileWeightsPopoverWidget extends WidgetGroup<Widget> {
         renderButton(
             canvas,
             palette,
+            savePresetRect(),
+            Component.literal("Save Preset"),
+            mouseX,
+            mouseY,
+            false
+        );
+        renderButton(
+            canvas,
+            palette,
             applyRect(),
             CirrusLangs.Calculator.Rules.actionApply.get(),
             mouseX,
             mouseY,
             true
+        );
+    }
+
+    private void renderToggleRow(
+        SceneCanvas canvas,
+        CirrusPalette palette,
+        Rect rect,
+        String label,
+        boolean checked,
+        int mouseX,
+        int mouseY
+    ) {
+        boolean hovered = ChromeText.hit(mouseX, mouseY, rect.x(), rect.y(), rect.width(), rect.height());
+        if (hovered) {
+            canvas.fill(rect.x(), rect.y(), rect.width(), rect.height(), palette.cardSurfaceHover());
+        }
+        int box = 9;
+        int boxY = rect.y() + Math.max(0, (rect.height() - box) / 2);
+        canvas.strokeRect(rect.x() + 2, boxY, box, box, checked ? palette.focusRing() : palette.hairlineBorder(), 1);
+        if (checked) {
+            canvas.fill(rect.x() + 4, boxY + 2, box - 4, box - 4, palette.focusRing());
+        }
+        ChromeText.drawFitted(
+            canvas,
+            Component.literal(label),
+            rect.x() + box + 7,
+            ChromeText.centeredY(rect.y(), rect.height(), canvas),
+            Math.max(16, rect.width() - box - 10),
+            palette.textPrimary()
         );
     }
 

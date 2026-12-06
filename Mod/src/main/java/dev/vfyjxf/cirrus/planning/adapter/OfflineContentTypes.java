@@ -6,6 +6,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.mojang.serialization.Codec;
+import com.mojang.serialization.codecs.RecordCodecBuilder;
 import dev.vfyjxf.cirrus.api.content.MatchStrategy;
 import dev.vfyjxf.cirrus.api.content.type.ContentType;
 import dev.vfyjxf.cirrus.api.content.type.StackType;
@@ -15,6 +16,10 @@ import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.planning.model.PlanningTagKeys;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
+import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
+import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
+import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
+import dev.vfyjxf.cirrus.api.recipe.content.StackContent;
 import dev.vfyjxf.cirrus.api.recipe.content.constraint.MachineConstraint;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.machine.StackMachineEntry;
@@ -38,8 +43,10 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Lightweight Cirrus {@link ContentType} / {@link StackType} implementation for offline exported JSON catalogs
- * and headless synthetic benchmarks, producing real {@link ContentStack}, {@link ComponentStackKey},
- * {@link TagKey}, and {@link MachineEntry} instances without requiring a running Minecraft registry.
+ * and headless synthetic benchmarks/tests, producing real strongly-typed {@link ContentStack},
+ * {@link ComponentStackKey}, {@link StackContent}, {@link TagKey}, and {@link MachineEntry} instances
+ * (with full component identity, wildcard stripping, and Mojang {@link Codec} round-trip support)
+ * without requiring a running Minecraft registry.
  */
 public final class OfflineContentTypes {
 
@@ -49,41 +56,65 @@ public final class OfflineContentTypes {
     private static final Gson compactGson = new GsonBuilder().disableHtmlEscaping().create();
 
     private static final ConcurrentHashMap<Namespace, OfflineStackType> stackTypesByContentType = new ConcurrentHashMap<>();
-    private static final ConcurrentHashMap<String, ComponentStackKey> bareKeyCache = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<Namespace, OfflineStackType> stackTypesByStackTypeId = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<BareCacheKey, ComponentStackKey> bareKeyCache = new ConcurrentHashMap<>();
+
+    private record BareCacheKey(Namespace contentTypeId, ResourceLocation location) {}
 
     private OfflineContentTypes() {}
 
     public record OfflineContent(
         Namespace contentTypeId,
         ResourceLocation location,
-        String rawId,
-        @Nullable String canonicalComponents
+        boolean empty
     ) {
-        public OfflineContent bare() {
-            return canonicalComponents == null ? this : new OfflineContent(contentTypeId, location, rawId, null);
+        public OfflineContent(Namespace contentTypeId, ResourceLocation location) {
+            this(contentTypeId, location, false);
         }
 
         public boolean isEmpty() {
-            return rawId.isEmpty();
+            return empty;
         }
     }
 
-    public record OfflineStack(OfflineContent content, long amount) {
+    public record OfflineStack(
+        OfflineContent content,
+        long amount,
+        @Nullable String canonicalComponents
+    ) {
         public static final OfflineStack empty = new OfflineStack(
-            new OfflineContent(itemContentType, ResourceLocation.fromNamespaceAndPath("minecraft", "air"), "", null),
-            0L
+            new OfflineContent(itemContentType, ResourceLocation.fromNamespaceAndPath("minecraft", "air"), true),
+            0L,
+            null
         );
+
+        public OfflineStack(OfflineContent content, long amount) {
+            this(content, amount, null);
+        }
 
         public boolean isEmpty() {
             return amount <= 0L || content.isEmpty();
+        }
+
+        public boolean hasComponents() {
+            return canonicalComponents != null;
+        }
+
+        public OfflineStack withoutComponents() {
+            return canonicalComponents == null ? this : new OfflineStack(content, amount, null);
         }
     }
 
     public static final class OfflineContentType implements ContentType<OfflineContent> {
         private final Namespace typeId;
+        private final Codec<OfflineContent> codec;
 
         OfflineContentType(Namespace typeId) {
             this.typeId = Objects.requireNonNull(typeId, "typeId");
+            this.codec = ResourceLocation.CODEC.xmap(
+                loc -> new OfflineContent(this.typeId, loc),
+                OfflineContent::location
+            );
         }
 
         @Override
@@ -103,10 +134,7 @@ public final class OfflineContentTypes {
 
         @Override
         public @Nullable ResourceLocation getLocation(OfflineContent value) {
-            if (value == null) return null;
-            // When canonicalComponents is attached, return null so ComponentStackKey.canonicalKey/displayId
-            // uses asString(value) which deterministically includes the component payload.
-            return value.canonicalComponents() == null ? value.location() : null;
+            return value == null || value.isEmpty() ? null : value.location();
         }
 
         @Override
@@ -130,16 +158,13 @@ public final class OfflineContentTypes {
         }
 
         @Override
-        public @Nullable Codec<OfflineContent> contentCodec() {
-            return null;
+        public Codec<OfflineContent> contentCodec() {
+            return codec;
         }
 
         @Override
         public String asString(OfflineContent value) {
-            if (value == null) return "";
-            return value.canonicalComponents() == null
-                    ? value.rawId()
-                    : value.rawId() + "|" + value.canonicalComponents();
+            return value == null || value.isEmpty() ? "" : value.location().toString();
         }
     }
 
@@ -147,11 +172,24 @@ public final class OfflineContentTypes {
         private final Namespace stackTypeId;
         private final OfflineContentType contentType;
         private final long unitQuantity;
+        private final Codec<OfflineStack> codec;
 
         OfflineStackType(Namespace contentTypeId) {
             this.contentType = new OfflineContentType(contentTypeId);
             this.stackTypeId = Namespace.of(contentTypeId.root(), contentTypeId.path() + "_stack");
             this.unitQuantity = fluidContentType.equals(contentTypeId) ? 1000L : 1L;
+            this.codec = RecordCodecBuilder.create(
+                inst -> inst.group(
+                    ResourceLocation.CODEC.fieldOf("id").forGetter(s -> s.content().location()),
+                    Codec.LONG.optionalFieldOf("amount", this.unitQuantity).forGetter(OfflineStack::amount),
+                    Codec.STRING.optionalFieldOf("components").forGetter(s -> Optional.ofNullable(s.canonicalComponents()))
+                ).apply(
+                    inst,
+                    (id, amt, comp) -> amt <= 0L
+                            ? OfflineStack.empty
+                            : new OfflineStack(new OfflineContent(contentTypeId, id), amt, comp.orElse(null))
+                )
+            );
         }
 
         @Override
@@ -196,7 +234,17 @@ public final class OfflineContentTypes {
 
         @Override
         public boolean supportComponents() {
-            return false;
+            return true;
+        }
+
+        @Override
+        public boolean hasComponents(OfflineStack stack) {
+            return stack != null && stack.hasComponents();
+        }
+
+        @Override
+        public @Nullable String customComponentsKey(OfflineStack stack) {
+            return stack == null ? null : stack.canonicalComponents();
         }
 
         @Override
@@ -220,8 +268,8 @@ public final class OfflineContentTypes {
         }
 
         @Override
-        public @Nullable Codec<OfflineStack> stackCodec() {
-            return null;
+        public Codec<OfflineStack> stackCodec() {
+            return codec;
         }
 
         @Override
@@ -240,7 +288,10 @@ public final class OfflineContentTypes {
             VariantType<OfflineContent, OfflineStack> variantType,
             MatchStrategy strategy
         ) {
-            if (!Objects.equals(stack1.content(), stack2.content())) {
+            if (strategy.withIdentity() && !Objects.equals(stack1.content(), stack2.content())) {
+                return false;
+            }
+            if (strategy.withComponent() && !Objects.equals(stack1.canonicalComponents(), stack2.canonicalComponents())) {
                 return false;
             }
             return !strategy.withAmount() || stack1.amount() == stack2.amount();
@@ -248,7 +299,7 @@ public final class OfflineContentTypes {
 
         @Override
         public long mergeDiff(OfflineStack stack1, OfflineStack stack2, MatchStrategy strategy) {
-            if (!Objects.equals(stack1.content(), stack2.content())) {
+            if (!matches(stack1, stack2, VariantType.fallback(this), MatchStrategy.identityAndComponent)) {
                 return 0L;
             }
             return stack1.amount() - stack2.amount();
@@ -261,33 +312,194 @@ public final class OfflineContentTypes {
 
         @Override
         public OfflineStack copyWithAmount(OfflineStack stack, long amount) {
-            return amount <= 0L ? OfflineStack.empty : new OfflineStack(stack.content(), amount);
+            return amount <= 0L || stack.isEmpty()
+                    ? OfflineStack.empty
+                    : new OfflineStack(stack.content(), amount, stack.canonicalComponents());
         }
 
         @Override
         public OfflineStack normalize(OfflineStack stack) {
-            return stack.isEmpty() ? OfflineStack.empty : new OfflineStack(stack.content(), unitQuantity);
+            return stack.isEmpty()
+                    ? OfflineStack.empty
+                    : new OfflineStack(stack.content(), unitQuantity, stack.canonicalComponents());
         }
 
         @Override
         public OfflineStack wildcard(OfflineStack stack) {
-            return stack.isEmpty() ? OfflineStack.empty : new OfflineStack(stack.content().bare(), stack.amount());
+            return stack.isEmpty() ? OfflineStack.empty : stack.withoutComponents();
         }
 
         @Override
         public OfflineStack fromStack(OfflineStack stack, long amount, DataComponentPatch componentPatch) {
-            return amount <= 0L || stack.isEmpty() ? OfflineStack.empty : new OfflineStack(stack.content(), amount);
+            return amount <= 0L || stack.isEmpty()
+                    ? OfflineStack.empty
+                    : new OfflineStack(stack.content(), amount, stack.canonicalComponents());
         }
 
         @Override
         public OfflineStack fromContent(OfflineContent content, long amount, DataComponentPatch componentPatch) {
-            return amount <= 0L || content.isEmpty() ? OfflineStack.empty : new OfflineStack(content, amount);
+            return amount <= 0L || content.isEmpty() ? OfflineStack.empty : new OfflineStack(content, amount, null);
         }
     }
 
     public static OfflineStackType stackTypeFor(Namespace contentTypeId) {
-        return stackTypesByContentType.computeIfAbsent(contentTypeId, OfflineStackType::new);
+        Objects.requireNonNull(contentTypeId, "contentTypeId");
+        return stackTypesByContentType.computeIfAbsent(contentTypeId, ct -> {
+            OfflineStackType created = new OfflineStackType(ct);
+            stackTypesByStackTypeId.putIfAbsent(created.typeId(), created);
+            return created;
+        });
     }
+
+    public static @Nullable OfflineStackType findStackType(Namespace stackTypeId) {
+        Objects.requireNonNull(stackTypeId, "stackTypeId");
+        OfflineStackType existing = stackTypesByStackTypeId.get(stackTypeId);
+        if (existing != null) {
+            return existing;
+        }
+        String path = stackTypeId.path();
+        if (path.endsWith("_stack") && path.length() > "_stack".length()) {
+            Namespace contentTypeId = Namespace.of(
+                stackTypeId.root(),
+                path.substring(0, path.length() - "_stack".length())
+            );
+            return stackTypeFor(contentTypeId);
+        }
+        return null;
+    }
+
+    //region strongly-typed ResourceLocation factories
+
+    public static ComponentStackKey item(ResourceLocation id) {
+        return bare(itemContentType, id);
+    }
+
+    public static ComponentStackKey item(String namespace, String path) {
+        return item(ResourceLocation.fromNamespaceAndPath(namespace, path));
+    }
+
+    public static ComponentStackKey fluid(ResourceLocation id) {
+        return bare(fluidContentType, id);
+    }
+
+    public static ComponentStackKey fluid(String namespace, String path) {
+        return fluid(ResourceLocation.fromNamespaceAndPath(namespace, path));
+    }
+
+    public static ComponentStackKey bare(Namespace contentTypeId, ResourceLocation id) {
+        Objects.requireNonNull(contentTypeId, "contentTypeId");
+        Objects.requireNonNull(id, "id");
+        BareCacheKey cacheKey = new BareCacheKey(contentTypeId, id);
+        return bareKeyCache.computeIfAbsent(cacheKey, k -> buildKey(k.contentTypeId(), k.location(), null));
+    }
+
+    public static ComponentStackKey withCanonicalComponents(
+        Namespace contentTypeId,
+        ResourceLocation id,
+        @Nullable String canonicalComponents
+    ) {
+        Objects.requireNonNull(contentTypeId, "contentTypeId");
+        Objects.requireNonNull(id, "id");
+        if (canonicalComponents == null || canonicalComponents.isBlank() || "{}".equals(canonicalComponents)) {
+            return bare(contentTypeId, id);
+        }
+        return buildKey(contentTypeId, id, canonicalComponents);
+    }
+
+    public static ComponentStackKey withComponents(
+        Namespace contentTypeId,
+        ResourceLocation id,
+        @Nullable JsonElement components
+    ) {
+        Objects.requireNonNull(contentTypeId, "contentTypeId");
+        Objects.requireNonNull(id, "id");
+        if (components == null
+                || components.isJsonNull()
+                || (components.isJsonObject() && components.getAsJsonObject().isEmpty())) {
+            return bare(contentTypeId, id);
+        }
+        String canonical = canonicalizeJson(components);
+        if (canonical.isEmpty() || "{}".equals(canonical) || "null".equals(canonical)) {
+            return bare(contentTypeId, id);
+        }
+        return buildKey(contentTypeId, id, canonical);
+    }
+
+    public static ComponentStackKey itemWithComponents(ResourceLocation id, String canonicalComponents) {
+        return withCanonicalComponents(itemContentType, id, canonicalComponents);
+    }
+
+    public static ContentStack<OfflineContent, OfflineStack> itemStack(ResourceLocation id, long amount) {
+        return stackOf(item(id), amount);
+    }
+
+    public static ContentStack<OfflineContent, OfflineStack> fluidStack(ResourceLocation id, long amount) {
+        return stackOf(fluid(id), amount);
+    }
+
+    @SuppressWarnings("unchecked")
+    public static ContentStack<OfflineContent, OfflineStack> stackOf(ComponentStackKey key, long amount) {
+        Objects.requireNonNull(key, "key");
+        return (ContentStack<OfflineContent, OfflineStack>) key.toStack(amount);
+    }
+
+    public static StackContent<OfflineContent, OfflineStack> inputStack(ResourceLocation id, long amount) {
+        return inputStack(item(id), amount, RecipeContent.MAX_CHANCE);
+    }
+
+    public static StackContent<OfflineContent, OfflineStack> inputStack(ComponentStackKey key, long amount) {
+        return inputStack(key, amount, RecipeContent.MAX_CHANCE);
+    }
+
+    @SuppressWarnings("unchecked")
+    public static StackContent<OfflineContent, OfflineStack> inputStack(
+        ComponentStackKey key,
+        long amount,
+        float chance
+    ) {
+        return (StackContent<OfflineContent, OfflineStack>) InputContent.fromStack(stackOf(key, amount), chance);
+    }
+
+    public static StackContent<OfflineContent, OfflineStack> outputStack(ResourceLocation id, long amount) {
+        return outputStack(item(id), amount, RecipeContent.MAX_CHANCE);
+    }
+
+    public static StackContent<OfflineContent, OfflineStack> outputStack(
+        ComponentStackKey key,
+        long amount,
+        float chance
+    ) {
+        @SuppressWarnings("unchecked")
+        StackContent<OfflineContent, OfflineStack> out = (StackContent<OfflineContent, OfflineStack>) OutputContent
+                .fromStack(stackOf(key, amount), chance);
+        return out;
+    }
+
+    public static MachineEntry machine(ResourceLocation id) {
+        return machine(item(id));
+    }
+
+    public static MachineEntry machine(ComponentStackKey key) {
+        Objects.requireNonNull(key, "key");
+        return new StackMachineEntry(key.stack(), MachineConstraint.empty);
+    }
+
+    public static TagKey<?> tagFor(Namespace contentTypeId, ResourceLocation tagLocation) {
+        Objects.requireNonNull(contentTypeId, "contentTypeId");
+        Objects.requireNonNull(tagLocation, "tagLocation");
+        if (fluidContentType.equals(contentTypeId)) {
+            return PlanningTagKeys.fluidTag(tagLocation);
+        }
+        if (itemContentType.equals(contentTypeId)) {
+            return PlanningTagKeys.itemTag(tagLocation);
+        }
+        ResourceLocation regLoc = ResourceLocation.tryParse(contentTypeId.toString());
+        return regLoc != null ? PlanningTagKeys.createUntyped(regLoc, tagLocation) : PlanningTagKeys.itemTag(tagLocation);
+    }
+
+    //endregion
+
+    //region legacy String parsing adapters (for JSON catalog loaders)
 
     public static ComponentStackKey item(String resourceId) {
         return bare(itemContentType, resourceId);
@@ -302,8 +514,7 @@ public final class OfflineContentTypes {
         if (cleanId.isEmpty()) {
             throw new IllegalArgumentException("resourceId must not be empty");
         }
-        String cacheKey = contentTypeId + "|" + cleanId;
-        return bareKeyCache.computeIfAbsent(cacheKey, k -> buildKey(contentTypeId, cleanId, null));
+        return bare(contentTypeId, toSafeLocation(cleanId));
     }
 
     public static ComponentStackKey withComponents(
@@ -315,34 +526,19 @@ public final class OfflineContentTypes {
         if (cleanId.isEmpty()) {
             throw new IllegalArgumentException("resourceId must not be empty");
         }
-        if (components == null
-                || components.isJsonNull()
-                || (components.isJsonObject() && components.getAsJsonObject().isEmpty())) {
-            return bare(contentTypeId, cleanId);
-        }
-        String canonical = canonicalizeJson(components);
-        if (canonical.isEmpty() || "{}".equals(canonical) || "null".equals(canonical)) {
-            return bare(contentTypeId, cleanId);
-        }
-        return buildKey(contentTypeId, cleanId, canonical);
+        return withComponents(contentTypeId, toSafeLocation(cleanId), components);
     }
 
     public static MachineEntry machine(String resourceId) {
         // Offline keys must never touch real ItemType/registry initialization: plain JVMs and chain export run without bootstrap.
-        return new StackMachineEntry(item(resourceId).stack(), MachineConstraint.empty);
+        return machine(item(resourceId));
     }
 
     public static TagKey<?> tagFor(Namespace contentTypeId, String rawTagId) {
-        ResourceLocation loc = toSafeLocation(rawTagId);
-        if (fluidContentType.equals(contentTypeId)) {
-            return PlanningTagKeys.fluidTag(loc);
-        }
-        if (itemContentType.equals(contentTypeId)) {
-            return PlanningTagKeys.itemTag(loc);
-        }
-        ResourceLocation regLoc = ResourceLocation.tryParse(contentTypeId.toString());
-        return regLoc != null ? PlanningTagKeys.createUntyped(regLoc, loc) : PlanningTagKeys.itemTag(loc);
+        return tagFor(contentTypeId, toSafeLocation(rawTagId));
     }
+
+    //endregion
 
     public static @Nullable Namespace normalizeContentTypeId(@Nullable String raw) {
         if (raw == null || raw.isBlank()) {
@@ -409,9 +605,6 @@ public final class OfflineContentTypes {
             if (c.hasComponents()) {
                 return SlotMatchMode.identityAndComponent;
             }
-            if (c.stack().content() instanceof OfflineContent oc && oc.canonicalComponents() != null) {
-                return SlotMatchMode.identityAndComponent;
-            }
         }
         return SlotMatchMode.identity;
     }
@@ -446,21 +639,21 @@ public final class OfflineContentTypes {
 
     private static ComponentStackKey buildKey(
         Namespace contentTypeId,
-        String rawId,
+        ResourceLocation loc,
         @Nullable String canonicalComponents
     ) {
         OfflineStackType stackType = stackTypeFor(contentTypeId);
-        ResourceLocation loc = toSafeLocation(rawId);
-        OfflineContent content = new OfflineContent(contentTypeId, loc, rawId, canonicalComponents);
-        ContentStack<OfflineContent, OfflineStack> stack = ContentStack.fromContent(
+        OfflineContent content = new OfflineContent(contentTypeId, loc);
+        OfflineStack rawStack = new OfflineStack(content, stackType.quantity(), canonicalComponents);
+        ContentStack<OfflineContent, OfflineStack> stack = ContentStack.fromStack(
             stackType,
-            content,
+            rawStack,
             stackType.quantity()
         );
         return ComponentStackKey.of(stack);
     }
 
-    private static ResourceLocation toSafeLocation(String raw) {
+    public static ResourceLocation toSafeLocation(String raw) {
         ResourceLocation parsed = ResourceLocation.tryParse(raw);
         if (parsed != null) {
             return parsed;

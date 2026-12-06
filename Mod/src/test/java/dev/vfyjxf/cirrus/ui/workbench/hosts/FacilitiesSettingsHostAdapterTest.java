@@ -3,7 +3,7 @@ package dev.vfyjxf.cirrus.ui.workbench.hosts;
 import com.google.gson.JsonObject;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
-import dev.vfyjxf.cirrus.api.planning.cost.ObjectivePreset;
+import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceRule;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
@@ -187,7 +187,7 @@ class FacilitiesSettingsHostAdapterTest {
         assertEquals(WorkbenchThemeMode.obsidianBlueprint, host.theme());
         assertFalse(host.reducedMotion());
         assertEquals(DagLayoutMode.horizontalLr, host.defaultDagLayout());
-        assertEquals(ObjectivePreset.autoSmart, host.defaultPreset());
+        assertEquals(PlanningProfile.defaultPresetId, host.defaultStrategyPreset());
         assertEquals(80, host.softBudgetMs());
         assertEquals(250, host.hardBudgetMs());
         assertFalse(host.defaultPersistWorld());

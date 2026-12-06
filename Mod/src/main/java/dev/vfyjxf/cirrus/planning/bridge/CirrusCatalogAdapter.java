@@ -41,8 +41,9 @@ import dev.vfyjxf.cirrus.helper.RecipeHelper;
 import dev.vfyjxf.cirrus.planning.adapter.DropReason;
 import dev.vfyjxf.cirrus.planning.core.graph.DefaultSystemAdmissionPolicy;
 import dev.vfyjxf.cirrus.planning.governance.ModpackGovernanceRegistry;
-import dev.vfyjxf.cirrus.planning.normalize.JeiRecipeNormalizer;
+import dev.vfyjxf.cirrus.planning.normalize.GovernanceOverlayApplier;
 import dev.vfyjxf.cirrus.recipe.RecipeApiImpl;
+import dev.vfyjxf.cirrus.recipe.projection.BuiltinProjectionEffects;
 import dev.vfyjxf.cirrus.recipe.system.jei.JeiCategoryRecipeSystem;
 import dev.vfyjxf.cirrus.util.CirrusNamespaces;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -487,15 +488,14 @@ public final class CirrusCatalogAdapter {
             return Optional.empty();
         }
 
-        // Stage J1-J4 universal JEI normalization, dual-layer canonical tagging, and SPI enrichers.
+        // Apply explicit modpack governance patches & SPI enrichers (structural purification runs in Layer 1).
         long tNormStart = System.nanoTime();
-        JeiRecipeNormalizer.NormalizationResult normalized = JeiRecipeNormalizer.normalize(
+        List<RawRecipeRecord> finalRecords = GovernanceOverlayApplier.apply(
             records,
             ModpackGovernanceRegistry.instance().activePatches(),
             PlanningExtensionRegistry.instance().recipeEnrichers()
         );
         records.clear();
-        List<RawRecipeRecord> finalRecords = normalized.normalizedRecords();
         long tNormDone = System.nanoTime();
 
         logger.info(
@@ -571,6 +571,32 @@ public final class CirrusCatalogAdapter {
         );
     }
 
+    /**
+     * Evaluates a single {@link RecipeEntry} through an explicit {@link ProjectionPipeline} and
+     * {@link ExecutionContext} (used by headless/offline tests and custom planning contexts),
+     * ensuring both {@link RoutingRecipeView} and full {@link RecipeProjection} recipes execute
+     * the exact same projection effects.
+     */
+    public static Optional<RecipeContentSource> contentSource(
+        RecipeEntry<?> entry,
+        @Nullable ProjectionPipeline pipeline,
+        ExecutionContext evalContext
+    ) {
+        Objects.requireNonNull(entry, "entry");
+        Objects.requireNonNull(evalContext, "evalContext");
+        try {
+            return extractContentSourceWithContext(
+                entry,
+                entry.system() instanceof JeiCategoryRecipeSystem<?>,
+                pipeline,
+                evalContext,
+                false
+            );
+        } catch (RuntimeException | LinkageError e) {
+            return Optional.empty();
+        }
+    }
+
     private static ProjectionProfileStore.CompiledContexts snapshotProjectionContexts(
         ProjectionProfileStore store
     ) {
@@ -622,44 +648,56 @@ public final class CirrusCatalogAdapter {
                 && !pipeline.isEmpty()
                 && projectionContexts.hasExplicitBinding(entry.systemId(), safeEntryId(entry));
 
-        if (!hasExplicitProjectionBinding) {
+        ExecutionContext evalCtx = projectionContexts != null
+                ? projectionContexts.contextFor(entry.systemId(), safeEntryId(entry))
+                : new ExecutionContext();
+
+        return extractContentSourceWithContext(entry, isJeiSystem, pipeline, evalCtx, hasExplicitProjectionBinding);
+    }
+
+    private static Optional<RecipeContentSource> extractContentSourceWithContext(
+        RecipeEntry<?> entry,
+        boolean isJeiSystem,
+        @Nullable ProjectionPipeline pipeline,
+        ExecutionContext evalCtx,
+        boolean forceFullResolve
+    ) {
+        ProjectionPipeline effectivePipeline = effectiveRoutingPipeline(pipeline, evalCtx);
+        RecipeProjection projection = null;
+
+        if (!forceFullResolve) {
             RoutingRecipeView view = routingViewUnchecked(entry);
             if (view != null) {
-                List<InputContent> inputs = toList(view.inputs());
-                List<OutputContent> outputs = toList(view.outputs());
-                Map<Integer, Integer> durabilityCosts = null;
-                for (int i = 0; i < inputs.size(); i++) {
-                    if (inputs.get(i) instanceof DurabilityContent durability && durability.durabilityCost() > 0) {
-                        if (durabilityCosts == null) {
-                            durabilityCosts = new HashMap<>(2);
-                        }
-                        durabilityCosts.put(i, durability.durabilityCost());
-                    }
+                List<InputContent> rawInputs = toList(view.inputs());
+                List<OutputContent> rawOutputs = toList(view.outputs());
+                if (effectivePipeline == null || effectivePipeline.isEmpty() || rawInputs.isEmpty() || rawOutputs.isEmpty()) {
+                    return Optional.of(extractDirectContentSource(rawInputs, rawOutputs));
                 }
-                return Optional.of(new RecipeContentSource(inputs, outputs, durabilityCosts == null ? Map.of() : durabilityCosts));
-            }
-            if (isJeiSystem) {
+                projection = RecipeProjection.create(entry, rawInputs, rawOutputs);
+            } else if (isJeiSystem) {
                 return Optional.empty();
             }
         }
-        ResolveResult resolved = entry.resolveResult(ResolveContext.empty());
-        if (resolved == null || !resolved.resolved()) {
-            return Optional.empty();
-        }
-        RecipeProjection projection = resolved.projection();
+
         if (projection == null) {
-            return Optional.empty();
+            ResolveResult resolved = entry.resolveResult(ResolveContext.empty());
+            if (resolved == null || !resolved.resolved()) {
+                return Optional.empty();
+            }
+            projection = resolved.projection();
+            if (projection == null) {
+                return Optional.empty();
+            }
         }
-        if (pipeline != null && !pipeline.isEmpty()) {
-            ExecutionContext evalCtx = projectionContexts != null
-                    ? projectionContexts.contextFor(entry.systemId(), safeEntryId(entry))
-                    : ProjectionProfileStore.instance().snapshotContexts(List.of(), List.of()).activeContext();
-            ProjectionResult evaluated = pipeline.evaluate(evalCtx, projection);
+
+        if (effectivePipeline != null && !effectivePipeline.isEmpty()) {
+            ProjectionResult evaluated = effectivePipeline.evaluate(evalCtx, projection);
             if (!evaluated.runnable()) {
                 return Optional.empty();
             }
             projection = evaluated.projected();
         }
+
         List<InputContent> inputs = new ArrayList<>(projection.inputs().size());
         Map<Integer, Integer> durabilityCosts = null;
         int idx = 0;
@@ -689,6 +727,35 @@ public final class CirrusCatalogAdapter {
         }
         return Optional
                 .of(new RecipeContentSource(inputs, outputs, durabilityCosts == null ? Map.of() : durabilityCosts));
+    }
+
+    private static @Nullable ProjectionPipeline effectiveRoutingPipeline(
+        @Nullable ProjectionPipeline pipeline,
+        ExecutionContext evalCtx
+    ) {
+        if (pipeline == null || pipeline.isEmpty()) {
+            return null;
+        }
+        if (!evalCtx.get(ProjectionKeys.autoApplyHighConfidenceHeuristics)) {
+            return pipeline.without(BuiltinProjectionEffects.heuristicDiscoveryId);
+        }
+        return pipeline;
+    }
+
+    private static RecipeContentSource extractDirectContentSource(
+        List<InputContent> inputs,
+        List<OutputContent> outputs
+    ) {
+        Map<Integer, Integer> durabilityCosts = null;
+        for (int i = 0; i < inputs.size(); i++) {
+            if (inputs.get(i) instanceof DurabilityContent durability && durability.durabilityCost() > 0) {
+                if (durabilityCosts == null) {
+                    durabilityCosts = new HashMap<>(2);
+                }
+                durabilityCosts.put(i, durability.durabilityCost());
+            }
+        }
+        return new RecipeContentSource(inputs, outputs, durabilityCosts == null ? Map.of() : durabilityCosts);
     }
 
     private static @Nullable RecipeUsePolicy extractRoutingHintPolicy(RecipeEntry<?> entry) {

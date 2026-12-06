@@ -277,7 +277,7 @@ class CommandPaletteEngineTest {
         List<PaletteItem> layouts = query(">布局", plannedSnapshot(), graph, 100); // NOPMD - Chinese palette input under test
         assertEquals(3, layouts.size());
 
-        List<PaletteItem> presets = query(">预设", plannedSnapshot(), graph, 100); // NOPMD - Chinese palette input under test
+        List<PaletteItem> presets = query(">策略", plannedSnapshot(), graph, 100); // NOPMD - Chinese palette input under test
         assertEquals(5, presets.size());
 
         List<PaletteItem> workspaces = query(">工作区", plannedSnapshot(), graph, 100); // NOPMD - Chinese palette input under test
@@ -288,7 +288,7 @@ class CommandPaletteEngineTest {
     void gtPrefixMatchesChineseAliasesAndIsCaseInsensitive() {
         assertEquals(List.of("cmd:theme.toggle"), ids(query(">暗色", plannedSnapshot(), graph, 10))); // NOPMD - Chinese palette input under test
         assertEquals(List.of("cmd:zen.toggle"), ids(query(">禅", plannedSnapshot(), graph, 10))); // NOPMD - Chinese palette input under test
-        assertEquals(List.of("cmd:preset.no_new_machines"), ids(query(">机器", plannedSnapshot(), graph, 10))); // NOPMD - Chinese palette input under test
+        assertEquals(List.of("cmd:strategy.toggle_build_channels"), ids(query(">机器", plannedSnapshot(), graph, 10))); // NOPMD - Chinese palette input under test
         assertEquals(List.of("cmd:action.deepen"), ids(query(">深化", plannedSnapshot(), graph, 10))); // NOPMD - Chinese palette input under test
         assertEquals(List.of("cmd:action.recompile"), ids(query(">重编译", plannedSnapshot(), graph, 10))); // NOPMD - Chinese palette input under test
         assertEquals(List.of("cmd:action.export_json"), ids(query(">导出", plannedSnapshot(), graph, 10))); // NOPMD - Chinese palette input under test

@@ -1428,7 +1428,8 @@ public final class StepNodeCardRenderer {
                 width,
                 capBottom,
                 inset,
-                fade
+                fade,
+                scroll
             );
             case provision ->
                 drawProvisionCard(canvas, node, visuals, resolver, palette, tint, x, bodyTop, width, capBottom, fade);
@@ -1760,15 +1761,50 @@ public final class StepNodeCardRenderer {
     public static CardScrollRegions scrollRegions(
         DagNodeBox node,
         StepVisuals visuals,
-        Font font
+        @Nullable Font font
     ) {
-        if (node == null || visuals == null || !(node.step() instanceof CraftStep)) {
+        if (node == null || visuals == null) {
             return CardScrollRegions.none;
         }
         int x = Math.round(node.x());
         int y = Math.round(node.y());
         int width = Math.max(24, Math.round(node.width()));
         int height = Math.max(24, Math.round(node.height()));
+        if (node.step() instanceof CycleLoopStep && !node.expandedLoop()) {
+            int inset = 1;
+            int bodyTop = y + inset + CycleChamberGeometry.cycleHeaderHeight + 2;
+            int capBottom = y + height - 3;
+            CycleBodyGeometry geom = computeCycleBodyGeometry(x, bodyTop, width, capBottom);
+            List<InputAmount> feedEntries = cycleFeedEntries(visuals);
+            List<InputAmount> outEntries = cycleOutEntries(visuals);
+            CycleWellLayout feedLay = computeCycleWellLayout(
+                feedEntries.size(),
+                geom.leftX(),
+                geom.wellTop(),
+                geom.sideW(),
+                geom.wellH()
+            );
+            CycleWellLayout outLay = computeCycleWellLayout(
+                outEntries.size(),
+                geom.rightX(),
+                geom.wellTop(),
+                geom.sideW(),
+                geom.wellH()
+            );
+            DagHitTester.RectF feedBox = new DagHitTester.RectF(geom.leftX(), geom.wellTop(), geom.sideW(), geom.wellH());
+            DagHitTester.RectF outBox = new DagHitTester.RectF(geom.rightX(), geom.wellTop(), geom.sideW(), geom.wellH());
+            return new CardScrollRegions(
+                feedBox,
+                feedLay.maxScroll(),
+                outBox,
+                outLay.maxScroll(),
+                new DagHitTester.RectF(0, 0, 0, 0),
+                0.0f
+            );
+        }
+        if (!(node.step() instanceof CraftStep)) {
+            return CardScrollRegions.none;
+        }
         int inset = 2;
         int bodyTop = y + inset + 15;
         int capBottom = y + height - inset;
@@ -1973,7 +2009,7 @@ public final class StepNodeCardRenderer {
             case convert -> hitTestConvertSubRegion(visuals, x, bodyTop, width, capBottom, worldX, worldY);
             case cycleLoop -> node.expandedLoop()
                     ? hitTestExpandedCycleBaySlot(node, visuals, worldX, worldY)
-                    : hitTestCycleSubRegion(node, visuals, x, bodyTop, width, capBottom, worldX, worldY);
+                    : hitTestCycleSubRegion(node, visuals, safeScroll, x, bodyTop, width, capBottom, worldX, worldY);
             case provision -> hitTestProvisionSubRegion(node, x, bodyTop, width, worldX, worldY);
             case setup -> hitTestSetupSubRegion(node, visuals, x, bodyTop, width, capBottom, worldX, worldY);
         };
@@ -2322,6 +2358,7 @@ public final class StepNodeCardRenderer {
     private static @Nullable CardSubRegion hitTestCycleSubRegion(
         DagNodeBox node,
         StepVisuals visuals,
+        CardScrollOffsets scroll,
         int x,
         int bodyTop,
         int width,
@@ -2330,8 +2367,8 @@ public final class StepNodeCardRenderer {
         float worldY
     ) {
         CycleTopologyModel.Analysis cycle = visuals.cycleAnalysis();
-        int footerY = capBottom - cycleFooterHeight;
-        if (worldY >= footerY) {
+        CycleBodyGeometry geom = computeCycleBodyGeometry(x, bodyTop, width, capBottom);
+        if (worldY >= geom.footerY()) {
             int machineCount = cycle == null ? 0 : Math.min(3, cycle.distinctMachines().size());
             if (cycle != null && machineCount > 0) {
                 DagHitTester.RectF plate = cycleMachinePlate(node, machineCount);
@@ -2354,38 +2391,40 @@ public final class StepNodeCardRenderer {
             }
             return null;
         }
-        int bodyH = Math.max(28, footerY - bodyTop);
-        int pad = 6;
-        int innerLeft = x + pad;
-        int innerRight = x + width - pad;
-        int availW = Math.max(60, innerRight - innerLeft);
-        int centerW = Math.min(78, Math.max(58, availW / 3));
-        int sideW = Math.max(26, (availW - centerW - 8) / 2);
-        int leftX = innerLeft;
-        int centerX = leftX + sideW + 4;
-        int rightX = innerRight - sideW;
-        int wellTop = bodyTop + 1;
-        int wellH = Math.max(24, bodyH - 3);
 
         if (cycle != null) {
-            List<InputAmount> feedEntries = new ArrayList<>();
-            for (CycleTopologyModel.ResourceFlow f : cycle.feedInputs()) {
-                feedEntries.add(new InputAmount(f.resource(), f.totalAmount()));
-            }
-            CardSubRegion feedHit = hitTestCycleWell(feedEntries, SlotRole.feed, leftX, wellTop, sideW, wellH, worldX, worldY);
+            List<InputAmount> feedEntries = cycleFeedEntries(visuals);
+            CardSubRegion feedHit = hitTestCycleWell(
+                feedEntries,
+                SlotRole.feed,
+                geom.leftX(),
+                geom.wellTop(),
+                geom.sideW(),
+                geom.wellH(),
+                scroll.inputScrollY(),
+                worldX,
+                worldY
+            );
             if (feedHit != null) {
                 return feedHit;
             }
-            List<InputAmount> outEntries = new ArrayList<>();
-            for (CycleTopologyModel.ResourceFlow o : cycle.netOutputs()) {
-                outEntries.add(new InputAmount(o.resource(), o.totalAmount()));
-            }
-            CardSubRegion outHit = hitTestCycleWell(outEntries, SlotRole.output, rightX, wellTop, sideW, wellH, worldX, worldY);
+            List<InputAmount> outEntries = cycleOutEntries(visuals);
+            CardSubRegion outHit = hitTestCycleWell(
+                outEntries,
+                SlotRole.output,
+                geom.rightX(),
+                geom.wellTop(),
+                geom.sideW(),
+                geom.wellH(),
+                scroll.outputScrollY(),
+                worldX,
+                worldY
+            );
             if (outHit != null) {
                 return outHit;
             }
-            int centerMidX = centerX + centerW / 2;
-            int seedY = wellTop + 2;
+            int centerMidX = geom.centerX() + geom.centerW() / 2;
+            int seedY = geom.wellTop() + 2;
             if (!cycle.workingSeeds().isEmpty()) {
                 int shownSeeds = Math.min(2, cycle.workingSeeds().size());
                 int sDim = 16;
@@ -2400,7 +2439,10 @@ public final class StepNodeCardRenderer {
                     }
                 }
             }
-            if (worldX >= centerX && worldX <= centerX + centerW && worldY >= seedY + 18 && worldY <= wellTop + wellH) {
+            if (worldX >= geom.centerX()
+                    && worldX <= geom.centerX() + geom.centerW()
+                    && worldY >= seedY + 18
+                    && worldY <= geom.wellTop() + geom.wellH()) {
                 return new CardSubRegion.FlowBridge();
             }
         }
@@ -2414,33 +2456,31 @@ public final class StepNodeCardRenderer {
         int y,
         int width,
         int height,
+        float scrollY,
         float worldX,
         float worldY
     ) {
-        if (entries.isEmpty() || worldX < x || worldX > x + width || worldY < y || worldY > y + height) {
+        if (entries.isEmpty()) {
             return null;
         }
-        int gridTop = y + 11;
-        int gridH = Math.max(14, height - 13);
-        int cell = 18;
-        int gap = 2;
-        int cols = Math.max(1, (width - 6 + gap) / (cell + gap));
-        int rows = Math.max(1, (gridH + gap) / (cell + gap));
-        int cap = cols * rows;
-        boolean overflow = entries.size() > cap;
-        int showCount = overflow ? Math.max(1, cap - 1) : entries.size();
-        int usedCols = Math.min(cols, showCount + (overflow ? 1 : 0));
-        int usedRows = Math.max(1, (showCount + (overflow ? 1 : 0) + cols - 1) / cols);
-        int contentW = usedCols * cell + Math.max(0, usedCols - 1) * gap;
-        int contentH = usedRows * cell + Math.max(0, usedRows - 1) * gap;
-        int startX = x + Math.max(2, (width - contentW) / 2);
-        int startY = gridTop + Math.max(0, (gridH - contentH) / 2);
-        for (int i = 0; i < showCount; i++) {
-            int c = i % cols;
-            int r = i / cols;
-            int sx = startX + c * (cell + gap);
-            int sy = startY + r * (cell + gap);
-            if (worldX >= sx && worldX <= sx + cell && worldY >= sy && worldY <= sy + cell) {
+        CycleWellLayout lay = computeCycleWellLayout(entries.size(), x, y, width, height);
+        if (worldX < lay.innerX()
+                || worldX > lay.innerX() + lay.contentW()
+                || worldY < lay.innerY()
+                || worldY > lay.innerY() + lay.innerH()) {
+            return null;
+        }
+        float clampedScroll = Math.max(0.0f, Math.min(lay.maxScroll(), scrollY));
+        int startY = lay.scrollable() ? lay.innerY() - Math.round(clampedScroll) : lay.baseStartY();
+        for (int i = 0; i < entries.size(); i++) {
+            int c = i % lay.cols();
+            int r = i / lay.cols();
+            int sx = lay.startX() + c * lay.step();
+            int sy = startY + r * lay.step();
+            if (sy + lay.cell() <= lay.innerY() || sy >= lay.innerY() + lay.innerH()) {
+                continue;
+            }
+            if (worldX >= sx && worldX <= sx + lay.cell() && worldY >= sy && worldY <= sy + lay.cell()) {
                 InputAmount item = entries.get(i);
                 return new CardSubRegion.ResourceSlot(item.resource(), item.amount(), role, i);
             }
@@ -2542,7 +2582,7 @@ public final class StepNodeCardRenderer {
     private static float computeValueStripMaxScroll(
         List<ValueTelemetry> values,
         int maxWidth,
-        Font font
+        @Nullable Font font
     ) {
         if (values == null || values.isEmpty() || font == null) {
             return 0.0f;
@@ -3250,6 +3290,140 @@ public final class StepNodeCardRenderer {
         );
     }
 
+    private record CycleBodyGeometry(
+        int footerY,
+        int leftX,
+        int centerX,
+        int rightX,
+        int sideW,
+        int centerW,
+        int wellTop,
+        int wellH
+    ) {}
+
+    private record CycleWellLayout(
+        int innerX,
+        int innerY,
+        int innerW,
+        int innerH,
+        int contentW,
+        int contentH,
+        int cols,
+        int cell,
+        int step,
+        int startX,
+        int baseStartY,
+        boolean scrollable,
+        float maxScroll,
+        int barW
+    ) {}
+
+    private static CycleBodyGeometry computeCycleBodyGeometry(int x, int bodyTop, int width, int capBottom) {
+        int footerY = capBottom - cycleFooterHeight;
+        int bodyH = Math.max(28, footerY - bodyTop);
+        int pad = 6;
+        int innerLeft = x + pad;
+        int innerRight = x + width - pad;
+        int availW = Math.max(60, innerRight - innerLeft);
+        int centerW = Math.min(78, Math.max(58, availW / 3));
+        int sideW = Math.max(26, (availW - centerW - 8) / 2);
+        int leftX = innerLeft;
+        int centerX = leftX + sideW + 4;
+        int rightX = innerRight - sideW;
+        int wellTop = bodyTop + 1;
+        int wellH = Math.max(24, bodyH - 3);
+        return new CycleBodyGeometry(footerY, leftX, centerX, rightX, sideW, centerW, wellTop, wellH);
+    }
+
+    private static List<InputAmount> cycleFeedEntries(StepVisuals visuals) {
+        CycleTopologyModel.Analysis cycle = visuals.cycleAnalysis();
+        if (cycle == null || cycle.feedInputs().isEmpty()) {
+            return List.of();
+        }
+        List<InputAmount> feedEntries = new ArrayList<>(cycle.feedInputs().size());
+        for (CycleTopologyModel.ResourceFlow f : cycle.feedInputs()) {
+            feedEntries.add(new InputAmount(f.resource(), f.totalAmount()));
+        }
+        return List.copyOf(feedEntries);
+    }
+
+    private static List<InputAmount> cycleOutEntries(StepVisuals visuals) {
+        CycleTopologyModel.Analysis cycle = visuals.cycleAnalysis();
+        if (cycle != null) {
+            if (cycle.netOutputs().isEmpty()) {
+                return List.of();
+            }
+            List<InputAmount> outEntries = new ArrayList<>(cycle.netOutputs().size());
+            for (CycleTopologyModel.ResourceFlow o : cycle.netOutputs()) {
+                outEntries.add(new InputAmount(o.resource(), o.totalAmount()));
+            }
+            return List.copyOf(outEntries);
+        }
+        if (visuals.primaryOutput() != null) {
+            return List.of(new InputAmount(visuals.primaryOutput(), Math.max(1L, visuals.outputAmount())));
+        }
+        return List.of();
+    }
+
+    private static CycleWellLayout computeCycleWellLayout(int count, int wellX, int wellY, int wellW, int wellH) {
+        int innerX = wellX + 2;
+        int innerY = wellY + 11;
+        int innerW = Math.max(18, wellW - 4);
+        int innerH = Math.max(14, wellH - 13);
+        int cell = 18;
+        int gap = 2;
+        int step = cell + gap;
+        int barW = 5;
+        int barGap = 2;
+        if (count <= 0) {
+            return new CycleWellLayout(
+                innerX,
+                innerY,
+                innerW,
+                innerH,
+                innerW,
+                0,
+                1,
+                cell,
+                step,
+                innerX,
+                innerY,
+                false,
+                0.0f,
+                barW
+            );
+        }
+        int colsNoBar = Math.max(1, (innerW + gap) / step);
+        int rowsNoBar = (count + colsNoBar - 1) / colsNoBar;
+        int contentHNoBar = rowsNoBar * cell + Math.max(0, rowsNoBar - 1) * gap;
+        boolean scrollable = contentHNoBar > innerH;
+        int contentW = scrollable ? Math.max(18, innerW - barW - barGap) : innerW;
+        int cols = scrollable ? Math.max(1, (contentW + gap) / step) : colsNoBar;
+        int rows = (count + cols - 1) / cols;
+        int contentH = rows * cell + Math.max(0, rows - 1) * gap;
+        float maxScroll = scrollable ? Math.max(0.0f, contentH - innerH) : 0.0f;
+        int usedCols = Math.min(cols, count);
+        int usedW = usedCols * cell + Math.max(0, usedCols - 1) * gap;
+        int startX = innerX + Math.max(0, (contentW - usedW) / 2);
+        int baseStartY = scrollable ? innerY : innerY + Math.max(0, (innerH - contentH) / 2);
+        return new CycleWellLayout(
+            innerX,
+            innerY,
+            innerW,
+            innerH,
+            contentW,
+            contentH,
+            cols,
+            cell,
+            step,
+            startX,
+            baseStartY,
+            scrollable,
+            maxScroll,
+            barW
+        );
+    }
+
     private static void drawCycleCard(
         SceneCanvas canvas,
         DagNodeBox node,
@@ -3262,7 +3436,8 @@ public final class StepNodeCardRenderer {
         int width,
         int capBottom,
         int inset,
-        float fade
+        float fade,
+        CardScrollOffsets scroll
     ) {
         if (node.expandedLoop()) {
             return;
@@ -3280,29 +3455,18 @@ public final class StepNodeCardRenderer {
 
         CycleTopologyModel.Analysis cycle = visuals.cycleAnalysis();
         int footerH = cycleFooterHeight;
-        int footerY = capBottom - footerH;
-        int bodyH = Math.max(28, footerY - bodyTop);
-        int pad = 6;
-        int innerLeft = x + pad;
-        int innerRight = x + width - pad;
-        int availW = Math.max(60, innerRight - innerLeft);
+        CycleBodyGeometry geom = computeCycleBodyGeometry(x, bodyTop, width, capBottom);
+        int footerY = geom.footerY();
+        int centerW = geom.centerW();
+        int sideW = geom.sideW();
+        int leftX = geom.leftX();
+        int centerX = geom.centerX();
+        int rightX = geom.rightX();
+        int wellTop = geom.wellTop();
+        int wellH = geom.wellH();
 
-        // 3-Column Visual Mass Balance: [Left: Net Feed IN] <-> [Center: Seed/Carrier + Loop Core] <-> [Right: Net OUT]
-        int centerW = Math.min(78, Math.max(58, availW / 3));
-        int sideW = Math.max(26, (availW - centerW - 8) / 2);
-        int leftX = innerLeft;
-        int centerX = leftX + sideW + 4;
-        int rightX = innerRight - sideW;
-        int wellTop = bodyTop + 1;
-        int wellH = Math.max(24, bodyH - 3);
-
-        // Left well: Net Feed Inputs (delta < 0)
-        List<InputAmount> feedEntries = new ArrayList<>();
-        if (cycle != null) {
-            for (CycleTopologyModel.ResourceFlow f : cycle.feedInputs()) {
-                feedEntries.add(new InputAmount(f.resource(), f.totalAmount()));
-            }
-        }
+        // Left well: Net Feed Inputs (delta < 0) with adaptive vertical scroll when overflowing
+        List<InputAmount> feedEntries = cycleFeedEntries(visuals);
         drawCycleWell(
             canvas,
             feedEntries,
@@ -3314,18 +3478,12 @@ public final class StepNodeCardRenderer {
             wellTop,
             sideW,
             wellH,
+            scroll.inputScrollY(),
             fade
         );
 
-        // Right well: Net Outputs & Byproducts (delta > 0 only!)
-        List<InputAmount> outEntries = new ArrayList<>();
-        if (cycle != null) {
-            for (CycleTopologyModel.ResourceFlow o : cycle.netOutputs()) {
-                outEntries.add(new InputAmount(o.resource(), o.totalAmount()));
-            }
-        } else if (visuals.primaryOutput() != null) {
-            outEntries.add(new InputAmount(visuals.primaryOutput(), Math.max(1L, visuals.outputAmount())));
-        }
+        // Right well: Net Outputs & Byproducts (delta > 0 only!) with adaptive vertical scroll when overflowing
+        List<InputAmount> outEntries = cycleOutEntries(visuals);
         drawCycleWell(
             canvas,
             outEntries,
@@ -3337,6 +3495,7 @@ public final class StepNodeCardRenderer {
             wellTop,
             sideW,
             wellH,
+            scroll.outputScrollY(),
             fade
         );
 
@@ -3471,6 +3630,7 @@ public final class StepNodeCardRenderer {
         int y,
         int width,
         int height,
+        float scrollY,
         float fade
     ) {
         canvas.fill(x, y, width, height, withAlpha(palette.recessedSurface(), fade * 0.88f));
@@ -3478,57 +3638,108 @@ public final class StepNodeCardRenderer {
         String tag = ellipsize(canvas.font(), heading.getString(), Math.max(8, width - 4));
         emitText(canvas, tag, x + 3, y + 2, withAlpha(accent, fade * 0.90f));
 
-        int gridTop = y + 11;
-        int gridH = Math.max(14, height - 13);
+        CycleWellLayout lay = computeCycleWellLayout(entries.size(), x, y, width, height);
         if (entries.isEmpty()) {
             String dash = "\u2014";
             emitText(
                 canvas,
                 dash,
                 x + (width - canvas.font().width(dash)) / 2,
-                gridTop + Math.max(0, (gridH - 8) / 2),
+                lay.innerY() + Math.max(0, (lay.innerH() - 8) / 2),
                 withAlpha(palette.textMuted(), fade * 0.70f)
             );
             return;
         }
-        int cell = 18;
-        int gap = 2;
-        int cols = Math.max(1, (width - 6 + gap) / (cell + gap));
-        int rows = Math.max(1, (gridH + gap) / (cell + gap));
-        int cap = cols * rows;
-        boolean overflow = entries.size() > cap;
-        int showCount = overflow ? Math.max(1, cap - 1) : entries.size();
-        int usedCols = Math.min(cols, showCount + (overflow ? 1 : 0));
-        int usedRows = Math.max(1, (showCount + (overflow ? 1 : 0) + cols - 1) / cols);
-        int contentW = usedCols * cell + Math.max(0, usedCols - 1) * gap;
-        int contentH = usedRows * cell + Math.max(0, usedRows - 1) * gap;
-        int startX = x + Math.max(2, (width - contentW) / 2);
-        int startY = gridTop + Math.max(0, (gridH - contentH) / 2);
-        for (int i = 0; i < showCount; i++) {
-            int c = i % cols;
-            int r = i / cols;
-            int sx = startX + c * (cell + gap);
-            int sy = startY + r * (cell + gap);
-            InputAmount item = entries.get(i);
-            drawResource(canvas, item.resource(), resolver, palette, sx + 1, sy + 1, cell - 2);
-            emitSlotAmount(canvas, sx, sy, cell, item.resource(), item.amount(), palette);
-        }
-        if (overflow) {
-            int idx = showCount;
-            int c = idx % cols;
-            int r = idx / cols;
-            int sx = startX + c * (cell + gap);
-            int sy = startY + r * (cell + gap);
-            String more = "+" + (entries.size() - showCount);
-            canvas.fill(sx, sy, cell, cell, withAlpha(palette.cardSurface(), fade * 0.85f));
-            canvas.strokeRect(sx, sy, cell, cell, withAlpha(accent, fade * 0.65f), 1);
-            emitText(
+        float clampedScroll = Math.max(0.0f, Math.min(lay.maxScroll(), scrollY));
+        int finalStartY = lay.scrollable() ? lay.innerY() - Math.round(clampedScroll) : lay.baseStartY();
+
+        if (lay.scrollable() && activeBatch != null) {
+            boolean hasStraddling = false;
+            for (int i = 0; i < entries.size(); i++) {
+                int r = i / lay.cols();
+                int sy = finalStartY + r * lay.step();
+                if (sy + lay.cell() <= lay.innerY() || sy >= lay.innerY() + lay.innerH()) {
+                    continue;
+                }
+                if (sy < lay.innerY() || sy + lay.cell() > lay.innerY() + lay.innerH()) {
+                    hasStraddling = true;
+                    continue;
+                }
+                int c = i % lay.cols();
+                int sx = lay.startX() + c * lay.step();
+                InputAmount item = entries.get(i);
+                drawResource(canvas, item.resource(), resolver, palette, sx + 1, sy + 1, lay.cell() - 2);
+                emitSlotAmount(canvas, sx, sy, lay.cell(), item.resource(), item.amount(), palette);
+            }
+            if (hasStraddling) {
+                activeBatch.withDeferredClip(lay.innerX(), lay.innerY(), lay.contentW(), lay.innerH(), () -> {
+                    for (int i = 0; i < entries.size(); i++) {
+                        int r = i / lay.cols();
+                        int sy = finalStartY + r * lay.step();
+                        if (sy + lay.cell() <= lay.innerY() || sy >= lay.innerY() + lay.innerH()) {
+                            continue;
+                        }
+                        if (sy >= lay.innerY() && sy + lay.cell() <= lay.innerY() + lay.innerH()) {
+                            continue;
+                        }
+                        int c = i % lay.cols();
+                        int sx = lay.startX() + c * lay.step();
+                        InputAmount item = entries.get(i);
+                        drawResource(canvas, item.resource(), resolver, palette, sx + 1, sy + 1, lay.cell() - 2);
+                        emitSlotAmount(canvas, sx, sy, lay.cell(), item.resource(), item.amount(), palette);
+                    }
+                });
+            }
+            int trackX = x + width - 2 - lay.barW();
+            OreUiPaint.scrollbarVertical(
                 canvas,
-                more,
-                sx + Math.max(1, (cell - canvas.font().width(more)) / 2),
-                ChromeText.centeredY(sy, cell, canvas),
-                withAlpha(accent, fade)
+                trackX,
+                lay.innerY(),
+                lay.barW(),
+                lay.innerH(),
+                clampedScroll,
+                lay.maxScroll(),
+                lay.innerH(),
+                lay.contentH(),
+                palette,
+                fade
             );
+            return;
+        }
+
+        Runnable renderItems = () -> {
+            for (int i = 0; i < entries.size(); i++) {
+                int c = i % lay.cols();
+                int r = i / lay.cols();
+                int sx = lay.startX() + c * lay.step();
+                int sy = finalStartY + r * lay.step();
+                if (sy + lay.cell() <= lay.innerY() || sy >= lay.innerY() + lay.innerH()) {
+                    continue;
+                }
+                InputAmount item = entries.get(i);
+                drawResource(canvas, item.resource(), resolver, palette, sx + 1, sy + 1, lay.cell() - 2);
+                emitSlotAmount(canvas, sx, sy, lay.cell(), item.resource(), item.amount(), palette);
+            }
+        };
+
+        if (lay.scrollable()) {
+            canvas.withClip(lay.innerX(), lay.innerY(), lay.contentW(), lay.innerH(), renderItems);
+            int trackX = x + width - 2 - lay.barW();
+            OreUiPaint.scrollbarVertical(
+                canvas,
+                trackX,
+                lay.innerY(),
+                lay.barW(),
+                lay.innerH(),
+                clampedScroll,
+                lay.maxScroll(),
+                lay.innerH(),
+                lay.contentH(),
+                palette,
+                fade
+            );
+        } else {
+            renderItems.run();
         }
     }
 

@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.ui.workbench.settings;
 
 import dev.vfyjxf.cirrus.api.planning.context.ProgressionState;
-import dev.vfyjxf.cirrus.api.planning.cost.ObjectivePreset;
+import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagLayoutMode;
@@ -29,8 +29,8 @@ class WorkbenchConfigDefaultsTest {
         assertEquals(DagLayoutMode.horizontalLr, ExecutionOverlayClientConfig.workbenchDefaultDagLayoutDefault);
         assertEquals(DagLayoutMode.horizontalLr, ExecutionOverlayClientConfig.workbenchDefaultDagLayout());
 
-        assertEquals(ObjectivePreset.autoSmart, ExecutionOverlayClientConfig.workbenchDefaultPresetDefault);
-        assertEquals(ObjectivePreset.autoSmart, ExecutionOverlayClientConfig.workbenchDefaultPreset());
+        assertEquals(PlanningProfile.defaultPresetId, ExecutionOverlayClientConfig.workbenchDefaultStrategyPresetDefault);
+        assertEquals(PlanningProfile.defaultPresetId, ExecutionOverlayClientConfig.workbenchDefaultStrategyPreset());
 
         assertEquals(80, ExecutionOverlayClientConfig.workbenchSoftBudgetMsDefault);
         assertEquals(80, ExecutionOverlayClientConfig.workbenchSoftBudgetMs());

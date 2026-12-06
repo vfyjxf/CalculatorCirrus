@@ -277,23 +277,32 @@ public final class DagRichTooltips {
             builder.pills(pills);
         }
 
-        // 3. Bookmark-style graphical single-iteration recipe rows (zero truncated name walls)
+        // 3. Bookmark-style graphical single-iteration recipe rows (zero truncated name walls,
+        //    with Shift-pin + vertical & per-row horizontal scroll support for long/wide loops)
+        boolean hasInteractiveFlow = false;
         if (!cycle.steps().isEmpty()) {
             List<OreUiRichTooltip.RecipeRow> stepRows = new ArrayList<>(cycle.steps().size());
+            List<List<Map.Entry<ComponentStackKey, Long>>> rowInputSpecs = new ArrayList<>(cycle.steps().size());
+            List<List<Map.Entry<ComponentStackKey, Long>>> rowOutputSpecs = new ArrayList<>(cycle.steps().size());
+            List<@Nullable MachineEntry> rowMachines = new ArrayList<>(cycle.steps().size());
             for (CycleTopologyModel.StepFlowSummary summary : cycle.steps()) {
                 List<OreUiRichTooltip.ItemBadge> ins = new ArrayList<>(summary.inputsPerIter().size());
+                List<Map.Entry<ComponentStackKey, Long>> inSpecs = new ArrayList<>(summary.inputsPerIter().size());
                 for (var e : summary.inputsPerIter().entrySet()) {
                     ComponentStackKey res = e.getKey();
                     long amt = e.getValue();
+                    inSpecs.add(Map.entry(res, amt));
                     Component countLabel = amt > 1L || WorkbenchFormatters.isFluid(res)
                             ? Component.literal(WorkbenchFormatters.formatResourceFlow(res, amt))
                             : null;
                     ins.add(OreUiRichTooltip.ItemBadge.of(StepNodeCardRenderer.contentStackOf(res, resolver), countLabel));
                 }
                 List<OreUiRichTooltip.ItemBadge> outs = new ArrayList<>(summary.outputsPerIter().size());
+                List<Map.Entry<ComponentStackKey, Long>> outSpecs = new ArrayList<>(summary.outputsPerIter().size());
                 for (var e : summary.outputsPerIter().entrySet()) {
                     ComponentStackKey res = e.getKey();
                     long amt = e.getValue();
+                    outSpecs.add(Map.entry(res, amt));
                     Component countLabel = amt > 1L || WorkbenchFormatters.isFluid(res)
                             ? Component.literal(WorkbenchFormatters.formatResourceFlow(res, amt))
                             : null;
@@ -317,19 +326,105 @@ public final class DagRichTooltips {
                         OreUiRichTooltip.Tone.secondary
                     )
                 );
+                rowInputSpecs.add(List.copyOf(inSpecs));
+                rowOutputSpecs.add(List.copyOf(outSpecs));
+                rowMachines.add(machine);
             }
+            final List<List<Map.Entry<ComponentStackKey, Long>>> inSpecsSnap = List.copyOf(rowInputSpecs);
+            final List<List<Map.Entry<ComponentStackKey, Long>>> outSpecsSnap = List.copyOf(rowOutputSpecs);
+            final List<@Nullable MachineEntry> machinesSnap = rowMachines;
+            final long totalIterations = Math.max(1L, cycle.iterations());
+            OreUiRichTooltip.RecipeFlowInteraction flowInteraction = new OreUiRichTooltip.RecipeFlowInteraction() {
+                @Override
+                public @Nullable OreUiRichTooltip tooltipForBadge(
+                    int rowIndex,
+                    boolean output,
+                    int badgeIndex,
+                    OreUiRichTooltip.ItemBadge badge
+                ) {
+                    var rowsList = output ? outSpecsSnap : inSpecsSnap;
+                    if (rowIndex < 0 || rowIndex >= rowsList.size()) {
+                        return null;
+                    }
+                    var entries = rowsList.get(rowIndex);
+                    if (badgeIndex < 0 || badgeIndex >= entries.size()) {
+                        return null;
+                    }
+                    var spec = entries.get(badgeIndex);
+                    ComponentStackKey res = spec.getKey();
+                    long perIter = spec.getValue();
+                    OreUiRichTooltip.Builder sub = OreUiRichTooltip.builder(StepNodeCardRenderer.nameOf(res, resolver))
+                            .subtitle(res.displayId())
+                            .badge(
+                                output ? "OUT" : "IN",
+                                output ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.accent
+                            );
+                    if (badge.stack() != null && !badge.stack().isEmpty()) {
+                        sub.icon(badge.stack());
+                    } else {
+                        sub.icon(res);
+                    }
+                    sub.keyValue(
+                        Component.literal("#" + (rowIndex + 1)),
+                        Component.translatable(
+                            "cirrus.ui.workbench.flow.node.cycle_per_round",
+                            WorkbenchFormatters.formatResourceFlow(res, perIter)
+                        ),
+                        output ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.primary
+                    );
+                    if (totalIterations > 1L) {
+                        long totalAmt;
+                        try {
+                            totalAmt = Math.multiplyExact(perIter, totalIterations);
+                        } catch (ArithmeticException overflow) {
+                            totalAmt = Long.MAX_VALUE;
+                        }
+                        sub.keyValue(
+                            Component.literal("\u00d7" + WorkbenchFormatters.formatAmount(totalIterations)),
+                            Component.literal(WorkbenchFormatters.formatResourceFlow(res, totalAmt)),
+                            OreUiRichTooltip.Tone.secondary
+                        );
+                    }
+                    return sub.build();
+                }
+
+                @Override
+                public @Nullable OreUiRichTooltip tooltipForMachine(int rowIndex, @Nullable ContentStack<?, ?> machineStack) {
+                    if (rowIndex < 0 || rowIndex >= machinesSnap.size()) {
+                        return null;
+                    }
+                    MachineEntry m = machinesSnap.get(rowIndex);
+                    if (m == null || m.isEmpty()) {
+                        return null;
+                    }
+                    OreUiRichTooltip.Builder sub = OreUiRichTooltip.builder(StepNodeCardRenderer.machineNameOf(m, resolver))
+                            .badge("#" + (rowIndex + 1), OreUiRichTooltip.Tone.accent);
+                    if (machineStack != null && !machineStack.isEmpty()) {
+                        sub.icon(machineStack);
+                    }
+                    ComponentStackKey key = m.contentKey().orElse(null);
+                    sub.subtitle(key != null ? key.displayId() : m.canonicalKey());
+                    return sub.build();
+                }
+            };
             builder.recipeFlowRows(
                 Component.translatable("cirrus.ui.workbench.flow.node.cycle_pipeline_heading", cycle.steps().size()),
                 stepRows,
-                8
+                8,
+                flowInteraction
             );
+            hasInteractiveFlow = true;
         }
 
         builder.footer(
             Component.translatable(
                 node.expandedLoop()
-                        ? "cirrus.ui.workbench.flow.node.cycle_collapse_hint"
-                        : "cirrus.ui.workbench.flow.node.cycle_expand_hint"
+                        ? (hasInteractiveFlow
+                                ? "cirrus.ui.workbench.flow.node.cycle_collapse_pin_hint"
+                                : "cirrus.ui.workbench.flow.node.cycle_collapse_hint")
+                        : (hasInteractiveFlow
+                                ? "cirrus.ui.workbench.flow.node.cycle_expand_pin_hint"
+                                : "cirrus.ui.workbench.flow.node.cycle_expand_hint")
             )
         );
         return builder.build();

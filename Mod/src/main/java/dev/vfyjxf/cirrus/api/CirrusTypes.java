@@ -73,6 +73,8 @@ public final class CirrusTypes {
 
         public static final ProjectionEffect fluidContainerReturnFold = BuiltinProjectionEffects.fluidContainerReturnFold;
 
+        public static final ProjectionEffect conservedSelfLoopToCatalyst = BuiltinProjectionEffects.conservedSelfLoopToCatalyst;
+
         public static final ProjectionEffect nonConsumedCatalyst = BuiltinProjectionEffects.nonConsumedCatalyst;
 
         public static final ProjectionEffect durabilityCost = BuiltinProjectionEffects.durabilityCost;

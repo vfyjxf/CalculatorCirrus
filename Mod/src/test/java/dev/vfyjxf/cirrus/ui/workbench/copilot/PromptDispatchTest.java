@@ -10,18 +10,25 @@ import dev.vfyjxf.cirrus.api.planning.human.DeclareOwnedMachineFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceRule;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceScope;
 import dev.vfyjxf.cirrus.api.planning.human.HumanFeedback;
+import dev.vfyjxf.cirrus.api.planning.human.QuestionKey;
 import dev.vfyjxf.cirrus.api.planning.human.RecipeRule;
 import dev.vfyjxf.cirrus.api.planning.human.ResourceRule;
+import dev.vfyjxf.cirrus.api.planning.human.RouteForkDescriptor;
+import dev.vfyjxf.cirrus.api.planning.human.RouteForkDescriptor.RouteOptionSummary;
 import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
 import dev.vfyjxf.cirrus.api.planning.human.TagDefaultRule;
+import dev.vfyjxf.cirrus.api.planning.human.VoIEstimate;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
 import dev.vfyjxf.cirrus.planning.bridge.WorldFacilityRegistry;
 import dev.vfyjxf.cirrus.ui.workbench.state.ResolvedPrompt;
+import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.tags.TagKey;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 
 import static dev.vfyjxf.cirrus.ui.workbench.copilot.CoPilotTestFixtures.coal;
@@ -93,6 +100,64 @@ class PromptDispatchTest {
                 ),
                 option("accept_recipe", cost(0.0, 0.0, 0.0, 0.0, 0.0), List.of())
             );
+            case routeComparison, sourceBoundaryChoice, facilityReadiness -> {
+                RouteForkDescriptor fork = new RouteForkDescriptor(
+                    ironOre,
+                    ironOre,
+                    kind == DecisionPromptKind.routeComparison,
+                    List.of(
+                        new RouteOptionSummary(
+                            "opt-0-smelting",
+                            Namespace.ofMc("smelting"),
+                            smeltIron,
+                            List.of(coal),
+                            List.of(coal),
+                            Map.of(),
+                            List.of(),
+                            false,
+                            true,
+                            0.0,
+                            12.0,
+                            4.0,
+                            2,
+                            "own-0-smelting",
+                            "ban-0-smelting"
+                        ),
+                        new RouteOptionSummary(
+                            "opt-1-crafting",
+                            Namespace.ofMc("crafting"),
+                            smeltIron,
+                            List.of(),
+                            List.of(),
+                            Map.of(coal, -2L),
+                            List.of(),
+                            kind == DecisionPromptKind.sourceBoundaryChoice,
+                            false,
+                            0.08,
+                            13.0,
+                            0.0,
+                            1,
+                            null,
+                            "ban-1-crafting"
+                        )
+                    )
+                );
+                yield new DecisionPrompt(
+                    "fork:" + kind.name() + ":iron",
+                    new QuestionKey(kind, ironOre.displayId(), GuidanceScope.worldSave, 0L),
+                    kind,
+                    "cirrus.planning.prompt.close_routes.title",
+                    "cirrus.planning.prompt.close_routes.desc",
+                    0.85,
+                    VoIEstimate.zero,
+                    GuidanceScope.worldSave,
+                    List.of(
+                        option("opt-0-smelting", cost(0.0, 0.0, 4.0, 8.0, 2.0), List.of()),
+                        option("opt-1-crafting", cost(0.0, 0.0, 0.0, 13.0, 1.0), List.of())
+                    ),
+                    Optional.of(fork)
+                );
+            }
         };
         return switch (kind) {
             case machineAvailability -> resolved(raw, null, furnace, null, null, null, Set.of("s-prov"));
@@ -101,6 +166,8 @@ class PromptDispatchTest {
                 resolved(raw, ironOre, null, null, null, null, Set.of("s-acq"));
             case suspiciousJeiVerify, ruleConflictResolution ->
                 resolved(raw, null, null, null, smeltIron, smeltIron.systemId(), Set.of("s-craft"));
+            case routeComparison, sourceBoundaryChoice, facilityReadiness ->
+                resolved(raw, ironOre, null, null, smeltIron, smeltIron.systemId(), Set.of("s-craft", "s-prov"));
         };
     }
 
@@ -247,5 +314,21 @@ class PromptDispatchTest {
         assertEquals("+2.5s", PromptDeltaFormat.signedDeltaText(delta[0], true));
         assertEquals("-1s", PromptDeltaFormat.signedDeltaText(delta[1], true));
         assertEquals("+5", PromptDeltaFormat.signedDeltaText(delta[2], false));
+    }
+
+    @Test
+    void routeForkCardDispatchesBulkOwnAndBanActionIds() {
+        CoPilotTestFixtures.FakeHost host = new CoPilotTestFixtures.FakeHost(CoPilotTestFixtures.snapshot(null));
+        ResolvedPrompt routePrompt = promptOf(DecisionPromptKind.routeComparison);
+        PromptCardWidget card = new PromptCardWidget(host, routePrompt, false, true);
+
+        assertTrue(card.preferredHeight() > 100);
+        card.chooseActionId("own-0-smelting");
+
+        assertEquals(1, host.feedbacks.size());
+        AnswerPromptFeedback answer = (AnswerPromptFeedback) host.feedbacks.get(0);
+        assertEquals("own-0-smelting", answer.chosenOptionId());
+        assertTrue(answer.persistToWorld());
+        assertTrue(card.answered());
     }
 }

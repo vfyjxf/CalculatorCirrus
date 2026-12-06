@@ -18,5 +18,11 @@ public enum DecisionPromptKind {
     /** High-cost field-trip manual gathering confirmation. */
     fieldTripConfirm,
     /** Minimal unsatisfiable human-rule conflict resolution. */
-    ruleConflictResolution
+    ruleConflictResolution,
+    /** Multi-channel / competing process route comparison (Pareto-filtered). */
+    routeComparison,
+    /** World-loot, mob-drop, hidden-time, or opt-in exotic shortcut vs standard crafting. */
+    sourceBoundaryChoice,
+    /** Heavy multi-facility readiness confirmation (declare existing facilities owned in one click). */
+    facilityReadiness
 }

@@ -206,7 +206,7 @@ class ChromePopoverTest {
                     .toList()
         );
         assertEquals(260, (int) ProfileWeightsPopoverWidget.width);
-        assertEquals(220, (int) ProfileWeightsPopoverWidget.height);
+        assertEquals(278, (int) ProfileWeightsPopoverWidget.height);
 
         PlanningProfile base = ctx.controller().state().profile();
         for (int axis = 0; axis < ProfileWeightsPopoverWidget.axes; axis++) {
@@ -242,10 +242,29 @@ class ChromePopoverTest {
         assertEquals(expected, weights.currentWeights());
         PlanningProfile built = weights.buildProfile();
         assertEquals(base.profileId(), built.profileId());
-        assertEquals(base.preset(), built.preset());
+        assertEquals(base.presetName(), built.presetName());
         assertEquals(expected, built.weights());
         assertEquals(base.diversityThreshold(), built.diversityThreshold(), 1e-9);
         assertEquals(base.maxMachineRecursionDepth(), built.maxMachineRecursionDepth());
+        assertTrue(built.strategy().allowBuildNewChannels());
+        assertFalse(built.strategy().allowExoticTransmutation());
+        assertTrue(built.strategy().allowStockWakeupOverlays());
+
+        weights.setAllowBuildNewChannels(false);
+        weights.setAllowExoticTransmutation(true);
+        weights.setAllowStockWakeupOverlays(false);
+        weights.setCloseCostRatioThreshold(0.25);
+        PlanningProfile toggled = weights.buildProfile();
+        assertFalse(toggled.strategy().allowBuildNewChannels());
+        assertTrue(toggled.strategy().allowExoticTransmutation());
+        assertFalse(toggled.strategy().allowStockWakeupOverlays());
+        assertEquals(0.25, toggled.strategy().closeCostRatioThreshold(), 1e-9);
+        assertEquals(0, toggled.maxMachineRecursionDepth());
+
+        weights.setAllowBuildNewChannels(true);
+        weights.setAllowExoticTransmutation(false);
+        weights.setAllowStockWakeupOverlays(true);
+        weights.setCloseCostRatioThreshold(base.diversityThreshold());
 
         assertTrue(weights.apply());
         assertFalse(weights.isOpen());
@@ -266,9 +285,12 @@ class ChromePopoverTest {
         weights.show();
 
         Rect reset = weights.resetRect();
+        Rect save = weights.savePresetRect();
         Rect apply = weights.applyRect();
-        assertTrue(reset.right() <= apply.x());
+        assertTrue(reset.right() <= save.x());
+        assertTrue(save.right() <= apply.x());
         assertTrue(apply.right() <= (int) ProfileWeightsPopoverWidget.width);
+        assertTrue(weights.toggleRect(2).bottom() < reset.y());
         for (int axis = 0; axis < ProfileWeightsPopoverWidget.axes; axis++) {
             Rect slider = weights.sliderRect(axis);
             assertTrue(slider.y() >= ProfileWeightsPopoverWidget.rowTop(axis));
@@ -298,7 +320,7 @@ class ChromePopoverTest {
             assertEquals(300, basket.width());
             assertEquals(280, basket.height());
             assertEquals(260, weights.width());
-            assertEquals(220, weights.height());
+            assertEquals(278, weights.height());
             assertEquals(2, basket.visibleRowCount());
             assertTrue(basket.isOpen());
             assertTrue(weights.isOpen());

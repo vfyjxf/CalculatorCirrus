@@ -13,6 +13,7 @@ import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cirrus.ui.workbench.paint.WorkbenchMeterBar;
 import dev.vfyjxf.cirrus.ui.workbench.paint.WorkbenchPaint;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
+import dev.vfyjxf.cloudlib.api.util.Namespace;
 import dev.vfyjxf.cloudlib.data.lang.LangEntry;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
@@ -275,6 +276,57 @@ public final class CoPilotPaint {
             return Component.literal("-");
         }
         return Component.literal(humanizeId(machineId));
+    }
+
+    public static Component systemDisplayName(@Nullable Namespace systemId) {
+        if (systemId == null) {
+            return Component.literal("-");
+        }
+        String ns = systemId.root();
+        String path = systemId.path();
+        if ("minecraft".equals(ns) && "direct_supply".equals(path)) {
+            return Component.translatable("cirrus.planning.prompt.option.direct_supply");
+        }
+        if ("jei".equals(ns) && path.startsWith("category/")) {
+            String rest = path.substring("category/".length());
+            int slash = rest.indexOf('/');
+            if (slash > 0 && slash + 1 < rest.length()) {
+                String modPart = humanizeWords(rest.substring(0, slash));
+                String catPart = humanizeWords(rest.substring(slash + 1).replace('/', ' '));
+                return Component.literal(modPart + " · " + catPart);
+            }
+            return Component.literal(humanizeWords(rest));
+        }
+        if ("minecraft".equals(ns)) {
+            return Component.literal(humanizeWords(path));
+        }
+        String modLabel = humanizeWords(ns);
+        String procLabel = humanizeWords(path.replace('/', ' '));
+        if (procLabel.equalsIgnoreCase(modLabel)) {
+            return Component.literal(modLabel);
+        }
+        return Component.literal(modLabel + " · " + procLabel);
+    }
+
+    private static String humanizeWords(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "-";
+        }
+        String[] words = raw.replace('_', ' ').replace('-', ' ').trim().split("\\s+");
+        StringBuilder out = new StringBuilder(raw.length());
+        for (String word : words) {
+            if (word.isEmpty()) {
+                continue;
+            }
+            if (!out.isEmpty()) {
+                out.append(' ');
+            }
+            out.append(Character.toUpperCase(word.charAt(0)));
+            if (word.length() > 1) {
+                out.append(word.substring(1));
+            }
+        }
+        return out.isEmpty() ? raw : out.toString();
     }
 
     public static String humanizeId(@Nullable String rawId) {

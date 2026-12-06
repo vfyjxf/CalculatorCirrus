@@ -10,6 +10,7 @@ import dev.vfyjxf.cirrus.api.register.PlanningExtensionRegister;
 import dev.vfyjxf.cirrus.api.register.RecipeSystemRegister;
 import dev.vfyjxf.cirrus.api.register.RecipeSystemTagRegister;
 import dev.vfyjxf.cirrus.integration.common.IntegrationRegistrar;
+import dev.vfyjxf.cirrus.integration.common.IntegrationWorldKnowledge;
 import dev.vfyjxf.cirrus.integration.common.JeiCategoryNamespaces;
 import dev.vfyjxf.cirrus.integration.common.JeiCategoryRuleSet;
 import dev.vfyjxf.cirrus.integration.common.JeiCategoryRuleSet.CategoryRule;
@@ -22,6 +23,8 @@ import mekanism.client.recipe_viewer.jei.MekanismJEI;
 import mekanism.common.content.blocktype.FactoryType;
 import mekanism.common.registries.MekanismBlocks;
 import mekanism.common.registries.MekanismItems;
+import mekanism.common.resource.PrimaryResource;
+import mekanism.common.resource.ResourceType;
 import mekanism.common.tier.FactoryTier;
 import net.minecraft.world.item.crafting.RecipeType;
 import net.minecraft.world.level.ItemLike;
@@ -197,5 +200,14 @@ final class MekanismCoreRegistrar implements IntegrationRegistrar {
                 .build();
         register.registerRecipeMetadataEnricher(fallbackRules);
         register.registerAcquisitionEstimator(new MekanismCreativeAcquisitionEstimator());
+        register.registerWorldKnowledgeProvider(() -> IntegrationWorldKnowledge.builder()
+                .naturalResource(MekanismItems.FLUORITE_GEM)
+                .naturalResource(MekanismItems.SALT)
+                .naturalResource(MekanismItems.PROCESSED_RESOURCES.get(ResourceType.RAW, PrimaryResource.OSMIUM))
+                .naturalResource(MekanismItems.PROCESSED_RESOURCES.get(ResourceType.RAW, PrimaryResource.TIN))
+                .naturalResource(MekanismItems.PROCESSED_RESOURCES.get(ResourceType.RAW, PrimaryResource.LEAD))
+                .naturalResource(MekanismItems.PROCESSED_RESOURCES.get(ResourceType.RAW, PrimaryResource.URANIUM))
+                .inWorldFacility(MekanismBlocks.SPS_CASING)
+                .build());
     }
 }

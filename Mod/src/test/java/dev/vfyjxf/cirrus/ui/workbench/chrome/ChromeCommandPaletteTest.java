@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.ui.workbench.chrome;
 
 import dev.vfyjxf.cirrus.api.planning.context.PlanningBudget;
-import dev.vfyjxf.cirrus.api.planning.cost.ObjectivePreset;
+import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.api.planning.human.ApplyRulesFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.DecisionPromptKind;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceRule;
@@ -168,85 +168,84 @@ class ChromeCommandPaletteTest {
         assertTrue(ctx.controller().snapshot().canUndo());
 
         CommandPaletteOverlayWidget palette = new CommandPaletteOverlayWidget(ctx);
+        ProfileWeightsPopoverWidget strategyPopover = new ProfileWeightsPopoverWidget(ctx);
         ChromeTestContext.RecordingSink sink = new ChromeTestContext.RecordingSink();
         ChromeSink.install(sink);
         Set<String> executed = new HashSet<>();
 
-        List<String> ids = CommandPaletteEngine.builtinCommandIds();
-        assertEquals(22, ids.size());
+        try (ChromeTestContext.Mounted mounted = ChromeTestContext.mount(palette, strategyPopover).layout()) {
+            List<String> ids = CommandPaletteEngine.builtinCommandIds();
+            assertEquals(22, ids.size());
 
-        assertTrue(ctx.controller().snapshot().canUndo());
-        run(palette, executed, "history.undo");
-        assertEquals(1, ctx.backend.undoCallCount());
-        assertTrue(ctx.controller().snapshot().canRedo());
-        run(palette, executed, "history.redo");
-        assertEquals(1, ctx.backend.redoCallCount());
+            assertTrue(ctx.controller().snapshot().canUndo());
+            run(palette, executed, "history.undo");
+            assertEquals(1, ctx.backend.undoCallCount());
+            assertTrue(ctx.controller().snapshot().canRedo());
+            run(palette, executed, "history.redo");
+            assertEquals(1, ctx.backend.redoCallCount());
 
-        run(palette, executed, "view.dag");
-        assertEquals(FlowViewMode.spatialDag, ctx.controller().state().flowViewMode());
-        run(palette, executed, "view.ledger");
-        assertEquals(FlowViewMode.preparationLedger, ctx.controller().state().flowViewMode());
-        run(palette, executed, "view.checklist");
-        assertEquals(FlowViewMode.executionChecklist, ctx.controller().state().flowViewMode());
+            run(palette, executed, "view.dag");
+            assertEquals(FlowViewMode.spatialDag, ctx.controller().state().flowViewMode());
+            run(palette, executed, "view.ledger");
+            assertEquals(FlowViewMode.preparationLedger, ctx.controller().state().flowViewMode());
+            run(palette, executed, "view.checklist");
+            assertEquals(FlowViewMode.executionChecklist, ctx.controller().state().flowViewMode());
 
-        run(palette, executed, "layout.lr");
-        assertEquals(DagLayoutMode.horizontalLr, ctx.controller().state().dagLayoutMode());
-        run(palette, executed, "layout.tb");
-        assertEquals(DagLayoutMode.verticalTb, ctx.controller().state().dagLayoutMode());
-        run(palette, executed, "layout.swimlane");
-        assertEquals(DagLayoutMode.systemSwimlane, ctx.controller().state().dagLayoutMode());
+            run(palette, executed, "layout.lr");
+            assertEquals(DagLayoutMode.horizontalLr, ctx.controller().state().dagLayoutMode());
+            run(palette, executed, "layout.tb");
+            assertEquals(DagLayoutMode.verticalTb, ctx.controller().state().dagLayoutMode());
+            run(palette, executed, "layout.swimlane");
+            assertEquals(DagLayoutMode.systemSwimlane, ctx.controller().state().dagLayoutMode());
 
-        run(palette, executed, "preset.balanced");
-        assertEquals(ObjectivePreset.autoSmart, ctx.controller().state().profile().preset());
-        assertEquals("preset_autosmart", ctx.controller().state().profile().profileId());
-        run(palette, executed, "preset.min_human_time");
-        assertEquals(ObjectivePreset.quickHandcraft, ctx.controller().state().profile().preset());
-        run(palette, executed, "preset.no_new_machines");
-        assertEquals(ObjectivePreset.stayAtBase, ctx.controller().state().profile().preset());
-        run(palette, executed, "preset.invest_automation");
-        assertEquals(ObjectivePreset.factoryScale, ctx.controller().state().profile().preset());
-        run(palette, executed, "preset.min_raw_materials");
-        assertEquals(ObjectivePreset.frugalMaterials, ctx.controller().state().profile().preset());
-        assertEquals(
-            ObjectivePreset.frugalMaterials,
-            ctx.backend.requests.get(ctx.backend.requests.size() - 1).profile().preset()
-        );
+            run(palette, executed, "preset.balanced");
+            assertEquals(PlanningProfile.defaultPresetId, ctx.controller().state().profile().profileId());
+            assertTrue(ctx.controller().state().profile().strategy().allowBuildNewChannels());
+            run(palette, executed, "strategy.toggle_build_channels");
+            assertFalse(ctx.controller().state().profile().strategy().allowBuildNewChannels());
+            run(palette, executed, "strategy.toggle_exotic");
+            assertTrue(ctx.controller().state().profile().strategy().allowExoticTransmutation());
+            run(palette, executed, "strategy.toggle_stock_wakeup");
+            assertFalse(ctx.controller().state().profile().strategy().allowStockWakeupOverlays());
+            run(palette, executed, "strategy.open_editor");
+            assertTrue(strategyPopover.isOpen());
 
-        run(palette, executed, "theme.toggle");
-        assertEquals(List.of(WorkbenchThemeMode.atelierStone), ctx.themeCalls);
-        run(palette, executed, "zen.toggle");
-        assertEquals(List.of(true), ctx.zenCalls);
+            run(palette, executed, "theme.toggle");
+            assertEquals(List.of(WorkbenchThemeMode.atelierStone), ctx.themeCalls);
+            run(palette, executed, "zen.toggle");
+            assertEquals(List.of(true), ctx.zenCalls);
 
-        PlanningBudget before = ctx.controller().state().budget();
-        run(palette, executed, "action.deepen");
-        assertEquals(ChromeProfiles.deepened(before), ctx.controller().state().budget());
+            PlanningBudget before = ctx.controller().state().budget();
+            run(palette, executed, "action.deepen");
+            assertEquals(ChromeProfiles.deepened(before), ctx.controller().state().budget());
 
-        run(palette, executed, "action.export_json");
-        assertEquals(1, sink.exportJsonCalls);
-        assertTrue(ctx.toasts.contains(CirrusLangs.Workbench.Settings.exportStats.key()));
+            run(palette, executed, "action.export_json");
+            assertEquals(1, sink.exportJsonCalls);
+            assertTrue(ctx.toasts.contains(CirrusLangs.Workbench.Settings.exportStats.key()));
 
-        run(palette, executed, "action.recompile");
-        assertEquals(1, ctx.requestReplanCalls);
+            run(palette, executed, "action.recompile");
+            assertEquals(1, ctx.requestReplanCalls);
 
-        assertTrue(ctx.mode() == WorkbenchMode.planner);
-        run(palette, executed, "workspace.facilities");
-        run(palette, executed, "workspace.database");
-        run(palette, executed, "workspace.settings");
-        assertEquals(WorkbenchMode.settings, ctx.mode());
-        run(palette, executed, "workspace.planner");
-        assertEquals(WorkbenchMode.planner, ctx.mode());
-        assertEquals(
-            List.of(WorkbenchMode.facilities, WorkbenchMode.database, WorkbenchMode.settings, WorkbenchMode.planner),
-            ctx.modeCalls
-        );
+            assertTrue(ctx.mode() == WorkbenchMode.planner);
+            run(palette, executed, "workspace.facilities");
+            run(palette, executed, "workspace.database");
+            run(palette, executed, "workspace.settings");
+            assertEquals(WorkbenchMode.settings, ctx.mode());
+            run(palette, executed, "workspace.planner");
+            assertEquals(WorkbenchMode.planner, ctx.mode());
+            assertEquals(
+                List.of(WorkbenchMode.facilities, WorkbenchMode.database, WorkbenchMode.settings, WorkbenchMode.planner),
+                ctx.modeCalls
+            );
 
-        assertEquals(new HashSet<>(ids), executed, "all 22 builtin command ids must dispatch");
-        assertEquals(22, executed.size());
+            assertEquals(new HashSet<>(ids), executed, "all 22 builtin command ids must dispatch");
+            assertEquals(22, executed.size());
 
-        assertFalse(palette.executeCommand(null));
-        assertFalse(palette.executeCommand("  "));
-        assertFalse(palette.executeCommand("bogus.command"));
-        assertEquals("bogus.command", palette.lastDispatchedCommandId());
+            assertFalse(palette.executeCommand(null));
+            assertFalse(palette.executeCommand("  "));
+            assertFalse(palette.executeCommand("bogus.command"));
+            assertEquals("bogus.command", palette.lastDispatchedCommandId());
+        }
     }
 
     @Test

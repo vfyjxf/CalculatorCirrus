@@ -1,8 +1,13 @@
 package dev.vfyjxf.cirrus.recipe.projection;
 
 import dev.vfyjxf.cirrus.api.CirrusTypes;
+import dev.vfyjxf.cirrus.api.content.ContentApi;
 import dev.vfyjxf.cirrus.api.content.MatchStrategy;
+import dev.vfyjxf.cirrus.api.content.type.ContentType;
+import dev.vfyjxf.cirrus.api.content.type.StackType;
+import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
@@ -53,7 +58,9 @@ import net.neoforged.neoforge.fluids.capability.IFluidHandler;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Built-in GAS {@link ProjectionEffect} implementations composing the Cirrus projection pipeline.
@@ -64,6 +71,7 @@ public final class BuiltinProjectionEffects {
     public static final Namespace heuristicDiscoveryId = CirrusNamespaces.ofMod("recipe/heuristic_discovery");
     public static final Namespace fluidContainerUnpackId = CirrusNamespaces.ofMod("input/fluid_container_unpack");
     public static final Namespace fluidContainerReturnFoldId = CirrusNamespaces.ofMod("input/fluid_container_return_fold");
+    public static final Namespace conservedSelfLoopToCatalystId = CirrusNamespaces.ofMod("input/conserved_self_loop_to_catalyst");
     public static final Namespace nonConsumedCatalystId = CirrusNamespaces.ofMod("input/non_consumed_catalyst");
     public static final Namespace durabilityCostId = CirrusNamespaces.ofMod("input/durability_cost");
     public static final Namespace poweredToolCostId = CirrusNamespaces.ofMod("input/powered_tool_cost");
@@ -420,6 +428,26 @@ public final class BuiltinProjectionEffects {
                     }
                 }
             })
+            .build();
+
+    /**
+     * Automatically folds conserved input/output self-loops ({@code in_amt == out_amt}, deterministic
+     * output, matching identity &amp; data components, excluding fluid containers and repair/upgrade
+     * recipes) into non-consumed catalyst slots so UI preview, {@code ProjectionDiff}, user overrides,
+     * and the planning graph share one consistent representation.
+     */
+    public static final ProjectionEffect conservedSelfLoopToCatalyst = ProjectionEffect
+            .builder(conservedSelfLoopToCatalystId)
+            .plugin(ProjectionPlugin.builtin)
+            .stage(ProjectionStage.prepare)
+            .priority(4)
+            .watches(ProjectionKeys.autoFoldConservedSelfLoops, ProjectionKeys.ruleOverrides)
+            .when(
+                (ctx, view) -> ctx.get(ProjectionKeys.autoFoldConservedSelfLoops)
+                        && !view.inputSlots().isEmpty()
+                        && !view.outputSlots().isEmpty()
+            )
+            .apply(BuiltinProjectionEffects::applyConservedSelfLoopFold)
             .build();
 
     /**
@@ -1107,18 +1135,28 @@ public final class BuiltinProjectionEffects {
             return slotRule;
         }
         InputContent content = slot.content() instanceof ToolUsageContent tool ? tool.ingredient() : slot.content();
-        if (content instanceof StackContent<?, ?> stackContent && stackContent.isItem()) {
-            Item item = stackContent.<Item, ItemStack>cast().content().value().getItem();
-            ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(item);
-            ProjectionRuleOverride itemRule = overrides.findItem(itemId);
-            if (itemRule != null) {
-                return itemRule;
-            }
-            if (!overrides.tagOverrides().isEmpty()) {
-                for (var entry : overrides.tagOverrides().entrySet()) {
-                    TagKey<Item> tagKey = TagKey.create(Registries.ITEM, entry.getKey());
-                    if (item.builtInRegistryHolder().is(tagKey)) {
-                        return entry.getValue();
+        if (content instanceof StackContent<?, ?> stackContent) {
+            if (stackContent.isItem()) {
+                Item item = stackContent.<Item, ItemStack>cast().content().value().getItem();
+                ResourceLocation itemId = BuiltInRegistries.ITEM.getKey(item);
+                ProjectionRuleOverride itemRule = overrides.findItem(itemId);
+                if (itemRule != null) {
+                    return itemRule;
+                }
+                if (!overrides.tagOverrides().isEmpty()) {
+                    for (var entry : overrides.tagOverrides().entrySet()) {
+                        TagKey<Item> tagKey = TagKey.create(Registries.ITEM, entry.getKey());
+                        if (item.builtInRegistryHolder().is(tagKey)) {
+                            return entry.getValue();
+                        }
+                    }
+                }
+            } else {
+                ResourceLocation loc = stackContent.content().componentKey().location();
+                if (loc != null) {
+                    ProjectionRuleOverride itemRule = overrides.findItem(loc);
+                    if (itemRule != null) {
+                        return itemRule;
                     }
                 }
             }
@@ -1126,6 +1164,220 @@ public final class BuiltinProjectionEffects {
             return overrides.findTag(tagContent.tagKey().location());
         }
         return null;
+    }
+
+    private static void applyConservedSelfLoopFold(ProjectionTransaction tx) {
+        if (tx.view().hasTag(ProjectionKeys.Tags.toolRepair)
+                || tx.view().attributes().has(ProjectionKeys.toolRepair)
+                || tx.view().hasTag(ProjectionKeys.Tags.componentUpgrade)) {
+            return;
+        }
+        List<ProjectionSlot<InputContent>> inputs = tx.inputSlots();
+        List<ProjectionSlot<OutputContent>> outputs = tx.outputSlots();
+        if (inputs.isEmpty() || outputs.isEmpty()) {
+            return;
+        }
+
+        // Index deterministic StackContent outputs by exact ComponentStackKey (identity + components).
+        Map<ComponentStackKey, Long> outTotals = new LinkedHashMap<>();
+        Map<ComponentStackKey, List<ProjectionSlot<OutputContent>>> outSlotsByKey = new LinkedHashMap<>();
+        for (ProjectionSlot<OutputContent> outSlot : outputs) {
+            OutputContent outContent = outSlot.content();
+            if (outContent.isEmpty() || !outSlot.constantly() || outSlot.amount() <= 0L) {
+                continue;
+            }
+            if (outSlot.tags().has(ProjectionKeys.Tags.repairResult)
+                    || outSlot.tags().has(ProjectionKeys.Tags.upgradeResult)
+                    || outSlot.attributes().has(ProjectionKeys.componentInheritance)) {
+                continue;
+            }
+            if (!(outContent instanceof StackContent<?, ?> outStack) || outStack.content().isEmpty()) {
+                continue;
+            }
+            ComponentStackKey outKey = ComponentStackKey.ofNormalized(outStack.content());
+            outTotals.merge(outKey, outSlot.amount(), BuiltinProjectionEffects::safeAdd);
+            outSlotsByKey.computeIfAbsent(outKey, k -> new ArrayList<>(1)).add(outSlot);
+        }
+        if (outTotals.isEmpty()) {
+            return;
+        }
+
+        ProjectionOverrideSnapshot overrides = tx.context().get(ProjectionKeys.ruleOverrides);
+        Namespace systemId = tx.recipe().systemId();
+        ResourceLocation recipeId = safeRecipeId(tx.recipe());
+
+        int totalConsumedMaterialInputs = 0;
+        Map<ComponentStackKey, Long> inTotals = new LinkedHashMap<>();
+        Map<ComponentStackKey, List<ProjectionSlot<InputContent>>> inSlotsByKey = new LinkedHashMap<>();
+        for (ProjectionSlot<InputContent> inSlot : inputs) {
+            InputContent inContent = inSlot.content();
+            if (inContent.isEmpty() || inContent instanceof ValueContent<?> || inContent.notConsumed()) {
+                continue;
+            }
+            totalConsumedMaterialInputs++;
+            if (!inSlot.constantly() || inSlot.amount() <= 0L) {
+                continue;
+            }
+            if (inSlot.tags().has(ProjectionKeys.Tags.durabilityTool)
+                    || inSlot.tags().has(ProjectionKeys.Tags.poweredTool)
+                    || inSlot.tags().has(ProjectionKeys.Tags.fluidContainer)
+                    || inSlot.tags().has(ProjectionKeys.Tags.repairTarget)
+                    || inSlot.tags().has(ProjectionKeys.Tags.upgradeBase)
+                    || inSlot.tags().has(ProjectionKeys.Tags.catalyst)
+                    || inSlot.attributes().has(ProjectionKeys.durabilityCost)
+                    || inSlot.attributes().has(ProjectionKeys.toolEnergyCost)) {
+                continue;
+            }
+            ProjectionRuleOverride explicitRule = resolveSlotOverride(overrides, systemId, recipeId, inSlot);
+            if (explicitRule != null && explicitRule.action() != ProjectionRuleOverride.Action.catalyst) {
+                continue;
+            }
+            ComponentStackKey inKey = extractConservedInputKey(inContent);
+            if (inKey == null || !outTotals.containsKey(inKey)) {
+                continue;
+            }
+            inTotals.merge(inKey, inSlot.amount(), BuiltinProjectionEffects::safeAdd);
+            inSlotsByKey.computeIfAbsent(inKey, k -> new ArrayList<>(1)).add(inSlot);
+        }
+
+        if (inTotals.isEmpty()) {
+            return;
+        }
+
+        List<ComponentStackKey> matchedKeys = new ArrayList<>();
+        int matchedInputSlots = 0;
+        int matchedOutputSlots = 0;
+        for (Map.Entry<ComponentStackKey, Long> e : inTotals.entrySet()) {
+            ComponentStackKey key = e.getKey();
+            Long outAmt = outTotals.get(key);
+            List<ProjectionSlot<InputContent>> inList = inSlotsByKey.get(key);
+            List<ProjectionSlot<OutputContent>> outList = outSlotsByKey.get(key);
+            if (outAmt != null
+                    && inList != null
+                    && outList != null
+                    && outAmt.longValue() == e.getValue().longValue()) {
+                matchedKeys.add(key);
+                matchedInputSlots += inList.size();
+                matchedOutputSlots += outList.size();
+            }
+        }
+        if (matchedKeys.isEmpty()) {
+            return;
+        }
+
+        // Guard 1: never fold away all outputs of a recipe (e.g. X -> X identity no-op).
+        if (outputs.size() - matchedOutputSlots <= 0) {
+            return;
+        }
+
+        // Guard 2: if folding would leave zero consumed material inputs, block JEI/tierC, component-bearing
+        // containers (e.g. create/draining tanks), and single-item self-loops (chance-loss crushers).
+        int remainingConsumed = totalConsumedMaterialInputs - matchedInputSlots;
+        if (remainingConsumed <= 0) {
+            if ("jei".equals(systemId.root())) {
+                return;
+            }
+            if (matchedKeys.size() < 2) {
+                return;
+            }
+            for (ComponentStackKey key : matchedKeys) {
+                if (key.hasComponents()) {
+                    return;
+                }
+            }
+        }
+
+        for (ComponentStackKey key : matchedKeys) {
+            List<ProjectionSlot<InputContent>> inList = inSlotsByKey.get(key);
+            if (inList != null) {
+                for (ProjectionSlot<InputContent> inSlot : inList) {
+                    tx.setSlotChance(inSlot.address(), RecipeContent.MIN_CHANCE);
+                    tx.addSlotTag(inSlot.address(), ProjectionKeys.Tags.catalyst);
+                    tx.addSlotTag(inSlot.address(), ProjectionKeys.Tags.conservedSelfLoop);
+                }
+            }
+            List<ProjectionSlot<OutputContent>> outList = outSlotsByKey.get(key);
+            if (outList != null) {
+                for (ProjectionSlot<OutputContent> outSlot : outList) {
+                    tx.removeSlot(outSlot.address());
+                }
+            }
+        }
+    }
+
+    private static @Nullable ComponentStackKey extractConservedInputKey(InputContent content) {
+        if (content instanceof StackContent<?, ?> inStack) {
+            ContentStack<?, ?> stack = inStack.content();
+            if (stack.isEmpty()) {
+                return null;
+            }
+            if (inStack.isItem()) {
+                ItemStack raw = inStack.<Item, ItemStack>cast().content().value();
+                if (raw.isEmpty()) {
+                    return null;
+                }
+                if (unpackFluidContainerStack(raw) != null) {
+                    return null;
+                }
+                if (raw.getMaxDamage() > 0 && !raw.has(DataComponents.UNBREAKABLE)) {
+                    return null;
+                }
+            }
+            return ComponentStackKey.ofNormalized(stack);
+        }
+        if (content instanceof TagStackContent<?> tagContent) {
+            return extractSingletonTagKey(tagContent);
+        }
+        return null;
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T, S> @Nullable ComponentStackKey extractSingletonTagKey(TagStackContent<T> tagContent) {
+        var values = tagContent.values();
+        if (values.size() != 1) {
+            return null;
+        }
+        T only = values.getFirst();
+        if (only == null || tagContent.contentType().isEmpty(only)) {
+            return null;
+        }
+        if (only instanceof Item item) {
+            ItemStack raw = item.getDefaultInstance();
+            if (raw.isEmpty() || unpackFluidContainerStack(raw) != null) {
+                return null;
+            }
+            if (raw.getMaxDamage() > 0 && !raw.has(DataComponents.UNBREAKABLE)) {
+                return null;
+            }
+            return ComponentStackKey.ofItem(item);
+        }
+        if (only instanceof Fluid fluid) {
+            return ComponentStackKey.ofFluid(fluid);
+        }
+        try {
+            ContentApi api = ContentApi.instance();
+            ContentType<T> ct = tagContent.contentType();
+            if (api.hasStackType(ct)) {
+                StackType<T, S> st = (StackType<T, S>) api.getStackType(ct);
+                ContentStack<T, S> cs = ContentStack.fromContent(st, only, st.quantity());
+                return cs.isEmpty() ? null : ComponentStackKey.ofNormalized(cs);
+            }
+        } catch (RuntimeException | LinkageError ignored) {}
+        return null;
+    }
+
+    private static @Nullable ResourceLocation safeRecipeId(RecipeEntry<?> entry) {
+        try {
+            return entry.id();
+        } catch (RuntimeException | LinkageError ignored) {
+            return null;
+        }
+    }
+
+    private static long safeAdd(long a, long b) {
+        if (a <= 0L) return b;
+        if (b <= 0L) return a;
+        return a > Long.MAX_VALUE - b ? Long.MAX_VALUE : a + b;
     }
 
     private static void applyRuleOverrideToSlot(

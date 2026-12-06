@@ -7,6 +7,7 @@ import dev.vfyjxf.cirrus.internal.debug.CirrusDiagnosticsCommands;
 import dev.vfyjxf.cirrus.network.CirrusPayloads;
 import dev.vfyjxf.cirrus.planning.bridge.PlanningExtensionRegistry;
 import dev.vfyjxf.cirrus.planning.bridge.WorldFacilityRegistry;
+import dev.vfyjxf.cirrus.planning.world.WorldPlanningProfileStore;
 import dev.vfyjxf.cirrus.recipe.RecipeApiImpl;
 import dev.vfyjxf.cirrus.recipe.RecipeApiRegistryBuilder;
 import dev.vfyjxf.cirrus.recipe.content.RecipeContentRendererApi;
@@ -56,11 +57,15 @@ public sealed abstract class Cirrus permits CirrusClient, CirrusServer {
                     return;
                 }
                 WorldFacilityRegistry.mount(overworld);
+                WorldPlanningProfileStore.mount(overworld);
             } catch (RuntimeException e) {
                 logger.warn("world not fully loaded; facility registry not mounted", e);
             }
         });
-        NeoForge.EVENT_BUS.addListener((ServerStoppingEvent event) -> WorldFacilityRegistry.unmount());
+        NeoForge.EVENT_BUS.addListener((ServerStoppingEvent event) -> {
+            WorldFacilityRegistry.unmount();
+            WorldPlanningProfileStore.unmount();
+        });
     }
 
     protected final void load() {
