@@ -1,0 +1,463 @@
+package dev.vfyjxf.cirrus.production.solver;
+
+import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
+import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
+import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
+import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
+import dev.vfyjxf.cirrus.production.algebra.AnalyzedProductionModel;
+import dev.vfyjxf.cirrus.production.analytics.BeliefLedgerAnalytics;
+import dev.vfyjxf.cirrus.production.analytics.PlanTelemetryAnalytics;
+import dev.vfyjxf.cirrus.production.belief.BeliefProvenance;
+import dev.vfyjxf.cirrus.production.belief.ProductionBeliefSnapshot;
+import dev.vfyjxf.cirrus.production.belief.ProductionBeliefStore;
+import dev.vfyjxf.cirrus.production.solver.BlockerDecision.BlockerKind;
+import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan.SteadyMachineRequirement;
+import dev.vfyjxf.cirrus.production.solver.ProductionQuery.ObjectiveProfile;
+import dev.vfyjxf.cirrus.production.universe.MetadataAvailability;
+import dev.vfyjxf.cirrus.production.universe.RecipeUniverse;
+import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ConsumedInputSlot;
+import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ProducedOutputSlot;
+import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot;
+import dev.vfyjxf.cloudlib.api.util.Namespace;
+import net.minecraft.resources.ResourceLocation;
+import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.Test;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ProductionSolverPipelineTest {
+
+    private record Amt(ComponentStackKey key, long count) {}
+
+    private static final Namespace sysCrafting = Namespace.ofMc("crafting");
+    private static final Namespace sysPress = OfflineContentTypes.parseNamespace("tech:press");
+    private static final Namespace sysCrush = OfflineContentTypes.parseNamespace("tech:crush");
+    private static final Namespace sysShared = OfflineContentTypes.parseNamespace("tech:universal");
+    private static final Namespace sysMachA = OfflineContentTypes.parseNamespace("tech:machine_a");
+    private static final Namespace sysMachB = OfflineContentTypes.parseNamespace("tech:machine_b");
+    private static final Namespace sysWormhole = OfflineContentTypes.parseNamespace("whmod:extract");
+
+    private static ComponentStackKey item(String id) {
+        return OfflineContentTypes.item(ResourceLocation.parse(id));
+    }
+
+    private static Amt amt(ComponentStackKey key, long count) {
+        return new Amt(key, count);
+    }
+
+    private static void addHandRecipe(
+        RecipeUniverse.Builder b,
+        String id,
+        List<Amt> inputs,
+        List<Amt> outputs
+    ) {
+        addMachineRecipe(b, sysCrafting, id, null, true, 0L, inputs, outputs);
+    }
+
+    private static void addMachineRecipe(
+        RecipeUniverse.Builder b,
+        Namespace sys,
+        String id,
+        @Nullable ComponentStackKey machine,
+        boolean handCraftable,
+        long durationTicks,
+        List<Amt> inputs,
+        List<Amt> outputs
+    ) {
+        List<ConsumedInputSlot> inSlots = new ArrayList<>(inputs.size());
+        for (Amt pair : inputs) {
+            int resId = b.internResource(pair.key());
+            int poolId = b.internSingletonPool(resId);
+            inSlots.add(new ConsumedInputSlot(poolId, pair.count(), SlotMatchMode.identity, Optional.empty()));
+        }
+        List<ProducedOutputSlot> outSlots = new ArrayList<>(outputs.size());
+        for (Amt pair : outputs) {
+            int resId = b.internResource(pair.key());
+            outSlots.add(new ProducedOutputSlot(resId, pair.count(), 1.0f));
+        }
+        List<MachineEntry> machines = machine == null
+                ? List.of()
+                : List.of(OfflineContentTypes.machine(Objects.requireNonNull(machine.location())));
+        b.addRecipe(
+            sys,
+            Optional.of(ResourceLocation.parse(id)),
+            new MachineCapabilityId(sys),
+            machines,
+            handCraftable,
+            RecipeEvidenceTier.tierA,
+            1.0,
+            Set.of(),
+            Set.of(),
+            false,
+            inSlots,
+            List.of(),
+            List.of(),
+            outSlots,
+            durationTicks,
+            0L
+        );
+    }
+
+    private static MaterializedProductionPlan solveAndMaterialize(
+        AnalyzedProductionModel model,
+        ProductionBeliefSnapshot belief,
+        ProductionQuery query
+    ) {
+        UnifiedProductionSolver solver = new UnifiedProductionSolver();
+        SolvedFlowResult flow = solver.solve(model, belief, query, new PureJavaMipBackend());
+        return new PlanMaterializer().materialize(model, belief, query, flow);
+    }
+
+    @Test
+    void transientBootstrapCraftsUnownedMachineAndPreservesExactConservation() {
+        ComponentStackKey iron = item("minecraft:iron_ingot");
+        ComponentStackKey redstone = item("minecraft:redstone");
+        ComponentStackKey compressor = item("tech:compressor");
+        ComponentStackKey plate = item("tech:iron_plate");
+
+        RecipeUniverse.Builder b = RecipeUniverse.builder(1L);
+        b.internResource(iron);
+        b.internResource(redstone);
+        b.internResource(compressor);
+        b.internResource(plate);
+        addHandRecipe(b, "tech:compressor_recipe", List.of(amt(iron, 4), amt(redstone, 2)), List.of(amt(compressor, 1)));
+        addMachineRecipe(b, sysPress, "tech:iron_plate_recipe", compressor, false, 20L, List.of(amt(iron, 1)), List.of(amt(plate, 1)));
+
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(b.build());
+
+        // Case 1: Unowned compressor -> must craft 1x compressor + press 3x plates (total 7 iron, 2 redstone).
+        MaterializedProductionPlan unownedPlan = solveAndMaterialize(
+            model,
+            ProductionBeliefSnapshot.empty(),
+            ProductionQuery.transientCraft(plate, 3L)
+        );
+        assertTrue(unownedPlan.isFeasible(), "Unowned machine plan should be feasible");
+        assertTrue(unownedPlan.newFacilitiesToBuild().contains(compressor), "Should schedule compressor construction");
+        assertEquals(7L, unownedPlan.worldResourcesAcquired().getOrDefault(iron, 0L));
+        assertEquals(2L, unownedPlan.worldResourcesAcquired().getOrDefault(redstone, 0L));
+        assertTrue(unownedPlan.conservationAudit().transientExactConserved(), "Exact integer conservation must hold");
+        assertEquals(0L, unownedPlan.conservationAudit().maxTransientError());
+
+        // Case 2: Player already owns compressor -> 0 new facilities, only 3 iron needed!
+        ProductionBeliefSnapshot ownedBelief = ProductionBeliefSnapshot.builder()
+                .addOwnedFacility(compressor)
+                .build();
+        MaterializedProductionPlan ownedPlan = solveAndMaterialize(
+            model,
+            ownedBelief,
+            ProductionQuery.transientCraft(plate, 3L)
+        );
+        assertTrue(ownedPlan.isFeasible());
+        assertTrue(ownedPlan.newFacilitiesToBuild().isEmpty(), "Owned compressor should not be rebuilt");
+        assertEquals(3L, ownedPlan.worldResourcesAcquired().getOrDefault(iron, 0L));
+        assertEquals(0L, ownedPlan.worldResourcesAcquired().getOrDefault(redstone, 0L));
+        assertTrue(ownedPlan.conservationAudit().transientExactConserved());
+    }
+
+    @Test
+    void quotientLatticeCompressionUnpacksOwnedBlockIntoIngotsAndNuggetsConserved() {
+        ComponentStackKey nugget = item("minecraft:iron_nugget");
+        ComponentStackKey ingot = item("minecraft:iron_ingot");
+        ComponentStackKey block = item("minecraft:iron_block");
+
+        RecipeUniverse.Builder b = RecipeUniverse.builder(1L);
+        addHandRecipe(b, "test:nugget_to_ingot", List.of(amt(nugget, 9)), List.of(amt(ingot, 1)));
+        addHandRecipe(b, "test:ingot_to_nugget", List.of(amt(ingot, 1)), List.of(amt(nugget, 9)));
+        addHandRecipe(b, "test:ingot_to_block", List.of(amt(ingot, 9)), List.of(amt(block, 1)));
+        addHandRecipe(b, "test:block_to_ingot", List.of(amt(block, 1)), List.of(amt(ingot, 9)));
+
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(b.build());
+        assertEquals(
+            model.quotientGraph().classIdOfResource(model.universe().resourceIdOf(nugget)),
+            model.quotientGraph().classIdOfResource(model.universe().resourceIdOf(block)),
+            "nugget/ingot/block must share one quotient class"
+        );
+
+        ProductionBeliefSnapshot belief = ProductionBeliefSnapshot.builder()
+                .putOwnedStock(block, 1L)
+                .build();
+        ProductionQuery query = ProductionQuery.builder()
+                .addTransientDemand(ingot, 3L)
+                .addTransientDemand(nugget, 4L)
+                .build();
+
+        MaterializedProductionPlan plan = solveAndMaterialize(model, belief, query);
+        assertTrue(plan.isFeasible());
+        assertEquals(1L, plan.ownedStockUsed().getOrDefault(block, 0L), "Should unpack 1 owned iron block");
+        assertTrue(plan.worldResourcesAcquired().isEmpty(), "Owned block covers 3 ingots + 4 nuggets with zero mining");
+        assertTrue(
+            plan.transientSteps().stream().anyMatch(MaterializedProductionPlan.TransientStep::internalQuotientConversion),
+            "Should materialize explicit intra-class unpacking conversions"
+        );
+        assertTrue(plan.conservationAudit().transientExactConserved());
+        assertEquals(0L, plan.conservationAudit().maxTransientError());
+        assertEquals(5L, plan.transientSurplus().getOrDefault(ingot, 0L));
+        assertEquals(5L, plan.transientSurplus().getOrDefault(nugget, 0L));
+    }
+
+    @Test
+    void steadyStateComputesParallelMachinesAndP04FloorWhenDurationUnknown() {
+        ComponentStackKey rawOre = item("tech:raw_ore");
+        ComponentStackKey dust = item("tech:ore_dust");
+        ComponentStackKey mysteryOut = item("tech:mystery_out");
+        ComponentStackKey crusher = item("tech:crusher");
+        ComponentStackKey mysteryMach = item("tech:mystery_machine");
+
+        RecipeUniverse.Builder b = RecipeUniverse.builder(1L);
+        b.internResource(rawOre);
+        b.internResource(crusher);
+        b.internResource(mysteryMach);
+        // Known duration: 40 ticks = 2.0s per batch -> 2.5 batches/sec needs exactly 5.0 crushers!
+        addMachineRecipe(b, sysCrush, "tech:crush_ore", crusher, false, 40L, List.of(amt(rawOre, 1)), List.of(amt(dust, 1)));
+        // Unknown duration (0 ticks): 0.2 batches/sec must still enforce P0-4 floor >= 1 machine + durationUnknown=true!
+        addMachineRecipe(b, sysPress, "tech:mystery_recipe", mysteryMach, false, 0L, List.of(amt(rawOre, 1)), List.of(amt(mysteryOut, 1)));
+
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(b.build());
+        ProductionQuery query = ProductionQuery.builder()
+                .addSteadyStateRate(dust, 2.5)
+                .addSteadyStateRate(mysteryOut, 0.2)
+                .build();
+
+        MaterializedProductionPlan plan = solveAndMaterialize(model, ProductionBeliefSnapshot.empty(), query);
+        assertTrue(plan.isFeasible());
+        assertTrue(plan.conservationAudit().steadyConserved());
+
+        SteadyMachineRequirement crushReq = plan.steadyMachines().stream()
+                .filter(m -> m.machine().equals(crusher))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(5, crushReq.ceilingMachinesNeeded(), "40 ticks * 2.5/s must require 5 parallel crushers");
+        assertFalse(crushReq.durationUnknown());
+
+        SteadyMachineRequirement mysteryReq = plan.steadyMachines().stream()
+                .filter(m -> m.machine().equals(mysteryMach))
+                .findFirst()
+                .orElseThrow();
+        assertTrue(mysteryReq.ceilingMachinesNeeded() >= 1, "P0-4 machine floor must require >= 1 active machine");
+        assertTrue(mysteryReq.durationUnknown(), "Zero-tick recipe must report durationUnknown=true");
+
+        PlanTelemetryAnalytics telemetry = PlanTelemetryAnalytics.build(plan);
+        assertEquals(1, telemetry.durationUnknownMachineCount());
+        assertTrue(telemetry.steadyConserved());
+    }
+
+    @Test
+    void coupledBootstrapAndSteadyBuildsExactExtraMachinesMinusOwnedCount() {
+        ComponentStackKey ore = item("tech:copper_ore");
+        ComponentStackKey dust = item("tech:copper_dust");
+        ComponentStackKey iron = item("minecraft:iron_ingot");
+        ComponentStackKey crusher = item("tech:crusher");
+
+        RecipeUniverse.Builder b = RecipeUniverse.builder(1L);
+        b.internResource(ore);
+        b.internResource(iron);
+        addHandRecipe(b, "tech:build_crusher", List.of(amt(iron, 5)), List.of(amt(crusher, 1)));
+        // 40 ticks = 2.0s; 2.0/s needs 4 crushers total.
+        addMachineRecipe(b, sysCrush, "tech:crush_copper", crusher, false, 40L, List.of(amt(ore, 1)), List.of(amt(dust, 1)));
+
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(b.build());
+        // Player already owns 1 crusher -> coupled plan must build exactly 3 more crushers (= 15 iron)!
+        ProductionBeliefSnapshot belief = ProductionBeliefSnapshot.builder()
+                .putOwnedFacilityCount(crusher, 1)
+                .build();
+        ProductionQuery query = ProductionQuery.builder()
+                .addSteadyStateRate(dust, 2.0)
+                .coupleFactoryBootstrap(true)
+                .build();
+
+        MaterializedProductionPlan plan = solveAndMaterialize(model, belief, query);
+        assertTrue(plan.isFeasible());
+        assertEquals(ProductionQuery.PlanningMode.coupledBootstrapAndSteady, plan.mode());
+
+        SteadyMachineRequirement req = plan.steadyMachines().stream()
+                .filter(m -> m.machine().equals(crusher))
+                .findFirst()
+                .orElseThrow();
+        assertEquals(4, req.ceilingMachinesNeeded());
+        assertEquals(1, req.ownedCount());
+        assertEquals(3, req.newMachinesToBuild());
+
+        assertEquals(15L, plan.worldResourcesAcquired().getOrDefault(iron, 0L), "3 new crushers * 5 iron = 15 iron");
+        assertTrue(plan.conservationAudit().transientExactConserved());
+        assertTrue(plan.conservationAudit().steadyConserved());
+    }
+
+    @Test
+    void facilityFixedChargeSharingPrefersOneSharedMachineOverTwoSpecializedMachines() {
+        ComponentStackKey raw = item("tech:raw_metal");
+        ComponentStackKey outA = item("tech:part_a");
+        ComponentStackKey outB = item("tech:part_b");
+        ComponentStackKey machA = item("tech:specialist_a");
+        ComponentStackKey machB = item("tech:specialist_b");
+        ComponentStackKey machShared = item("tech:universal_press");
+
+        RecipeUniverse.Builder b = RecipeUniverse.builder(1L);
+        b.internResource(raw);
+        // Each machine costs 10 raw metal to build.
+        addHandRecipe(b, "tech:build_a", List.of(amt(raw, 10)), List.of(amt(machA, 1)));
+        addHandRecipe(b, "tech:build_b", List.of(amt(raw, 10)), List.of(amt(machB, 1)));
+        addHandRecipe(b, "tech:build_shared", List.of(amt(raw, 10)), List.of(amt(machShared, 1)));
+
+        // Specialized machines take 1 raw -> 1 part; shared machine also takes 1 raw -> 1 part.
+        addMachineRecipe(b, sysMachA, "tech:a_spec", machA, false, 20L, List.of(amt(raw, 1)), List.of(amt(outA, 1)));
+        addMachineRecipe(b, sysMachB, "tech:b_spec", machB, false, 20L, List.of(amt(raw, 1)), List.of(amt(outB, 1)));
+        addMachineRecipe(b, sysShared, "tech:a_shared", machShared, false, 20L, List.of(amt(raw, 1)), List.of(amt(outA, 1)));
+        addMachineRecipe(b, sysShared, "tech:b_shared", machShared, false, 20L, List.of(amt(raw, 1)), List.of(amt(outB, 1)));
+
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(b.build());
+        ProductionQuery query = ProductionQuery.builder()
+                .addTransientDemand(outA, 2L)
+                .addTransientDemand(outB, 2L)
+                .objectiveProfile(ObjectiveProfile.minimalNewMachines)
+                .build();
+
+        MaterializedProductionPlan plan = solveAndMaterialize(model, ProductionBeliefSnapshot.empty(), query);
+        assertTrue(plan.isFeasible());
+        assertEquals(1, plan.newFacilitiesToBuild().size(), "MIP must share 1 universal machine instead of building 2");
+        assertEquals(machShared, plan.newFacilitiesToBuild().getFirst());
+        assertEquals(14L, plan.worldResourcesAcquired().getOrDefault(raw, 0L), "10 for shared machine + 4 for parts");
+        assertTrue(plan.conservationAudit().transientExactConserved());
+    }
+
+    @Test
+    void unreachableSourceSccSurfacesMinimalBlockerAndResolvesAfterConfirmation() {
+        ComponentStackKey stone = item("minecraft:stone");
+        ComponentStackKey alpha = item("modx:alpha");
+        ComponentStackKey beta = item("modx:beta");
+        ComponentStackKey widget = item("modx:widget");
+
+        RecipeUniverse.Builder b = RecipeUniverse.builder(1L);
+        b.internResource(stone);
+        b.worldTruth(
+            WorldTruthSnapshot.builder()
+                    .worldSource(stone, WorldTruthSnapshot.WorldSourceKind.blockDrop, 1.0, false)
+                    .build()
+        );
+        b.metadataAvailability(new MetadataAvailability(false, false, false, false, true));
+        // Genuine 2-node closed unreachable cycle (alpha + stone -> beta, beta + stone -> alpha) feeding widget.
+        addHandRecipe(b, "modx:alpha_to_beta", List.of(amt(alpha, 1), amt(stone, 1)), List.of(amt(beta, 1)));
+        addHandRecipe(b, "modx:beta_to_alpha", List.of(amt(beta, 1), amt(stone, 1)), List.of(amt(alpha, 1)));
+        addHandRecipe(b, "modx:make_widget", List.of(amt(beta, 2)), List.of(amt(widget, 1)));
+
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(b.build());
+        ProductionBeliefStore store = new ProductionBeliefStore();
+
+        MaterializedProductionPlan blockedPlan = solveAndMaterialize(
+            model,
+            store.snapshot(),
+            ProductionQuery.transientCraft(widget, 1L)
+        );
+        assertEquals(SolvedFlowResult.Status.optimalWithAssumptions, blockedPlan.status());
+        assertFalse(blockedPlan.blockerDecisions().isEmpty(), "Must surface unreachable source SCC blocker");
+        assertEquals(BlockerKind.unreachableSourceScc, blockedPlan.blockerDecisions().getFirst().kind());
+        assertTrue(blockedPlan.conservationAudit().transientExactConserved());
+
+        // Player confirms the exact blocker resource surfaced by the solver -> 0 blockers on re-solve!
+        ComponentStackKey surfacedBlocker = blockedPlan.blockerDecisions().getFirst().involvedResources().getFirst();
+        store.confirmWorldSource(surfacedBlocker, BeliefProvenance.playerConfirmed, "Found in overworld");
+        BeliefLedgerAnalytics ledger = BeliefLedgerAnalytics.build(store);
+        assertEquals(1, ledger.totalEntryCount());
+
+        MaterializedProductionPlan resolvedPlan = solveAndMaterialize(
+            model,
+            store.snapshot(),
+            ProductionQuery.transientCraft(widget, 1L)
+        );
+        assertEquals(SolvedFlowResult.Status.optimal, resolvedPlan.status());
+        assertTrue(resolvedPlan.blockerDecisions().isEmpty(), "Confirmed world source should clear all blockers");
+        assertTrue(resolvedPlan.conservationAudit().transientExactConserved());
+    }
+
+    @Test
+    void wormholeInfrastructureIsGatedUntilEnabledInBelief() {
+        RecipeUniverse.Builder b = RecipeUniverse.builder(1L);
+        ComponentStackKey comb = item("whmod:magic_comb");
+        b.internResource(comb);
+        String[] mods = {"moda", "modb", "modc", "modd", "mode"};
+        ComponentStackKey target = item("moda:ingot_0");
+        for (int i = 0; i < 15; i++) {
+            String ns = mods[i % mods.length];
+            ComponentStackKey out = item(ns + ":ingot_" + i);
+            ComponentStackKey rawOre = item(ns + ":ore_" + i);
+            b.internResource(rawOre);
+            // Normal core path: 4 raw_ore -> 1 ingot (expensive so wormhole would win if ungated!)
+            addHandRecipe(b, ns + ":smelt_" + i, List.of(amt(rawOre, 4)), List.of(amt(out, 1)));
+            // Wormhole path: 1 magic_comb -> 2 ingot (15 outputs across 5 external namespaces, collapsed root!)
+            addMachineRecipe(b, sysWormhole, "whmod:ext_" + i, null, true, 0L, List.of(amt(comb, 1)), List.of(amt(out, 2)));
+        }
+
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(b.build());
+        assertFalse(model.wormholeAnalysis().detectedWormholes().isEmpty(), "Synthetic wormhole must be detected");
+        String whId = model.wormholeAnalysis().detectedWormholes().getFirst().identifier();
+
+        // Default belief: wormhole is gated -> must use core path (raw_ore), zero magic_comb!
+        MaterializedProductionPlan gatedPlan = solveAndMaterialize(
+            model,
+            ProductionBeliefSnapshot.empty(),
+            ProductionQuery.transientCraft(target, 2L)
+        );
+        assertTrue(gatedPlan.isFeasible());
+        assertEquals(0L, gatedPlan.worldResourcesAcquired().getOrDefault(comb, 0L), "Gated wormhole must not be used");
+        assertTrue(gatedPlan.conservationAudit().transientExactConserved());
+
+        // Enable wormhole in belief -> solver cleanly switches to cheaper magic_comb route!
+        ProductionBeliefSnapshot enabledBelief = ProductionBeliefSnapshot.builder()
+                .enableWormhole(whId)
+                .build();
+        MaterializedProductionPlan unlockedPlan = solveAndMaterialize(
+            model,
+            enabledBelief,
+            ProductionQuery.transientCraft(target, 2L)
+        );
+        assertTrue(unlockedPlan.isFeasible());
+        assertEquals(1L, unlockedPlan.worldResourcesAcquired().getOrDefault(comb, 0L), "Enabled wormhole should be used");
+        assertTrue(unlockedPlan.conservationAudit().transientExactConserved());
+    }
+
+    @Test
+    void stockOnlySalvageAllowedOnlyForOwnedStockAndNeverInSteadyState() {
+        ComponentStackKey diamond = item("minecraft:diamond");
+        ComponentStackKey chestplate = item("minecraft:diamond_chestplate");
+
+        RecipeUniverse.Builder b = RecipeUniverse.builder(1L);
+        b.internResource(diamond);
+        addHandRecipe(b, "minecraft:craft_chestplate", List.of(amt(diamond, 8)), List.of(amt(chestplate, 1)));
+        addHandRecipe(b, "salvage:melt_chestplate", List.of(amt(chestplate, 1)), List.of(amt(diamond, 1)));
+
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(b.build());
+        // With 1 owned chestplate, transient request for 1 diamond can salvage owned stock!
+        ProductionBeliefSnapshot stockBelief = ProductionBeliefSnapshot.builder()
+                .putOwnedStock(chestplate, 1L)
+                .build();
+        MaterializedProductionPlan transPlan = solveAndMaterialize(
+            model,
+            stockBelief,
+            ProductionQuery.transientCraft(diamond, 1L)
+        );
+        assertTrue(transPlan.isFeasible());
+        assertEquals(1L, transPlan.ownedStockUsed().getOrDefault(chestplate, 0L), "Owned chestplate may be salvaged");
+        assertTrue(transPlan.worldResourcesAcquired().isEmpty());
+        assertTrue(transPlan.conservationAudit().transientExactConserved());
+
+        // Steady-state request for 1.0 diamond/s MUST NOT salvage finite chestplate stock!
+        MaterializedProductionPlan steadyPlan = solveAndMaterialize(
+            model,
+            stockBelief,
+            ProductionQuery.steadyState(diamond, 1.0)
+        );
+        assertTrue(steadyPlan.isFeasible());
+        assertTrue(steadyPlan.steadySteps().isEmpty(), "Steady state must not use stock-only salvage");
+        assertEquals(1.0, steadyPlan.steadyWorldInputRates().getOrDefault(diamond, 0.0), 1e-6);
+        assertTrue(steadyPlan.conservationAudit().steadyConserved());
+    }
+}

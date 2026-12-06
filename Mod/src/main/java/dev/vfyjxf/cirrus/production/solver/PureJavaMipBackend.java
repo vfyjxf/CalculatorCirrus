@@ -1,0 +1,630 @@
+package dev.vfyjxf.cirrus.production.solver;
+
+import dev.vfyjxf.cirrus.planning.core.lang.WorkBudget;
+import dev.vfyjxf.cirrus.planning.core.lp.RevisedSimplexSolver;
+import dev.vfyjxf.cirrus.planning.core.lp.RevisedSimplexSolver.SolveResult;
+import dev.vfyjxf.cirrus.planning.core.lp.RevisedSimplexSolver.Status;
+import dev.vfyjxf.cirrus.planning.core.lp.RevisedSimplexSolver.WarmStartBasis;
+import dev.vfyjxf.cirrus.production.solver.MipProgram.ShiftedLp;
+import org.jspecify.annotations.Nullable;
+
+import java.util.Comparator;
+import java.util.Objects;
+import java.util.PriorityQueue;
+
+/**
+ * Pure-Java MIP/LP backend built on warm-started {@link RevisedSimplexSolver}.
+ *
+ * <p>Pipeline:
+ * <ol>
+ *     <li>Root LP relaxation with optional basis warm-start.</li>
+ *     <li>Fast round-up incumbent probe (fixing active fractional binaries to {@code 1}) to obtain
+ *         an immediate feasible upper bound for branch-and-bound pruning.</li>
+ *     <li>Concave Iteratively Reweighted LP (IRLP, {@code c_b <- F_b / (x_b + delta)}) for
+ *         {@code <= maxReweightRounds} warm-started rounds to sharpen fractional facility variables
+ *         toward {@code {0, 1}}.</li>
+ *     <li>Best-first Branch-and-Bound ONLY on the compact set of remaining fractional 0-1 facility/
+ *         assumption variables ({@code <= maxBranchNodes} warm-started LP nodes). Continuous recipe
+ *         batch counts are never branched on; exact integer rounding happens in {@code PlanMaterializer}.</li>
+ * </ol>
+ */
+public final class PureJavaMipBackend implements SolverBackend {
+
+    public static final String id = "pure_java_revised_simplex_mip";
+
+    private static final double binaryIntTol = 1e-8;
+    private static final double activeBinaryProbeTol = 1e-9;
+    private static final double irlpDelta = 0.05;
+    private static final double optimalityGapTol = 1e-5;
+
+    private record BranchNode(
+        double parentLowerBound,
+        double[] lower,
+        double[] upper,
+        @Nullable WarmStartBasis warmStart
+    ) {}
+
+    @Override
+    public String backendId() {
+        return id;
+    }
+
+    @Override
+    public MipSolveResult solveLpRelaxation(
+        MipProgram program,
+        @Nullable WarmStartBasis warmStart,
+        @Nullable WorkBudget budget
+    ) {
+        Objects.requireNonNull(program, "program");
+        long t0 = System.nanoTime();
+        double[] cost = program.costCopy();
+        double[] lb = program.lowerBoundCopy();
+        double[] ub = program.upperBoundCopy();
+        SolveResult res = solveShifted(program, cost, lb, ub, warmStart, budget);
+        long micros = (System.nanoTime() - t0) / 1_000L;
+        if (res.status() != Status.optimal) {
+            return new MipSolveResult(
+                mapStatus(res.status()),
+                res.objective(),
+                new double[program.numCols()],
+                res.dual(),
+                res.basis(),
+                1,
+                res.pivots(),
+                0,
+                0,
+                0,
+                micros,
+                id,
+                res.failureDetail()
+            );
+        }
+        double[] primal = unshiftPrimal(res.primal(), lb);
+        int frac = countFractionalBinaries(program, primal);
+        return new MipSolveResult(
+            MipSolveResult.Status.optimal,
+            program.evaluateTrueObjective(primal),
+            primal,
+            res.dual(),
+            res.basis(),
+            1,
+            res.pivots(),
+            0,
+            0,
+            frac,
+            micros,
+            id,
+            ""
+        );
+    }
+
+    @Override
+    public MipSolveResult solveMip(
+        MipProgram program,
+        @Nullable WarmStartBasis warmStart,
+        int maxReweightRounds,
+        int maxBranchNodes,
+        @Nullable WorkBudget budget
+    ) {
+        Objects.requireNonNull(program, "program");
+        if (program.binaryVarCount() == 0 || (maxReweightRounds <= 0 && maxBranchNodes <= 0)) {
+            return solveLpRelaxation(program, warmStart, budget);
+        }
+
+        long t0 = System.nanoTime();
+        int lpSolves = 0;
+        int totalPivots = 0;
+        int irlpRounds = 0;
+        int branchNodes = 0;
+
+        double[] baseCost = program.costCopy();
+        double[] baseLb = program.lowerBoundCopy();
+        double[] baseUb = program.upperBoundCopy();
+        int[] binCols = program.binaryVarColsUnsafe();
+        double[] fixedWeights = program.fixedChargeWeightsUnsafe();
+
+        // 1. Solve root LP relaxation.
+        SolveResult rootRes = solveShifted(program, baseCost, baseLb, baseUb, warmStart, budget);
+        lpSolves++;
+        totalPivots += rootRes.pivots();
+        if (rootRes.status() != Status.optimal) {
+            long micros = (System.nanoTime() - t0) / 1_000L;
+            return new MipSolveResult(
+                mapStatus(rootRes.status()),
+                rootRes.objective(),
+                new double[program.numCols()],
+                rootRes.dual(),
+                rootRes.basis(),
+                lpSolves,
+                totalPivots,
+                0,
+                0,
+                0,
+                micros,
+                id,
+                rootRes.failureDetail()
+            );
+        }
+
+        double[] rootPrimal = unshiftPrimal(rootRes.primal(), baseLb);
+        double[] rootDual = rootRes.dual();
+        WarmStartBasis rootBasis = rootRes.basis();
+        double rootLowerBound = program.evaluateTrueObjective(rootPrimal);
+
+        int rootFrac = countFractionalBinaries(program, rootPrimal);
+        if (rootFrac == 0) {
+            long micros = (System.nanoTime() - t0) / 1_000L;
+            return new MipSolveResult(
+                MipSolveResult.Status.optimal,
+                rootLowerBound,
+                snapBinaries(program, rootPrimal),
+                rootDual,
+                rootBasis,
+                lpSolves,
+                totalPivots,
+                0,
+                0,
+                0,
+                micros,
+                id,
+                ""
+            );
+        }
+
+        // Track best feasible integer-binary incumbent.
+        double bestIncumbentObj = Double.POSITIVE_INFINITY;
+        double[] bestIncumbentPrimal = null;
+        double[] bestIncumbentDual = rootDual;
+        WarmStartBasis bestIncumbentBasis = rootBasis;
+
+        // 2a. Ultra-fast zero-binary probe (checks if a 0-new-facility pure-handcraft/owned plan exists!).
+        if (budget == null || (!budget.isHardTimeExceeded() && !budget.workCapHit())) {
+            double[] zeroUb = baseUb.clone();
+            boolean anyFreeBin = false;
+            for (int col : binCols) {
+                if (baseLb[col] <= 1e-9) {
+                    zeroUb[col] = 0.0;
+                    anyFreeBin = true;
+                }
+            }
+            if (anyFreeBin) {
+                SolveResult zRes = solveShifted(program, baseCost, baseLb, zeroUb, rootBasis, budget);
+                lpSolves++;
+                totalPivots += zRes.pivots();
+                if (zRes.status() == Status.optimal) {
+                    double[] zPrimal = snapBinaries(program, unshiftPrimal(zRes.primal(), baseLb));
+                    double zObj = program.evaluateTrueObjective(zPrimal);
+                    if (zObj < bestIncumbentObj) {
+                        bestIncumbentObj = zObj;
+                        bestIncumbentPrimal = zPrimal;
+                        bestIncumbentDual = zRes.dual();
+                        bestIncumbentBasis = zRes.basis();
+                    }
+                }
+            }
+        }
+
+        // 2b. Immediate round-up incumbent probe (fixing active fractional binaries > 1e-9 to 1).
+        if (budget == null || (!budget.isHardTimeExceeded() && !budget.workCapHit())) {
+            ProbeResult probe = probeRoundedIncumbent(program, baseCost, baseLb, baseUb, rootPrimal, rootBasis, budget);
+            lpSolves += probe.lpSolves;
+            totalPivots += probe.pivots;
+            if (probe.feasible && probe.objective < bestIncumbentObj) {
+                bestIncumbentObj = probe.objective;
+                bestIncumbentPrimal = probe.primal;
+                bestIncumbentDual = probe.dual;
+                bestIncumbentBasis = probe.basis;
+            }
+        }
+
+        // 3. Concave Iteratively Reweighted LP (IRLP) to push fractional fixed-charge binaries to {0, 1}.
+        double[] curPrimal = rootPrimal;
+        WarmStartBasis curBasis = rootBasis;
+        for (int round = 0; round < maxReweightRounds; round++) {
+            if (budget != null && (budget.isHardTimeExceeded() || budget.workCapHit())) {
+                break;
+            }
+            if (bestIncumbentObj <= rootLowerBound + optimalityGapTol * Math.max(1.0, Math.abs(rootLowerBound))) {
+                break;
+            }
+            boolean hasReweightableFrac = false;
+            double[] reweightedCost = baseCost.clone();
+            for (int col : binCols) {
+                double x = curPrimal[col];
+                double fw = fixedWeights[col];
+                if (fw > 1e-9 && x > binaryIntTol && x < 1.0 - binaryIntTol) {
+                    hasReweightableFrac = true;
+                    // Concave log-sum surrogate gradient: pushes small fractions to 0 and large ones to 1.
+                    reweightedCost[col] = fw / (x + irlpDelta);
+                } else if (fw > 1e-9 && x <= binaryIntTol) {
+                    reweightedCost[col] = fw / irlpDelta;
+                }
+            }
+            if (!hasReweightableFrac) {
+                break;
+            }
+            irlpRounds++;
+            SolveResult rRes = solveShifted(program, reweightedCost, baseLb, baseUb, curBasis, budget);
+            lpSolves++;
+            totalPivots += rRes.pivots();
+            if (rRes.status() != Status.optimal) {
+                break;
+            }
+            curPrimal = unshiftPrimal(rRes.primal(), baseLb);
+            curBasis = rRes.basis();
+            int frac = countFractionalBinaries(program, curPrimal);
+            if (frac == 0) {
+                double trueObj = program.evaluateTrueObjective(curPrimal);
+                if (trueObj < bestIncumbentObj) {
+                    bestIncumbentObj = trueObj;
+                    bestIncumbentPrimal = snapBinaries(program, curPrimal);
+                    bestIncumbentDual = rRes.dual();
+                    bestIncumbentBasis = curBasis;
+                }
+                break;
+            }
+            // Also probe rounded incumbent from this sharpened IRLP iterate.
+            ProbeResult probe = probeRoundedIncumbent(program, baseCost, baseLb, baseUb, curPrimal, curBasis, budget);
+            lpSolves += probe.lpSolves;
+            totalPivots += probe.pivots;
+            if (probe.feasible && probe.objective < bestIncumbentObj) {
+                bestIncumbentObj = probe.objective;
+                bestIncumbentPrimal = probe.primal;
+                bestIncumbentDual = probe.dual;
+                bestIncumbentBasis = probe.basis;
+            }
+        }
+
+        // If IRLP already closed the optimality gap to root lower bound, we are proven optimal!
+        if (bestIncumbentPrimal != null
+                && bestIncumbentObj <= rootLowerBound + optimalityGapTol * Math.max(1.0, Math.abs(rootLowerBound))) {
+            long micros = (System.nanoTime() - t0) / 1_000L;
+            return new MipSolveResult(
+                MipSolveResult.Status.optimal,
+                bestIncumbentObj,
+                bestIncumbentPrimal,
+                bestIncumbentDual,
+                bestIncumbentBasis,
+                lpSolves,
+                totalPivots,
+                irlpRounds,
+                0,
+                0,
+                micros,
+                id,
+                ""
+            );
+        }
+
+        // 4. Light best-first Branch-and-Bound ONLY on the remaining fractional 0-1 variables.
+        PriorityQueue<BranchNode> openNodes = new PriorityQueue<>(
+            Comparator.comparingDouble(BranchNode::parentLowerBound)
+        );
+        int rootBranchCol = selectBranchBinary(program, rootPrimal);
+        if (rootBranchCol >= 0 && maxBranchNodes > 0) {
+            enqueueChildren(openNodes, rootLowerBound, baseLb, baseUb, rootBranchCol, rootBasis);
+        }
+
+        boolean provenOptimal = openNodes.isEmpty();
+        boolean anyUnresolvedNode = false;
+        while (!openNodes.isEmpty() && branchNodes < maxBranchNodes) {
+            if (budget != null
+                    && (budget.isHardTimeExceeded()
+                            || budget.workCapHit()
+                            || (bestIncumbentPrimal != null && budget.isSoftTimeExceeded()))) {
+                anyUnresolvedNode = true;
+                break;
+            }
+            BranchNode node = openNodes.poll();
+            if (node.parentLowerBound() >= bestIncumbentObj - optimalityGapTol * Math.max(1.0, Math.abs(bestIncumbentObj))) {
+                provenOptimal = !anyUnresolvedNode;
+                break;
+            }
+            branchNodes++;
+            SolveResult nRes = solveShifted(program, baseCost, node.lower(), node.upper(), node.warmStart(), budget);
+            lpSolves++;
+            totalPivots += nRes.pivots();
+            if (nRes.status() != Status.optimal) {
+                if (nRes.status() != Status.infeasible) {
+                    anyUnresolvedNode = true;
+                }
+                continue;
+            }
+            double[] nPrimal = unshiftPrimal(nRes.primal(), node.lower());
+            double nObj = program.evaluateTrueObjective(nPrimal);
+            if (nObj >= bestIncumbentObj - optimalityGapTol * Math.max(1.0, Math.abs(bestIncumbentObj))) {
+                continue;
+            }
+            int branchCol = selectBranchBinary(program, nPrimal);
+            if (branchCol < 0) {
+                bestIncumbentObj = nObj;
+                bestIncumbentPrimal = snapBinaries(program, nPrimal);
+                bestIncumbentDual = nRes.dual();
+                bestIncumbentBasis = nRes.basis();
+                continue;
+            }
+            // Cheap incumbent probe on early nodes to tighten upper bound quickly.
+            if (branchNodes <= 8) {
+                ProbeResult probe = probeRoundedIncumbent(
+                    program, baseCost, node.lower(), node.upper(), nPrimal, nRes.basis(), budget
+                );
+                lpSolves += probe.lpSolves;
+                totalPivots += probe.pivots;
+                if (probe.feasible && probe.objective < bestIncumbentObj) {
+                    bestIncumbentObj = probe.objective;
+                    bestIncumbentPrimal = probe.primal;
+                    bestIncumbentDual = probe.dual;
+                    bestIncumbentBasis = probe.basis;
+                }
+            }
+            if (nObj < bestIncumbentObj - optimalityGapTol * Math.max(1.0, Math.abs(bestIncumbentObj))) {
+                enqueueChildren(openNodes, nObj, node.lower(), node.upper(), branchCol, nRes.basis());
+            }
+        }
+        if (openNodes.isEmpty() && !anyUnresolvedNode) {
+            provenOptimal = true;
+        }
+
+        long micros = (System.nanoTime() - t0) / 1_000L;
+        if (bestIncumbentPrimal != null) {
+            return new MipSolveResult(
+                provenOptimal ? MipSolveResult.Status.optimal : MipSolveResult.Status.feasibleHeuristic,
+                bestIncumbentObj,
+                bestIncumbentPrimal,
+                bestIncumbentDual,
+                bestIncumbentBasis,
+                lpSolves,
+                totalPivots,
+                irlpRounds,
+                branchNodes,
+                0,
+                micros,
+                id,
+                provenOptimal ? "" : "branch_limit_reached_returning_incumbent"
+            );
+        }
+
+        // If every B&B branch proved infeasible (possible when root LP had fractional binary infeasibility):
+        if (provenOptimal) {
+            return new MipSolveResult(
+                MipSolveResult.Status.infeasible,
+                Double.NaN,
+                new double[program.numCols()],
+                rootDual,
+                rootBasis,
+                lpSolves,
+                totalPivots,
+                irlpRounds,
+                branchNodes,
+                rootFrac,
+                micros,
+                id,
+                "mip_infeasible"
+            );
+        }
+
+        return new MipSolveResult(
+            MipSolveResult.Status.feasibleHeuristic,
+            rootLowerBound,
+            rootPrimal,
+            rootDual,
+            rootBasis,
+            lpSolves,
+            totalPivots,
+            irlpRounds,
+            branchNodes,
+            rootFrac,
+            micros,
+            id,
+            "returning_fractional_relaxation_fallback"
+        );
+    }
+
+    private record ProbeResult(
+        boolean feasible,
+        double objective,
+        double[] primal,
+        double[] dual,
+        @Nullable WarmStartBasis basis,
+        int lpSolves,
+        int pivots
+    ) {}
+
+    /**
+     * Iterative round-up incumbent probe: fixes active fractional binaries ({@code > 1e-8}) to {@code 1}
+     * while leaving inactive binaries free so transitive sub-machine dependencies can activate cleanly,
+     * then locks all remaining inactive binaries to {@code 0} for an exact integer-binary incumbent.
+     */
+    private static ProbeResult probeRoundedIncumbent(
+        MipProgram program,
+        double[] baseCost,
+        double[] lb,
+        double[] ub,
+        double[] candidatePrimal,
+        @Nullable WarmStartBasis warmStart,
+        @Nullable WorkBudget budget
+    ) {
+        double[] fixedLb = lb.clone();
+        double[] fixedUb = ub.clone();
+        double[] curPrimal = candidatePrimal;
+        WarmStartBasis curBasis = warmStart;
+        int totalSolves = 0;
+        int totalPivots = 0;
+
+        for (int round = 0; round < 10; round++) {
+            boolean newlyFixed = false;
+            for (int col : program.binaryVarColsUnsafe()) {
+                if (fixedUb[col] - fixedLb[col] <= 1e-9) {
+                    continue;
+                }
+                if (curPrimal[col] > activeBinaryProbeTol) {
+                    fixedLb[col] = 1.0;
+                    fixedUb[col] = 1.0;
+                    newlyFixed = true;
+                }
+            }
+            if (!newlyFixed && countFractionalBinaries(program, curPrimal) == 0) {
+                double[] snapped = snapBinaries(program, curPrimal);
+                return new ProbeResult(
+                    true,
+                    program.evaluateTrueObjective(snapped),
+                    snapped,
+                    new double[program.numRows()],
+                    curBasis,
+                    totalSolves,
+                    totalPivots
+                );
+            }
+            SolveResult res = solveShifted(program, baseCost, fixedLb, fixedUb, curBasis, budget);
+            totalSolves++;
+            totalPivots += res.pivots();
+            if (res.status() != Status.optimal) {
+                return new ProbeResult(false, Double.POSITIVE_INFINITY, new double[0], res.dual(), res.basis(), totalSolves, totalPivots);
+            }
+            curPrimal = unshiftPrimal(res.primal(), fixedLb);
+            curBasis = res.basis();
+            if (countFractionalBinaries(program, curPrimal) == 0) {
+                double[] snapped = snapBinaries(program, curPrimal);
+                return new ProbeResult(
+                    true,
+                    program.evaluateTrueObjective(snapped),
+                    snapped,
+                    res.dual(),
+                    curBasis,
+                    totalSolves,
+                    totalPivots
+                );
+            }
+        }
+        // Final lock: set any still-inactive binary to 0 and verify feasibility.
+        for (int col : program.binaryVarColsUnsafe()) {
+            if (fixedUb[col] - fixedLb[col] <= 1e-9) {
+                continue;
+            }
+            if (curPrimal[col] > activeBinaryProbeTol) {
+                fixedLb[col] = 1.0;
+                fixedUb[col] = 1.0;
+            } else {
+                fixedLb[col] = 0.0;
+                fixedUb[col] = 0.0;
+            }
+        }
+        SolveResult finalRes = solveShifted(program, baseCost, fixedLb, fixedUb, curBasis, budget);
+        totalSolves++;
+        totalPivots += finalRes.pivots();
+        if (finalRes.status() != Status.optimal) {
+            return new ProbeResult(false, Double.POSITIVE_INFINITY, new double[0], finalRes.dual(), finalRes.basis(), totalSolves, totalPivots);
+        }
+        double[] primal = snapBinaries(program, unshiftPrimal(finalRes.primal(), fixedLb));
+        return new ProbeResult(
+            true,
+            program.evaluateTrueObjective(primal),
+            primal,
+            finalRes.dual(),
+            finalRes.basis(),
+            totalSolves,
+            totalPivots
+        );
+    }
+
+    private static void enqueueChildren(
+        PriorityQueue<BranchNode> queue,
+        double parentLb,
+        double[] lb,
+        double[] ub,
+        int branchCol,
+        @Nullable WarmStartBasis basis
+    ) {
+        // Branch 0: x_branchCol = 0
+        double[] lb0 = lb.clone();
+        double[] ub0 = ub.clone();
+        lb0[branchCol] = 0.0;
+        ub0[branchCol] = 0.0;
+        queue.add(new BranchNode(parentLb, lb0, ub0, basis));
+
+        // Branch 1: x_branchCol = 1
+        double[] lb1 = lb.clone();
+        double[] ub1 = ub.clone();
+        lb1[branchCol] = 1.0;
+        ub1[branchCol] = 1.0;
+        queue.add(new BranchNode(parentLb, lb1, ub1, basis));
+    }
+
+    private static int selectBranchBinary(MipProgram program, double[] primal) {
+        int bestCol = -1;
+        double bestScore = -1.0;
+        double[] fixedWeights = program.fixedChargeWeightsUnsafe();
+        for (int col : program.binaryVarColsUnsafe()) {
+            double x = primal[col];
+            double frac = Math.min(x, 1.0 - x);
+            if (frac <= binaryIntTol) {
+                continue;
+            }
+            double weight = Math.max(1.0, fixedWeights[col]);
+            double score = frac * weight;
+            if (score > bestScore) {
+                bestScore = score;
+                bestCol = col;
+            }
+        }
+        return bestCol;
+    }
+
+    private static int countFractionalBinaries(MipProgram program, double[] primal) {
+        int count = 0;
+        for (int col : program.binaryVarColsUnsafe()) {
+            double x = primal[col];
+            if (x > binaryIntTol && x < 1.0 - binaryIntTol) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static double[] snapBinaries(MipProgram program, double[] primal) {
+        double[] out = primal.clone();
+        for (int col : program.binaryVarColsUnsafe()) {
+            out[col] = out[col] >= 0.5 ? 1.0 : 0.0;
+        }
+        return out;
+    }
+
+    private static SolveResult solveShifted(
+        MipProgram program,
+        double[] cost,
+        double[] lb,
+        double[] ub,
+        @Nullable WarmStartBasis warmStart,
+        @Nullable WorkBudget budget
+    ) {
+        ShiftedLp shifted = program.toShiftedLp(cost, lb, ub);
+        SolveResult res = RevisedSimplexSolver.solve(shifted.lp(), warmStart, budget);
+        // If a warm-started basis hits numerical issues or false infeasibility after bound shifts,
+        // retry once from a clean Phase I cold start before accepting the failure.
+        if (warmStart != null
+                && res.status() != Status.optimal
+                && res.status() != Status.budgetExceeded) {
+            res = RevisedSimplexSolver.solve(shifted.lp(), null, budget);
+        }
+        return res;
+    }
+
+    private static double[] unshiftPrimal(double[] shiftedPrimal, double[] lb) {
+        double[] out = new double[lb.length];
+        for (int j = 0; j < lb.length; j++) {
+            double v = shiftedPrimal[j] + lb[j];
+            out[j] = v < 1e-12 ? 0.0 : v;
+        }
+        return out;
+    }
+
+    private static MipSolveResult.Status mapStatus(Status status) {
+        return switch (status) {
+            case optimal -> MipSolveResult.Status.optimal;
+            case infeasible -> MipSolveResult.Status.infeasible;
+            case unbounded -> MipSolveResult.Status.unbounded;
+            case budgetExceeded -> MipSolveResult.Status.budgetExceeded;
+            case numericalError -> MipSolveResult.Status.numericalError;
+        };
+    }
+}

@@ -1,0 +1,192 @@
+package dev.vfyjxf.cirrus.production.solver;
+
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+
+/**
+ * Raw quotient-space continuous/MIP solution produced by {@link UnifiedProductionSolver}
+ * before exact integer rounding and intra-class lattice materialization.
+ */
+public final class SolvedFlowResult {
+
+    public enum Status {
+        optimal,
+        optimalWithAssumptions,
+        feasibleHeuristic,
+        infeasible,
+        budgetExceeded,
+        numericalError
+    }
+
+    public record BranchKey(int quotientRecipeId, int branchIndex) {}
+
+    public record HubTransferKey(int hubId, int memberClassId) {}
+
+    public record SolveTelemetry(
+        String backendId,
+        long totalMicros,
+        long reachabilityMicros,
+        long phaseAMicros,
+        long pricingMicros,
+        long phaseBMipMicros,
+        int rmpRows,
+        int rmpCols,
+        int rmpBinaryVars,
+        int pricingRounds,
+        int pricedColumnsAdded,
+        int totalLpSolves,
+        int totalSimplexPivots,
+        int irlpRounds,
+        int branchNodesExplored,
+        double maxLpConservationResidual
+    ) {}
+
+    private final Status status;
+    private final double objectiveValue;
+    private final Map<BranchKey, Double> transientBranchBatches;
+    private final Map<HubTransferKey, Double> transientHubTransfers;
+    private final Map<Integer, Double> transientStockUsed;
+    private final Map<Integer, Double> transientWorldAcquired;
+    private final Map<Integer, Double> transientAssumed;
+    private final Map<Integer, Double> transientSurplus;
+    private final Set<Integer> builtFacilityClasses;
+    private final Map<BranchKey, Double> steadyBranchRates;
+    private final Map<HubTransferKey, Double> steadyHubTransferRates;
+    private final Map<Integer, Double> steadyWorldRates;
+    private final Map<Integer, Double> steadyAssumedRates;
+    private final Map<Integer, Double> steadySurplusRates;
+    private final Map<Integer, Double> steadyMachineCounts;
+    private final Set<Integer> durationUnknownMachineClasses;
+    private final List<BlockerDecision> blockerDecisions;
+    private final SolveTelemetry telemetry;
+    private final String detail;
+
+    public SolvedFlowResult(
+        Status status,
+        double objectiveValue,
+        Map<BranchKey, Double> transientBranchBatches,
+        Map<HubTransferKey, Double> transientHubTransfers,
+        Map<Integer, Double> transientStockUsed,
+        Map<Integer, Double> transientWorldAcquired,
+        Map<Integer, Double> transientAssumed,
+        Map<Integer, Double> transientSurplus,
+        Set<Integer> builtFacilityClasses,
+        Map<BranchKey, Double> steadyBranchRates,
+        Map<HubTransferKey, Double> steadyHubTransferRates,
+        Map<Integer, Double> steadyWorldRates,
+        Map<Integer, Double> steadyAssumedRates,
+        Map<Integer, Double> steadySurplusRates,
+        Map<Integer, Double> steadyMachineCounts,
+        Set<Integer> durationUnknownMachineClasses,
+        List<BlockerDecision> blockerDecisions,
+        SolveTelemetry telemetry,
+        String detail
+    ) {
+        this.status = Objects.requireNonNull(status, "status");
+        this.objectiveValue = objectiveValue;
+        this.transientBranchBatches = Collections.unmodifiableMap(new LinkedHashMap<>(transientBranchBatches));
+        this.transientHubTransfers = Collections.unmodifiableMap(new LinkedHashMap<>(transientHubTransfers));
+        this.transientStockUsed = Collections.unmodifiableMap(new LinkedHashMap<>(transientStockUsed));
+        this.transientWorldAcquired = Collections.unmodifiableMap(new LinkedHashMap<>(transientWorldAcquired));
+        this.transientAssumed = Collections.unmodifiableMap(new LinkedHashMap<>(transientAssumed));
+        this.transientSurplus = Collections.unmodifiableMap(new LinkedHashMap<>(transientSurplus));
+        this.builtFacilityClasses = Collections.unmodifiableSet(new LinkedHashSet<>(builtFacilityClasses));
+        this.steadyBranchRates = Collections.unmodifiableMap(new LinkedHashMap<>(steadyBranchRates));
+        this.steadyHubTransferRates = Collections.unmodifiableMap(new LinkedHashMap<>(steadyHubTransferRates));
+        this.steadyWorldRates = Collections.unmodifiableMap(new LinkedHashMap<>(steadyWorldRates));
+        this.steadyAssumedRates = Collections.unmodifiableMap(new LinkedHashMap<>(steadyAssumedRates));
+        this.steadySurplusRates = Collections.unmodifiableMap(new LinkedHashMap<>(steadySurplusRates));
+        this.steadyMachineCounts = Collections.unmodifiableMap(new LinkedHashMap<>(steadyMachineCounts));
+        this.durationUnknownMachineClasses = Collections.unmodifiableSet(new LinkedHashSet<>(durationUnknownMachineClasses));
+        this.blockerDecisions = List.copyOf(blockerDecisions);
+        this.telemetry = Objects.requireNonNull(telemetry, "telemetry");
+        this.detail = Objects.requireNonNull(detail, "detail");
+    }
+
+    public Status status() {
+        return status;
+    }
+
+    public boolean isFeasible() {
+        return status == Status.optimal
+                || status == Status.optimalWithAssumptions
+                || status == Status.feasibleHeuristic;
+    }
+
+    public double objectiveValue() {
+        return objectiveValue;
+    }
+
+    public Map<BranchKey, Double> transientBranchBatches() {
+        return transientBranchBatches;
+    }
+
+    public Map<HubTransferKey, Double> transientHubTransfers() {
+        return transientHubTransfers;
+    }
+
+    public Map<Integer, Double> transientStockUsed() {
+        return transientStockUsed;
+    }
+
+    public Map<Integer, Double> transientWorldAcquired() {
+        return transientWorldAcquired;
+    }
+
+    public Map<Integer, Double> transientAssumed() {
+        return transientAssumed;
+    }
+
+    public Map<Integer, Double> transientSurplus() {
+        return transientSurplus;
+    }
+
+    public Set<Integer> builtFacilityClasses() {
+        return builtFacilityClasses;
+    }
+
+    public Map<BranchKey, Double> steadyBranchRates() {
+        return steadyBranchRates;
+    }
+
+    public Map<HubTransferKey, Double> steadyHubTransferRates() {
+        return steadyHubTransferRates;
+    }
+
+    public Map<Integer, Double> steadyWorldRates() {
+        return steadyWorldRates;
+    }
+
+    public Map<Integer, Double> steadyAssumedRates() {
+        return steadyAssumedRates;
+    }
+
+    public Map<Integer, Double> steadySurplusRates() {
+        return steadySurplusRates;
+    }
+
+    public Map<Integer, Double> steadyMachineCounts() {
+        return steadyMachineCounts;
+    }
+
+    public Set<Integer> durationUnknownMachineClasses() {
+        return durationUnknownMachineClasses;
+    }
+
+    public List<BlockerDecision> blockerDecisions() {
+        return blockerDecisions;
+    }
+
+    public SolveTelemetry telemetry() {
+        return telemetry;
+    }
+
+    public String detail() {
+        return detail;
+    }
+}

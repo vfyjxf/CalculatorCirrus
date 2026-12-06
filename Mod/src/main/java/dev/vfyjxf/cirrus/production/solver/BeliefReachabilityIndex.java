@@ -1,0 +1,1073 @@
+package dev.vfyjxf.cirrus.production.solver;
+
+import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.production.algebra.AnalyzedProductionModel;
+import dev.vfyjxf.cirrus.production.algebra.ConservationAnomalyAnalyzer.MandatoryBreederScc;
+import dev.vfyjxf.cirrus.production.algebra.QuotientGraph;
+import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientBranch;
+import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientClass;
+import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientInputSlot;
+import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientOutputSlot;
+import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientPoolHub;
+import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientRecipe;
+import dev.vfyjxf.cirrus.production.algebra.RecipeRegime;
+import dev.vfyjxf.cirrus.production.algebra.WormholeSystemDetector;
+import dev.vfyjxf.cirrus.production.algebra.WormholeSystemDetector.CandidateKind;
+import dev.vfyjxf.cirrus.production.algebra.WormholeSystemDetector.CandidateMetrics;
+import dev.vfyjxf.cirrus.production.belief.ProductionBeliefSnapshot;
+import dev.vfyjxf.cirrus.production.universe.RecipeUniverse;
+import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.CandidatePool;
+import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ChannelRequirement;
+import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot;
+import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot.WorldSourceFact;
+import it.unimi.dsi.fastutil.ints.IntArrayList;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+
+/**
+ * Belief-projected quotient index, monotone forward reachability, and Tarjan minimal unreachable
+ * source-SCC root-cause extractor.
+ *
+ * <p>Eliminates 1-hop/2-hop world-drop guesses: whenever a target is unreachable under the active
+ * belief snapshot, {@link #extractMinimalUnreachableSourceSccs} computes the exact zero-in-degree
+ * strongly connected components of the target-relevant unreachable subgraph.
+ */
+final class BeliefReachabilityIndex {
+
+    private static final double offlineNaturalRootCost = 1.5;
+    private static final double playerConfirmedWorldCost = 1.0;
+
+    record MinimalUnreachableScc(int[] memberClasses, boolean facilityOnly) {}
+
+    record UnreachableBoundary(
+        List<MinimalUnreachableScc> minimalSourceSccs,
+        Set<String> unblockingWormholeIds,
+        IntOpenHashSet unreachableClasses
+    ) {}
+
+    /**
+     * Strictly acyclic forward-reachability witness certifying a complete, truncation-free
+     * feasible skeleton from world sources / owned stock / generators to every reachable class.
+     */
+    record ReachabilityWitness(
+        boolean[] reachable,
+        int[] witnessRecipe,
+        int[] witnessBranch,
+        int[] witnessFacility,
+        int[] witnessHubMember
+    ) {}
+
+    private final AnalyzedProductionModel model;
+    private final QuotientGraph graph;
+    private final RecipeUniverse universe;
+    private final ProductionBeliefSnapshot belief;
+
+    /** Canonical macro-unit divisor per class: memberLatticeMultipliers[0] * unitDivisor. */
+    private final double[] macroLatticeScale;
+    private final long[] ownedStockLattice;
+    private final int[] ownedFacilityCount;
+    private final boolean[] worldSourceClass;
+    private final double[] worldAcquisitionCost;
+    private final boolean[] blockedWorldClass;
+
+    /** Maps quotient recipe ID -> covering detected wormhole IDs (empty if not wormhole). */
+    private final Map<Integer, List<String>> wormholeIdsByRecipe;
+    private final boolean[] wormholeEnabledRecipe;
+
+    /** Maps quotient class ID -> mandatory breeder SCC index, or -1 if none. */
+    private final int[] breederSccByClass;
+
+    /** Reachability witnesses under currently enabled beliefs (without unconfirmed wormholes). */
+    private final ReachabilityWitness transientWitness;
+    private final ReachabilityWitness steadyWitness;
+    private final long reachabilityMicros;
+
+    BeliefReachabilityIndex(
+        AnalyzedProductionModel model,
+        ProductionBeliefSnapshot belief,
+        boolean allowStockOnlySalvage
+    ) {
+        this.model = Objects.requireNonNull(model, "model");
+        this.graph = model.quotientGraph();
+        this.universe = model.universe();
+        this.belief = Objects.requireNonNull(belief, "belief");
+        long t0 = System.nanoTime();
+
+        int classCount = graph.classCount();
+        int recipeCount = graph.recipeCount();
+
+        this.macroLatticeScale = new double[classCount];
+        for (int cid = 0; cid < classCount; cid++) {
+            QuotientClass qc = graph.classOf(cid);
+            long canonMult = qc.memberLatticeMultipliersUnsafe()[0];
+            this.macroLatticeScale[cid] = Math.max(1.0, (double) canonMult * qc.unitDivisor());
+        }
+
+        // 1. Project owned stock and facilities onto quotient classes.
+        this.ownedStockLattice = new long[classCount];
+        for (Map.Entry<ComponentStackKey, Long> e : belief.ownedStock().entrySet()) {
+            long amt = e.getValue();
+            if (amt <= 0L) {
+                continue;
+            }
+            int resId = universe.resourceIdOf(e.getKey());
+            if (resId >= 0) {
+                int cid = graph.classIdOfResource(resId);
+                long mult = graph.latticeMultiplierOfResource(resId);
+                long add;
+                try {
+                    add = Math.multiplyExact(amt, mult);
+                } catch (ArithmeticException ex) {
+                    add = Long.MAX_VALUE / 4L;
+                }
+                ownedStockLattice[cid] = saturatingAdd(ownedStockLattice[cid], add);
+            }
+        }
+
+        this.ownedFacilityCount = new int[classCount];
+        for (Map.Entry<ComponentStackKey, Integer> e : belief.ownedFacilityCounts().entrySet()) {
+            int cnt = e.getValue();
+            if (cnt <= 0) {
+                continue;
+            }
+            int resId = universe.resourceIdOf(e.getKey());
+            if (resId >= 0) {
+                int cid = graph.classIdOfResource(resId);
+                ownedFacilityCount[cid] = Math.max(ownedFacilityCount[cid], cnt);
+            }
+        }
+        // Any machine/catalyst held in owned stock also unlocks its facility count.
+        for (Map.Entry<ComponentStackKey, Long> e : belief.ownedStock().entrySet()) {
+            long amt = e.getValue();
+            if (amt <= 0L) {
+                continue;
+            }
+            int resId = universe.resourceIdOf(e.getKey());
+            if (resId >= 0) {
+                int cid = graph.classIdOfResource(resId);
+                int stockCount = amt > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) amt;
+                ownedFacilityCount[cid] = Math.max(ownedFacilityCount[cid], stockCount);
+            }
+        }
+        // In-world facilities from authoritative WorldTruthSnapshot are available with 0 build cost.
+        WorldTruthSnapshot worldTruth = universe.worldTruth();
+        for (ComponentStackKey inWorldFac : worldTruth.inWorldFacilities()) {
+            int resId = universe.resourceIdOf(inWorldFac);
+            if (resId >= 0) {
+                int cid = graph.classIdOfResource(resId);
+                ownedFacilityCount[cid] = Math.max(ownedFacilityCount[cid], 1);
+            }
+        }
+
+        // 2. Map wormhole recipes to their detected wormhole identifiers and check enabled status.
+        this.wormholeIdsByRecipe = buildWormholeIndex(model);
+        this.wormholeEnabledRecipe = new boolean[recipeCount];
+        Set<String> enabledWh = belief.enabledWormholeIds();
+        if (!enabledWh.isEmpty()) {
+            for (Map.Entry<Integer, List<String>> e : wormholeIdsByRecipe.entrySet()) {
+                for (String whId : e.getValue()) {
+                    if (enabledWh.contains(whId)) {
+                        wormholeEnabledRecipe[e.getKey()] = true;
+                        break;
+                    }
+                }
+            }
+        }
+
+        // 3. Index mandatory breeder SCCs.
+        this.breederSccByClass = new int[classCount];
+        Arrays.fill(this.breederSccByClass, -1);
+        List<MandatoryBreederScc> breeders = model.conservationAnalysis().mandatoryBreederSccs();
+        for (int bIdx = 0; bIdx < breeders.size(); bIdx++) {
+            for (int cid : breeders.get(bIdx).classIds()) {
+                this.breederSccByClass[cid] = bIdx;
+            }
+        }
+
+        // 4. Compute world-acquirable sources & acquisition costs.
+        this.blockedWorldClass = new boolean[classCount];
+        for (ComponentStackKey key : belief.blockedWorldSources()) {
+            int resId = universe.resourceIdOf(key);
+            if (resId >= 0) {
+                blockedWorldClass[graph.classIdOfResource(resId)] = true;
+            }
+        }
+        this.worldSourceClass = new boolean[classCount];
+        this.worldAcquisitionCost = new double[classCount];
+        Arrays.fill(this.worldAcquisitionCost, Double.POSITIVE_INFINITY);
+
+        boolean hasWorldTruth = universe.metadataAvailability().hasWorldTruth() && !worldTruth.isEmpty();
+        if (hasWorldTruth) {
+            for (Map.Entry<ComponentStackKey, WorldSourceFact> e : worldTruth.worldSources().entrySet()) {
+                int resId = universe.resourceIdOf(e.getKey());
+                if (resId < 0) {
+                    continue;
+                }
+                int cid = graph.classIdOfResource(resId);
+                if (blockedWorldClass[cid]) {
+                    continue;
+                }
+                worldSourceClass[cid] = true;
+                worldAcquisitionCost[cid] = Math.min(
+                    worldAcquisitionCost[cid],
+                    Math.max(0.5, e.getValue().objectiveDifficulty())
+                );
+            }
+        } else {
+            // Offline mode without runtime loot tables: classes with ZERO eligible non-self core/generator/
+            // enabled-wormhole producers are natural pack roots (ores, logs, drops), whereas classes inside
+            // deadlocked closed producer cycles are NOT marked as roots and surface cleanly as SCC blockers.
+            boolean[] hasNonSelfCoreProducer = new boolean[classCount];
+            for (int rid = 0; rid < recipeCount; rid++) {
+                if (!isRecipeBaseEligible(rid, false)) {
+                    continue;
+                }
+                QuotientRecipe qr = graph.recipeOf(rid);
+                for (QuotientOutputSlot out : qr.outputs()) {
+                    int oc = out.classId();
+                    if (!recipeConsumesSingletonClass(qr, oc)) {
+                        hasNonSelfCoreProducer[oc] = true;
+                    }
+                }
+            }
+            // Offline mode without runtime loot tables: use Phase 1's Knuth source roots (zero-producer
+            // raw materials plus canonical roots of unsettled closed natural-block cycles such as
+            // cobblestone <-> stone or diorite <-> diorite_tiles).
+            boolean[] knuthRoots = model.creationValues().rootClass();
+            for (int cid = 0; cid < classCount; cid++) {
+                if (!blockedWorldClass[cid] && (!hasNonSelfCoreProducer[cid] || knuthRoots[cid])) {
+                    worldSourceClass[cid] = true;
+                    worldAcquisitionCost[cid] = offlineNaturalRootCost;
+                }
+            }
+        }
+        // Player-confirmed world sources always apply (unless contradicted).
+        for (ComponentStackKey key : belief.confirmedWorldSources()) {
+            int resId = universe.resourceIdOf(key);
+            if (resId >= 0) {
+                int cid = graph.classIdOfResource(resId);
+                if (!blockedWorldClass[cid]) {
+                    worldSourceClass[cid] = true;
+                    worldAcquisitionCost[cid] = Math.min(worldAcquisitionCost[cid], playerConfirmedWorldCost);
+                }
+            }
+        }
+
+        // 5. Compute monotone cost-tiered forward reachability witnesses for transient and steady modes.
+        this.transientWitness = computeForwardReachability(true, allowStockOnlySalvage, Set.of());
+        this.steadyWitness = computeForwardReachability(false, false, Set.of());
+        this.reachabilityMicros = (System.nanoTime() - t0) / 1_000L;
+    }
+
+    QuotientGraph graph() {
+        return graph;
+    }
+
+    AnalyzedProductionModel model() {
+        return model;
+    }
+
+    ProductionBeliefSnapshot belief() {
+        return belief;
+    }
+
+    long reachabilityMicros() {
+        return reachabilityMicros;
+    }
+
+    double macroLatticeScale(int classId) {
+        return macroLatticeScale[classId];
+    }
+
+    double toMacroUnits(int classId, long latticeAmount) {
+        return (double) latticeAmount / macroLatticeScale[classId];
+    }
+
+    double ownedStockMacro(int classId) {
+        return toMacroUnits(classId, ownedStockLattice[classId]);
+    }
+
+    long ownedStockLattice(int classId) {
+        return ownedStockLattice[classId];
+    }
+
+    int ownedFacilityCount(int classId) {
+        return ownedFacilityCount[classId];
+    }
+
+    boolean isWorldSource(int classId) {
+        return worldSourceClass[classId];
+    }
+
+    double worldAcquisitionCost(int classId) {
+        return worldAcquisitionCost[classId];
+    }
+
+    boolean isTransientReachable(int classId) {
+        return transientWitness.reachable()[classId];
+    }
+
+    boolean isSteadyReachable(int classId) {
+        return steadyWitness.reachable()[classId];
+    }
+
+    ReachabilityWitness transientWitness() {
+        return transientWitness;
+    }
+
+    ReachabilityWitness steadyWitness() {
+        return steadyWitness;
+    }
+
+    int breederSccOfClass(int classId) {
+        return breederSccByClass[classId];
+    }
+
+    List<String> wormholeIdsOfRecipe(int quotientRecipeId) {
+        return wormholeIdsByRecipe.getOrDefault(quotientRecipeId, List.of());
+    }
+
+    boolean isRecipeEligible(int quotientRecipeId, boolean allowSalvage, Set<String> extraEnabledWormholes) {
+        RecipeRegime reg = model.regimeOf(quotientRecipeId);
+        return switch (reg) {
+            case excludedNonCraftable, thermodynamicAnomaly -> false;
+            case core, generator -> hasNonBannedBranch(quotientRecipeId);
+            case stockOnlySalvage -> allowSalvage
+                    && hasNonBannedBranch(quotientRecipeId)
+                    && allSlotsHaveOwnedStockMember(graph.recipeOf(quotientRecipeId));
+            case wormholeInfrastructure -> hasNonBannedBranch(quotientRecipeId)
+                    && (wormholeEnabledRecipe[quotientRecipeId]
+                            || matchesAnyWormhole(quotientRecipeId, extraEnabledWormholes));
+        };
+    }
+
+    boolean isBranchBanned(QuotientBranch branch) {
+        return belief.bannedRecipes().contains(branch.key());
+    }
+
+    /**
+     * Resolves concrete buildable machine classes for a branch (empty if hand-craftable or no
+     * buildable machine item exists in the universe).
+     */
+    int[] machineClassesOf(QuotientBranch branch) {
+        if (branch.handCraftable() || branch.compatibleMachines().isEmpty()) {
+            return new int[0];
+        }
+        IntOpenHashSet set = new IntOpenHashSet(4);
+        for (MachineEntry entry : branch.compatibleMachines()) {
+            Optional<ComponentStackKey> opt = entry.contentKey();
+            if (opt.isEmpty()) {
+                continue;
+            }
+            int resId = universe.resourceIdOf(opt.get());
+            if (resId >= 0) {
+                set.add(graph.classIdOfResource(resId));
+            }
+        }
+        return set.isEmpty() ? new int[0] : set.toIntArray();
+    }
+
+    /**
+     * Resolves all channel requirement class option groups (both reusable catalysts and durability tools)
+     * so reachability never fires a recipe whose required tool or catalyst is unreachable.
+     */
+    List<int[]> channelClassGroupsOf(QuotientBranch branch) {
+        if (branch.channelRequirements().isEmpty()) {
+            return List.of();
+        }
+        List<int[]> groups = new ArrayList<>(branch.channelRequirements().size());
+        for (ChannelRequirement req : branch.channelRequirements()) {
+            CandidatePool pool = universe.poolOf(req.poolId());
+            if (pool.isEmpty()) {
+                continue;
+            }
+            IntOpenHashSet cls = new IntOpenHashSet(Math.min(8, pool.memberIdsUnsafe().length * 2));
+            for (int resId : pool.memberIdsUnsafe()) {
+                cls.add(graph.classIdOfResource(resId));
+            }
+            if (!cls.isEmpty()) {
+                groups.add(cls.toIntArray());
+            }
+        }
+        return groups;
+    }
+
+    /**
+     * Resolves reusable catalyst class options (durabilityCostPerBatch == 0) per channel requirement.
+     */
+    List<int[]> reusableCatalystGroupsOf(QuotientBranch branch) {
+        if (branch.channelRequirements().isEmpty()) {
+            return List.of();
+        }
+        List<int[]> groups = new ArrayList<>(branch.channelRequirements().size());
+        for (ChannelRequirement req : branch.channelRequirements()) {
+            if (req.durabilityCostPerBatch() > 0 && req.maxDurability() > 0) {
+                continue;
+            }
+            CandidatePool pool = universe.poolOf(req.poolId());
+            if (pool.isEmpty()) {
+                continue;
+            }
+            IntOpenHashSet cls = new IntOpenHashSet(Math.min(8, pool.memberIdsUnsafe().length * 2));
+            for (int resId : pool.memberIdsUnsafe()) {
+                cls.add(graph.classIdOfResource(resId));
+            }
+            if (!cls.isEmpty()) {
+                groups.add(cls.toIntArray());
+            }
+        }
+        return groups;
+    }
+
+    boolean branchHasOwnedMachine(int[] machineClasses) {
+        for (int mc : machineClasses) {
+            if (ownedFacilityCount[mc] > 0) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    ReachabilityWitness computeForwardReachability(
+        boolean includeOwnedStock,
+        boolean allowStockOnlySalvage,
+        Set<String> extraEnabledWormholes
+    ) {
+        int classCount = graph.classCount();
+        int recipeCount = graph.recipeCount();
+        int hubCount = graph.poolHubCount();
+
+        boolean[] reachable = new boolean[classCount];
+        int[] witnessRecipe = new int[classCount];
+        int[] witnessBranch = new int[classCount];
+        int[] witnessFacility = new int[classCount];
+        int[] witnessHubMember = new int[hubCount];
+        Arrays.fill(witnessRecipe, -1);
+        Arrays.fill(witnessBranch, -1);
+        Arrays.fill(witnessFacility, -1);
+        Arrays.fill(witnessHubMember, -1);
+
+        boolean[] hubReachable = new boolean[hubCount];
+        // Two-tier queue: drain hand-craftable / owned-facility / seed classes BEFORE unowned-machine outputs
+        // so the acyclic witness skeleton naturally prefers zero-new-machine routes!
+        IntArrayList fastQueue = new IntArrayList(Math.min(classCount, 4096));
+        IntArrayList slowQueue = new IntArrayList(Math.min(classCount, 2048));
+
+        for (int cid = 0; cid < classCount; cid++) {
+            boolean seed = worldSourceClass[cid]
+                    || ownedFacilityCount[cid] > 0
+                    || (includeOwnedStock && ownedStockLattice[cid] > 0L);
+            if (seed) {
+                reachable[cid] = true;
+                fastQueue.add(cid);
+            }
+        }
+
+        // Precompute per-recipe eligibility and unsatisfied input slot counts.
+        boolean[] recEligible = new boolean[recipeCount];
+        int[] unsatisfiedSlots = new int[recipeCount];
+        int[] recFreeBranchIdx = new int[recipeCount];
+        Arrays.fill(recFreeBranchIdx, -1);
+        boolean[] recFired = new boolean[recipeCount];
+
+        // Reverse index: facility class -> recipes whose branch can be unlocked by that facility.
+        Map<Integer, IntArrayList> facilityToRecipes = new HashMap<>(512);
+
+        for (int rid = 0; rid < recipeCount; rid++) {
+            if (!isRecipeEligible(rid, allowStockOnlySalvage, extraEnabledWormholes)) {
+                continue;
+            }
+            recEligible[rid] = true;
+            QuotientRecipe qr = graph.recipeOf(rid);
+            unsatisfiedSlots[rid] = qr.inputs().size();
+
+            int freeBi = -1;
+            List<QuotientBranch> branches = qr.branches();
+            for (int bi = 0; bi < branches.size(); bi++) {
+                QuotientBranch br = branches.get(bi);
+                if (isBranchBanned(br)) {
+                    continue;
+                }
+                int[] machs = machineClassesOf(br);
+                List<int[]> cats = channelClassGroupsOf(br);
+                boolean machReady = machs.length == 0 || branchHasOwnedMachine(machs);
+                boolean catsReady = true;
+                for (int[] cg : cats) {
+                    if (!branchHasOwnedMachine(cg)) {
+                        catsReady = false;
+                        break;
+                    }
+                }
+                if (machReady && catsReady) {
+                    freeBi = bi;
+                    break;
+                }
+                if (!machReady) {
+                    for (int mc : machs) {
+                        facilityToRecipes.computeIfAbsent(mc, k -> new IntArrayList(4)).add(rid);
+                    }
+                }
+                for (int[] cg : cats) {
+                    for (int cc : cg) {
+                        facilityToRecipes.computeIfAbsent(cc, k -> new IntArrayList(4)).add(rid);
+                    }
+                }
+            }
+            recFreeBranchIdx[rid] = freeBi;
+
+            if (unsatisfiedSlots[rid] == 0 && freeBi >= 0) {
+                fireRecipe(
+                    rid, qr, freeBi, -1, true,
+                    reachable, witnessRecipe, witnessBranch, witnessFacility,
+                    fastQueue, slowQueue, recFired
+                );
+            }
+        }
+
+        int fastHead = 0;
+        int slowHead = 0;
+        while (fastHead < fastQueue.size() || slowHead < slowQueue.size()) {
+            int cid = fastHead < fastQueue.size()
+                    ? fastQueue.getInt(fastHead++)
+                    : slowQueue.getInt(slowHead++);
+
+            // 1a. Propagate through direct singleton-slot consumers of cid.
+            for (int rid : graph.directConsumersOfClass(cid)) {
+                if (!recEligible[rid] || recFired[rid]) {
+                    continue;
+                }
+                QuotientRecipe qr = graph.recipeOf(rid);
+                int dec = 0;
+                for (QuotientInputSlot slot : qr.inputs()) {
+                    QuotientPoolHub hub = graph.poolHubOf(slot.hubId());
+                    if (hub.isSingleton() && hub.memberClassIdsUnsafe()[0] == cid) {
+                        dec++;
+                    }
+                }
+                unsatisfiedSlots[rid] -= dec;
+                if (unsatisfiedSlots[rid] <= 0) {
+                    tryFireRecipe(
+                        rid, qr, recFreeBranchIdx, reachable,
+                        witnessRecipe, witnessBranch, witnessFacility,
+                        fastQueue, slowQueue, recFired
+                    );
+                }
+            }
+            // 1b. Propagate through multi-member pool hubs containing cid.
+            for (int hubId : graph.hubsContainingClass(cid)) {
+                if (hubReachable[hubId]) {
+                    continue;
+                }
+                hubReachable[hubId] = true;
+                witnessHubMember[hubId] = cid;
+                for (int rid : graph.consumersOfHub(hubId)) {
+                    if (!recEligible[rid] || recFired[rid]) {
+                        continue;
+                    }
+                    QuotientRecipe qr = graph.recipeOf(rid);
+                    int dec = 0;
+                    for (QuotientInputSlot slot : qr.inputs()) {
+                        if (slot.hubId() == hubId) {
+                            dec++;
+                        }
+                    }
+                    unsatisfiedSlots[rid] -= dec;
+                    if (unsatisfiedSlots[rid] <= 0) {
+                        tryFireRecipe(
+                            rid, qr, recFreeBranchIdx, reachable,
+                            witnessRecipe, witnessBranch, witnessFacility,
+                            fastQueue, slowQueue, recFired
+                        );
+                    }
+                }
+            }
+            // 2. Propagate facility unlocks if cid is a machine/catalyst.
+            IntArrayList facRecs = facilityToRecipes.get(cid);
+            if (facRecs != null) {
+                for (int i = 0; i < facRecs.size(); i++) {
+                    int rid = facRecs.getInt(i);
+                    if (!recEligible[rid] || recFired[rid] || unsatisfiedSlots[rid] > 0) {
+                        continue;
+                    }
+                    tryFireRecipe(
+                        rid, graph.recipeOf(rid), recFreeBranchIdx, reachable,
+                        witnessRecipe, witnessBranch, witnessFacility,
+                        fastQueue, slowQueue, recFired
+                    );
+                }
+            }
+        }
+
+        return new ReachabilityWitness(reachable, witnessRecipe, witnessBranch, witnessFacility, witnessHubMember);
+    }
+
+    private void tryFireRecipe(
+        int rid,
+        QuotientRecipe qr,
+        int[] recFreeBranchIdx,
+        boolean[] reachable,
+        int[] witnessRecipe,
+        int[] witnessBranch,
+        int[] witnessFacility,
+        IntArrayList fastQueue,
+        IntArrayList slowQueue,
+        boolean[] recFired
+    ) {
+        int freeBi = recFreeBranchIdx[rid];
+        if (freeBi >= 0) {
+            QuotientBranch br = qr.branches().get(freeBi);
+            int ownedFac = findOwnedMachine(machineClassesOf(br));
+            fireRecipe(
+                rid, qr, freeBi, ownedFac, true,
+                reachable, witnessRecipe, witnessBranch, witnessFacility,
+                fastQueue, slowQueue, recFired
+            );
+            return;
+        }
+        List<QuotientBranch> branches = qr.branches();
+        for (int bi = 0; bi < branches.size(); bi++) {
+            QuotientBranch br = branches.get(bi);
+            if (isBranchBanned(br)) {
+                continue;
+            }
+            int[] machs = machineClassesOf(br);
+            int chosenFac = -1;
+            if (machs.length > 0) {
+                chosenFac = firstReachable(machs, reachable);
+                if (chosenFac < 0) {
+                    continue;
+                }
+            }
+            boolean catsOk = true;
+            for (int[] cg : channelClassGroupsOf(br)) {
+                if (firstReachable(cg, reachable) < 0) {
+                    catsOk = false;
+                    break;
+                }
+            }
+            if (catsOk) {
+                boolean isFast = chosenFac < 0 || ownedFacilityCount[chosenFac] > 0;
+                fireRecipe(
+                    rid, qr, bi, chosenFac, isFast,
+                    reachable, witnessRecipe, witnessBranch, witnessFacility,
+                    fastQueue, slowQueue, recFired
+                );
+                return;
+            }
+        }
+    }
+
+    private int findOwnedMachine(int[] machs) {
+        for (int mc : machs) {
+            if (ownedFacilityCount[mc] > 0) {
+                return mc;
+            }
+        }
+        return -1;
+    }
+
+    private static int firstReachable(int[] classes, boolean[] reachable) {
+        for (int c : classes) {
+            if (reachable[c]) {
+                return c;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Computes the exact zero-in-degree strongly connected components of the target-relevant
+     * unreachable subgraph, plus any unconfirmed wormhole systems that directly enter it.
+     */
+    UnreachableBoundary extractMinimalUnreachableSourceSccs(
+        int[] targetClasses,
+        boolean transientMode,
+        boolean allowStockOnlySalvage
+    ) {
+        boolean[] baseReach = transientMode ? transientWitness.reachable() : steadyWitness.reachable();
+
+        // 1. Backward walk from unreachable target classes inside the unreachable subgraph U.
+        IntOpenHashSet unreachableSet = new IntOpenHashSet(64);
+        ArrayDeque<Integer> bfs = new ArrayDeque<>();
+        for (int tc : targetClasses) {
+            if (!baseReach[tc] && unreachableSet.add(tc)) {
+                bfs.add(tc);
+            }
+        }
+        if (unreachableSet.isEmpty()) {
+            return new UnreachableBoundary(List.of(), Set.of(), unreachableSet);
+        }
+
+        Set<String> unblockingWormholes = new LinkedHashSet<>();
+        Map<Integer, IntOpenHashSet> predsInU = new LinkedHashMap<>();
+        IntOpenHashSet facilityOnlyClasses = new IntOpenHashSet();
+
+        int maxUnreachExplore = 2048;
+        while (!bfs.isEmpty() && unreachableSet.size() < maxUnreachExplore) {
+            int cid = bfs.poll();
+            IntOpenHashSet preds = predsInU.computeIfAbsent(cid, k -> new IntOpenHashSet(4));
+            for (int rid : graph.producersOfClass(cid)) {
+                RecipeRegime reg = model.regimeOf(rid);
+                if (reg == RecipeRegime.wormholeInfrastructure && !wormholeEnabledRecipe[rid]) {
+                    unblockingWormholes.addAll(wormholeIdsOfRecipe(rid));
+                    continue;
+                }
+                if (!isRecipeEligible(rid, allowStockOnlySalvage, Set.of())) {
+                    continue;
+                }
+                QuotientRecipe qr = graph.recipeOf(rid);
+                boolean allInputsReachable = true;
+                for (QuotientInputSlot slot : qr.inputs()) {
+                    QuotientPoolHub hub = graph.poolHubOf(slot.hubId());
+                    boolean hubReady = false;
+                    for (int mc : hub.memberClassIdsUnsafe()) {
+                        if (baseReach[mc]) {
+                            hubReady = true;
+                            break;
+                        }
+                    }
+                    if (!hubReady) {
+                        allInputsReachable = false;
+                        // Follow up to 4 cheapest candidates in this blocked hub into U.
+                        int limit = Math.min(4, hub.size());
+                        for (int k = 0; k < limit; k++) {
+                            int mc = hub.memberClassIdsUnsafe()[k];
+                            if (!baseReach[mc]) {
+                                preds.add(mc);
+                                if (unreachableSet.size() < maxUnreachExplore && unreachableSet.add(mc)) {
+                                    bfs.add(mc);
+                                }
+                            }
+                        }
+                    }
+                }
+                if (allInputsReachable) {
+                    // Inputs are all reachable — the recipe must be blocked by an unreachable machine/catalyst!
+                    for (QuotientBranch br : qr.branches()) {
+                        if (isBranchBanned(br)) {
+                            continue;
+                        }
+                        int[] machs = machineClassesOf(br);
+                        if (machs.length > 0 && !anyReachable(machs, baseReach)) {
+                            int mc = machs[0];
+                            preds.add(mc);
+                            facilityOnlyClasses.add(mc);
+                            if (unreachableSet.size() < maxUnreachExplore && unreachableSet.add(mc)) {
+                                bfs.add(mc);
+                            }
+                        }
+                        for (int[] cg : reusableCatalystGroupsOf(br)) {
+                            if (!anyReachable(cg, baseReach)) {
+                                int cc = cg[0];
+                                preds.add(cc);
+                                facilityOnlyClasses.add(cc);
+                                if (unreachableSet.size() < maxUnreachExplore && unreachableSet.add(cc)) {
+                                    bfs.add(cc);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Build forward adjacency on U (u -> v if v depends on u) and run iterative Tarjan SCC.
+        int uCount = unreachableSet.size();
+        int[] uNodes = new int[uCount];
+        Map<Integer, Integer> cidToLocal = new HashMap<>(uCount * 2);
+        int idx = 0;
+        var uIt = unreachableSet.iterator();
+        while (uIt.hasNext()) {
+            int cid = uIt.nextInt();
+            uNodes[idx] = cid;
+            cidToLocal.put(cid, idx);
+            idx++;
+        }
+
+        IntArrayList[] fwdAdj = new IntArrayList[uCount];
+        for (int i = 0; i < uCount; i++) {
+            fwdAdj[i] = new IntArrayList(4);
+        }
+        for (Map.Entry<Integer, IntOpenHashSet> e : predsInU.entrySet()) {
+            Integer vLoc = cidToLocal.get(e.getKey());
+            if (vLoc == null) {
+                continue;
+            }
+            var pIt = e.getValue().iterator();
+            while (pIt.hasNext()) {
+                Integer uLoc = cidToLocal.get(pIt.nextInt());
+                if (uLoc != null && uLoc.intValue() != vLoc.intValue()) {
+                    fwdAdj[uLoc].add(vLoc.intValue());
+                }
+            }
+        }
+
+        List<int[]> sccs = tarjanSccs(uCount, fwdAdj);
+        int[] compOf = new int[uCount];
+        for (int cIdx = 0; cIdx < sccs.size(); cIdx++) {
+            for (int v : sccs.get(cIdx)) {
+                compOf[v] = cIdx;
+            }
+        }
+        int[] inDegree = new int[sccs.size()];
+        for (int u = 0; u < uCount; u++) {
+            int cu = compOf[u];
+            IntArrayList adj = fwdAdj[u];
+            for (int j = 0; j < adj.size(); j++) {
+                int cv = compOf[adj.getInt(j)];
+                if (cu != cv) {
+                    inDegree[cv]++;
+                }
+            }
+        }
+
+        List<MinimalUnreachableScc> minimalSources = new ArrayList<>();
+        for (int cIdx = 0; cIdx < sccs.size(); cIdx++) {
+            if (inDegree[cIdx] != 0) {
+                continue;
+            }
+            int[] locals = sccs.get(cIdx);
+            int[] classes = new int[locals.length];
+            boolean allFac = true;
+            for (int i = 0; i < locals.length; i++) {
+                int cid = uNodes[locals[i]];
+                classes[i] = cid;
+                if (!facilityOnlyClasses.contains(cid)) {
+                    allFac = false;
+                }
+            }
+            Arrays.sort(classes);
+            minimalSources.add(new MinimalUnreachableScc(classes, allFac));
+        }
+
+        return new UnreachableBoundary(
+            Collections.unmodifiableList(minimalSources),
+            Collections.unmodifiableSet(unblockingWormholes),
+            unreachableSet
+        );
+    }
+
+    private boolean isRecipeBaseEligible(int rid, boolean allowSalvage) {
+        return isRecipeEligible(rid, allowSalvage, Set.of());
+    }
+
+    private boolean hasNonBannedBranch(int rid) {
+        QuotientRecipe qr = graph.recipeOf(rid);
+        for (QuotientBranch br : qr.branches()) {
+            if (!isBranchBanned(br)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean allSlotsHaveOwnedStockMember(QuotientRecipe qr) {
+        if (qr.inputs().isEmpty()) {
+            return false;
+        }
+        for (QuotientInputSlot slot : qr.inputs()) {
+            QuotientPoolHub hub = graph.poolHubOf(slot.hubId());
+            boolean hasStock = false;
+            for (int mc : hub.memberClassIdsUnsafe()) {
+                if (ownedStockLattice[mc] > 0L) {
+                    hasStock = true;
+                    break;
+                }
+            }
+            if (!hasStock) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private boolean matchesAnyWormhole(int rid, Set<String> wormholeIds) {
+        if (wormholeIds.isEmpty()) {
+            return false;
+        }
+        List<String> ids = wormholeIdsByRecipe.get(rid);
+        if (ids == null) {
+            return false;
+        }
+        for (String id : ids) {
+            if (wormholeIds.contains(id)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private boolean recipeConsumesSingletonClass(QuotientRecipe qr, int classId) {
+        for (QuotientInputSlot slot : qr.inputs()) {
+            QuotientPoolHub hub = graph.poolHubOf(slot.hubId());
+            if (hub.isSingleton() && hub.memberClassIdsUnsafe()[0] == classId) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean anyReachable(int[] classes, boolean[] reachable) {
+        for (int c : classes) {
+            if (reachable[c]) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void fireRecipe(
+        int rid,
+        QuotientRecipe qr,
+        int branchIdx,
+        int facilityClass,
+        boolean fastTier,
+        boolean[] reachable,
+        int[] witnessRecipe,
+        int[] witnessBranch,
+        int[] witnessFacility,
+        IntArrayList fastQueue,
+        IntArrayList slowQueue,
+        boolean[] recFired
+    ) {
+        recFired[rid] = true;
+        IntArrayList targetQueue = fastTier ? fastQueue : slowQueue;
+        for (QuotientOutputSlot out : qr.outputs()) {
+            int oc = out.classId();
+            if (!reachable[oc]) {
+                reachable[oc] = true;
+                witnessRecipe[oc] = rid;
+                witnessBranch[oc] = branchIdx;
+                witnessFacility[oc] = facilityClass;
+                targetQueue.add(oc);
+            }
+        }
+    }
+
+    private static Map<Integer, List<String>> buildWormholeIndex(AnalyzedProductionModel model) {
+        WormholeSystemDetector.Result whRes = model.wormholeAnalysis();
+        if (whRes.detectedWormholes().isEmpty()) {
+            return Map.of();
+        }
+        QuotientGraph qg = model.quotientGraph();
+        RecipeUniverse u = model.universe();
+        Set<String> detectedSystems = new LinkedHashSet<>();
+        Set<String> detectedNamespaces = new LinkedHashSet<>();
+        for (CandidateMetrics cm : whRes.detectedWormholes()) {
+            if (cm.kind() == CandidateKind.recipeSystem) {
+                detectedSystems.add(cm.identifier());
+            } else if (cm.kind() == CandidateKind.modNamespaceCut && cm.identifier().startsWith("ns:")) {
+                detectedNamespaces.add(cm.identifier().substring(3));
+            }
+        }
+        Map<Integer, List<String>> out = new HashMap<>(512);
+        for (int rid = 0; rid < qg.recipeCount(); rid++) {
+            if (!whRes.isWormholeRecipe(rid)) {
+                continue;
+            }
+            QuotientRecipe qr = qg.recipeOf(rid);
+            List<String> ids = new ArrayList<>(2);
+            for (QuotientBranch br : qr.branches()) {
+                String sysStr = br.systemId().toString();
+                if (detectedSystems.contains(sysStr) && !ids.contains(sysStr)) {
+                    ids.add(sysStr);
+                }
+            }
+            if (!qr.inputs().isEmpty()) {
+                QuotientPoolHub h0 = qg.poolHubOf(qr.inputs().getFirst().hubId());
+                if (h0.size() > 0) {
+                    ComponentStackKey k0 = u.resourceOf(qg.classOf(h0.memberClassIdsUnsafe()[0]).canonicalResourceId());
+                    String ns = k0.location() != null ? k0.location().getNamespace() : "";
+                    if (detectedNamespaces.contains(ns)) {
+                        String whId = "ns:" + ns;
+                        if (!ids.contains(whId)) {
+                            ids.add(whId);
+                        }
+                    }
+                }
+            }
+            if (ids.isEmpty()) {
+                ids.add(qr.primarySystemId().toString());
+            }
+            out.put(rid, List.copyOf(ids));
+        }
+        return out;
+    }
+
+    private static List<int[]> tarjanSccs(int n, IntArrayList[] adj) {
+        int[] index = new int[n];
+        Arrays.fill(index, -1);
+        int[] lowlink = new int[n];
+        boolean[] onStack = new boolean[n];
+        IntArrayList tarjanStack = new IntArrayList(n);
+        int[] nextEdge = new int[n];
+        IntArrayList callStack = new IntArrayList(n);
+        List<int[]> sccs = new ArrayList<>();
+        int timer = 0;
+
+        for (int start = 0; start < n; start++) {
+            if (index[start] != -1) {
+                continue;
+            }
+            index[start] = lowlink[start] = timer++;
+            tarjanStack.add(start);
+            onStack[start] = true;
+            callStack.add(start);
+
+            while (!callStack.isEmpty()) {
+                int v = callStack.getInt(callStack.size() - 1);
+                IntArrayList neighbors = adj[v];
+                if (nextEdge[v] < neighbors.size()) {
+                    int w = neighbors.getInt(nextEdge[v]++);
+                    if (index[w] == -1) {
+                        index[w] = lowlink[w] = timer++;
+                        tarjanStack.add(w);
+                        onStack[w] = true;
+                        callStack.add(w);
+                    } else if (onStack[w]) {
+                        lowlink[v] = Math.min(lowlink[v], index[w]);
+                    }
+                } else {
+                    callStack.removeInt(callStack.size() - 1);
+                    if (!callStack.isEmpty()) {
+                        int parent = callStack.getInt(callStack.size() - 1);
+                        lowlink[parent] = Math.min(lowlink[parent], lowlink[v]);
+                    }
+                    if (lowlink[v] == index[v]) {
+                        IntArrayList comp = new IntArrayList(4);
+                        while (true) {
+                            int w = tarjanStack.removeInt(tarjanStack.size() - 1);
+                            onStack[w] = false;
+                            comp.add(w);
+                            if (w == v) {
+                                break;
+                            }
+                        }
+                        sccs.add(comp.toIntArray());
+                    }
+                }
+            }
+        }
+        return sccs;
+    }
+
+    private static long saturatingAdd(long a, long b) {
+        if (b > Long.MAX_VALUE - a) {
+            return Long.MAX_VALUE / 4L;
+        }
+        return a + b;
+    }
+}
