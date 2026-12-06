@@ -915,6 +915,7 @@ public final class UnifiedProductionSolver {
         final Map<BranchKey, IntArrayList> branchCatalystFacilities = new HashMap<>(64);
         final IntOpenHashSet unownedTransientFacilities = new IntOpenHashSet(32);
         final IntOpenHashSet steadyMachineFacilities = new IntOpenHashSet(32);
+        final IntOpenHashSet witnessSkeletonFacilities = new IntOpenHashSet(32);
         final IntOpenHashSet activeBreederSccs = new IntOpenHashSet(8);
     }
 
@@ -934,6 +935,7 @@ public final class UnifiedProductionSolver {
         if (query.hasSteadyState()) {
             int[] steadySeeds = steadyDemandMacro.keySet().toIntArray();
             closeWitnessSkeleton(index, rmp, steadySeeds, false, steadyWitness);
+            rmp.witnessSkeletonFacilities.addAll(rmp.steadyMachineFacilities);
             seedWitnessClosedAlternatives(index, rmp, false, false, extraWormholes, steadyWitness);
         }
         if (query.hasTransient()) {
@@ -951,6 +953,7 @@ public final class UnifiedProductionSolver {
             }
             int[] seedArr = transSeeds.toIntArray();
             closeWitnessSkeleton(index, rmp, seedArr, true, transWitness);
+            rmp.witnessSkeletonFacilities.addAll(rmp.unownedTransientFacilities);
             seedWitnessClosedAlternatives(index, rmp, true, allowSalvage, extraWormholes, transWitness);
         }
         return rmp;
@@ -1393,21 +1396,19 @@ public final class UnifiedProductionSolver {
         Int2IntOpenHashMap steadyHubRow = new Int2IntOpenHashMap();
         steadyHubRow.defaultReturnValue(-1);
 
-        // Compute tight local activity upper bounds (never Big-M 1e9!).
-        double totalTransScale = 1.0;
-        var tdIt = transientDemandMacro.values().iterator();
-        while (tdIt.hasNext()) {
-            totalTransScale += tdIt.nextDouble();
-        }
+        // Compute tight per-facility activity upper bounds via demand propagation (never global Big-M!).
+        // Normal recipes get a tight 1,000 cap (1000x sharper LP relaxation!), while deep compressed chains
+        // (e.g. 9^7 = 4.78e6 in atm_star) dynamically receive the exact headroom they require.
         double totalSteadyScale = 1.0;
         var sdIt = steadyDemandMacro.values().iterator();
         while (sdIt.hasNext()) {
             totalSteadyScale += sdIt.nextDouble();
         }
-        // Local activity upper bounds: 1e6 covers deep 9^6 compressed chains while keeping y_f = x_r / U >= 1e-6
-        // cleanly above PureJavaMipBackend's binaryIntTol (1e-8) so active facilities never snap to 0.
-        double facTransCap = Math.max(1_000_000.0, totalTransScale * 64.0);
-        double facSteadyCap = Math.max(1_000_000.0, totalSteadyScale * 64.0);
+        Int2DoubleOpenHashMap facTransCapByClass = computePerFacilityTransientCaps(
+            index, rmp, transientDemandMacro, query.hasSteadyState() ? totalSteadyScale : 0.0
+        );
+        double defaultFacTransCap = 10_000.0;
+        double facSteadyCap = Math.max(10_000.0, totalSteadyScale * 128.0);
 
         // 1. Allocate rows.
         if (query.hasTransient()) {
@@ -1469,10 +1470,13 @@ public final class UnifiedProductionSolver {
         }
 
         // Mandatory breeder cycle-seed gating rows (when no member of breeder SCC is owned).
+        // ONLY internal breeder-SCC edges (consuming AND producing inside the same breeder SCC) are gated,
+        // and ANY member of the SCC present in transClassRow can inject the 1-unit bootstrap seed!
         Int2IntOpenHashMap breederSeedActRow = new Int2IntOpenHashMap();
         breederSeedActRow.defaultReturnValue(-1);
-        Int2IntOpenHashMap breederSeedClass = new Int2IntOpenHashMap();
-        breederSeedClass.defaultReturnValue(-1);
+        Int2IntOpenHashMap breederSeedSupplyRow = new Int2IntOpenHashMap();
+        breederSeedSupplyRow.defaultReturnValue(-1);
+        Int2DoubleOpenHashMap breederCapByScc = new Int2DoubleOpenHashMap();
         if (!phaseAObjective && !rmp.activeBreederSccs.isEmpty()) {
             var breeders = index.model().conservationAnalysis().mandatoryBreederSccs();
             var bIt = rmp.activeBreederSccs.iterator();
@@ -1480,16 +1484,20 @@ public final class UnifiedProductionSolver {
                 int bIdx = bIt.nextInt();
                 int[] members = breeders.get(bIdx).classIds();
                 boolean hasOwnedSeed = false;
-                int repSeed = members[0];
+                boolean hasAnySeedRow = false;
                 for (int mc : members) {
                     if (index.ownedStockLattice(mc) > 0L) {
                         hasOwnedSeed = true;
                         break;
                     }
+                    if (transClassRow.containsKey(mc)) {
+                        hasAnySeedRow = true;
+                    }
                 }
-                if (!hasOwnedSeed && transClassRow.containsKey(repSeed)) {
+                if (!hasOwnedSeed && hasAnySeedRow) {
                     breederSeedActRow.put(bIdx, mb.addRow(0.0));
-                    breederSeedClass.put(bIdx, repSeed);
+                    breederSeedSupplyRow.put(bIdx, mb.addRow(0.0));
+                    breederCapByScc.put(bIdx, 1_000_000.0);
                 }
             }
         }
@@ -1601,15 +1609,12 @@ public final class UnifiedProductionSolver {
                         }
                     }
                 }
-                if (!phaseAObjective) {
-                    // Breeder seed gating if recipe produces inside an unowned breeder SCC.
-                    for (QuotientOutputSlot out : qr.outputs()) {
-                        int bIdx = index.breederSccOfClass(out.classId());
-                        if (bIdx >= 0 && breederSeedActRow.containsKey(bIdx)) {
-                            rows.add(breederSeedActRow.get(bIdx));
-                            vals.add(1.0);
-                            break;
-                        }
+                if (!phaseAObjective && !breederSeedActRow.isEmpty()) {
+                    // Gate ONLY internal breeder-SCC edges (both consuming AND producing inside the same SCC).
+                    int internalBIdx = internalBreederSccOfRecipe(index, graph, qr, breederSeedActRow);
+                    if (internalBIdx >= 0) {
+                        rows.add(breederSeedActRow.get(internalBIdx));
+                        vals.add(1.0);
                     }
                 }
                 double rCost = computeBranchCost(index, qr, br, query.objectiveProfile(), phaseAObjective);
@@ -1692,14 +1697,11 @@ public final class UnifiedProductionSolver {
                     rows.add(steadyFacActRow.get(fc));
                     vals.add(1.0);
                 }
-                if (!phaseAObjective) {
-                    for (QuotientOutputSlot out : qr.outputs()) {
-                        int bIdx = index.breederSccOfClass(out.classId());
-                        if (bIdx >= 0 && breederSeedActRow.containsKey(bIdx)) {
-                            rows.add(breederSeedActRow.get(bIdx));
-                            vals.add(1.0);
-                            break;
-                        }
+                if (!phaseAObjective && !breederSeedActRow.isEmpty()) {
+                    int internalBIdx = internalBreederSccOfRecipe(index, graph, qr, breederSeedActRow);
+                    if (internalBIdx >= 0) {
+                        rows.add(breederSeedActRow.get(internalBIdx));
+                        vals.add(1.0);
                     }
                 }
                 double rCost = computeBranchCost(index, qr, br, query.objectiveProfile(), phaseAObjective);
@@ -1736,9 +1738,10 @@ public final class UnifiedProductionSolver {
 
             if (inTransFac) {
                 int actRow = transFacActRow.get(fc);
+                double localFacCap = facTransCapByClass.getOrDefault(fc, defaultFacTransCap);
                 yRows.add(actRow);
-                yVals.add(-facTransCap);
-                // Slack: sum x_r - U * y_f + slack = 0
+                yVals.add(-localFacCap);
+                // Slack: sum x_r - U_f * y_f + slack = 0
                 mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, new int[]{actRow}, new double[]{1.0});
             }
             if (inSteadyFac) {
@@ -1799,28 +1802,45 @@ public final class UnifiedProductionSolver {
                 int yCol = phaseAObjective
                         ? mb.addContinuousCol(yCost, 1.0, yRows, yVals)
                         : mb.addBinaryCol(yCost, yRows, yVals, "fac:" + fc);
+                if (!phaseAObjective && rmp.witnessSkeletonFacilities.contains(fc)) {
+                    mb.markPreferredIncumbentBinary(yCol);
+                }
                 facilityBinaryCol.put(fc, yCol);
             }
         }
 
-        // 5. Mandatory breeder cycle-seed binary gates.
-        var bIt = breederSeedActRow.int2IntEntrySet().fastIterator();
-        while (bIt.hasNext()) {
-            var e = bIt.next();
-            int bIdx = e.getIntKey();
-            int actRow = e.getIntValue();
-            int seedClass = breederSeedClass.get(bIdx);
-            int tRow = transClassRow.get(seedClass);
-            if (tRow < 0) {
-                continue;
+        // 5. Mandatory breeder cycle-seed binary gates (any SCC member in transClassRow can inject the seed).
+        if (!breederSeedActRow.isEmpty()) {
+            var breeders = index.model().conservationAnalysis().mandatoryBreederSccs();
+            var bIt = breederSeedActRow.int2IntEntrySet().fastIterator();
+            while (bIt.hasNext()) {
+                var e = bIt.next();
+                int bIdx = e.getIntKey();
+                int actRow = e.getIntValue();
+                int supRow = breederSeedSupplyRow.get(bIdx);
+                double bCap = breederCapByScc.getOrDefault(bIdx, 1_000_000.0);
+                for (int mc : breeders.get(bIdx).classIds()) {
+                    int tRow = transClassRow.get(mc);
+                    if (tRow >= 0) {
+                        // Seed injection s_{b,mc} >= 0: consumes 1 unit of mc, supplies 1 seed to supRow.
+                        mb.addContinuousCol(
+                            0.0,
+                            Double.POSITIVE_INFINITY,
+                            new int[]{tRow, supRow},
+                            new double[]{-1.0, 1.0}
+                        );
+                    }
+                }
+                int zCol = mb.addBinaryCol(
+                    5.0,
+                    new int[]{actRow, supRow},
+                    new double[]{-bCap, -1.0},
+                    "seed_scc:" + bIdx
+                );
+                mb.markPreferredIncumbentBinary(zCol);
+                mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, new int[]{actRow}, new double[]{1.0});
+                mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, new int[]{supRow}, new double[]{-1.0});
             }
-            mb.addBinaryCol(
-                5.0,
-                new int[]{actRow, tRow},
-                new double[]{-facTransCap, -1.0},
-                "seed_scc:" + bIdx
-            );
-            mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, new int[]{actRow}, new double[]{1.0});
         }
 
         BuiltRmpProgram built = new BuiltRmpProgram(mb.build());
@@ -1842,6 +1862,150 @@ public final class UnifiedProductionSolver {
         built.steadySurplusCol.putAll(steadySurplusCol);
         built.steadyMachineCountCol.putAll(steadyMachineCountCol);
         return built;
+    }
+
+    private static int internalBreederSccOfRecipe(
+        BeliefReachabilityIndex index,
+        QuotientGraph graph,
+        QuotientRecipe qr,
+        Int2IntOpenHashMap breederSeedActRow
+    ) {
+        for (QuotientOutputSlot out : qr.outputs()) {
+            int bIdx = index.breederSccOfClass(out.classId());
+            if (bIdx < 0 || !breederSeedActRow.containsKey(bIdx)) {
+                continue;
+            }
+            for (QuotientInputSlot in : qr.inputs()) {
+                QuotientPoolHub hub = graph.poolHubOf(in.hubId());
+                for (int mc : hub.memberClassIdsUnsafe()) {
+                    if (index.breederSccOfClass(mc) == bIdx) {
+                        return bIdx;
+                    }
+                }
+            }
+        }
+        return -1;
+    }
+
+    private static Int2DoubleOpenHashMap computePerFacilityTransientCaps(
+        BeliefReachabilityIndex index,
+        ActiveRmpSpace rmp,
+        Int2DoubleOpenHashMap transientDemandMacro,
+        double steadyMachineScale
+    ) {
+        QuotientGraph graph = index.graph();
+        Int2DoubleOpenHashMap classDemand = new Int2DoubleOpenHashMap(rmp.transientClasses.size() + 8);
+        var tdIt = transientDemandMacro.int2DoubleEntrySet().fastIterator();
+        while (tdIt.hasNext()) {
+            var e = tdIt.next();
+            classDemand.addTo(e.getIntKey(), Math.max(1.0, e.getDoubleValue()));
+        }
+        var fIt = rmp.unownedTransientFacilities.iterator();
+        while (fIt.hasNext()) {
+            int fc = fIt.nextInt();
+            classDemand.put(fc, Math.max(classDemand.getOrDefault(fc, 0.0), 1.0 + steadyMachineScale));
+        }
+
+        double maxCap = 1.0e9;
+        for (int pass = 0; pass < 16; pass++) {
+            boolean changed = false;
+            for (BranchKey bk : rmp.transientBranches) {
+                QuotientRecipe qr = graph.recipeOf(bk.quotientRecipeId());
+                double maxBatches = 0.0;
+                for (QuotientOutputSlot out : qr.outputs()) {
+                    double d = classDemand.getOrDefault(out.classId(), 0.0);
+                    if (d <= 0.0) {
+                        continue;
+                    }
+                    double outMacro = index.toMacroUnits(out.classId(), out.latticeAmount());
+                    if (outMacro > 1e-12) {
+                        double b = d / outMacro;
+                        if (b > maxBatches) {
+                            maxBatches = b;
+                        }
+                    }
+                }
+                if (maxBatches <= 0.0) {
+                    continue;
+                }
+                if (maxBatches > maxCap) {
+                    maxBatches = maxCap;
+                }
+                for (QuotientInputSlot in : qr.inputs()) {
+                    QuotientPoolHub hub = graph.poolHubOf(in.hubId());
+                    if (hub.isSingleton()) {
+                        int mc = hub.memberClassIdsUnsafe()[0];
+                        double req = Math.min(
+                            maxCap,
+                            maxBatches * index.toMacroUnits(mc, in.amount() * hub.memberUnitAmountsUnsafe()[0])
+                        );
+                        double prev = classDemand.getOrDefault(mc, 0.0);
+                        if (req > prev * 1.05 + 1e-6) {
+                            classDemand.put(mc, req);
+                            changed = true;
+                        }
+                    } else {
+                        IntOpenHashSet members = rmp.transientHubMembers.get(hub.hubId());
+                        if (members == null) {
+                            continue;
+                        }
+                        int[] allMembers = hub.memberClassIdsUnsafe();
+                        long[] unitAmts = hub.memberUnitAmountsUnsafe();
+                        for (int k = 0; k < allMembers.length; k++) {
+                            int mc = allMembers[k];
+                            if (!members.contains(mc)) {
+                                continue;
+                            }
+                            double req = Math.min(
+                                maxCap,
+                                maxBatches * in.amount() * index.toMacroUnits(mc, unitAmts[k])
+                            );
+                            double prev = classDemand.getOrDefault(mc, 0.0);
+                            if (req > prev * 1.05 + 1e-6) {
+                                classDemand.put(mc, req);
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+            }
+            if (!changed) {
+                break;
+            }
+        }
+
+        Int2DoubleOpenHashMap facCap = new Int2DoubleOpenHashMap(rmp.unownedTransientFacilities.size() + 8);
+        for (BranchKey bk : rmp.transientBranches) {
+            QuotientRecipe qr = graph.recipeOf(bk.quotientRecipeId());
+            double batches = 1.0;
+            for (QuotientOutputSlot out : qr.outputs()) {
+                double d = classDemand.getOrDefault(out.classId(), 0.0);
+                double outMacro = index.toMacroUnits(out.classId(), out.latticeAmount());
+                if (d > 0.0 && outMacro > 1e-12) {
+                    batches = Math.max(batches, d / outMacro);
+                }
+            }
+            double needed = Math.min(maxCap, Math.max(1_000.0, batches * 8.0));
+            int fc = rmp.branchPrimaryFacility.getOrDefault(bk, -1);
+            if (fc >= 0 && rmp.unownedTransientFacilities.contains(fc)) {
+                facCap.addTo(fc, needed);
+            }
+            IntArrayList cats = rmp.branchCatalystFacilities.get(bk);
+            if (cats != null) {
+                for (int ci = 0; ci < cats.size(); ci++) {
+                    int cc = cats.getInt(ci);
+                    if (rmp.unownedTransientFacilities.contains(cc)) {
+                        facCap.addTo(cc, needed);
+                    }
+                }
+            }
+        }
+        var capIt = facCap.int2DoubleEntrySet().fastIterator();
+        while (capIt.hasNext()) {
+            var e = capIt.next();
+            e.setValue(Math.min(maxCap, Math.max(1_000.0, e.getDoubleValue())));
+        }
+        return facCap;
     }
 
     private int priceImprovingColumns(

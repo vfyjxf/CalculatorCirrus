@@ -32,6 +32,7 @@ public final class MipProgram {
     private final double[] upperBound;
     private final int[] binaryVarCols;
     private final double[] fixedChargeWeights;
+    private final int[] preferredIncumbentBinaryCols;
 
     public MipProgram(
         int numRows,
@@ -44,7 +45,8 @@ public final class MipProgram {
         double[] lowerBound,
         double[] upperBound,
         int[] binaryVarCols,
-        double[] fixedChargeWeights
+        double[] fixedChargeWeights,
+        int[] preferredIncumbentBinaryCols
     ) {
         this.numRows = numRows;
         this.numCols = numCols;
@@ -57,6 +59,7 @@ public final class MipProgram {
         this.upperBound = upperBound.clone();
         this.binaryVarCols = binaryVarCols.clone();
         this.fixedChargeWeights = fixedChargeWeights.clone();
+        this.preferredIncumbentBinaryCols = preferredIncumbentBinaryCols.clone();
     }
 
     public int numRows() {
@@ -91,6 +94,11 @@ public final class MipProgram {
     @SuppressWarnings("PMD.MethodReturnsInternalArray")
     public double[] fixedChargeWeightsUnsafe() {
         return fixedChargeWeights;
+    }
+
+    @SuppressWarnings("PMD.MethodReturnsInternalArray")
+    public int[] preferredIncumbentBinaryColsUnsafe() {
+        return preferredIncumbentBinaryCols;
     }
 
     public int binaryVarCount() {
@@ -158,6 +166,7 @@ public final class MipProgram {
         private final DoubleArrayList uppers = new DoubleArrayList(128);
         private final IntArrayList binaryCols = new IntArrayList(32);
         private final DoubleArrayList fixedWeights = new DoubleArrayList(32);
+        private final IntArrayList preferredIncumbentCols = new IntArrayList(32);
         private final List<String> colTags = new ArrayList<>();
 
         private Builder() {
@@ -200,6 +209,10 @@ public final class MipProgram {
             return addColInternal(
                 cost, 0.0, upperBound, rows.toIntArray(), vals.toDoubleArray(), false, 0.0, ""
             );
+        }
+
+        public void markPreferredIncumbentBinary(int col) {
+            preferredIncumbentCols.add(col);
         }
 
         public int addBinaryCol(
@@ -312,7 +325,8 @@ public final class MipProgram {
                 lowers.toDoubleArray(),
                 uppers.toDoubleArray(),
                 binaryCols.toIntArray(),
-                fullFixedWeights
+                fullFixedWeights,
+                preferredIncumbentCols.toIntArray()
             );
         }
     }

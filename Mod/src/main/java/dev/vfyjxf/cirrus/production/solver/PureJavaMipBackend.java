@@ -204,8 +204,59 @@ public final class PureJavaMipBackend implements SolverBackend {
             }
         }
 
-        // 2b. Immediate round-up incumbent probe (fixing active fractional binaries > 1e-9 to 1).
-        if (budget == null || (!budget.isHardTimeExceeded() && !budget.workCapHit())) {
+        // 2b. Witness-skeleton restricted-subspace incumbent probe:
+        // Lock all non-witness binaries to 0 while keeping witness binaries in [0, 1], solve LP,
+        // and round ONLY the active witness binaries to 1 -> avoids forcing unused witness facilities
+        // while never activating 60+ diffuse LP-split alternative machines!
+        int[] prefBinCols = program.preferredIncumbentBinaryColsUnsafe();
+        if (prefBinCols.length > 0 && (budget == null || (!budget.isHardTimeExceeded() && !budget.workCapHit()))) {
+            double[] witLb = baseLb.clone();
+            double[] witUb = baseUb.clone();
+            for (int col : binCols) {
+                if (witUb[col] - witLb[col] > 1e-9) {
+                    witLb[col] = 0.0;
+                    witUb[col] = 0.0;
+                }
+            }
+            for (int col : prefBinCols) {
+                if (baseUb[col] >= 1.0 - 1e-9) {
+                    witLb[col] = baseLb[col];
+                    witUb[col] = baseUb[col];
+                }
+            }
+            SolveResult wRes = solveShifted(program, baseCost, witLb, witUb, rootBasis, budget);
+            lpSolves++;
+            totalPivots += wRes.pivots();
+            if (wRes.status() == Status.optimal) {
+                double[] wPrimal = unshiftPrimal(wRes.primal(), witLb);
+                if (countFractionalBinaries(program, wPrimal) == 0) {
+                    double[] snapped = snapBinaries(program, wPrimal);
+                    double wObj = program.evaluateTrueObjective(snapped);
+                    if (wObj < bestIncumbentObj) {
+                        bestIncumbentObj = wObj;
+                        bestIncumbentPrimal = snapped;
+                        bestIncumbentDual = wRes.dual();
+                        bestIncumbentBasis = wRes.basis();
+                    }
+                } else {
+                    ProbeResult wProbe = probeRoundedIncumbent(
+                        program, baseCost, witLb, witUb, wPrimal, wRes.basis(), budget
+                    );
+                    lpSolves += wProbe.lpSolves;
+                    totalPivots += wProbe.pivots;
+                    if (wProbe.feasible && wProbe.objective < bestIncumbentObj) {
+                        bestIncumbentObj = wProbe.objective;
+                        bestIncumbentPrimal = wProbe.primal;
+                        bestIncumbentDual = wProbe.dual;
+                        bestIncumbentBasis = wProbe.basis;
+                    }
+                }
+            }
+        }
+
+        // 2c. Immediate round-up incumbent probe ONLY if we still lack an incumbent (avoids turning on
+        // 60+ diffuse LP-split machines when witness/zero probe already yielded a tight incumbent).
+        if (bestIncumbentPrimal == null && (budget == null || (!budget.isHardTimeExceeded() && !budget.workCapHit()))) {
             ProbeResult probe = probeRoundedIncumbent(program, baseCost, baseLb, baseUb, rootPrimal, rootBasis, budget);
             lpSolves += probe.lpSolves;
             totalPivots += probe.pivots;
