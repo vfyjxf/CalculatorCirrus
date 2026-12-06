@@ -460,4 +460,52 @@ class ProductionSolverPipelineTest {
         assertEquals(1.0, steadyPlan.steadyWorldInputRates().getOrDefault(diamond, 0.0), 1e-6);
         assertTrue(steadyPlan.conservationAudit().steadyConserved());
     }
+
+    @Test
+    void doesNotCollapseOneToOneCyclicConversionBetweenIndependentWorldSources() {
+        ComponentStackKey dirt = item("minecraft:dirt");
+        ComponentStackKey grass = item("minecraft:grass_block");
+
+        RecipeUniverse.Builder b = RecipeUniverse.builder(1L)
+                .worldTruth(
+                    WorldTruthSnapshot.builder()
+                            .worldSource(dirt, WorldTruthSnapshot.WorldSourceKind.blockDrop, 1.0, false)
+                            .worldSource(grass, WorldTruthSnapshot.WorldSourceKind.blockDrop, 1.0, false)
+                            .build()
+                )
+                .metadataAvailability(MetadataAvailability.fullRuntime);
+        // Mod adds pure hand-craftable 1:1 cyclic conversion: dirt <-> grass_block.
+        addHandRecipe(b, "modx:fertility_bloom", List.of(amt(dirt, 1)), List.of(amt(grass, 1)));
+        addHandRecipe(b, "modx:barren_wither", List.of(amt(grass, 1)), List.of(amt(dirt, 1)));
+
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(b.build());
+        int dirtCid = model.quotientGraph().classIdOfResource(model.universe().resourceIdOf(dirt));
+        int grassCid = model.quotientGraph().classIdOfResource(model.universe().resourceIdOf(grass));
+        assertTrue(dirtCid != grassCid, "Independent 1:1 world sources must remain separate quotient classes");
+
+        MaterializedProductionPlan grassPlan = solveAndMaterialize(
+            model,
+            ProductionBeliefSnapshot.empty(),
+            ProductionQuery.transientCraft(grass, 8L)
+        );
+        assertEquals(SolvedFlowResult.Status.optimal, grassPlan.status());
+        assertTrue(grassPlan.transientSteps().isEmpty(), "Direct world acquisition should require 0 convert steps");
+        assertEquals(8L, grassPlan.worldResourcesAcquired().getOrDefault(grass, 0L));
+        assertEquals(0L, grassPlan.worldResourcesAcquired().getOrDefault(dirt, 0L));
+        assertTrue(grassPlan.conservationAudit().transientExactConserved());
+
+        // If player blocks grass_block as a world source (e.g. skyblock), fertility_bloom legally converts dirt -> grass!
+        ProductionBeliefSnapshot noGrassWorld = ProductionBeliefSnapshot.builder()
+                .blockWorldSource(grass)
+                .build();
+        MaterializedProductionPlan skyblockPlan = solveAndMaterialize(
+            model,
+            noGrassWorld,
+            ProductionQuery.transientCraft(grass, 4L)
+        );
+        assertEquals(SolvedFlowResult.Status.optimal, skyblockPlan.status());
+        assertEquals(1, skyblockPlan.transientSteps().size());
+        assertEquals(4L, skyblockPlan.worldResourcesAcquired().getOrDefault(dirt, 0L));
+        assertTrue(skyblockPlan.conservationAudit().transientExactConserved());
+    }
 }

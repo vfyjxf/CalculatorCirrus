@@ -147,7 +147,16 @@ public final class QuotientCompressor {
                 }
             }
             if (handConserved) {
-                handConservedPairs.add(new ConservedPair(p.from, p.to, bestNum, bestDen));
+                // Do not collapse 1:1 conversions between two distinct, independently world-obtainable
+                // resources (e.g. a mod adding hand-craftable dirt <-> grass_block), so direct world
+                // acquisition of each resource is preserved without unnecessary conversion steps.
+                boolean distinctWorldSources = bestNum == 1L
+                        && bestDen == 1L
+                        && universe.worldTruth().worldSources().containsKey(universe.resourceOf(p.from))
+                        && universe.worldTruth().worldSources().containsKey(universe.resourceOf(p.to));
+                if (!distinctWorldSources) {
+                    handConservedPairs.add(new ConservedPair(p.from, p.to, bestNum, bestDen));
+                }
             } else if (anyConserved) {
                 machineGatedPairsSkipped++;
             }
