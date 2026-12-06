@@ -214,8 +214,15 @@ public final class PureJavaMipBackend implements SolverBackend {
         double[] bestIncumbentDual = rootDual;
         WarmStartBasis bestIncumbentBasis = rootBasis;
 
-        // 2a. Ultra-fast zero-binary probe (checks if a 0-new-facility pure-handcraft/owned plan exists!).
-        if (budget == null || (!budget.isHardTimeExceeded() && !budget.workCapHit())) {
+        // 2a. Ultra-fast zero-binary probe ONLY when root LP does not already rely heavily on facilities
+        // (avoids wasting an infeasible LP solve on deep modded endgame trees requiring dozens of machines).
+        int nearOneBinaries = 0;
+        for (int col : binCols) {
+            if (rootPrimal[col] > 0.5) {
+                nearOneBinaries++;
+            }
+        }
+        if (nearOneBinaries <= 4 && (budget == null || (!budget.isHardTimeExceeded() && !budget.workCapHit()))) {
             double[] zeroUb = baseUb.clone();
             boolean anyFreeBin = false;
             for (int col : binCols) {
@@ -308,6 +315,7 @@ public final class PureJavaMipBackend implements SolverBackend {
         // 3. Concave Iteratively Reweighted LP (IRLP) to push fractional fixed-charge binaries to {0, 1}.
         double[] curPrimal = rootPrimal;
         WarmStartBasis curBasis = rootBasis;
+        long prevSupportHash = 0L;
         for (int round = 0; round < maxReweightRounds; round++) {
             if (budget != null && (budget.isHardTimeExceeded() || budget.workCapHit())) {
                 break;
@@ -351,7 +359,13 @@ public final class PureJavaMipBackend implements SolverBackend {
                 }
                 break;
             }
+            long supportHash = activeBinarySupportHash(program, curPrimal);
+            if (round > 0 && supportHash == prevSupportHash) {
+                break;
+            }
+            prevSupportHash = supportHash;
             // Also probe rounded incumbent from this sharpened IRLP iterate.
+            double prevBestObj = bestIncumbentObj;
             ProbeResult probe = probeRoundedIncumbent(program, baseCost, baseLb, baseUb, curPrimal, curBasis, budget);
             lpSolves += probe.lpSolves;
             totalPivots += probe.pivots;
@@ -360,6 +374,13 @@ public final class PureJavaMipBackend implements SolverBackend {
                 bestIncumbentPrimal = probe.primal;
                 bestIncumbentDual = probe.dual;
                 bestIncumbentBasis = probe.basis;
+            }
+            // Stop early if IRLP rounding is no longer improving a tight incumbent on large MIPs.
+            if (round >= 1
+                    && bestIncumbentPrimal != null
+                    && prevBestObj - bestIncumbentObj <= 1e-4 * Math.max(1.0, Math.abs(prevBestObj))
+                    && binCols.length >= 24) {
+                break;
             }
         }
 
@@ -386,16 +407,22 @@ public final class PureJavaMipBackend implements SolverBackend {
         }
 
         // 4. Light best-first Branch-and-Bound ONLY on the remaining fractional 0-1 variables.
+        // Skip B&B when a large fixed-charge MIP already has a clean integer incumbent within 2% of
+        // the root LP lower bound (or when root has >20 fractional binaries where 16 nodes cannot
+        // tighten the global lower bound meaningfully).
+        boolean skipBranchForLargeTightIncumbent = bestIncumbentPrimal != null
+                && binCols.length >= 24
+                && (bestIncumbentObj <= rootLowerBound * 1.02 + 1.0 || rootFrac >= 20);
         PriorityQueue<BranchNode> openNodes = new PriorityQueue<>(
             Comparator.comparingDouble(BranchNode::parentLowerBound)
         );
-        int rootBranchCol = selectBranchBinary(program, rootPrimal);
+        int rootBranchCol = skipBranchForLargeTightIncumbent ? -1 : selectBranchBinary(program, rootPrimal);
         if (rootBranchCol >= 0 && maxBranchNodes > 0) {
             enqueueChildren(openNodes, rootLowerBound, baseLb, baseUb, rootBranchCol, rootBasis);
         }
 
-        boolean provenOptimal = openNodes.isEmpty();
-        boolean anyUnresolvedNode = false;
+        boolean provenOptimal = !skipBranchForLargeTightIncumbent && openNodes.isEmpty();
+        boolean anyUnresolvedNode = skipBranchForLargeTightIncumbent;
         while (!openNodes.isEmpty() && branchNodes < maxBranchNodes) {
             if (budget != null
                     && (budget.isHardTimeExceeded()
@@ -644,7 +671,7 @@ public final class PureJavaMipBackend implements SolverBackend {
         int totalSolves = 0;
         int totalPivots = 0;
 
-        for (int round = 0; round < 10; round++) {
+        for (int round = 0; round < 5; round++) {
             boolean newlyFixed = false;
             for (int col : program.binaryVarColsUnsafe()) {
                 if (fixedUb[col] - fixedLb[col] <= 1e-9) {
@@ -653,6 +680,17 @@ public final class PureJavaMipBackend implements SolverBackend {
                 if (curPrimal[col] > activeBinaryProbeTol) {
                     fixedLb[col] = 1.0;
                     fixedUb[col] = 1.0;
+                    newlyFixed = true;
+                }
+            }
+            for (IndicatorGate gate : program.indicatorGates()) {
+                int bCol = gate.binaryCol();
+                if (fixedUb[bCol] - fixedLb[bCol] <= 1e-9) {
+                    continue;
+                }
+                if (hasActiveControlledCol(gate, curPrimal)) {
+                    fixedLb[bCol] = 1.0;
+                    fixedUb[bCol] = 1.0;
                     newlyFixed = true;
                 }
             }
@@ -689,7 +727,14 @@ public final class PureJavaMipBackend implements SolverBackend {
                 );
             }
         }
-        // Final lock: set any still-inactive binary to 0 and verify feasibility.
+        // Final lock: set any still-inactive binary to 0 (activating any gate with live controlled flow).
+        for (IndicatorGate gate : program.indicatorGates()) {
+            int bCol = gate.binaryCol();
+            if (fixedUb[bCol] - fixedLb[bCol] > 1e-9 && hasActiveControlledCol(gate, curPrimal)) {
+                fixedLb[bCol] = 1.0;
+                fixedUb[bCol] = 1.0;
+            }
+        }
         for (int col : program.binaryVarColsUnsafe()) {
             if (fixedUb[col] - fixedLb[col] <= 1e-9) {
                 continue;
@@ -760,6 +805,14 @@ public final class PureJavaMipBackend implements SolverBackend {
                 bestCol = col;
             }
         }
+        if (bestCol < 0) {
+            for (IndicatorGate gate : program.indicatorGates()) {
+                int bCol = gate.binaryCol();
+                if (primal[bCol] < 1.0 - binaryIntTol && hasActiveControlledCol(gate, primal)) {
+                    return bCol;
+                }
+            }
+        }
         return bestCol;
     }
 
@@ -771,7 +824,33 @@ public final class PureJavaMipBackend implements SolverBackend {
                 count++;
             }
         }
+        for (IndicatorGate gate : program.indicatorGates()) {
+            int bCol = gate.binaryCol();
+            double x = primal[bCol];
+            if (x <= binaryIntTol && hasActiveControlledCol(gate, primal)) {
+                count++;
+            }
+        }
         return count;
+    }
+
+    private static boolean hasActiveControlledCol(IndicatorGate gate, double[] primal) {
+        for (int cCol : gate.controlledColsUnsafe()) {
+            if (primal[cCol] > 1e-9) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static long activeBinarySupportHash(MipProgram program, double[] primal) {
+        long h = 1469598103934665603L;
+        for (int col : program.binaryVarColsUnsafe()) {
+            if (primal[col] > activeBinaryProbeTol) {
+                h = (h ^ col) * 1099511628211L;
+            }
+        }
+        return h;
     }
 
     private static double[] snapBinaries(MipProgram program, double[] primal) {
@@ -792,11 +871,9 @@ public final class PureJavaMipBackend implements SolverBackend {
     ) {
         ShiftedLp shifted = program.toShiftedLp(cost, lb, ub);
         SolveResult res = RevisedSimplexSolver.solve(shifted.lp(), warmStart, budget);
-        // If a warm-started basis hits numerical issues or false infeasibility after bound shifts,
-        // retry once from a clean Phase I cold start before accepting the failure.
-        if (warmStart != null
-                && res.status() != Status.optimal
-                && res.status() != Status.budgetExceeded) {
+        // Only retry from cold start on numerical issues (NOT genuine Phase-I infeasibility, which
+        // RevisedSimplexSolver already certifies after clean LU refactorization).
+        if (warmStart != null && res.status() == Status.numericalError) {
             res = RevisedSimplexSolver.solve(shifted.lp(), null, budget);
         }
         return res;

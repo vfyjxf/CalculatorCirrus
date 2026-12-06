@@ -17,6 +17,7 @@ import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.CandidatePool;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ChannelRequirement;
 import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot;
 import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot.WorldSourceFact;
+import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot.WorldSourceKind;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import org.jspecify.annotations.Nullable;
@@ -253,6 +254,27 @@ public final class BeliefReachabilityIndex {
 
         boolean hasWorldTruth = universe.metadataAvailability().hasWorldTruth()
                 && !worldTruth.worldSources().isEmpty();
+        boolean[] hasNonSelfCoreProducer = new boolean[classCount];
+        for (int rid = 0; rid < recipeCount; rid++) {
+            if (!isRecipeBaseEligible(rid, false)) {
+                continue;
+            }
+            QuotientRecipe qr = graph.recipeOf(rid);
+            for (QuotientOutputSlot out : qr.outputs()) {
+                int oc = out.classId();
+                if (!recipeConsumesSingletonClass(qr, oc)) {
+                    hasNonSelfCoreProducer[oc] = true;
+                }
+            }
+        }
+
+        // Secondary world-source candidates (chest/gameplay loot & craftable mob drops) are held back
+        // from Pass 1 so craftable ingots/dusts/parts decompose cleanly down to primary terrain/ore/
+        // sieve/mob-only sources, and are admitted in Pass 2 ONLY when NOT reachable from Pass 1.
+        double[] deferredSecondaryWorldCost = new double[classCount];
+        Arrays.fill(deferredSecondaryWorldCost, Double.POSITIVE_INFINITY);
+        boolean anyDeferredSecondary = false;
+
         if (hasWorldTruth) {
             for (Map.Entry<ComponentStackKey, WorldSourceFact> e : worldTruth.worldSources().entrySet()) {
                 int resId = universe.resourceIdOf(e.getKey());
@@ -263,11 +285,20 @@ public final class BeliefReachabilityIndex {
                 if (blockedWorldClass[cid] || bannedClass[cid]) {
                     continue;
                 }
-                worldSourceClass[cid] = true;
-                worldAcquisitionCost[cid] = Math.min(
-                    worldAcquisitionCost[cid],
-                    Math.max(0.5, e.getValue().objectiveDifficulty())
-                );
+                WorldSourceFact fact = e.getValue();
+                double cost = Math.max(0.5, fact.objectiveDifficulty());
+                boolean primary = fact.kind() == WorldSourceKind.naturalFluid
+                        || fact.kind() == WorldSourceKind.blockDrop
+                        || (fact.kind() == WorldSourceKind.mobDrop && !hasNonSelfCoreProducer[cid]);
+                if (primary) {
+                    worldSourceClass[cid] = true;
+                    worldAcquisitionCost[cid] = Math.min(worldAcquisitionCost[cid], cost);
+                } else {
+                    if (cost < deferredSecondaryWorldCost[cid]) {
+                        deferredSecondaryWorldCost[cid] = cost;
+                        anyDeferredSecondary = true;
+                    }
+                }
             }
             // Also include strictly zero-producer singleton items (no recipe of any kind produces them
             // and they are not a multi-member reversible cycle) so uncraftable raw materials / drops
@@ -304,19 +335,6 @@ public final class BeliefReachabilityIndex {
             // Offline / partial-loot mode: classes with ZERO eligible non-self core/generator/
             // enabled-wormhole producers are natural pack roots (ores, logs, drops), whereas classes inside
             // deadlocked closed producer cycles are NOT marked as roots and surface cleanly as SCC blockers.
-            boolean[] hasNonSelfCoreProducer = new boolean[classCount];
-            for (int rid = 0; rid < recipeCount; rid++) {
-                if (!isRecipeBaseEligible(rid, false)) {
-                    continue;
-                }
-                QuotientRecipe qr = graph.recipeOf(rid);
-                for (QuotientOutputSlot out : qr.outputs()) {
-                    int oc = out.classId();
-                    if (!recipeConsumesSingletonClass(qr, oc)) {
-                        hasNonSelfCoreProducer[oc] = true;
-                    }
-                }
-            }
             boolean[] knuthRoots = model.creationValues().rootClass();
             for (int cid = 0; cid < classCount; cid++) {
                 if (!blockedWorldClass[cid]
@@ -340,6 +358,28 @@ public final class BeliefReachabilityIndex {
             }
         }
 
+        // 5. Compute monotone cost-tiered forward reachability witness for transient mode (steady is lazy).
+        // Pass 1 uses primary terrain/fluid/mob-only sources; Pass 2 admits deferred chest/gameplay/
+        // craftable-mob loot ONLY for classes that remain unreachable from Pass 1.
+        ReachabilityWitness witness = computeForwardReachability(true, allowStockOnlySalvage, Set.of(), null);
+        if (anyDeferredSecondary) {
+            boolean[] pass1Reachable = witness.reachable();
+            boolean admittedAnySecondary = false;
+            for (int cid = 0; cid < classCount; cid++) {
+                if (!worldSourceClass[cid]
+                        && !pass1Reachable[cid]
+                        && Double.isFinite(deferredSecondaryWorldCost[cid])) {
+                    worldSourceClass[cid] = true;
+                    worldAcquisitionCost[cid] = deferredSecondaryWorldCost[cid];
+                    admittedAnySecondary = true;
+                }
+            }
+            if (admittedAnySecondary) {
+                witness = computeForwardReachability(true, allowStockOnlySalvage, Set.of(), null);
+            }
+        }
+        this.transientWitness = witness;
+
         // 4b. Identify classes backed ONLY by disabled wormhole infrastructure (0 eligible core producers).
         this.disabledWormholeBackedClass = new boolean[classCount];
         for (int cid = 0; cid < classCount; cid++) {
@@ -362,9 +402,15 @@ public final class BeliefReachabilityIndex {
             }
         }
 
-        // 5. Compute monotone cost-tiered forward reachability witness for transient mode (steady is lazy).
-        this.transientWitness = computeForwardReachability(true, allowStockOnlySalvage, Set.of(), null);
         this.reachabilityMicros = (System.nanoTime() - t0) / 1_000L;
+    }
+
+    /**
+     * Pre-warms the model-invariant {@link ModelReachabilityTables} cache on the background compile
+     * thread so the first interactive query pays zero table-construction latency.
+     */
+    public static void warmModelTables(AnalyzedProductionModel model) {
+        ModelReachabilityTables.of(Objects.requireNonNull(model, "model"));
     }
 
     QuotientGraph graph() {

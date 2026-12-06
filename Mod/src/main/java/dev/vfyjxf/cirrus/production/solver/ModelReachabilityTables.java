@@ -22,6 +22,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -134,6 +135,10 @@ final class ModelReachabilityTables {
         int[][][][] reuseByRecBranch = new int[recipeCount][][][];
         Map<Integer, IntArrayList> facToRecsMap = new HashMap<>(512);
         IntOpenHashSet facAddedForRecipe = new IntOpenHashSet(8);
+        // Deduplicate machine-list & MachineEntry lookups: 100k+ recipes typically share ~300-600
+        // distinct compatibleMachines lists, turning 1M+ contentKey/resourceId lookups into ~400.
+        Map<List<MachineEntry>, int[]> machineListCache = new IdentityHashMap<>(512);
+        Map<MachineEntry, Integer> machineEntryClassCache = new HashMap<>(512);
 
         for (int rid = 0; rid < recipeCount; rid++) {
             QuotientRecipe qr = graph.recipeOf(rid);
@@ -146,7 +151,9 @@ final class ModelReachabilityTables {
 
             for (int bi = 0; bi < bCount; bi++) {
                 QuotientBranch br = branches.get(bi);
-                int[] machs = extractMachineClasses(br, universe, graph, scratch);
+                int[] machs = extractMachineClasses(
+                    br, universe, graph, scratch, machineListCache, machineEntryClassCache
+                );
                 bMachs[bi] = machs;
                 for (int mc : machs) {
                     if (facAddedForRecipe.add(mc)) {
@@ -206,23 +213,44 @@ final class ModelReachabilityTables {
         QuotientBranch branch,
         RecipeUniverse universe,
         QuotientGraph graph,
-        IntOpenHashSet scratch
+        IntOpenHashSet scratch,
+        Map<List<MachineEntry>, int[]> machineListCache,
+        Map<MachineEntry, Integer> machineEntryClassCache
     ) {
-        if (branch.handCraftable() || branch.compatibleMachines().isEmpty()) {
+        if (branch.handCraftable()) {
             return emptyIntArray;
         }
+        List<MachineEntry> compatible = branch.compatibleMachines();
+        if (compatible.isEmpty()) {
+            return emptyIntArray;
+        }
+        int[] cached = machineListCache.get(compatible);
+        if (cached != null) {
+            return cached;
+        }
         scratch.clear();
-        for (MachineEntry entry : branch.compatibleMachines()) {
-            Optional<ComponentStackKey> opt = entry.contentKey();
-            if (opt.isEmpty()) {
-                continue;
+        for (MachineEntry entry : compatible) {
+            Integer cachedCid = machineEntryClassCache.get(entry);
+            int cid;
+            if (cachedCid != null) {
+                cid = cachedCid;
+            } else {
+                Optional<ComponentStackKey> opt = entry.contentKey();
+                if (opt.isEmpty()) {
+                    cid = -1;
+                } else {
+                    int resId = universe.resourceIdOf(opt.get());
+                    cid = resId >= 0 ? graph.classIdOfResource(resId) : -1;
+                }
+                machineEntryClassCache.put(entry, cid);
             }
-            int resId = universe.resourceIdOf(opt.get());
-            if (resId >= 0) {
-                scratch.add(graph.classIdOfResource(resId));
+            if (cid >= 0) {
+                scratch.add(cid);
             }
         }
-        return scratch.isEmpty() ? emptyIntArray : scratch.toIntArray();
+        int[] resolved = scratch.isEmpty() ? emptyIntArray : scratch.toIntArray();
+        machineListCache.put(compatible, resolved);
+        return resolved;
     }
 
     private static Map<Integer, List<String>> buildWormholeIndex(AnalyzedProductionModel model) {

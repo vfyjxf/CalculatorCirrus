@@ -20,6 +20,7 @@ import dev.vfyjxf.cirrus.production.universe.RecipeUniverse;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ConsumedInputSlot;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ProducedOutputSlot;
 import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot;
+import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot.WorldSourceKind;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.resources.ResourceLocation;
 import org.jspecify.annotations.Nullable;
@@ -619,5 +620,75 @@ class ProductionSolverPipelineTest {
         assertEquals(0.0, res2.primalUnsafe()[yIdle], 1e-6);
         assertEquals(500.0, res2.primalUnsafe()[xMain], 1e-4);
         assertEquals(0.0, res2.primalUnsafe()[xIdle], 1e-6);
+    }
+
+    @Test
+    void craftableMetalsDecomposePastChestAndMobLootToRawOresWhileUncraftableLootStaysReachable() {
+        ComponentStackKey rawTin = item("test:raw_tin");
+        ComponentStackKey tinIngot = item("test:tin_ingot");
+        ComponentStackKey tinDust = item("test:tin_dust");
+        ComponentStackKey cobble = item("test:cobble");
+        ComponentStackKey furnace = item("test:furnace");
+        ComponentStackKey crusher = item("test:crusher");
+        ComponentStackKey rarePress = item("test:rare_press");
+        ComponentStackKey water = item("test:water");
+        ComponentStackKey washedDust = item("test:washed_tin_dust");
+
+        WorldTruthSnapshot truth = WorldTruthSnapshot.builder()
+                .worldSource(rawTin, WorldSourceKind.blockDrop, 1.0, false)
+                .worldSource(cobble, WorldSourceKind.blockDrop, 1.0, false)
+                .worldSource(water, WorldSourceKind.naturalFluid, 0.25, false)
+                .inWorldFacility(water)
+                // Chest loot & mob drops contain craftable processed metals AND an uncraftable press!
+                .worldSource(tinIngot, WorldSourceKind.mobDrop, 2.5, false)
+                .worldSource(tinDust, WorldSourceKind.chestLoot, 18.0, false)
+                .worldSource(rarePress, WorldSourceKind.chestLoot, 18.0, false)
+                .build();
+
+        RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
+                .worldTruth(truth)
+                .metadataAvailability(MetadataAvailability.fullRuntime);
+        ub.internResource(rarePress);
+        ub.internResource(water);
+
+        // Craft furnace & crusher from cobble (handcraftable).
+        addHandRecipe(ub, "test:make_furnace", List.of(amt(cobble, 8)), List.of(amt(furnace, 1)));
+        addHandRecipe(ub, "test:make_crusher", List.of(amt(cobble, 4)), List.of(amt(crusher, 1)));
+        // Smelt raw_tin -> tin_ingot in furnace; crush tin_ingot -> tin_dust in crusher.
+        addMachineRecipe(
+            ub, sysPress, "test:smelt_tin", furnace, false, 200L, List.of(amt(rawTin, 1)), List.of(amt(tinIngot, 1))
+        );
+        addMachineRecipe(
+            ub, sysCrush, "test:crush_tin", crusher, false, 100L, List.of(amt(tinIngot, 1)), List.of(amt(tinDust, 1))
+        );
+        // Wash tin_dust -> washed_tin_dust using in-world water (MUST NOT appear in newFacilitiesToBuild!).
+        addMachineRecipe(
+            ub, sysMachA, "test:wash_tin", water, false, 40L, List.of(amt(tinDust, 1)), List.of(amt(washedDust, 1))
+        );
+
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(ub.build());
+
+        // 1. Crafting 2x washed_tin_dust MUST decompose all the way to 2x raw_tin (NOT stop at mobDrop/chestLoot!),
+        //    and MUST NOT list in-world natural water as a new facility to build!
+        MaterializedProductionPlan plan = solveAndMaterialize(
+            model,
+            ProductionBeliefSnapshot.empty(),
+            ProductionQuery.transientCraft(washedDust, 2L)
+        );
+        assertTrue(plan.isFeasible());
+        assertTrue(plan.conservationAudit().transientExactConserved());
+        assertEquals(2L, plan.worldResourcesAcquired().getOrDefault(rawTin, 0L), "Must decompose down to raw ore");
+        assertEquals(0L, plan.worldResourcesAcquired().getOrDefault(tinIngot, 0L), "Must not stop at mob-dropped ingot");
+        assertEquals(0L, plan.worldResourcesAcquired().getOrDefault(tinDust, 0L), "Must not stop at chest-looted dust");
+        assertFalse(plan.newFacilitiesToBuild().contains(water), "Natural in-world fluid must not be a new facility");
+
+        // 2. Uncraftable chest loot (rare_press) MUST remain reachable via Pass-2 chestLoot admission!
+        MaterializedProductionPlan pressPlan = solveAndMaterialize(
+            model,
+            ProductionBeliefSnapshot.empty(),
+            ProductionQuery.transientCraft(rarePress, 1L)
+        );
+        assertTrue(pressPlan.isFeasible());
+        assertEquals(1L, pressPlan.worldResourcesAcquired().getOrDefault(rarePress, 0L));
     }
 }

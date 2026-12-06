@@ -272,6 +272,9 @@ public final class RuntimeLootTruthExtractor {
                 if (includeNaturalFluids
                         && fluid.getFluidType().canConvertToSource(fluid.defaultFluidState(), null, null)) {
                     builder.worldSource(fluidKey, WorldSourceKind.naturalFluid, naturalFluidDifficulty, false);
+                    // Renewable natural fluid sources (e.g. infinite water pools) are zero-build-cost
+                    // in-world facilities when referenced as compatible machines or catalysts.
+                    builder.inWorldFacility(fluidKey);
                 }
             }
         } catch (RuntimeException | LinkageError ignored) {

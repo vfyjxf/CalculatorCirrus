@@ -53,9 +53,9 @@ public final class ProductionQuery {
         public static SolverLimits defaults() {
             return new SolverLimits(
                 new WorkBudget(System.nanoTime(), 4_000_000_000L, 10_000_000_000L, 250_000L),
-                6,
                 4,
-                64,
+                3,
+                16,
                 true
             );
         }

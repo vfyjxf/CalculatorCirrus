@@ -1,13 +1,22 @@
 package dev.vfyjxf.cirrus.production.runtime;
 
+import com.google.gson.JsonPrimitive;
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.RawIngredientSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawOutputSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawRecipeCatalogSnapshot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawRecipeRecord;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
+import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
 import dev.vfyjxf.cirrus.production.algebra.AnalyzedProductionModel;
+import dev.vfyjxf.cirrus.production.belief.ProductionBeliefSnapshot;
+import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan;
+import dev.vfyjxf.cirrus.production.solver.PlanMaterializer;
+import dev.vfyjxf.cirrus.production.solver.ProductionQuery;
+import dev.vfyjxf.cirrus.production.solver.PureJavaMipBackend;
+import dev.vfyjxf.cirrus.production.solver.SolvedFlowResult;
+import dev.vfyjxf.cirrus.production.solver.UnifiedProductionSolver;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse;
 import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot;
 import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot.WorldSourceKind;
@@ -18,6 +27,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -97,5 +107,133 @@ class RuntimeAdaptersTest {
         AnalyzedProductionModel model = AnalyzedProductionModel.analyze(universe);
         assertEquals(2, model.quotientGraph().recipeCount());
         assertTrue(universe.resourceIdOf(press) >= 0 || universe.resourceIdOf(dough) >= 0);
+    }
+
+    @Test
+    void splitsOneOfNSelectorRecipesIntoSingleOutputChoicesWhilePreservingTrueMultiOutput() {
+        ComponentStackKey stoneA = item("testmod:stone_a");
+        ComponentStackKey stoneB = item("testmod:stone_b");
+        ComponentStackKey stoneC = item("testmod:stone_c");
+        ComponentStackKey stoneD = item("testmod:stone_d");
+
+        // 1. Self-pool 1-of-N selector (Chipped / Chisel workbench style):
+        //    input pool = {stoneA, stoneB, stoneC, stoneD} (x1), outputs = 4 separate OUTPUT slots (all x1, chance 1.0).
+        RawRecipeRecord chiselGrid = new RawRecipeRecord(
+            OfflineContentTypes.parseNamespace("testmod:chisel_bench"),
+            "jei",
+            Optional.of(ResourceLocation.parse("testmod:chisel_stone")),
+            List.of(),
+            List.of(
+                new RawIngredientSlot(
+                    Optional.empty(),
+                    List.of(stoneA, stoneB, stoneC, stoneD),
+                    1L,
+                    SlotMatchMode.identity
+                )
+            ),
+            List.of(
+                new RawOutputSlot(stoneA, 1L, 1.0f),
+                new RawOutputSlot(stoneB, 1L, 1.0f),
+                new RawOutputSlot(stoneC, 1L, 1.0f),
+                new RawOutputSlot(stoneD, 1L, 1.0f)
+            ),
+            Map.of(),
+            0L,
+            Set.of(),
+            Set.of(),
+            RecipeEvidenceTier.tierC,
+            0.70,
+            Optional.empty(),
+            false
+        );
+
+        // 2. Same-item NBT/component variant selector (e.g. dyed/upgraded backpack showcase):
+        ComponentStackKey basePack = item("testmod:pack");
+        ComponentStackKey redPack = OfflineContentTypes.withComponents(
+            OfflineContentTypes.itemContentType,
+            "testmod:pack",
+            new JsonPrimitive("color=red")
+        );
+        ComponentStackKey bluePack = OfflineContentTypes.withComponents(
+            OfflineContentTypes.itemContentType,
+            "testmod:pack",
+            new JsonPrimitive("color=blue")
+        );
+        ComponentStackKey dye = item("testmod:dye");
+        RawRecipeRecord packVariantShowcase = new RawRecipeRecord(
+            OfflineContentTypes.parseNamespace("testmod:dye_bench"),
+            "jei",
+            Optional.of(ResourceLocation.parse("testmod:dye_pack")),
+            List.of(),
+            List.of(
+                new RawIngredientSlot(Optional.empty(), List.of(basePack), 1L, SlotMatchMode.identity),
+                new RawIngredientSlot(Optional.empty(), List.of(dye), 1L, SlotMatchMode.identity)
+            ),
+            List.of(
+                new RawOutputSlot(redPack, 1L, 1.0f),
+                new RawOutputSlot(bluePack, 1L, 1.0f)
+            ),
+            Map.of(),
+            0L,
+            Set.of(),
+            Set.of(),
+            RecipeEvidenceTier.tierC,
+            0.70,
+            Optional.empty(),
+            false
+        );
+
+        // 3. Genuine simultaneous multi-output (Tier A disassembly: 1 cell -> 1 housing + 1 core): MUST NOT split!
+        ComponentStackKey cell = item("testmod:cell");
+        ComponentStackKey housing = item("testmod:housing");
+        ComponentStackKey core = item("testmod:core");
+        RawRecipeRecord realMultiOutput = new RawRecipeRecord(
+            OfflineContentTypes.parseNamespace("testmod:disassemble"),
+            "mod_native",
+            Optional.of(ResourceLocation.parse("testmod:split_cell")),
+            List.of(),
+            List.of(new RawIngredientSlot(Optional.empty(), List.of(cell), 1L, SlotMatchMode.identity)),
+            List.of(
+                new RawOutputSlot(housing, 1L, 1.0f),
+                new RawOutputSlot(core, 1L, 1.0f)
+            ),
+            Map.of(),
+            0L,
+            Set.of(),
+            Set.of(),
+            RecipeEvidenceTier.tierA,
+            1.0,
+            Optional.empty(),
+            false
+        );
+
+        RawRecipeCatalogSnapshot snap = new RawRecipeCatalogSnapshot(
+            1L,
+            List.of(chiselGrid, packVariantShowcase, realMultiOutput)
+        );
+        WorldTruthSnapshot truth = WorldTruthSnapshot.builder()
+                .worldSource(stoneA, WorldSourceKind.blockDrop, 1.0, false)
+                .worldSource(basePack, WorldSourceKind.blockDrop, 1.0, false)
+                .worldSource(dye, WorldSourceKind.blockDrop, 1.0, false)
+                .worldSource(cell, WorldSourceKind.blockDrop, 1.0, false)
+                .build();
+
+        RecipeUniverse universe = new RuntimeUniverseAdapter(k -> Optional.empty()).adapt(snap, truth, true);
+        // 4 split chisel choices + 2 split backpack variants + 1 intact multi-output disassembly = 7 recipes!
+        assertEquals(7, universe.recipeCount());
+        long multiOutCount = universe.recipes().stream().filter(r -> r.outputs().size() > 1).count();
+        assertEquals(1L, multiOutCount, "Only the genuine Tier A disassembly must remain multi-output");
+
+        // Solving for 4x stoneB must consume 4x stoneA (1:1 conservation, zero 4x mass duplication!).
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(universe);
+        UnifiedProductionSolver solver = new UnifiedProductionSolver();
+        ProductionQuery query = ProductionQuery.transientCraft(stoneB, 4L);
+        SolvedFlowResult flow = solver.solve(model, ProductionBeliefSnapshot.empty(), query, new PureJavaMipBackend());
+        MaterializedProductionPlan plan = new PlanMaterializer().materialize(
+            model, ProductionBeliefSnapshot.empty(), query, flow
+        );
+        assertTrue(plan.isFeasible());
+        assertTrue(plan.conservationAudit().transientExactConserved());
+        assertEquals(4L, plan.worldResourcesAcquired().getOrDefault(stoneA, 0L));
     }
 }

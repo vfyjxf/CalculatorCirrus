@@ -6,6 +6,7 @@ import dev.vfyjxf.cirrus.production.belief.ProductionBeliefStore;
 import dev.vfyjxf.cirrus.production.runtime.RuntimeLootTruthExtractor;
 import dev.vfyjxf.cirrus.production.runtime.RuntimeScanCollector;
 import dev.vfyjxf.cirrus.production.runtime.RuntimeUniverseAdapter;
+import dev.vfyjxf.cirrus.production.solver.BeliefReachabilityIndex;
 import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan;
 import dev.vfyjxf.cirrus.production.solver.PureJavaMipBackend;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse;
@@ -66,6 +67,7 @@ public final class ProductionRuntimeHost {
 
     public void publishModel(AnalyzedProductionModel model) {
         AnalyzedProductionModel nonNull = Objects.requireNonNull(model, "model");
+        BeliefReachabilityIndex.warmModelTables(nonNull);
         publishedModel.set(nonNull);
         publishedAnalytics.set(new ProductionAnalyticsHub(nonNull));
     }

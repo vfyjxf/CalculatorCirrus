@@ -8,6 +8,7 @@ import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientRecipe;
 import dev.vfyjxf.cirrus.production.universe.RecipeOriginKind;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse;
 import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot.WorldSourceFact;
+import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot.WorldSourceKind;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 
 import java.util.Arrays;
@@ -109,26 +110,40 @@ public final class CreationValueAnalyzer {
         double[] value = new double[classCount];
         Arrays.fill(value, Double.POSITIVE_INFINITY);
         boolean[] rootClass = new boolean[classCount];
+        double[] deferredSecondaryWorld = new double[classCount];
+        Arrays.fill(deferredSecondaryWorld, Double.POSITIVE_INFINITY);
         MinHeap heap = new MinHeap(Math.max(16, classCount));
 
         for (int cid = 0; cid < classCount; cid++) {
             QuotientClass qc = graph.classOf(cid);
-            double bestWorld = Double.POSITIVE_INFINITY;
+            double bestPrimaryWorld = Double.POSITIVE_INFINITY;
+            double bestSecondaryWorld = Double.POSITIVE_INFINITY;
             int[] mems = qc.memberResourceIdsUnsafe();
             long[] mults = qc.memberLatticeMultipliersUnsafe();
             for (int i = 0; i < mems.length; i++) {
                 WorldSourceFact fact = universe.worldTruth().worldSources().get(universe.resourceOf(mems[i]));
-                if (fact != null) {
-                    double perLattice = (1.0 + fact.objectiveDifficulty()) / ((double) mults[i] * qc.unitDivisor());
-                    if (perLattice < bestWorld) {
-                        bestWorld = perLattice;
+                if (fact == null) {
+                    continue;
+                }
+                double perLattice = (1.0 + fact.objectiveDifficulty()) / ((double) mults[i] * qc.unitDivisor());
+                boolean primary = fact.kind() == WorldSourceKind.naturalFluid
+                        || fact.kind() == WorldSourceKind.blockDrop
+                        || (fact.kind() == WorldSourceKind.mobDrop && !hasStandardProducer[cid]);
+                if (primary) {
+                    if (perLattice < bestPrimaryWorld) {
+                        bestPrimaryWorld = perLattice;
                     }
+                } else if (perLattice < bestSecondaryWorld) {
+                    bestSecondaryWorld = perLattice;
                 }
             }
-            if (Double.isFinite(bestWorld)) {
+            if (Double.isFinite(bestSecondaryWorld)) {
+                deferredSecondaryWorld[cid] = bestSecondaryWorld;
+            }
+            if (Double.isFinite(bestPrimaryWorld)) {
                 rootClass[cid] = true;
-                value[cid] = bestWorld;
-                heap.push(cid, bestWorld);
+                value[cid] = bestPrimaryWorld;
+                heap.push(cid, bestPrimaryWorld);
                 continue;
             }
             if (!hasStandardProducer[cid] && !hasUnsatisfiedPredicateProducer[cid]) {
@@ -166,6 +181,26 @@ public final class CreationValueAnalyzer {
         int settledCount = drainKnuthHeap(
             graph, recipes, value, hubBestCost, hubReady, unsatisfiedSlots, settled, heap
         );
+
+        // Pass 2: admit secondary world sources (chest/gameplay loot & craftable mob drops) ONLY for
+        // classes that remain unsettled after primary terrain/fluid/mob-only propagation so craftable
+        // metals/dusts/parts retain their true ore-grounded creation values rather than chest-loot roots.
+        if (settledCount < classCount) {
+            int seededSecondary = 0;
+            for (int cid = 0; cid < classCount; cid++) {
+                if (!settled[cid] && Double.isFinite(deferredSecondaryWorld[cid])) {
+                    rootClass[cid] = true;
+                    value[cid] = deferredSecondaryWorld[cid];
+                    heap.push(cid, deferredSecondaryWorld[cid]);
+                    seededSecondary++;
+                }
+            }
+            if (seededSecondary > 0) {
+                settledCount += drainKnuthHeap(
+                    graph, recipes, value, hubBestCost, hubReady, unsatisfiedSlots, settled, heap
+                );
+            }
+        }
 
         // If any unsettled classes remain (e.g. root craft<->salvage cycles like diamond <-> diamond_chestplate
         // with no separate ore recipe), seed the canonical root of each unsettled source SCC and resume.

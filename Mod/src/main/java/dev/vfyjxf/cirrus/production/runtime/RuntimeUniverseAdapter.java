@@ -7,6 +7,7 @@ import dev.vfyjxf.cirrus.api.planning.graph.RawRecipeCatalogSnapshot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawRecipeRecord;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.tag.CanonicalRecipeTag;
+import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
 import dev.vfyjxf.cirrus.production.universe.MetadataAvailability;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ChannelKind;
@@ -17,6 +18,7 @@ import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ProducedOutputSlot;
 import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot;
 import dev.vfyjxf.cirrus.util.CirrusNamespaces;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
+import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
@@ -113,6 +115,7 @@ public final class RuntimeUniverseAdapter {
             }
 
             List<ConsumedInputSlot> consumedInputs = new ArrayList<>(raw.inputs().size());
+            List<int[]> consumedInputPoolMembers = new ArrayList<>(raw.inputs().size());
             List<ChannelRequirement> channels = new ArrayList<>(2);
             List<ContainerReturnSlot> containerReturns = new ArrayList<>(2);
             int totalInputSlots = 0;
@@ -151,6 +154,7 @@ public final class RuntimeUniverseAdapter {
                     consumedInputs.add(
                         new ConsumedInputSlot(poolId, in.amount(), in.matchMode(), in.predicate())
                     );
+                    consumedInputPoolMembers.add(candIds);
                     // Extract objective runtime crafting remainder (e.g., bucket/bottle/bowl) on singleton inputs.
                     if (in.candidates().size() == 1 && isVanillaCraftingSystem(raw.systemId())) {
                         ComponentStackKey sole = in.candidates().getFirst();
@@ -181,6 +185,48 @@ public final class RuntimeUniverseAdapter {
             }
             if (energyFe > 0L) {
                 sawEnergy = true;
+            }
+
+            // Structural 1-of-N selector disambiguation (zero hardcoding):
+            // Recipes like Chipped/Chisel/Rechiseled grids or variant-choice JEI layouts expose N
+            // mutually exclusive selectable outputs as separate OUTPUT slots. Emitting them as a
+            // single simultaneous multi-output recipe creates fake Nx perpetual-motion mass leaks;
+            // splitting them into N individual 1-output recipes restores exact 1:1 conservation.
+            if (isOneOfNSelectorRecipe(raw, outputs, consumedInputs, consumedInputPoolMembers, builder)) {
+                IntOpenHashSet emittedOutputIds = new IntOpenHashSet(outputs.size() * 2);
+                int choiceIndex = 0;
+                for (ProducedOutputSlot out : outputs) {
+                    if (!emittedOutputIds.add(out.resourceId())) {
+                        continue;
+                    }
+                    int idx = choiceIndex++;
+                    Optional<ResourceLocation> splitId = raw.explicitId().map(
+                        rl -> ResourceLocation.fromNamespaceAndPath(
+                            rl.getNamespace(),
+                            rl.getPath() + "/choice_" + idx
+                        )
+                    );
+                    builder.addRecipe(
+                        raw.systemId(),
+                        splitId,
+                        new MachineCapabilityId(raw.systemId()),
+                        raw.machines(),
+                        handCraftable,
+                        raw.evidenceTier(),
+                        raw.structuralFidelity(),
+                        raw.systemTags(),
+                        canonicalTagNs,
+                        suspiciousJeiDisplay,
+                        consumedInputs,
+                        containerReturns,
+                        channels,
+                        List.of(out),
+                        durationTicks,
+                        energyFe,
+                        raw.sourceRef()
+                    );
+                }
+                continue;
             }
 
             builder.addRecipe(
@@ -214,6 +260,85 @@ public final class RuntimeUniverseAdapter {
             )
         );
         return builder.build();
+    }
+
+    /**
+     * Detects 1-of-N mutually exclusive selector recipes (e.g. Chipped/Chisel/Rechiseled variant
+     * workbenches, same-item NBT variant selectors, or large uniform JEI output grids) purely from
+     * structural stoichiometry without any mod or item hardcoding.
+     */
+    private static boolean isOneOfNSelectorRecipe(
+        RawRecipeRecord raw,
+        List<ProducedOutputSlot> outputs,
+        List<ConsumedInputSlot> consumedInputs,
+        List<int[]> consumedInputPoolMembers,
+        RecipeUniverse.Builder builder
+    ) {
+        int outCount = outputs.size();
+        if (outCount < 2) {
+            return false;
+        }
+        long commonAmount = outputs.getFirst().amount();
+        IntOpenHashSet distinctOutputIds = new IntOpenHashSet(outCount * 2);
+        for (int i = 0; i < outCount; i++) {
+            ProducedOutputSlot out = outputs.get(i);
+            if (Float.compare(out.chance(), 1.0f) != 0 || out.amount() != commonAmount) {
+                return false;
+            }
+            distinctOutputIds.add(out.resourceId());
+        }
+        if (distinctOutputIds.size() < 2) {
+            return false;
+        }
+
+        // Signature 1: Self-pool equivalence selector (P(a) -> {v_1(a), ..., v_M(a)} where >= 2 and
+        // >= 80% of outputs belong to an input slot's candidate pool with the exact same quantity).
+        for (int i = 0; i < consumedInputs.size(); i++) {
+            int[] members = consumedInputPoolMembers.get(i);
+            if (members.length < 2 || consumedInputs.get(i).amount() != commonAmount) {
+                continue;
+            }
+            IntOpenHashSet poolSet = new IntOpenHashSet(members.length * 2);
+            for (int m : members) {
+                poolSet.add(m);
+            }
+            int overlap = 0;
+            for (int k = 0; k < outCount; k++) {
+                if (poolSet.contains(outputs.get(k).resourceId())) {
+                    overlap++;
+                }
+            }
+            if (overlap >= 2 && overlap * 5 >= outCount * 4) {
+                return true;
+            }
+        }
+
+        // Signature 2: Same-item multi-component/NBT variant selector (all distinct outputs share the
+        // exact same base item/fluid Registry ID, differing only in NBT/components — e.g. dyed/tiered
+        // backpacks, styled chests, or variant-showcase layouts).
+        ComponentStackKey firstKey = builder.resourceOf(outputs.getFirst().resourceId());
+        ResourceLocation firstLoc = firstKey.location();
+        if (firstLoc != null) {
+            Namespace firstType = firstKey.contentTypeId();
+            boolean allSameBaseItem = true;
+            for (int i = 1; i < outCount; i++) {
+                ComponentStackKey k = builder.resourceOf(outputs.get(i).resourceId());
+                if (!firstType.equals(k.contentTypeId()) || !firstLoc.equals(k.location())) {
+                    allSameBaseItem = false;
+                    break;
+                }
+            }
+            if (allSameBaseItem) {
+                return true;
+            }
+        }
+
+        // Signature 3: Large Tier-C (JEI-captured) uniform deterministic output grid with <= 2 inputs
+        // (e.g. stonecutter/chisel-style tables whose base input is not listed among the N variants).
+        return raw.evidenceTier() == RecipeEvidenceTier.tierC
+                && outCount >= 5
+                && consumedInputs.size() <= 2
+                && commonAmount <= 4L;
     }
 
     private static boolean isVanillaCraftingSystem(Namespace systemId) {
