@@ -691,4 +691,86 @@ class ProductionSolverPipelineTest {
         assertTrue(pressPlan.isFeasible());
         assertEquals(1L, pressPlan.worldResourcesAcquired().getOrDefault(rarePress, 0L));
     }
+
+    @Test
+    void chestLootedCraftableMetalPartStillDecomposesToMissingUpstreamRawOre() {
+        ComponentStackKey cobble = item("test:cobble");
+        ComponentStackKey furnace = item("test:furnace");
+        ComponentStackKey rawAluminum = item("test:raw_aluminum");
+        ComponentStackKey aluminumIngot = item("test:aluminum_ingot");
+        ComponentStackKey aluminumRod = item("test:aluminum_rod");
+
+        // Skyblock scenario: cobble is a world source, raw_aluminum is NOT yet a world source,
+        // while modded village chest loot contains processed aluminum_rod!
+        WorldTruthSnapshot truth = WorldTruthSnapshot.builder()
+                .worldSource(cobble, WorldSourceKind.blockDrop, 1.0, false)
+                .worldSource(aluminumRod, WorldSourceKind.chestLoot, 18.0, false)
+                .build();
+
+        RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
+                .worldTruth(truth)
+                .metadataAvailability(MetadataAvailability.fullRuntime);
+        addHandRecipe(ub, "test:make_furnace", List.of(amt(cobble, 8)), List.of(amt(furnace, 1)));
+        addMachineRecipe(
+            ub,
+            sysPress,
+            "test:smelt_aluminum",
+            furnace,
+            false,
+            200L,
+            List.of(amt(rawAluminum, 1)),
+            List.of(amt(aluminumIngot, 1))
+        );
+        addHandRecipe(ub, "test:make_aluminum_rod", List.of(amt(aluminumIngot, 2)), List.of(amt(aluminumRod, 1)));
+
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(ub.build());
+
+        // Case A: raw_aluminum has no recipes (natural root) while aluminum_rod is in chestLoot:
+        // must still craft aluminum_rod -> aluminum_ingot -> 2x raw_aluminum (zero chestLoot shortcut!).
+        MaterializedProductionPlan naturalPlan = solveAndMaterialize(
+            model,
+            ProductionBeliefSnapshot.empty(),
+            ProductionQuery.transientCraft(aluminumRod, 1L)
+        );
+        assertEquals(SolvedFlowResult.Status.optimal, naturalPlan.status());
+        assertEquals(0L, naturalPlan.worldResourcesAcquired().getOrDefault(aluminumRod, 0L));
+        assertEquals(2L, naturalPlan.worldResourcesAcquired().getOrDefault(rawAluminum, 0L));
+        assertTrue(naturalPlan.conservationAudit().transientExactConserved());
+
+        // Case B: even when raw_aluminum is explicitly unreachable (e.g., skyblock world-source blocked),
+        // Pass 2 must STILL NOT admit craftable aluminum_rod from chestLoot — it must decompose to raw_aluminum!
+        ProductionBeliefSnapshot blockedOreBelief = ProductionBeliefSnapshot.builder()
+                .blockWorldSource(rawAluminum)
+                .build();
+        MaterializedProductionPlan plan = solveAndMaterialize(
+            model,
+            blockedOreBelief,
+            ProductionQuery.transientCraft(aluminumRod, 1L)
+        );
+        assertEquals(
+            SolvedFlowResult.Status.optimalWithAssumptions,
+            plan.status(),
+            "Craftable aluminum_rod must NOT short-circuit to optimal via chestLoot when raw_aluminum is blocked"
+        );
+        assertEquals(
+            0L,
+            plan.worldResourcesAcquired().getOrDefault(aluminumRod, 0L),
+            "Must never acquire craftable aluminum_rod from chestLoot"
+        );
+        assertEquals(
+            0L,
+            plan.assumedResources().getOrDefault(aluminumRod, 0L),
+            "Must decompose past aluminum_rod rather than assuming it"
+        );
+        assertEquals(
+            2L,
+            plan.assumedResources().getOrDefault(rawAluminum, 0L),
+            "Must decompose all the way down to raw_aluminum as the upstream blocker"
+        );
+        assertTrue(
+            plan.blockerDecisions().stream().anyMatch(bd -> bd.involvedResources().contains(rawAluminum)),
+            "Blocker decision must surface raw_aluminum"
+        );
+        assertTrue(plan.conservationAudit().transientExactConserved());
+    }
 }

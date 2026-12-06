@@ -268,12 +268,19 @@ public final class BeliefReachabilityIndex {
             }
         }
 
-        // Secondary world-source candidates (chest/gameplay loot & craftable mob drops) are held back
-        // from Pass 1 so craftable ingots/dusts/parts decompose cleanly down to primary terrain/ore/
-        // sieve/mob-only sources, and are admitted in Pass 2 ONLY when NOT reachable from Pass 1.
-        double[] deferredSecondaryWorldCost = new double[classCount];
-        Arrays.fill(deferredSecondaryWorldCost, Double.POSITIVE_INFINITY);
-        boolean anyDeferredSecondary = false;
+        // Secondary world-source admission (zero hardcoding):
+        // 1. Primary sources (naturalFluid, blockDrop, and uncraftable mobDrop) are admitted in Pass 1.
+        // 2. chestLoot and archaeologyOrGameplay are ONLY admitted when the class has ZERO eligible
+        //    non-self core/generator producers (genuinely uncraftable artifacts like presses/saddles/elytra).
+        //    Craftable processed goods found in dungeon chests (ingots, rods, plates, dusts, gears) are
+        //    NEVER treated as free infinite world sources, even when an upstream raw ore is blocked!
+        // 3. Craftable mobDrops (hasNonSelfCoreProducer == true) are held for Pass 2 and ONLY admitted
+        //    when unreachable from Pass 1 AND all their non-self core producers depend on other mobDrop
+        //    classes (e.g. mutual string <-> wool cycles, NEVER zombie -> iron_ingot or witch -> glass_bottle).
+        boolean[] isMobDropClass = new boolean[classCount];
+        double[] deferredMobDropCost = new double[classCount];
+        Arrays.fill(deferredMobDropCost, Double.POSITIVE_INFINITY);
+        boolean anyDeferredMobDrop = false;
 
         if (hasWorldTruth) {
             for (Map.Entry<ComponentStackKey, WorldSourceFact> e : worldTruth.worldSources().entrySet()) {
@@ -287,18 +294,25 @@ public final class BeliefReachabilityIndex {
                 }
                 WorldSourceFact fact = e.getValue();
                 double cost = Math.max(0.5, fact.objectiveDifficulty());
-                boolean primary = fact.kind() == WorldSourceKind.naturalFluid
-                        || fact.kind() == WorldSourceKind.blockDrop
-                        || (fact.kind() == WorldSourceKind.mobDrop && !hasNonSelfCoreProducer[cid]);
-                if (primary) {
+                WorldSourceKind kind = fact.kind();
+                if (kind == WorldSourceKind.mobDrop) {
+                    isMobDropClass[cid] = true;
+                }
+                if (kind == WorldSourceKind.naturalFluid || kind == WorldSourceKind.blockDrop) {
                     worldSourceClass[cid] = true;
                     worldAcquisitionCost[cid] = Math.min(worldAcquisitionCost[cid], cost);
-                } else {
-                    if (cost < deferredSecondaryWorldCost[cid]) {
-                        deferredSecondaryWorldCost[cid] = cost;
-                        anyDeferredSecondary = true;
+                } else if (!hasNonSelfCoreProducer[cid]) {
+                    // Genuinely uncraftable mob drop, chest artifact, or gameplay item.
+                    worldSourceClass[cid] = true;
+                    worldAcquisitionCost[cid] = Math.min(worldAcquisitionCost[cid], cost);
+                } else if (kind == WorldSourceKind.mobDrop) {
+                    if (cost < deferredMobDropCost[cid]) {
+                        deferredMobDropCost[cid] = cost;
+                        anyDeferredMobDrop = true;
                     }
                 }
+                // Craftable chestLoot / archaeologyOrGameplay is intentionally NEVER admitted:
+                // processed parts (rods, plates, ingots, dusts) must decompose down to raw ores/sieves.
             }
             // Also include strictly zero-producer singleton items (no recipe of any kind produces them
             // and they are not a multi-member reversible cycle) so uncraftable raw materials / drops
@@ -359,22 +373,24 @@ public final class BeliefReachabilityIndex {
         }
 
         // 5. Compute monotone cost-tiered forward reachability witness for transient mode (steady is lazy).
-        // Pass 1 uses primary terrain/fluid/mob-only sources; Pass 2 admits deferred chest/gameplay/
-        // craftable-mob loot ONLY for classes that remain unreachable from Pass 1.
+        // Pass 2 admits deferred craftable mobDrops ONLY when unreachable from Pass 1 AND all of the
+        // class's non-self core producers depend on other mobDrop classes (e.g. mutual string <-> wool
+        // cycles), never for downstream smelted/processed goods like zombie -> iron_ingot.
         ReachabilityWitness witness = computeForwardReachability(true, allowStockOnlySalvage, Set.of(), null);
-        if (anyDeferredSecondary) {
+        if (anyDeferredMobDrop) {
             boolean[] pass1Reachable = witness.reachable();
-            boolean admittedAnySecondary = false;
+            boolean admittedAnyMobCycle = false;
             for (int cid = 0; cid < classCount; cid++) {
                 if (!worldSourceClass[cid]
                         && !pass1Reachable[cid]
-                        && Double.isFinite(deferredSecondaryWorldCost[cid])) {
+                        && Double.isFinite(deferredMobDropCost[cid])
+                        && allNonSelfCoreProducersConsumeMobDrop(cid, isMobDropClass)) {
                     worldSourceClass[cid] = true;
-                    worldAcquisitionCost[cid] = deferredSecondaryWorldCost[cid];
-                    admittedAnySecondary = true;
+                    worldAcquisitionCost[cid] = deferredMobDropCost[cid];
+                    admittedAnyMobCycle = true;
                 }
             }
-            if (admittedAnySecondary) {
+            if (admittedAnyMobCycle) {
                 witness = computeForwardReachability(true, allowStockOnlySalvage, Set.of(), null);
             }
         }
@@ -948,7 +964,7 @@ public final class BeliefReachabilityIndex {
             int[] machs = rMachs[bi];
             int chosenFac = -1;
             if (machs.length > 0) {
-                chosenFac = firstReachable(machs, reachable);
+                chosenFac = cheapestReachable(machs, reachable);
                 if (chosenFac < 0) {
                     continue;
                 }
@@ -970,6 +986,63 @@ public final class BeliefReachabilityIndex {
                 return;
             }
         }
+    }
+
+    private boolean allNonSelfCoreProducersConsumeMobDrop(int targetClass, boolean[] isMobDropClass) {
+        boolean sawProducer = false;
+        for (int rid : graph.producersOfClass(targetClass)) {
+            if (!isRecipeBaseEligible(rid, false)) {
+                continue;
+            }
+            QuotientRecipe qr = graph.recipeOf(rid);
+            if (recipeConsumesSingletonClass(qr, targetClass)) {
+                continue;
+            }
+            sawProducer = true;
+            boolean consumesAnyMobDrop = false;
+            for (QuotientInputSlot slot : qr.inputs()) {
+                QuotientPoolHub hub = graph.poolHubOf(slot.hubId());
+                for (int mc : hub.memberClassIdsUnsafe()) {
+                    if (isMobDropClass[mc]) {
+                        consumesAnyMobDrop = true;
+                        break;
+                    }
+                }
+                if (consumesAnyMobDrop) {
+                    break;
+                }
+            }
+            if (!consumesAnyMobDrop) {
+                return false;
+            }
+        }
+        return sawProducer;
+    }
+
+    /**
+     * Deterministically selects the lowest-creation-value reachable machine from {@code classes}
+     * (owned machines first, then minimum Knuth creation value, tie-breaking by lowest class ID) so
+     * every recipe sharing a machine pool consolidates onto one canonical cheapest workstation (e.g.
+     * vanilla furnace / crafting table) instead of hash-order modded variants.
+     */
+    private int cheapestReachable(int[] classes, boolean[] reachable) {
+        double[] knuthVals = model.creationValues().latticeUnitValueByClass();
+        int best = -1;
+        double bestCost = Double.POSITIVE_INFINITY;
+        for (int c : classes) {
+            if (bannedClass[c] || !reachable[c]) {
+                continue;
+            }
+            if (ownedFacilityCount[c] > 0) {
+                return c;
+            }
+            double cost = Double.isFinite(knuthVals[c]) ? knuthVals[c] : 1e9;
+            if (best < 0 || cost < bestCost - 1e-9 || (Math.abs(cost - bestCost) <= 1e-9 && c < best)) {
+                bestCost = cost;
+                best = c;
+            }
+        }
+        return best;
     }
 
     private int findOwnedMachine(int[] machs) {

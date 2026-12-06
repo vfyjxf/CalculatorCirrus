@@ -128,12 +128,12 @@ public final class CreationValueAnalyzer {
                 double perLattice = (1.0 + fact.objectiveDifficulty()) / ((double) mults[i] * qc.unitDivisor());
                 boolean primary = fact.kind() == WorldSourceKind.naturalFluid
                         || fact.kind() == WorldSourceKind.blockDrop
-                        || (fact.kind() == WorldSourceKind.mobDrop && !hasStandardProducer[cid]);
+                        || !hasStandardProducer[cid];
                 if (primary) {
                     if (perLattice < bestPrimaryWorld) {
                         bestPrimaryWorld = perLattice;
                     }
-                } else if (perLattice < bestSecondaryWorld) {
+                } else if (fact.kind() == WorldSourceKind.mobDrop && perLattice < bestSecondaryWorld) {
                     bestSecondaryWorld = perLattice;
                 }
             }

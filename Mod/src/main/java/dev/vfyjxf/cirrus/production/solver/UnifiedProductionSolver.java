@@ -1102,13 +1102,17 @@ public final class UnifiedProductionSolver {
                 continue; // Seed class (world source, owned stock, or owned facility).
             }
             int bi = wBranch[cid];
-            int facClass = wFac[cid];
             BranchKey bk = new BranchKey(rid, bi);
             if (!activeBranches.add(bk)) {
                 continue;
             }
             QuotientRecipe qr = graph.recipeOf(rid);
             QuotientBranch br = qr.branches().get(bi);
+            // Always resolve the canonical cheapest reachable machine (owned first, else lowest Knuth
+            // value) so every recipe sharing a machine pool consolidates onto ONE cheapest workstation
+            // instead of accumulating multiple modded furnace/crafting-table variants from BFS order.
+            int bestFac = selectBestFacilityClass(index, br, transientLayer, reachable);
+            int facClass = bestFac >= -1 ? bestFac : wFac[cid];
 
             // Outputs & container returns.
             for (QuotientOutputSlot out : qr.outputs()) {

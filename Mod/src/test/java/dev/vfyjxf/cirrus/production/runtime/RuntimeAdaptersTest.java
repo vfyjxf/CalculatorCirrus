@@ -17,6 +17,7 @@ import dev.vfyjxf.cirrus.production.solver.ProductionQuery;
 import dev.vfyjxf.cirrus.production.solver.PureJavaMipBackend;
 import dev.vfyjxf.cirrus.production.solver.SolvedFlowResult;
 import dev.vfyjxf.cirrus.production.solver.UnifiedProductionSolver;
+import dev.vfyjxf.cirrus.production.universe.RecipeOriginKind;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse;
 import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot;
 import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot.WorldSourceKind;
@@ -235,5 +236,83 @@ class RuntimeAdaptersTest {
         assertTrue(plan.isFeasible());
         assertTrue(plan.conservationAudit().transientExactConserved());
         assertEquals(4L, plan.worldResourcesAcquired().getOrDefault(stoneA, 0L));
+    }
+
+    @Test
+    void marksCrossModJeiInfoShowcaseAsDisplayOnlyInsteadOfSplittingIntoFakeRecipes() {
+        ComponentStackKey connector = item("pipe_connector:pipe_connector");
+        ComponentStackKey cableA = item("moda:superconductor_cable");
+        ComponentStackKey pipeB = item("modb:universal_cable");
+        ComponentStackKey tubeC = item("modc:item_pipe");
+        ComponentStackKey conduitD = item("modd:energy_conduit");
+        ComponentStackKey rawMetal = item("moda:raw_metal");
+
+        // Tier-C JEI compatibility info showcase (e.g. pipe_connector/supported_pipes):
+        // 1x connector -> 4 pipes from 4 different mod namespaces. MUST be displayOnly, NOT split!
+        RawRecipeRecord supportedPipesShowcase = new RawRecipeRecord(
+            OfflineContentTypes.parseNamespace("pipe_connector:supported_pipes"),
+            "jei",
+            Optional.of(ResourceLocation.parse("pipe_connector:supported_pipes_info")),
+            List.of(),
+            List.of(new RawIngredientSlot(Optional.empty(), List.of(connector), 1L, SlotMatchMode.identity)),
+            List.of(
+                new RawOutputSlot(cableA, 1L, 1.0f),
+                new RawOutputSlot(pipeB, 1L, 1.0f),
+                new RawOutputSlot(tubeC, 1L, 1.0f),
+                new RawOutputSlot(conduitD, 1L, 1.0f)
+            ),
+            Map.of(),
+            0L,
+            Set.of(),
+            Set.of(),
+            RecipeEvidenceTier.tierC,
+            0.70,
+            Optional.empty(),
+            false
+        );
+
+        // Genuine Tier-A recipe to craft cableA from 4x rawMetal.
+        RawRecipeRecord realCableCraft = new RawRecipeRecord(
+            Namespace.ofMc("crafting"),
+            "vanilla",
+            Optional.of(ResourceLocation.parse("moda:craft_cable")),
+            List.of(),
+            List.of(new RawIngredientSlot(Optional.empty(), List.of(rawMetal), 4L, SlotMatchMode.identity)),
+            List.of(new RawOutputSlot(cableA, 1L, 1.0f)),
+            Map.of(),
+            0L,
+            Set.of(),
+            Set.of(),
+            RecipeEvidenceTier.tierA,
+            1.0,
+            Optional.empty(),
+            false
+        );
+
+        RawRecipeCatalogSnapshot snap = new RawRecipeCatalogSnapshot(
+            1L,
+            List.of(supportedPipesShowcase, realCableCraft)
+        );
+        WorldTruthSnapshot truth = WorldTruthSnapshot.builder()
+                .worldSource(connector, WorldSourceKind.blockDrop, 1.0, false)
+                .worldSource(rawMetal, WorldSourceKind.blockDrop, 1.0, false)
+                .build();
+
+        RecipeUniverse universe = new RuntimeUniverseAdapter(k -> Optional.empty()).adapt(snap, truth, true);
+        // Must NOT split the 4-output cross-mod JEI info showcase into 4 craftable recipes!
+        assertEquals(2, universe.recipeCount(), "Cross-mod JEI info showcase must stay intact and not split");
+        assertEquals(RecipeOriginKind.displayOnly, universe.recipeOf(0).originKind(), "Cross-mod JEI info showcase must be flagged displayOnly");
+        assertEquals(RecipeOriginKind.standard, universe.recipeOf(1).originKind(), "Real crafting recipe must stay craftable");
+
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(universe);
+        UnifiedProductionSolver solver = new UnifiedProductionSolver();
+        ProductionQuery query = ProductionQuery.transientCraft(cableA, 2L);
+        SolvedFlowResult flow = solver.solve(model, ProductionBeliefSnapshot.empty(), query, new PureJavaMipBackend());
+        MaterializedProductionPlan plan = new PlanMaterializer().materialize(
+            model, ProductionBeliefSnapshot.empty(), query, flow
+        );
+        assertTrue(plan.isFeasible());
+        assertEquals(8L, plan.worldResourcesAcquired().getOrDefault(rawMetal, 0L), "Must craft cableA from real rawMetal");
+        assertEquals(0L, plan.worldResourcesAcquired().getOrDefault(connector, 0L), "Must never route via JEI info showcase");
     }
 }

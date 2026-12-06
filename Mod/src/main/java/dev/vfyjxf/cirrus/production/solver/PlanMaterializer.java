@@ -242,7 +242,13 @@ public final class PlanMaterializer {
                 netBalance.merge(key, amt, Double::sum);
             }
 
-            ComponentStackKey reqMachine = resolvePrimaryMachineKey(belief, br);
+            ComponentStackKey reqMachine = resolvePrimaryMachineKey(
+                graph,
+                universe,
+                belief,
+                flow.builtFacilityClasses(),
+                br
+            );
             double durSec = br.durationTicks() > 0L ? (double) br.durationTicks() / 20.0 : defaultSteadyDurationSec;
             boolean durUnknown = br.durationTicks() == 0L && reqMachine != null;
             double machLoad = reqMachine != null ? rate * durSec : 0.0;
@@ -411,18 +417,21 @@ public final class PlanMaterializer {
             }
         }
 
-        // Build topological order of active classes (producers -> consumers; reverse = targets first).
-        List<Integer> topoOrder = topologicalOrderActiveClasses(graph, flow, needLattice.keySet());
+        // Build topological order of active classes (producers + facilities -> consumers; reverse = targets first).
+        List<Integer> topoOrder = topologicalOrderActiveClasses(graph, universe, belief, flow, needLattice.keySet());
 
         Map<BranchKey, Long> intBatches = new LinkedHashMap<>();
-        Map<BranchKey, Map<Integer, Integer>> chosenHubMemberByBranchSlot = new HashMap<>();
+        Map<BranchKey, Map<Integer, Integer>> chosenHubMemberByBranchHub = new HashMap<>();
         Int2LongOpenHashMap producedLattice = new Int2LongOpenHashMap();
         Int2LongOpenHashMap stockUsedLattice = new Int2LongOpenHashMap();
         Int2LongOpenHashMap worldLattice = new Int2LongOpenHashMap();
         Int2LongOpenHashMap assumedLattice = new Int2LongOpenHashMap();
 
-        // Bottom-up exact integer rounding (up to 4 sweeps for any feedback/container-return cycle).
-        for (int sweep = 0; sweep < 4; sweep++) {
+        // Bottom-up exact integer rounding (up to 16 sweeps for deep machine-bootstrap & feedback chains;
+        // terminates immediately on !anyChange so DAGs finish in 1-2 sweeps without prematurely dumping
+        // craftable targets or intermediates into world/assumed deficits).
+        final int maxRoundingSweeps = 16;
+        for (int sweep = 0; sweep < maxRoundingSweeps; sweep++) {
             boolean anyChange = false;
             for (int idx = topoOrder.size() - 1; idx >= 0; idx--) {
                 int cid = topoOrder.get(idx);
@@ -467,7 +476,7 @@ public final class PlanMaterializer {
                 double lpAssumeLattice = lpAssume * scale;
                 double totalLpSupply = lpProdLattice + lpWorldLattice + lpAssumeLattice;
 
-                if (prods != null && !prods.isEmpty() && lpProdLattice > 1e-9 && sweep < 3) {
+                if (prods != null && !prods.isEmpty() && lpProdLattice > 1e-9 && sweep < maxRoundingSweeps - 1) {
                     long prodTarget = totalLpSupply > 1e-9
                             ? (long) Math.ceil((double) deficit * (lpProdLattice / totalLpSupply))
                             : deficit;
@@ -494,7 +503,7 @@ public final class PlanMaterializer {
                             bk,
                             addBatches,
                             hubWeights,
-                            chosenHubMemberByBranchSlot,
+                            chosenHubMemberByBranchHub,
                             producedLattice,
                             needLattice
                         );
@@ -549,7 +558,7 @@ public final class PlanMaterializer {
 
             Map<ComponentStackKey, Long> inMap = new LinkedHashMap<>();
             Map<ComponentStackKey, Long> outMap = new LinkedHashMap<>();
-            Map<Integer, Integer> slotClassChoices = chosenHubMemberByBranchSlot.getOrDefault(bk, Map.of());
+            Map<Integer, Integer> hubClassChoices = chosenHubMemberByBranchHub.getOrDefault(bk, Map.of());
 
             List<ConsumedInputSlot> uInputs = ur.consumedInputs();
             for (int si = 0; si < uInputs.size(); si++) {
@@ -558,7 +567,7 @@ public final class PlanMaterializer {
                 if (pool.isEmpty()) {
                     continue;
                 }
-                int targetClass = slotClassChoices.getOrDefault(si, -1);
+                int targetClass = resolveTargetClassForInputPool(graph, qr, pool, hubClassChoices);
                 int chosenRes = chooseConcreteResourceInClass(graph, pool, targetClass, belief);
                 ComponentStackKey key = universe.resourceOf(chosenRes);
                 long amt = Math.multiplyExact(slot.amount(), batches);
@@ -578,7 +587,13 @@ public final class PlanMaterializer {
                 concreteNet.merge(key, amt, Math::addExact);
             }
 
-            ComponentStackKey reqMach = resolvePrimaryMachineKey(belief, br);
+            ComponentStackKey reqMach = resolvePrimaryMachineKey(
+                graph,
+                universe,
+                belief,
+                flow.builtFacilityClasses(),
+                br
+            );
             transientSteps.add(
                 new TransientStep(br.key(), br.systemId(), batches, inMap, outMap, reqMach, false)
             );
@@ -896,7 +911,7 @@ public final class PlanMaterializer {
             long rLat = Math.multiplyExact(ret.amount(), graph.latticeMultiplierOfResource(ret.resourceId()));
             producedLattice.addTo(rCid, Math.multiplyExact(addBatches, rLat));
         }
-        Map<Integer, Integer> slotChoices = chosenHubMemberByBranchSlot.computeIfAbsent(bk, k -> new HashMap<>(4));
+        Map<Integer, Integer> hubChoices = chosenHubMemberByBranchSlot.computeIfAbsent(bk, k -> new HashMap<>(4));
         List<QuotientInputSlot> inputs = qr.inputs();
         for (int si = 0; si < inputs.size(); si++) {
             QuotientInputSlot slot = inputs.get(si);
@@ -920,7 +935,7 @@ public final class PlanMaterializer {
                 }
             }
             int chosenClass = hub.memberClassIdsUnsafe()[chosenIdx];
-            slotChoices.putIfAbsent(si, chosenClass);
+            hubChoices.putIfAbsent(slot.hubId(), chosenClass);
             long unitLat = hub.memberUnitAmountsUnsafe()[chosenIdx];
             long needLat = Math.multiplyExact(addBatches, Math.multiplyExact(slot.amount(), unitLat));
             needLattice.addTo(chosenClass, needLat);
@@ -945,6 +960,8 @@ public final class PlanMaterializer {
 
     private static List<Integer> topologicalOrderActiveClasses(
         QuotientGraph graph,
+        RecipeUniverse universe,
+        ProductionBeliefSnapshot belief,
         SolvedFlowResult flow,
         IntSet demandClasses
     ) {
@@ -954,6 +971,7 @@ public final class PlanMaterializer {
 
         for (BranchKey bk : flow.transientBranchBatches().keySet()) {
             QuotientRecipe qr = graph.recipeOf(bk.quotientRecipeId());
+            QuotientBranch br = qr.branches().get(bk.branchIndex());
             IntArrayList inClasses = new IntArrayList(4);
             for (QuotientInputSlot slot : qr.inputs()) {
                 QuotientPoolHub hub = graph.poolHubOf(slot.hubId());
@@ -963,6 +981,21 @@ public final class PlanMaterializer {
                         inClasses.add(mc);
                         nodes.add(mc);
                     }
+                }
+            }
+            ComponentStackKey machKey = resolvePrimaryMachineKey(
+                graph,
+                universe,
+                belief,
+                flow.builtFacilityClasses(),
+                br
+            );
+            if (machKey != null) {
+                int mResId = universe.resourceIdOf(machKey);
+                if (mResId >= 0) {
+                    int mCid = graph.classIdOfResource(mResId);
+                    inClasses.add(mCid);
+                    nodes.add(mCid);
                 }
             }
             for (QuotientOutputSlot out : qr.outputs()) {
@@ -1038,6 +1071,86 @@ public final class PlanMaterializer {
         return list;
     }
 
+    /**
+     * Resolves the exact LP-chosen quotient class for a raw {@link CandidatePool} input slot.
+     * Because {@link QuotientRecipe#inputs()} sorts and deduplicates slots by {@code hubId}, raw slot
+     * indices in {@link UniverseRecipe#consumedInputs()} do NOT correspond 1:1 to quotient slot indices;
+     * matching by hub membership guarantees concrete materialization always binds the exact class
+     * budgeted and produced by the solver (eliminating orphaned surplus &amp; phantom world deficits).
+     */
+    private static int resolveTargetClassForInputPool(
+        QuotientGraph graph,
+        QuotientRecipe qr,
+        CandidatePool pool,
+        Map<Integer, Integer> hubClassChoices
+    ) {
+        int[] members = pool.memberIdsUnsafe();
+        if (members.length == 0) {
+            return -1;
+        }
+        int firstCid = graph.classIdOfResource(members[0]);
+        boolean singleClass = true;
+        for (int i = 1; i < members.length; i++) {
+            if (graph.classIdOfResource(members[i]) != firstCid) {
+                singleClass = false;
+                break;
+            }
+        }
+        if (singleClass || hubClassChoices.isEmpty()) {
+            return firstCid;
+        }
+        // 1. Exact hub match: find the QuotientInputSlot whose hub has the exact same class set as pool.
+        int fallbackChoice = -1;
+        for (QuotientInputSlot qSlot : qr.inputs()) {
+            Integer chosenCid = hubClassChoices.get(qSlot.hubId());
+            if (chosenCid == null || !poolContainsClass(graph, members, chosenCid)) {
+                continue;
+            }
+            if (fallbackChoice < 0) {
+                fallbackChoice = chosenCid;
+            }
+            QuotientPoolHub hub = graph.poolHubOf(qSlot.hubId());
+            if (hubCoversPoolExactly(graph, hub, members)) {
+                return chosenCid;
+            }
+        }
+        return fallbackChoice >= 0 ? fallbackChoice : firstCid;
+    }
+
+    private static boolean poolContainsClass(QuotientGraph graph, int[] poolMembers, int targetCid) {
+        for (int resId : poolMembers) {
+            if (graph.classIdOfResource(resId) == targetCid) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean hubCoversPoolExactly(QuotientGraph graph, QuotientPoolHub hub, int[] poolMembers) {
+        int[] hubClasses = hub.memberClassIdsUnsafe();
+        int matchedHubBits = 0;
+        for (int resId : poolMembers) {
+            int cid = graph.classIdOfResource(resId);
+            boolean found = false;
+            for (int hi = 0; hi < hubClasses.length; hi++) {
+                if (hubClasses[hi] == cid) {
+                    found = true;
+                    if (hi < 31) {
+                        matchedHubBits |= (1 << hi);
+                    }
+                    break;
+                }
+            }
+            if (!found) {
+                return false;
+            }
+        }
+        if (hubClasses.length < 31) {
+            return Integer.bitCount(matchedHubBits) == hubClasses.length;
+        }
+        return true;
+    }
+
     private static int chooseConcreteResourceInClass(
         QuotientGraph graph,
         CandidatePool pool,
@@ -1088,13 +1201,26 @@ public final class PlanMaterializer {
         return bestRes;
     }
 
+    /**
+     * Resolves the concrete workstation for {@code branch}, prioritizing:
+     * <ol>
+     *     <li>An already owned facility or owned stock item.</li>
+     *     <li>The exact facility class chosen and built by {@link UnifiedProductionSolver}
+     *         ({@code builtFacilityClasses}), guaranteeing CraftStep &harr; ProvisionMachineStep alignment.</li>
+     *     <li>First compatible machine as deterministic fallback.</li>
+     * </ol>
+     */
     private static @Nullable ComponentStackKey resolvePrimaryMachineKey(
+        QuotientGraph graph,
+        RecipeUniverse universe,
         ProductionBeliefSnapshot belief,
+        Set<Integer> builtFacilityClasses,
         QuotientBranch branch
     ) {
         if (branch.handCraftable() || branch.compatibleMachines().isEmpty()) {
             return null;
         }
+        ComponentStackKey firstBuilt = null;
         ComponentStackKey first = null;
         for (MachineEntry entry : branch.compatibleMachines()) {
             Optional<ComponentStackKey> opt = entry.contentKey();
@@ -1105,11 +1231,20 @@ public final class PlanMaterializer {
             if (belief.ownsFacility(k) || belief.ownedStockAmount(k) > 0L) {
                 return k;
             }
+            if (firstBuilt == null && !builtFacilityClasses.isEmpty()) {
+                int resId = universe.resourceIdOf(k);
+                if (resId >= 0) {
+                    int mCid = graph.classIdOfResource(resId);
+                    if (builtFacilityClasses.contains(mCid)) {
+                        firstBuilt = universe.resourceOf(graph.classOf(mCid).canonicalResourceId());
+                    }
+                }
+            }
             if (first == null) {
                 first = k;
             }
         }
-        return first;
+        return firstBuilt != null ? firstBuilt : first;
     }
 
     private static ConservationAudit verifyConservation(

@@ -18,11 +18,13 @@ import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.planning.plan.CraftStep;
 import dev.vfyjxf.cirrus.api.planning.plan.PlanStep;
+import dev.vfyjxf.cirrus.api.planning.plan.ProvisionMachineStep;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningRequest;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningResult;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningSession;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningStatus;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
+import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
 import dev.vfyjxf.cirrus.planning.core.human.DefaultHumanGuidanceView;
 import dev.vfyjxf.cirrus.planning.engine.PlanningTraceRecorder;
@@ -31,6 +33,8 @@ import dev.vfyjxf.cirrus.production.belief.ProductionBeliefStore;
 import dev.vfyjxf.cirrus.production.runtime.UniverseCompiledGraphView;
 import dev.vfyjxf.cirrus.production.universe.MetadataAvailability;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse;
+import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ChannelKind;
+import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ChannelRequirement;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ConsumedInputSlot;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ProducedOutputSlot;
 import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot;
@@ -40,7 +44,11 @@ import net.minecraft.resources.ResourceLocation;
 import org.junit.jupiter.api.Test;
 
 import java.time.Duration;
+import java.util.ArrayDeque;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
@@ -477,6 +485,185 @@ class ProductionPlanningServiceTest {
         assertTrue(
             unpinnedRes.decisionPrompts().stream().noneMatch(p -> p.promptId().contains("star_shard")),
             "Target disassembly descendant (star -> star_shard -> star) must never short-circuit Phase A"
+        );
+    }
+
+    @Test
+    void consolidatesSharedFurnacePoolToCheapestMachineAndWiresConnectedDagWithoutFloatingNodes() {
+        ComponentStackKey cobble = item("minecraft:cobblestone");
+        ComponentStackKey rawIron = item("minecraft:raw_iron");
+        ComponentStackKey rawGold = item("minecraft:raw_gold");
+        ComponentStackKey diamond = item("minecraft:diamond");
+        ComponentStackKey ironIngot = item("minecraft:iron_ingot");
+        ComponentStackKey goldIngot = item("minecraft:gold_ingot");
+        ComponentStackKey cheapFurnace = item("minecraft:furnace");
+        ComponentStackKey expensiveFurnace = item("securitycraft:keypad_furnace");
+        ComponentStackKey forgingCatalyst = item("testmod:forging_catalyst");
+        ComponentStackKey expensiveBladeBase = item("testmod:diamond_blade_base");
+        ComponentStackKey alloySword = item("testmod:alloy_sword");
+
+        RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
+                .worldTruth(
+                    WorldTruthSnapshot.builder()
+                            .worldSource(cobble, WorldSourceKind.blockDrop, 1.0, false)
+                            .worldSource(rawIron, WorldSourceKind.blockDrop, 2.0, false)
+                            .worldSource(rawGold, WorldSourceKind.blockDrop, 3.0, false)
+                            .worldSource(diamond, WorldSourceKind.blockDrop, 10.0, false)
+                            .build()
+                )
+                .metadataAvailability(MetadataAvailability.fullRuntime);
+        int idCobble = ub.internResource(cobble);
+        int idRawIron = ub.internResource(rawIron);
+        int idRawGold = ub.internResource(rawGold);
+        int idDiamond = ub.internResource(diamond);
+        int idIron = ub.internResource(ironIngot);
+        int idGold = ub.internResource(goldIngot);
+        int idCheapFurnace = ub.internResource(cheapFurnace);
+        int idExpFurnace = ub.internResource(expensiveFurnace);
+        int idCatalyst = ub.internResource(forgingCatalyst);
+        int idExpBlade = ub.internResource(expensiveBladeBase);
+        int idSword = ub.internResource(alloySword);
+
+        Namespace craft = Namespace.ofMc("crafting");
+        Namespace smelt = Namespace.ofMc("smelting");
+        // Expensive furnace requires cheap furnace + 4 diamonds; cheap furnace requires 8 cobble.
+        ub.addRecipe(
+            craft, Optional.of(ResourceLocation.parse("minecraft:furnace")), new MachineCapabilityId(craft),
+            List.of(), true, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(new ConsumedInputSlot(ub.internSingletonPool(idCobble), 8L, SlotMatchMode.identity, Optional.empty())),
+            List.of(), List.of(), List.of(new ProducedOutputSlot(idCheapFurnace, 1L, 1.0f)), 0L, 0L
+        );
+        ub.addRecipe(
+            craft, Optional.of(ResourceLocation.parse("securitycraft:keypad_furnace")), new MachineCapabilityId(craft),
+            List.of(), true, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(
+                new ConsumedInputSlot(ub.internSingletonPool(idCheapFurnace), 1L, SlotMatchMode.identity, Optional.empty()),
+                new ConsumedInputSlot(ub.internSingletonPool(idDiamond), 4L, SlotMatchMode.identity, Optional.empty())
+            ),
+            List.of(), List.of(), List.of(new ProducedOutputSlot(idExpFurnace, 1L, 1.0f)), 0L, 0L
+        );
+        // Deliberately list expensiveFurnace FIRST in compatibleMachines to verify deterministic cheapest consolidation!
+        List<MachineEntry> furnacePool = List.of(
+            MachineEntry.fromKey(expensiveFurnace),
+            MachineEntry.fromKey(cheapFurnace)
+        );
+        ub.addRecipe(
+            smelt, Optional.of(ResourceLocation.parse("minecraft:smelt_iron")), new MachineCapabilityId(smelt),
+            furnacePool, false, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(new ConsumedInputSlot(ub.internSingletonPool(idRawIron), 1L, SlotMatchMode.identity, Optional.empty())),
+            List.of(), List.of(), List.of(new ProducedOutputSlot(idIron, 1L, 1.0f)), 200L, 0L
+        );
+        ub.addRecipe(
+            smelt, Optional.of(ResourceLocation.parse("minecraft:smelt_gold")), new MachineCapabilityId(smelt),
+            furnacePool, false, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(new ConsumedInputSlot(ub.internSingletonPool(idRawGold), 1L, SlotMatchMode.identity, Optional.empty())),
+            List.of(), List.of(), List.of(new ProducedOutputSlot(idGold, 1L, 1.0f)), 200L, 0L
+        );
+        ub.addRecipe(
+            craft, Optional.of(ResourceLocation.parse("testmod:forging_catalyst")), new MachineCapabilityId(craft),
+            List.of(), true, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(new ConsumedInputSlot(ub.internSingletonPool(idCobble), 2L, SlotMatchMode.identity, Optional.empty())),
+            List.of(), List.of(), List.of(new ProducedOutputSlot(idCatalyst, 1L, 1.0f)), 0L, 0L
+        );
+        ub.addRecipe(
+            craft, Optional.of(ResourceLocation.parse("testmod:diamond_blade_base")), new MachineCapabilityId(craft),
+            List.of(), true, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(new ConsumedInputSlot(ub.internSingletonPool(idDiamond), 9L, SlotMatchMode.identity, Optional.empty())),
+            List.of(), List.of(), List.of(new ProducedOutputSlot(idExpBlade, 1L, 1.0f)), 0L, 0L
+        );
+        // Deliberately place the 2-member pool {expensiveBladeBase, ironIngot} AFTER goldIngot (whose hubId sorts
+        // differently in QuotientRecipe.inputs()) AND attach a non-consumed catalyst channelRequirement!
+        int bladePool = ub.internPool(Optional.empty(), new int[]{idExpBlade, idIron});
+        int swordRecIdx = ub.addRecipe(
+            craft, Optional.of(ResourceLocation.parse("testmod:alloy_sword")), new MachineCapabilityId(craft),
+            List.of(), true, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(
+                new ConsumedInputSlot(ub.internSingletonPool(idGold), 1L, SlotMatchMode.identity, Optional.empty()),
+                new ConsumedInputSlot(bladePool, 2L, SlotMatchMode.identity, Optional.empty())
+            ),
+            List.of(),
+            List.of(new ChannelRequirement(ChannelKind.catalyst, ub.internSingletonPool(idCatalyst), 1L, 0, 0)),
+            List.of(new ProducedOutputSlot(idSword, 1L, 1.0f)),
+            0L,
+            0L
+        );
+
+        RecipeUniverse universe = ub.build();
+        CompiledRecipeKey swordKey = universe.recipeOf(swordRecIdx).key();
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(universe);
+        ProductionPlanningService service = new ProductionPlanningService(model, new ProductionBeliefStore());
+
+        PlanningContext ctx = new PlanningContext(
+            InventorySnapshot.empty,
+            FacilitySnapshot.empty,
+            (res, amt, prog) -> Optional.empty(),
+            DefaultHumanGuidanceView.empty(),
+            ProgressionState.overworldDefault
+        );
+        PlanningResult res = service.planOnce(
+            new PlanningRequest(
+                List.of(new TargetDemand(alloySword, 1L)),
+                ctx,
+                PlanningProfile.defaultBalanced(),
+                new PlanningBudget(Duration.ofSeconds(1), Duration.ofSeconds(3), 500, 1000, 3, 5, true, true)
+            )
+        );
+        assertEquals(PlanningStatus.feasible, res.status());
+        var plan = res.paretoPlans().getFirst();
+        assertTrue(plan.certificate().valid());
+
+        // 1. Only 2 ProvisionMachineSteps: cheapest minecraft:furnace + forging_catalyst (never securitycraft:keypad_furnace!).
+        List<ProvisionMachineStep> provSteps = plan.steps().stream()
+                .filter(ProvisionMachineStep.class::isInstance)
+                .map(ProvisionMachineStep.class::cast)
+                .toList();
+        assertEquals(2, provSteps.size(), "Shared furnace pool + catalyst must produce exactly 2 ProvisionMachineSteps");
+        assertTrue(
+            provSteps.stream().anyMatch(p -> p.machine().equals(MachineEntry.fromKey(cheapFurnace))),
+            "Cheapest minecraft:furnace must be selected"
+        );
+        assertTrue(
+            provSteps.stream().anyMatch(p -> p.machine().equals(MachineEntry.fromKey(forgingCatalyst))),
+            "Catalyst ProvisionMachineStep must be present and connected"
+        );
+        assertTrue(
+            provSteps.stream().noneMatch(p -> p.machine().equals(MachineEntry.fromKey(expensiveFurnace))),
+            "Expensive keypad_furnace must not be built"
+        );
+        for (ProvisionMachineStep ps : provSteps) {
+            assertFalse(ps.dependsOnStepIds().isEmpty(), "Every ProvisionMachineStep must depend on its craft step");
+        }
+
+        // 2. Target CraftStep must exist and EVERY step in the plan must be backward-reachable from it (0 floating nodes!).
+        Map<String, PlanStep> byId = new HashMap<>();
+        String targetStepId = null;
+        for (PlanStep s : plan.steps()) {
+            byId.put(s.stepId(), s);
+            if (s instanceof CraftStep cs && cs.recipeKey().equals(swordKey)) {
+                targetStepId = cs.stepId();
+            }
+        }
+        assertNotNull(targetStepId, "Target alloy_sword CraftStep must be present in the final plan");
+
+        Set<String> reachableFromTarget = new HashSet<>();
+        ArrayDeque<String> queue = new ArrayDeque<>();
+        queue.add(targetStepId);
+        reachableFromTarget.add(targetStepId);
+        while (!queue.isEmpty()) {
+            String cur = queue.poll();
+            PlanStep s = byId.get(cur);
+            assertNotNull(s);
+            for (String dep : s.dependsOnStepIds()) {
+                assertTrue(byId.containsKey(dep), "Dependency must point to an existing step: " + dep);
+                if (reachableFromTarget.add(dep)) {
+                    queue.add(dep);
+                }
+            }
+        }
+        assertEquals(
+            plan.steps().size(),
+            reachableFromTarget.size(),
+            "Zero floating/disconnected nodes allowed: every step including ProvisionMachineStep must connect to target"
         );
     }
 }

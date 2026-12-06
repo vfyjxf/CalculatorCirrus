@@ -76,6 +76,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -308,6 +309,17 @@ public final class ProductionPlanningService implements PlanningService {
             }
             root.add("newFacilitiesSample", facArr);
         }
+        if (!plan.worldResourcesAcquired().isEmpty()) {
+            JsonObject worldObj = new JsonObject();
+            int count = 0;
+            for (Map.Entry<ComponentStackKey, Long> e : plan.worldResourcesAcquired().entrySet()) {
+                if (count++ >= 48) {
+                    break;
+                }
+                worldObj.addProperty(e.getKey().displayId(), e.getValue());
+            }
+            root.add("worldAcquiredSample", worldObj);
+        }
         return root;
     }
 
@@ -442,11 +454,18 @@ public final class ProductionPlanningService implements PlanningService {
             );
         }
 
-        List<PlanStep> steps = new ArrayList<>();
-        Map<ComponentStackKey, String> producerStepByResource = new LinkedHashMap<>();
-
-        // 1. World & assumed acquisitions -> AcquireStep.
+        // Two-pass exact DAG wiring (eliminates floating intra-class conversion nodes, floating
+        // ProvisionMachineStep leaves, and out-of-order facility edges):
+        //   Pass 1: assign stable stepIds to all AcquireSteps, CraftSteps, and ProvisionMachineSteps
+        //           and index ALL concrete producers before wiring any dependency edges.
+        //   Pass 2: wire exact inputs -> producerStep AND CraftStep.chosenMachine -> ProvisionMachineStep
+        //           (or acquiring/crafting producer), breaking any rare feedback back-edge cleanly.
         Map<ComponentStackKey, Long> toAcquire = new TreeMap<>();
+        List<AcquireStep> acquireSteps = new ArrayList<>();
+        Map<ComponentStackKey, List<String>> craftProducersByRes = new LinkedHashMap<>();
+        Map<ComponentStackKey, List<String>> acquireProducersByRes = new LinkedHashMap<>();
+        Map<ComponentStackKey, String> primaryProducerByRes = new LinkedHashMap<>();
+
         int acqIdx = 0;
         for (Map.Entry<ComponentStackKey, Long> e : plan.worldResourcesAcquired().entrySet()) {
             if (e.getValue() <= 0L) {
@@ -454,7 +473,7 @@ public final class ProductionPlanningService implements PlanningService {
             }
             toAcquire.merge(e.getKey(), e.getValue(), Long::sum);
             String stepId = "acq_" + (acqIdx++);
-            steps.add(
+            acquireSteps.add(
                 new AcquireStep(
                     stepId,
                     List.of(),
@@ -464,7 +483,8 @@ public final class ProductionPlanningService implements PlanningService {
                     new CostVector(0.5, 0.0, 0.0, 0.0, 1.0, 0.5)
                 )
             );
-            producerStepByResource.put(e.getKey(), stepId);
+            acquireProducersByRes.computeIfAbsent(e.getKey(), k -> new ArrayList<>(1)).add(stepId);
+            primaryProducerByRes.putIfAbsent(e.getKey(), stepId);
         }
         for (Map.Entry<ComponentStackKey, Long> e : plan.assumedResources().entrySet()) {
             if (e.getValue() <= 0L) {
@@ -472,7 +492,7 @@ public final class ProductionPlanningService implements PlanningService {
             }
             toAcquire.merge(e.getKey(), e.getValue(), Long::sum);
             String stepId = "acq_assumed_" + (acqIdx++);
-            steps.add(
+            acquireSteps.add(
                 new AcquireStep(
                     stepId,
                     List.of(),
@@ -482,30 +502,106 @@ public final class ProductionPlanningService implements PlanningService {
                     new CostVector(1.0, 0.0, 0.0, 0.0, 5.0, 1.0)
                 )
             );
-            producerStepByResource.putIfAbsent(e.getKey(), stepId);
+            acquireProducersByRes.computeIfAbsent(e.getKey(), k -> new ArrayList<>(1)).add(stepId);
+            primaryProducerByRes.putIfAbsent(e.getKey(), stepId);
         }
 
-        // 2. Transient crafting steps -> CraftStep (with exact integer batches, slot bindings & DAG dependencies).
+        List<TransientStep> tSteps = plan.transientSteps();
+        String[] craftStepIds = new String[tSteps.size()];
+        for (int i = 0; i < tSteps.size(); i++) {
+            String stepId = "craft_" + i;
+            craftStepIds[i] = stepId;
+            for (ComponentStackKey outKey : tSteps.get(i).outputs().keySet()) {
+                craftProducersByRes.computeIfAbsent(outKey, k -> new ArrayList<>(2)).add(stepId);
+                primaryProducerByRes.put(outKey, stepId);
+            }
+        }
+
+        Map<MachineEntry, Integer> machinesToProvision = new LinkedHashMap<>();
+        Map<ComponentStackKey, String> facProvisionStepByKey = new LinkedHashMap<>();
+        List<ProvisionMachineStep> provisionSteps = new ArrayList<>();
+        int facIdx = 0;
+        for (ComponentStackKey facKey : plan.newFacilitiesToBuild()) {
+            MachineEntry me = MachineEntry.fromKey(facKey);
+            machinesToProvision.merge(me, 1, Integer::sum);
+            String facStepId = "fac_" + (facIdx++);
+            facProvisionStepByKey.putIfAbsent(facKey, facStepId);
+            Set<String> facDeps = new LinkedHashSet<>();
+            List<String> cProds = craftProducersByRes.get(facKey);
+            if (cProds != null) {
+                facDeps.addAll(cProds);
+            }
+            List<String> aProds = acquireProducersByRes.get(facKey);
+            if (aProds != null) {
+                facDeps.addAll(aProds);
+            }
+            provisionSteps.add(
+                new ProvisionMachineStep(
+                    facStepId,
+                    List.copyOf(facDeps),
+                    me,
+                    Optional.empty(),
+                    1,
+                    !facDeps.isEmpty(),
+                    new CostVector(0.0, 0.0, 0.0, 10.0, 0.0, 1.0)
+                )
+            );
+        }
+
         RecipeUniverse universe = model.universe();
-        int craftIdx = 0;
-        for (TransientStep ts : plan.transientSteps()) {
-            String stepId = "craft_" + (craftIdx++);
+        List<CraftStep> craftSteps = new ArrayList<>(tSteps.size());
+        for (int i = 0; i < tSteps.size(); i++) {
+            TransientStep ts = tSteps.get(i);
+            String stepId = craftStepIds[i];
             Set<String> deps = new LinkedHashSet<>();
             for (ComponentStackKey inKey : ts.inputs().keySet()) {
-                String prod = producerStepByResource.get(inKey);
-                if (prod != null) {
-                    deps.add(prod);
+                List<String> cProds = craftProducersByRes.get(inKey);
+                if (cProds != null) {
+                    for (String p : cProds) {
+                        if (!p.equals(stepId)) {
+                            deps.add(p);
+                        }
+                    }
+                }
+                List<String> aProds = acquireProducersByRes.get(inKey);
+                if (aProds != null) {
+                    deps.addAll(aProds);
                 }
             }
             UniverseRecipe ur = universe.recipeByKey(ts.recipeKey());
             Map<Integer, SlotBinding> slotBindings = buildSlotBindings(ur, universe, ts.inputs().keySet());
-            Map<Integer, ComponentStackKey> catalystBindings = buildCatalystBindings(ur, universe);
+            Map<Integer, ComponentStackKey> catalystBindings = buildCatalystBindings(
+                ur,
+                universe,
+                facProvisionStepByKey
+            );
+            // Wire every non-consumed catalyst / channel facility used by this recipe to its ProvisionMachineStep
+            // so catalyst provisioning cards (e.g. ultimate_catalyst, cooking_pot, dragon_egg) connect cleanly!
+            for (ComponentStackKey catKey : catalystBindings.values()) {
+                String catProv = facProvisionStepByKey.get(catKey);
+                if (catProv != null) {
+                    deps.add(catProv);
+                } else {
+                    String catProd = primaryProducerByRes.get(catKey);
+                    if (catProd != null && !catProd.equals(stepId)) {
+                        deps.add(catProd);
+                    }
+                }
+            }
             Optional<MachineEntry> chosenMachine = Optional.empty();
             if (ts.requiredMachine() != null) {
-                chosenMachine = Optional.of(MachineEntry.fromKey(ts.requiredMachine()));
-                String facProd = producerStepByResource.get(ts.requiredMachine());
-                if (facProd != null) {
-                    deps.add(facProd);
+                ComponentStackKey machKey = ts.requiredMachine();
+                chosenMachine = Optional.of(MachineEntry.fromKey(machKey));
+                // Link CraftStep directly to its ProvisionMachineStep (if newly built) so machine
+                // provision cards are wired into the DAG instead of floating as disconnected leaves!
+                String facProv = facProvisionStepByKey.get(machKey);
+                if (facProv != null) {
+                    deps.add(facProv);
+                } else {
+                    String facProd = primaryProducerByRes.get(machKey);
+                    if (facProd != null && !facProd.equals(stepId)) {
+                        deps.add(facProd);
+                    }
                 }
             }
             double waitSec = (ur != null && ur.durationTicks() > 0L)
@@ -519,7 +615,7 @@ public final class ProductionPlanningService implements PlanningService {
                 0.0,
                 ts.internalQuotientConversion() ? 0.1 : 1.0
             );
-            steps.add(
+            craftSteps.add(
                 new CraftStep(
                     stepId,
                     List.copyOf(deps),
@@ -533,31 +629,13 @@ public final class ProductionPlanningService implements PlanningService {
                 )
             );
             recipeByStepId.put(stepId, ts.recipeKey());
-            for (ComponentStackKey outKey : ts.outputs().keySet()) {
-                producerStepByResource.put(outKey, stepId);
-            }
         }
 
-        // 3. New facilities built -> ProvisionMachineStep.
-        Map<MachineEntry, Integer> machinesToProvision = new LinkedHashMap<>();
-        int facIdx = 0;
-        for (ComponentStackKey facKey : plan.newFacilitiesToBuild()) {
-            MachineEntry me = MachineEntry.fromKey(facKey);
-            machinesToProvision.merge(me, 1, Integer::sum);
-            String prodStep = producerStepByResource.get(facKey);
-            List<String> deps = prodStep != null ? List.of(prodStep) : List.of();
-            steps.add(
-                new ProvisionMachineStep(
-                    "fac_" + (facIdx++),
-                    deps,
-                    me,
-                    Optional.empty(),
-                    1,
-                    prodStep != null,
-                    new CostVector(0.0, 0.0, 0.0, 10.0, 0.0, 1.0)
-                )
-            );
-        }
+        List<PlanStep> rawSteps = new ArrayList<>(acquireSteps.size() + provisionSteps.size() + craftSteps.size());
+        rawSteps.addAll(acquireSteps);
+        rawSteps.addAll(provisionSteps);
+        rawSteps.addAll(craftSteps);
+        List<PlanStep> steps = orderPlanStepsTopologically(rawSteps);
 
         // 4. Surplus byproducts.
         List<ByproductEntry> byproducts = new ArrayList<>();
@@ -565,7 +643,7 @@ public final class ProductionPlanningService implements PlanningService {
             if (e.getValue() <= 0L) {
                 continue;
             }
-            String prodStep = producerStepByResource.getOrDefault(e.getKey(), "craft_0");
+            String prodStep = primaryProducerByRes.getOrDefault(e.getKey(), "craft_0");
             byproducts.add(new ByproductEntry(e.getKey(), e.getValue(), prodStep));
         }
 
@@ -623,6 +701,65 @@ public final class ProductionPlanningService implements PlanningService {
         return new AdaptedSolve(result, plan, promptOptionsById, recipeByStepId);
     }
 
+    /**
+     * Orders plan steps in clean topological order (all Acquire/Craft/ProvisionMachine dependencies
+     * before their consumers) so UI DAG renderers and checklists always see a coherent forward graph.
+     */
+    private static List<PlanStep> orderPlanStepsTopologically(List<PlanStep> rawSteps) {
+        if (rawSteps.size() <= 1) {
+            return rawSteps;
+        }
+        Map<String, PlanStep> byId = new LinkedHashMap<>(rawSteps.size() * 2);
+        Map<String, List<String>> succs = new HashMap<>(rawSteps.size() * 2);
+        Map<String, Integer> inDeg = new HashMap<>(rawSteps.size() * 2);
+        for (PlanStep s : rawSteps) {
+            byId.put(s.stepId(), s);
+            inDeg.put(s.stepId(), 0);
+        }
+        for (PlanStep s : rawSteps) {
+            String sid = s.stepId();
+            int validDeps = 0;
+            for (String dep : s.dependsOnStepIds()) {
+                if (!dep.equals(sid) && byId.containsKey(dep)) {
+                    succs.computeIfAbsent(dep, k -> new ArrayList<>(2)).add(sid);
+                    validDeps++;
+                }
+            }
+            inDeg.put(sid, validDeps);
+        }
+        ArrayDeque<String> ready = new ArrayDeque<>(rawSteps.size());
+        for (PlanStep s : rawSteps) {
+            if (inDeg.getOrDefault(s.stepId(), 0) == 0) {
+                ready.add(s.stepId());
+            }
+        }
+        List<PlanStep> ordered = new ArrayList<>(rawSteps.size());
+        Set<String> placed = new LinkedHashSet<>(rawSteps.size() * 2);
+        while (!ready.isEmpty()) {
+            String sid = ready.poll();
+            if (!placed.add(sid)) {
+                continue;
+            }
+            ordered.add(byId.get(sid));
+            List<String> next = succs.get(sid);
+            if (next != null) {
+                for (String nxt : next) {
+                    int rem = inDeg.getOrDefault(nxt, 1) - 1;
+                    inDeg.put(nxt, rem);
+                    if (rem <= 0) {
+                        ready.add(nxt);
+                    }
+                }
+            }
+        }
+        for (PlanStep s : rawSteps) {
+            if (placed.add(s.stepId())) {
+                ordered.add(s);
+            }
+        }
+        return ordered;
+    }
+
     private static Map<Integer, SlotBinding> buildSlotBindings(
         @Nullable UniverseRecipe ur,
         RecipeUniverse universe,
@@ -661,7 +798,8 @@ public final class ProductionPlanningService implements PlanningService {
 
     private static Map<Integer, ComponentStackKey> buildCatalystBindings(
         @Nullable UniverseRecipe ur,
-        RecipeUniverse universe
+        RecipeUniverse universe,
+        Map<ComponentStackKey, String> facProvisionStepByKey
     ) {
         if (ur == null || ur.channelRequirements().isEmpty()) {
             return Map.of();
@@ -671,9 +809,18 @@ public final class ProductionPlanningService implements PlanningService {
             ChannelRequirement ch = ur.channelRequirements().get(i);
             CandidatePool pool = universe.poolOf(ch.poolId());
             int[] memberIds = pool.memberIdsUnsafe();
-            if (memberIds.length > 0) {
-                out.put(i, universe.resourceOf(memberIds[0]));
+            if (memberIds.length == 0) {
+                continue;
             }
+            ComponentStackKey chosen = null;
+            for (int rid : memberIds) {
+                ComponentStackKey cand = universe.resourceOf(rid);
+                if (facProvisionStepByKey.containsKey(cand)) {
+                    chosen = cand;
+                    break;
+                }
+            }
+            out.put(i, chosen != null ? chosen : universe.resourceOf(memberIds[0]));
         }
         return out;
     }
