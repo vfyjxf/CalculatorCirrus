@@ -12,6 +12,7 @@ import dev.vfyjxf.cloudlib.api.util.Namespace;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -159,8 +160,50 @@ public final class RecipeUniverse {
         List<ChannelRequirement> channelRequirements,
         List<ProducedOutputSlot> outputs,
         long durationTicks,
-        long energyFe
+        long energyFe,
+        long sourceRef
     ) {
+        public UniverseRecipe(
+            int recipeId,
+            CompiledRecipeKey key,
+            Namespace systemId,
+            MachineCapabilityId capability,
+            List<MachineEntry> compatibleMachines,
+            boolean handCraftable,
+            RecipeEvidenceTier evidenceTier,
+            double structuralFidelity,
+            Set<Namespace> systemTags,
+            Set<Namespace> categoryTags,
+            RecipeOriginKind originKind,
+            List<ConsumedInputSlot> consumedInputs,
+            List<ContainerReturnSlot> containerReturns,
+            List<ChannelRequirement> channelRequirements,
+            List<ProducedOutputSlot> outputs,
+            long durationTicks,
+            long energyFe
+        ) {
+            this(
+                recipeId,
+                key,
+                systemId,
+                capability,
+                compatibleMachines,
+                handCraftable,
+                evidenceTier,
+                structuralFidelity,
+                systemTags,
+                categoryTags,
+                originKind,
+                consumedInputs,
+                containerReturns,
+                channelRequirements,
+                outputs,
+                durationTicks,
+                energyFe,
+                0L
+            );
+        }
+
         public UniverseRecipe {
             Objects.requireNonNull(key, "key");
             Objects.requireNonNull(systemId, "systemId");
@@ -192,6 +235,7 @@ public final class RecipeUniverse {
     private final double[] unitDivisors;
     private final List<CandidatePool> pools;
     private final List<UniverseRecipe> recipes;
+    private final Map<CompiledRecipeKey, UniverseRecipe> recipesByKey;
     private final WorldTruthSnapshot worldTruth;
     private final MetadataAvailability metadataAvailability;
 
@@ -211,6 +255,11 @@ public final class RecipeUniverse {
         this.unitDivisors = unitDivisors;
         this.pools = Collections.unmodifiableList(pools);
         this.recipes = Collections.unmodifiableList(recipes);
+        Map<CompiledRecipeKey, UniverseRecipe> byKey = new HashMap<>(Math.max(16, recipes.size() * 2));
+        for (UniverseRecipe r : recipes) {
+            byKey.putIfAbsent(r.key(), r);
+        }
+        this.recipesByKey = Collections.unmodifiableMap(byKey);
         this.worldTruth = worldTruth;
         this.metadataAvailability = metadataAvailability;
     }
@@ -269,6 +318,10 @@ public final class RecipeUniverse {
 
     public UniverseRecipe recipeOf(int recipeId) {
         return recipes.get(recipeId);
+    }
+
+    public @Nullable UniverseRecipe recipeByKey(CompiledRecipeKey key) {
+        return recipesByKey.get(key);
     }
 
     public WorldTruthSnapshot worldTruth() {
@@ -375,6 +428,46 @@ public final class RecipeUniverse {
             long durationTicks,
             long energyFe
         ) {
+            return addRecipe(
+                systemId,
+                explicitRecipeId,
+                capability,
+                compatibleMachines,
+                handCraftable,
+                evidenceTier,
+                structuralFidelity,
+                systemTags,
+                categoryTags,
+                suspiciousDisplay,
+                consumedInputs,
+                containerReturns,
+                channelRequirements,
+                outputs,
+                durationTicks,
+                energyFe,
+                0L
+            );
+        }
+
+        public int addRecipe(
+            Namespace systemId,
+            Optional<ResourceLocation> explicitRecipeId,
+            MachineCapabilityId capability,
+            List<MachineEntry> compatibleMachines,
+            boolean handCraftable,
+            RecipeEvidenceTier evidenceTier,
+            double structuralFidelity,
+            Set<Namespace> systemTags,
+            Set<Namespace> categoryTags,
+            boolean suspiciousDisplay,
+            List<ConsumedInputSlot> consumedInputs,
+            List<ContainerReturnSlot> containerReturns,
+            List<ChannelRequirement> channelRequirements,
+            List<ProducedOutputSlot> outputs,
+            long durationTicks,
+            long energyFe,
+            long sourceRef
+        ) {
             RecipeOriginKind origin = classifyOrigin(
                 suspiciousDisplay,
                 consumedInputs,
@@ -408,7 +501,8 @@ public final class RecipeUniverse {
                     channelRequirements,
                     outputs,
                     durationTicks,
-                    energyFe
+                    energyFe,
+                    sourceRef
                 )
             );
             return recipeId;

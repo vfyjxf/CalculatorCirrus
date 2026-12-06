@@ -65,6 +65,11 @@ import dev.vfyjxf.cirrus.production.solver.PureJavaMipBackend;
 import dev.vfyjxf.cirrus.production.solver.SolvedFlowResult;
 import dev.vfyjxf.cirrus.production.solver.SolverBackend;
 import dev.vfyjxf.cirrus.production.solver.UnifiedProductionSolver;
+import dev.vfyjxf.cirrus.production.universe.RecipeUniverse;
+import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.CandidatePool;
+import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ChannelRequirement;
+import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ConsumedInputSlot;
+import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.UniverseRecipe;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import org.jspecify.annotations.Nullable;
 
@@ -479,20 +484,21 @@ public final class ProductionPlanningService implements PlanningService {
             producerStepByResource.putIfAbsent(e.getKey(), stepId);
         }
 
-        // 2. Transient crafting steps -> CraftStep (with exact integer batches & DAG dependencies).
+        // 2. Transient crafting steps -> CraftStep (with exact integer batches, slot bindings & DAG dependencies).
+        RecipeUniverse universe = model.universe();
         int craftIdx = 0;
         for (TransientStep ts : plan.transientSteps()) {
             String stepId = "craft_" + (craftIdx++);
             Set<String> deps = new LinkedHashSet<>();
-            Map<Integer, SlotBinding> slotBindings = new LinkedHashMap<>();
-            int slotIdx = 0;
             for (ComponentStackKey inKey : ts.inputs().keySet()) {
                 String prod = producerStepByResource.get(inKey);
                 if (prod != null) {
                     deps.add(prod);
                 }
-                slotBindings.put(slotIdx++, new SlotBinding(inKey, List.of(inKey)));
             }
+            UniverseRecipe ur = universe.recipeByKey(ts.recipeKey());
+            Map<Integer, SlotBinding> slotBindings = buildSlotBindings(ur, universe, ts.inputs().keySet());
+            Map<Integer, ComponentStackKey> catalystBindings = buildCatalystBindings(ur, universe);
             Optional<MachineEntry> chosenMachine = Optional.empty();
             if (ts.requiredMachine() != null) {
                 chosenMachine = Optional.of(MachineEntry.fromKey(ts.requiredMachine()));
@@ -501,10 +507,13 @@ public final class ProductionPlanningService implements PlanningService {
                     deps.add(facProd);
                 }
             }
+            double waitSec = (ur != null && ur.durationTicks() > 0L)
+                    ? (ur.durationTicks() * (double) ts.batches()) / 20.0
+                    : 0.0;
             CostVector stepCost = new CostVector(
                 ts.internalQuotientConversion() ? 0.1 : 1.0,
                 0.0,
-                0.0,
+                waitSec,
                 0.0,
                 0.0,
                 ts.internalQuotientConversion() ? 0.1 : 1.0
@@ -518,7 +527,7 @@ public final class ProductionPlanningService implements PlanningService {
                     chosenMachine,
                     false,
                     slotBindings,
-                    Map.of(),
+                    catalystBindings,
                     stepCost
                 )
             );
@@ -611,6 +620,61 @@ public final class ProductionPlanningService implements PlanningService {
                 : new PlanningResult(PlanningStatus.feasible, List.of(apiPlan), List.of(), prompts, diag);
 
         return new AdaptedSolve(result, plan, promptOptionsById, recipeByStepId);
+    }
+
+    private static Map<Integer, SlotBinding> buildSlotBindings(
+        @Nullable UniverseRecipe ur,
+        RecipeUniverse universe,
+        Set<ComponentStackKey> consumedInputs
+    ) {
+        Map<Integer, SlotBinding> bindings = new LinkedHashMap<>();
+        if (ur == null) {
+            int slotIdx = 0;
+            for (ComponentStackKey inKey : consumedInputs) {
+                bindings.put(slotIdx++, new SlotBinding(inKey, List.of(inKey)));
+            }
+            return bindings;
+        }
+        List<ConsumedInputSlot> slots = ur.consumedInputs();
+        for (int i = 0; i < slots.size(); i++) {
+            CandidatePool pool = universe.poolOf(slots.get(i).poolId());
+            int[] memberIds = pool.memberIdsUnsafe();
+            if (memberIds.length == 0) {
+                continue;
+            }
+            ComponentStackKey chosen = null;
+            for (int rid : memberIds) {
+                ComponentStackKey cand = universe.resourceOf(rid);
+                if (consumedInputs.contains(cand)) {
+                    chosen = cand;
+                    break;
+                }
+            }
+            if (chosen == null) {
+                chosen = universe.resourceOf(memberIds[0]);
+            }
+            bindings.put(i, new SlotBinding(chosen, List.of(chosen)));
+        }
+        return bindings;
+    }
+
+    private static Map<Integer, ComponentStackKey> buildCatalystBindings(
+        @Nullable UniverseRecipe ur,
+        RecipeUniverse universe
+    ) {
+        if (ur == null || ur.channelRequirements().isEmpty()) {
+            return Map.of();
+        }
+        Map<Integer, ComponentStackKey> out = new LinkedHashMap<>(ur.channelRequirements().size());
+        for (int i = 0; i < ur.channelRequirements().size(); i++) {
+            ChannelRequirement ch = ur.channelRequirements().get(i);
+            CandidatePool pool = universe.poolOf(ch.poolId());
+            int[] memberIds = pool.memberIdsUnsafe();
+            if (memberIds.length > 0) {
+                out.put(i, universe.resourceOf(memberIds[0]));
+            }
+        }
+        return out;
     }
 
     private static List<DecisionPrompt> buildDecisionPrompts(

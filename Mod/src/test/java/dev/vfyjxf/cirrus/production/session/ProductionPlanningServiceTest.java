@@ -11,6 +11,8 @@ import dev.vfyjxf.cirrus.api.planning.human.AnswerPromptFeedback;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
+import dev.vfyjxf.cirrus.api.planning.plan.CraftStep;
+import dev.vfyjxf.cirrus.api.planning.plan.PlanStep;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningRequest;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningResult;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningSession;
@@ -21,6 +23,7 @@ import dev.vfyjxf.cirrus.planning.core.human.DefaultHumanGuidanceView;
 import dev.vfyjxf.cirrus.planning.engine.PlanningTraceRecorder;
 import dev.vfyjxf.cirrus.production.algebra.AnalyzedProductionModel;
 import dev.vfyjxf.cirrus.production.belief.ProductionBeliefStore;
+import dev.vfyjxf.cirrus.production.runtime.UniverseCompiledGraphView;
 import dev.vfyjxf.cirrus.production.universe.MetadataAvailability;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ConsumedInputSlot;
@@ -156,6 +159,22 @@ class ProductionPlanningServiceTest {
             assertEquals(1, r1.paretoPlans().size());
             assertTrue(r1.decisionPrompts().isEmpty());
             assertTrue(r1.paretoPlans().getFirst().certificate().valid());
+
+            // Verify every emitted CraftStep resolves 1:1 in UniverseCompiledGraphView with full inputs & outputs!
+            UniverseCompiledGraphView view = UniverseCompiledGraphView.of(model);
+            int craftCount = 0;
+            for (PlanStep step : r1.paretoPlans().getFirst().steps()) {
+                if (step instanceof CraftStep craftStep) {
+                    craftCount++;
+                    var compiledOpt = view.recipeByKey(craftStep.recipeKey());
+                    assertTrue(compiledOpt.isPresent(), "CraftStep recipeKey must resolve in UniverseCompiledGraphView");
+                    var compiled = compiledOpt.get();
+                    assertFalse(compiled.inputs().isEmpty(), "CompiledRecipe must expose input slots for UI cards");
+                    assertFalse(compiled.outputs().isEmpty(), "CompiledRecipe must expose output slots for UI cards");
+                    assertEquals(compiled.inputs().size(), craftStep.slotBindings().size());
+                }
+            }
+            assertTrue(craftCount > 0);
 
             PlanningResult undone = session.undo();
             assertEquals(PlanningStatus.conditional, undone.status());

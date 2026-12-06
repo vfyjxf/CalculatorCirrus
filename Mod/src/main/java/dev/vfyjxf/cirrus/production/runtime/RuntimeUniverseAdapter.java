@@ -199,7 +199,8 @@ public final class RuntimeUniverseAdapter {
                 channels,
                 outputs,
                 durationTicks,
-                energyFe
+                energyFe,
+                raw.sourceRef()
             );
         }
 
