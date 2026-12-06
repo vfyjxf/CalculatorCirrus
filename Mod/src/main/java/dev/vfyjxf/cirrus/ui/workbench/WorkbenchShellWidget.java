@@ -828,7 +828,11 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
         lastGraphPollNanos = 0L;
         CirrusPlanningRuntime runtime = CirrusPlanningRuntime.sharedIfCreated();
         long initialVersion = runtime == null ? 0L : runtime.publishedVersion();
-        lastGraphVersion = initialVersion > 0L ? initialVersion : Long.MIN_VALUE;
+        PlannerWorkbenchController active = activeController();
+        boolean activeNeedsSync = active != null
+                && initialVersion > 0L
+                && active.state().runtimeGraphVersion() < initialVersion;
+        lastGraphVersion = (initialVersion > 0L && !activeNeedsSync) ? initialVersion : Long.MIN_VALUE;
         handle.onCleanup(() -> graphPolling = false);
     }
 

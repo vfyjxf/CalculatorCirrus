@@ -1,6 +1,7 @@
 package dev.vfyjxf.cirrus.production.solver;
 
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.production.algebra.AnalyzedProductionModel;
 import dev.vfyjxf.cirrus.production.algebra.ConservationAnomalyAnalyzer.MandatoryBreederScc;
@@ -83,6 +84,11 @@ public final class BeliefReachabilityIndex {
     private final double[] worldAcquisitionCost;
     private final boolean[] blockedWorldClass;
     private final boolean[] bannedClass;
+    private final Set<CompiledRecipeKey> hardPinnedRecipeKeys;
+    private final Map<Integer, CompiledRecipeKey> explicitPinByClass;
+    private final boolean[] hasPinnedProducerClass;
+    private final boolean[] recipeHasHardPin;
+    private final boolean[] disabledWormholeBackedClass;
 
     /** Maps quotient recipe ID -> covering detected wormhole IDs (empty if not wormhole). */
     private final Map<Integer, List<String>> wormholeIdsByRecipe;
@@ -198,7 +204,7 @@ public final class BeliefReachabilityIndex {
             }
         }
 
-        // 4. Compute banned classes and world-acquirable sources & acquisition costs.
+        // 4. Compute banned classes, hard-pinned producer classes, and world-acquirable sources.
         this.bannedClass = new boolean[classCount];
         for (ComponentStackKey key : belief.bannedResources()) {
             int resId = universe.resourceIdOf(key);
@@ -208,11 +214,51 @@ public final class BeliefReachabilityIndex {
                 ownedFacilityCount[cid] = 0;
             }
         }
+        Set<CompiledRecipeKey> hardPins = new LinkedHashSet<>(belief.pinnedRecipes());
+        hardPins.addAll(belief.pinnedResourceRecipes().values());
+        this.hardPinnedRecipeKeys = Collections.unmodifiableSet(hardPins);
+        Map<Integer, CompiledRecipeKey> explicitPins = new HashMap<>(belief.pinnedResourceRecipes().size() * 2 + 2);
+        for (Map.Entry<ComponentStackKey, CompiledRecipeKey> e : belief.pinnedResourceRecipes().entrySet()) {
+            int resId = universe.resourceIdOf(e.getKey());
+            if (resId >= 0) {
+                explicitPins.put(graph.classIdOfResource(resId), e.getValue());
+            }
+        }
+        this.explicitPinByClass = Collections.unmodifiableMap(explicitPins);
+        this.hasPinnedProducerClass = new boolean[classCount];
+        this.recipeHasHardPin = new boolean[recipeCount];
+        if (!hardPinnedRecipeKeys.isEmpty()) {
+            for (int rid = 0; rid < recipeCount; rid++) {
+                QuotientRecipe qr = graph.recipeOf(rid);
+                boolean matched = false;
+                for (QuotientBranch br : qr.branches()) {
+                    if (hardPinnedRecipeKeys.contains(br.key())) {
+                        matched = true;
+                        break;
+                    }
+                }
+                if (matched) {
+                    recipeHasHardPin[rid] = true;
+                    if (!qr.outputs().isEmpty()) {
+                        hasPinnedProducerClass[qr.outputs().getFirst().classId()] = true;
+                    }
+                }
+            }
+            for (Integer cid : explicitPinByClass.keySet()) {
+                hasPinnedProducerClass[cid] = true;
+            }
+        }
         this.blockedWorldClass = new boolean[classCount];
         for (ComponentStackKey key : belief.blockedWorldSources()) {
             int resId = universe.resourceIdOf(key);
             if (resId >= 0) {
                 blockedWorldClass[graph.classIdOfResource(resId)] = true;
+            }
+        }
+        // Hard-pinned outputs must be crafted via their pinned recipe rather than bypassed as world drops.
+        for (int cid = 0; cid < classCount; cid++) {
+            if (hasPinnedProducerClass[cid]) {
+                blockedWorldClass[cid] = true;
             }
         }
         this.worldSourceClass = new boolean[classCount];
@@ -308,6 +354,28 @@ public final class BeliefReachabilityIndex {
             }
         }
 
+        // 4b. Identify classes backed ONLY by disabled wormhole infrastructure (0 eligible core producers).
+        this.disabledWormholeBackedClass = new boolean[classCount];
+        for (int cid = 0; cid < classCount; cid++) {
+            if (worldSourceClass[cid] || bannedClass[cid] || hasPinnedProducerClass[cid]) {
+                continue;
+            }
+            boolean hasDisabledWh = false;
+            boolean hasEligibleCore = false;
+            for (int rid : graph.producersOfClass(cid)) {
+                RecipeRegime reg = model.regimeOf(rid);
+                if (reg == RecipeRegime.wormholeInfrastructure && !wormholeEnabledRecipe[rid]) {
+                    hasDisabledWh = true;
+                } else if ((reg == RecipeRegime.core || reg == RecipeRegime.generator) && isRecipeBaseEligible(rid, false)) {
+                    hasEligibleCore = true;
+                    break;
+                }
+            }
+            if (hasDisabledWh && !hasEligibleCore) {
+                disabledWormholeBackedClass[cid] = true;
+            }
+        }
+
         // 5. Compute monotone cost-tiered forward reachability witnesses for transient and steady modes.
         this.transientWitness = computeForwardReachability(true, allowStockOnlySalvage, Set.of());
         this.steadyWitness = computeForwardReachability(false, false, Set.of());
@@ -358,6 +426,14 @@ public final class BeliefReachabilityIndex {
         return bannedClass[classId];
     }
 
+    boolean hasPinnedProducer(int classId) {
+        return hasPinnedProducerClass[classId];
+    }
+
+    boolean hasDisabledWormholeProducer(int classId) {
+        return disabledWormholeBackedClass[classId];
+    }
+
     double worldAcquisitionCost(int classId) {
         return worldAcquisitionCost[classId];
     }
@@ -388,11 +464,18 @@ public final class BeliefReachabilityIndex {
 
     boolean isRecipeEligible(int quotientRecipeId, boolean allowSalvage, Set<String> extraEnabledWormholes) {
         RecipeRegime reg = model.regimeOf(quotientRecipeId);
-        if (reg == RecipeRegime.excludedNonCraftable || reg == RecipeRegime.thermodynamicAnomaly) {
+        if (reg == RecipeRegime.excludedNonCraftable) {
             return false;
         }
         QuotientRecipe qr = graph.recipeOf(quotientRecipeId);
         if (recipeTouchesBannedClass(qr)) {
+            return false;
+        }
+        if (recipeHasHardPin[quotientRecipeId]) {
+            // Explicit player hard-pin overrides wormhole/salvage gating on the pinned recipe itself.
+            return hasNonBannedBranch(quotientRecipeId);
+        }
+        if (reg == RecipeRegime.thermodynamicAnomaly) {
             return false;
         }
         return switch (reg) {
@@ -436,6 +519,24 @@ public final class BeliefReachabilityIndex {
             }
         }
         return false;
+    }
+
+    boolean isBranchBanned(QuotientRecipe qr, QuotientBranch branch) {
+        if (!qr.outputs().isEmpty()) {
+            int primaryOut = qr.outputs().getFirst().classId();
+            CompiledRecipeKey explicitKey = explicitPinByClass.get(primaryOut);
+            if (explicitKey != null) {
+                if (!explicitKey.equals(branch.key())) {
+                    return true;
+                }
+            } else
+                if (!hardPinnedRecipeKeys.isEmpty()
+                        && hasPinnedProducerClass[primaryOut]
+                        && !hardPinnedRecipeKeys.contains(branch.key())) {
+                            return true;
+                        }
+        }
+        return isBranchBanned(branch);
     }
 
     boolean isBranchBanned(QuotientBranch branch) {
@@ -609,7 +710,7 @@ public final class BeliefReachabilityIndex {
             List<QuotientBranch> branches = qr.branches();
             for (int bi = 0; bi < branches.size(); bi++) {
                 QuotientBranch br = branches.get(bi);
-                if (isBranchBanned(br)) {
+                if (isBranchBanned(qr, br)) {
                     continue;
                 }
                 int[] machs = machineClassesOf(br);
@@ -751,7 +852,7 @@ public final class BeliefReachabilityIndex {
         List<QuotientBranch> branches = qr.branches();
         for (int bi = 0; bi < branches.size(); bi++) {
             QuotientBranch br = branches.get(bi);
-            if (isBranchBanned(br)) {
+            if (isBranchBanned(qr, br)) {
                 continue;
             }
             int[] machs = machineClassesOf(br);
@@ -871,7 +972,7 @@ public final class BeliefReachabilityIndex {
                 if (allInputsReachable) {
                     // Inputs are all reachable — the recipe must be blocked by an unreachable machine/catalyst!
                     for (QuotientBranch br : qr.branches()) {
-                        if (isBranchBanned(br)) {
+                        if (isBranchBanned(qr, br)) {
                             continue;
                         }
                         int[] machs = machineClassesOf(br);
@@ -985,7 +1086,7 @@ public final class BeliefReachabilityIndex {
     private boolean hasNonBannedBranch(int rid) {
         QuotientRecipe qr = graph.recipeOf(rid);
         for (QuotientBranch br : qr.branches()) {
-            if (!isBranchBanned(br)) {
+            if (!isBranchBanned(qr, br)) {
                 return true;
             }
         }

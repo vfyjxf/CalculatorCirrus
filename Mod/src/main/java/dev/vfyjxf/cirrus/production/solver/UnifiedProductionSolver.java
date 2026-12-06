@@ -446,6 +446,11 @@ public final class UnifiedProductionSolver {
         IntOpenHashSet candSteadyAssume = new IntOpenHashSet();
         Set<String> candWormholes = new LinkedHashSet<>();
         Map<Integer, MinimalUnreachableScc> sccByRepClass = new LinkedHashMap<>();
+        // Direct 1-2 hop disassembly descendants of the targets (e.g. target -> shard -> target):
+        // never let circular disassembly shards short-circuit Phase A waves ahead of real craft trees!
+        IntOpenHashSet targetDisassemblyProducts = collectTargetDisassemblyProducts(
+            index, transientTargetClasses, steadyTargetClasses
+        );
 
         // Iteratively collect minimal unreachable source SCCs (up to 3 waves) so deep craft trees
         // like atm_star uncover true leaf blockers rather than falling back to the target itself.
@@ -469,7 +474,7 @@ public final class UnifiedProductionSolver {
                     );
                     for (MinimalUnreachableScc scc : b.minimalSourceSccs()) {
                         for (int mc : scc.memberClasses()) {
-                            if (index.isClassBanned(mc)) {
+                            if (index.isClassBanned(mc) || targetDisassemblyProducts.contains(mc)) {
                                 continue;
                             }
                             if (candTransAssume.add(mc)) {
@@ -499,7 +504,7 @@ public final class UnifiedProductionSolver {
                     );
                     for (MinimalUnreachableScc scc : b.minimalSourceSccs()) {
                         for (int mc : scc.memberClasses()) {
-                            if (index.isClassBanned(mc)) {
+                            if (index.isClassBanned(mc) || targetDisassemblyProducts.contains(mc)) {
                                 continue;
                             }
                             if (candSteadyAssume.add(mc)) {
@@ -535,8 +540,8 @@ public final class UnifiedProductionSolver {
 
         // If any target is STILL unreachable after 3 waves, allow direct target assumption ONLY as an
         // ultra-high-cost last-resort fallback so Phase A never cheats by assuming a craftable endgame
-        // target directly when real leaf blockers exist.
-        IntOpenHashSet fallbackTargetClasses = new IntOpenHashSet();
+        // target (or its circular disassembly shards) directly when real leaf blockers exist.
+        IntOpenHashSet fallbackTargetClasses = new IntOpenHashSet(targetDisassemblyProducts);
         boolean addedFallback = false;
         for (int tc : transientTargetClasses) {
             if (!transWitness.reachable()[tc]) {
@@ -900,7 +905,7 @@ public final class UnifiedProductionSolver {
         var it = extraAssumedSeeds.iterator();
         while (it.hasNext()) {
             int cid = it.nextInt();
-            if (!index.isClassBanned(cid)) {
+            if (!index.isClassBanned(cid) && !index.hasPinnedProducer(cid)) {
                 aug.confirmWorldSource(universe.resourceOf(graph.classOf(cid).canonicalResourceId()));
             }
         }
@@ -908,6 +913,53 @@ public final class UnifiedProductionSolver {
             aug.enableWormhole(wh);
         }
         return new BeliefReachabilityIndex(index.model(), aug.build(), allowSalvage);
+    }
+
+    /**
+     * Collects classes produced by 1-2 hop disassembly recipes consuming a target class as a singleton
+     * input (e.g. {@code target -> shard -> target}) so Phase A never short-circuits real craft trees
+     * via circular self-disassembly shards.
+     */
+    private static IntOpenHashSet collectTargetDisassemblyProducts(
+        BeliefReachabilityIndex index,
+        int[] transientTargetClasses,
+        int[] steadyTargetClasses
+    ) {
+        QuotientGraph graph = index.graph();
+        IntOpenHashSet targets = new IntOpenHashSet(transientTargetClasses.length + steadyTargetClasses.length + 2);
+        for (int tc : transientTargetClasses) {
+            targets.add(tc);
+        }
+        for (int sc : steadyTargetClasses) {
+            targets.add(sc);
+        }
+        IntOpenHashSet descendants = new IntOpenHashSet(8);
+        IntOpenHashSet frontier = new IntOpenHashSet(targets);
+        for (int depth = 0; depth < 2 && !frontier.isEmpty(); depth++) {
+            IntOpenHashSet next = new IntOpenHashSet(8);
+            var fIt = frontier.iterator();
+            while (fIt.hasNext()) {
+                int src = fIt.nextInt();
+                for (int rid : graph.directConsumersOfClass(src)) {
+                    QuotientRecipe qr = graph.recipeOf(rid);
+                    if (qr.inputs().size() != 1) {
+                        continue;
+                    }
+                    QuotientPoolHub hub = graph.poolHubOf(qr.inputs().getFirst().hubId());
+                    if (!hub.isSingleton() || hub.memberClassIdsUnsafe()[0] != src) {
+                        continue;
+                    }
+                    for (QuotientOutputSlot out : qr.outputs()) {
+                        int oc = out.classId();
+                        if (!targets.contains(oc) && !index.isWorldSource(oc) && descendants.add(oc)) {
+                            next.add(oc);
+                        }
+                    }
+                }
+            }
+            frontier = next;
+        }
+        return descendants;
     }
 
     private ReachabilityWitness computeReachabilityWithAssumptions(
@@ -1182,7 +1234,7 @@ public final class UnifiedProductionSolver {
                         continue;
                     }
                     QuotientBranch br = branches.get(bi);
-                    if (index.isBranchBanned(br)) {
+                    if (index.isBranchBanned(qr, br)) {
                         continue;
                     }
                     int facClass = selectBestFacilityClass(index, br, transientLayer, reachable);
@@ -1596,7 +1648,9 @@ public final class UnifiedProductionSolver {
                 }
                 if (assumedTransClasses.contains(cid)) {
                     boolean isDirectFallback = directFallbackClasses != null && directFallbackClasses.contains(cid);
-                    double aCost = phaseAObjective ? (isDirectFallback ? 1000.0 : 1.0) : 12.0;
+                    double aCost = phaseAObjective
+                            ? (isDirectFallback ? 1000.0 : (index.hasDisabledWormholeProducer(cid) ? 50.0 : 1.0))
+                            : 12.0;
                     int col = mb.addContinuousCol(aCost, Double.POSITIVE_INFINITY, new int[]{row}, new double[]{1.0});
                     transAssumeCol.put(cid, col);
                 }
@@ -1711,7 +1765,9 @@ public final class UnifiedProductionSolver {
                 }
                 if (assumedSteadyClasses.contains(cid)) {
                     boolean isDirectFallback = directFallbackClasses != null && directFallbackClasses.contains(cid);
-                    double aCost = phaseAObjective ? (isDirectFallback ? 1000.0 : 1.0) : 12.0;
+                    double aCost = phaseAObjective
+                            ? (isDirectFallback ? 1000.0 : (index.hasDisabledWormholeProducer(cid) ? 50.0 : 1.0))
+                            : 12.0;
                     int col = mb.addContinuousCol(aCost, Double.POSITIVE_INFINITY, new int[]{row}, new double[]{1.0});
                     steadyAssumeCol.put(cid, col);
                 }
@@ -2318,7 +2374,7 @@ public final class UnifiedProductionSolver {
                         continue;
                     }
                     QuotientBranch br = branches.get(bi);
-                    if (index.isBranchBanned(br)) {
+                    if (index.isBranchBanned(qr, br)) {
                         continue;
                     }
                     int facClass = selectBestFacilityClass(index, br, transientLayer, reachOverride);
@@ -2649,6 +2705,8 @@ public final class UnifiedProductionSolver {
         };
         if (index.belief().pinnedRecipes().contains(br.key())) {
             base *= 0.1;
+        } else if (index.belief().preferredRecipes().contains(br.key())) {
+            base *= 0.25;
         } else if (index.belief().preferredSystems().contains(br.systemId())) {
             base *= 0.5;
         } else if (index.belief().avoidedSystems().contains(br.systemId())) {
@@ -2731,6 +2789,8 @@ public final class UnifiedProductionSolver {
         double score = 0.0;
         if (index.belief().pinnedRecipes().contains(br.key())) {
             score -= 1000.0;
+        } else if (index.belief().preferredRecipes().contains(br.key())) {
+            score -= 200.0;
         }
         if (br.handCraftable()) {
             score -= 20.0;
@@ -2768,7 +2828,9 @@ public final class UnifiedProductionSolver {
 
     private static boolean isPinnedOrStockSalvage(BeliefReachabilityIndex index, ScoredBranch sb) {
         QuotientRecipe qr = index.graph().recipeOf(sb.rid);
-        return index.belief().pinnedRecipes().contains(qr.branches().get(sb.bi).key())
+        var key = qr.branches().get(sb.bi).key();
+        return index.belief().pinnedRecipes().contains(key)
+                || index.belief().preferredRecipes().contains(key)
                 || index.model().regimeOf(sb.rid) == RecipeRegime.stockOnlySalvage;
     }
 

@@ -8,6 +8,11 @@ import dev.vfyjxf.cirrus.api.planning.context.PlanningContext;
 import dev.vfyjxf.cirrus.api.planning.context.ProgressionState;
 import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.api.planning.human.AnswerPromptFeedback;
+import dev.vfyjxf.cirrus.api.planning.human.GuidanceScope;
+import dev.vfyjxf.cirrus.api.planning.human.PinResourceRecipeFeedback;
+import dev.vfyjxf.cirrus.api.planning.human.RecipeRule;
+import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
+import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
@@ -298,5 +303,180 @@ class ProductionPlanningServiceTest {
         } finally {
             PlanningTraceRecorder.setMode(prevMode);
         }
+    }
+
+    @Test
+    void hardPinnedRecipeExcludesCompetingShortcutAndDisassemblyShardDoesNotCheatPhaseA() {
+        ComponentStackKey stone = item("testmod:stone");
+        ComponentStackKey star = item("testmod:star");
+        ComponentStackKey shard = item("testmod:star_shard");
+        ComponentStackKey rareA = item("testmod:rare_a");
+        ComponentStackKey rareB = item("testmod:rare_b");
+        ComponentStackKey rareC = item("testmod:rare_c");
+        ComponentStackKey rareD = item("testmod:rare_d");
+
+        RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
+                .worldTruth(
+                    WorldTruthSnapshot.builder()
+                            .worldSource(stone, WorldSourceKind.blockDrop, 1.0, false)
+                            .build()
+                )
+                .metadataAvailability(MetadataAvailability.fullRuntime);
+        int idStone = ub.internResource(stone);
+        int idStar = ub.internResource(star);
+        int idShard = ub.internResource(shard);
+        int idA = ub.internResource(rareA);
+        int idB = ub.internResource(rareB);
+        int idC = ub.internResource(rareC);
+        int idD = ub.internResource(rareD);
+        int pStone = ub.internSingletonPool(idStone);
+        int pStar = ub.internSingletonPool(idStar);
+        int pShard = ub.internSingletonPool(idShard);
+        int pA = ub.internSingletonPool(idA);
+        int pB = ub.internSingletonPool(idB);
+        int pC = ub.internSingletonPool(idC);
+        int pD = ub.internSingletonPool(idD);
+
+        Namespace craft = Namespace.ofMc("crafting");
+        // Circular disassembly shard: star -> 9 shard, and 9 shard -> star.
+        ub.addRecipe(
+            craft, Optional.of(ResourceLocation.parse("testmod:smash_star")), new MachineCapabilityId(craft),
+            List.of(), true, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(new ConsumedInputSlot(pStar, 1L, SlotMatchMode.identity, Optional.empty())),
+            List.of(), List.of(), List.of(new ProducedOutputSlot(idShard, 9L, 1.0f)), 0L, 0L
+        );
+        int shardCraftId = ub.addRecipe(
+            craft, Optional.of(ResourceLocation.parse("testmod:star_from_shards")), new MachineCapabilityId(craft),
+            List.of(), true, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(new ConsumedInputSlot(pShard, 9L, SlotMatchMode.identity, Optional.empty())),
+            List.of(), List.of(), List.of(new ProducedOutputSlot(idStar, 1L, 1.0f)), 0L, 0L
+        );
+
+        // Real multi-ingredient star recipe: rare_a + rare_c + stone -> star (with rare_a<->rare_b, rare_c<->rare_d cycles).
+        ub.addRecipe(
+            craft, Optional.of(ResourceLocation.parse("testmod:a_b")), new MachineCapabilityId(craft),
+            List.of(), true, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(new ConsumedInputSlot(pA, 1L, SlotMatchMode.identity, Optional.empty())),
+            List.of(), List.of(), List.of(new ProducedOutputSlot(idB, 1L, 1.0f)), 0L, 0L
+        );
+        ub.addRecipe(
+            craft, Optional.of(ResourceLocation.parse("testmod:b_a")), new MachineCapabilityId(craft),
+            List.of(), true, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(new ConsumedInputSlot(pB, 1L, SlotMatchMode.identity, Optional.empty())),
+            List.of(), List.of(), List.of(new ProducedOutputSlot(idA, 1L, 1.0f)), 0L, 0L
+        );
+        ub.addRecipe(
+            craft, Optional.of(ResourceLocation.parse("testmod:c_d")), new MachineCapabilityId(craft),
+            List.of(), true, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(new ConsumedInputSlot(pC, 1L, SlotMatchMode.identity, Optional.empty())),
+            List.of(), List.of(), List.of(new ProducedOutputSlot(idD, 1L, 1.0f)), 0L, 0L
+        );
+        ub.addRecipe(
+            craft, Optional.of(ResourceLocation.parse("testmod:d_c")), new MachineCapabilityId(craft),
+            List.of(), true, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(new ConsumedInputSlot(pD, 1L, SlotMatchMode.identity, Optional.empty())),
+            List.of(), List.of(), List.of(new ProducedOutputSlot(idC, 1L, 1.0f)), 0L, 0L
+        );
+        int realStarId = ub.addRecipe(
+            craft, Optional.of(ResourceLocation.parse("testmod:real_star")), new MachineCapabilityId(craft),
+            List.of(), true, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(
+                new ConsumedInputSlot(pA, 1L, SlotMatchMode.identity, Optional.empty()),
+                new ConsumedInputSlot(pC, 1L, SlotMatchMode.identity, Optional.empty()),
+                new ConsumedInputSlot(pStone, 4L, SlotMatchMode.identity, Optional.empty())
+            ),
+            List.of(), List.of(), List.of(new ProducedOutputSlot(idStar, 1L, 1.0f)), 0L, 0L
+        );
+
+        // Easy stone shortcut recipe for star (to test explicit hard-pin exclusivity even when another route is reachable!).
+        int cheapStarId = ub.addRecipe(
+            craft, Optional.of(ResourceLocation.parse("testmod:cheap_star")), new MachineCapabilityId(craft),
+            List.of(), true, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(new ConsumedInputSlot(pStone, 1L, SlotMatchMode.identity, Optional.empty())),
+            List.of(), List.of(), List.of(new ProducedOutputSlot(idStar, 1L, 1.0f)), 0L, 0L
+        );
+
+        RecipeUniverse universe = ub.build();
+        CompiledRecipeKey realStarKey = universe.recipeOf(realStarId).key();
+        CompiledRecipeKey cheapStarKey = universe.recipeOf(cheapStarId).key();
+        CompiledRecipeKey shardStarKey = universe.recipeOf(shardCraftId).key();
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(universe);
+        ProductionBeliefStore beliefs = new ProductionBeliefStore();
+        ProductionPlanningService service = new ProductionPlanningService(model, beliefs);
+
+        // 1. With hardPin on realStarKey, solver MUST use realStarKey (never cheapStarKey, never shardStarKey)!
+        PlanningContext pinnedCtx = new PlanningContext(
+            InventorySnapshot.empty,
+            FacilitySnapshot.empty,
+            (res, amt, prog) -> Optional.empty(),
+            DefaultHumanGuidanceView.of(
+                List.of(new RecipeRule("pin_real", GuidanceScope.session, RuleStrength.hardPin, realStarKey))
+            ),
+            ProgressionState.overworldDefault
+        );
+        PlanningRequest pinnedReq = new PlanningRequest(
+            List.of(new TargetDemand(star, 1L)),
+            pinnedCtx,
+            PlanningProfile.defaultBalanced(),
+            new PlanningBudget(Duration.ofSeconds(1), Duration.ofSeconds(3), 500, 1000, 3, 5, true, true)
+        );
+        PlanningResult pinnedRes = service.planOnce(pinnedReq);
+        assertEquals(PlanningStatus.conditional, pinnedRes.status());
+        assertFalse(pinnedRes.conditionalPlans().isEmpty());
+        boolean usedRealStar = false;
+        boolean usedCheapOrShard = false;
+        for (PlanStep step : pinnedRes.conditionalPlans().getFirst().steps()) {
+            if (step instanceof CraftStep cs) {
+                if (cs.recipeKey().equals(realStarKey)) {
+                    usedRealStar = true;
+                }
+                if (cs.recipeKey().equals(cheapStarKey) || cs.recipeKey().equals(shardStarKey)) {
+                    usedCheapOrShard = true;
+                }
+            }
+        }
+        assertTrue(usedRealStar, "Hard-pinned recipe must be selected");
+        assertFalse(usedCheapOrShard, "Competing unpinned recipes for the pinned output must be strictly excluded");
+        assertFalse(pinnedRes.decisionPrompts().isEmpty(), "Pinned unreachable real recipe must emit leaf blockers");
+        assertTrue(
+            pinnedRes.decisionPrompts().stream().noneMatch(p -> p.promptId().contains("star_shard")),
+            "Circular star_shard must never be assumed when real recipe is pinned"
+        );
+
+        // 2. Switching pin via PinResourceRecipeFeedback to cheapStarKey replaces the prior pin cleanly!
+        try (PlanningSession session = service.openSession(pinnedReq)) {
+            PlanningResult switched = session.refine(new PinResourceRecipeFeedback(star, cheapStarKey, false));
+            assertEquals(PlanningStatus.feasible, switched.status());
+            assertTrue(
+                switched.paretoPlans().getFirst().steps().stream()
+                        .anyMatch(s -> s instanceof CraftStep cs && cs.recipeKey().equals(cheapStarKey)),
+                "PinResourceRecipeFeedback must switch the pinned recipe cleanly"
+            );
+        }
+
+        // 3. Even WITHOUT any pin (when cheap_star is banned), Phase A must NOT cheat via star_shard disassembly!
+        PlanningContext noCheapCtx = new PlanningContext(
+            InventorySnapshot.empty,
+            FacilitySnapshot.empty,
+            (res, amt, prog) -> Optional.empty(),
+            DefaultHumanGuidanceView.of(
+                List.of(new RecipeRule("ban_cheap", GuidanceScope.session, RuleStrength.hardBan, cheapStarKey))
+            ),
+            ProgressionState.overworldDefault
+        );
+        PlanningResult unpinnedRes = service.planOnce(
+            new PlanningRequest(
+                List.of(new TargetDemand(star, 1L)),
+                noCheapCtx,
+                PlanningProfile.defaultBalanced(),
+                new PlanningBudget(Duration.ofSeconds(1), Duration.ofSeconds(3), 500, 1000, 3, 5, true, true)
+            )
+        );
+        assertEquals(PlanningStatus.conditional, unpinnedRes.status());
+        assertFalse(unpinnedRes.decisionPrompts().isEmpty(), "Unpinned real recipe must emit real leaf blockers");
+        assertTrue(
+            unpinnedRes.decisionPrompts().stream().noneMatch(p -> p.promptId().contains("star_shard")),
+            "Target disassembly descendant (star -> star_shard -> star) must never short-circuit Phase A"
+        );
     }
 }

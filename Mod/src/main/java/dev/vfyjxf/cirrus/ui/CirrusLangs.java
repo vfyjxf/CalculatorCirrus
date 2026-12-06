@@ -481,6 +481,7 @@ public final class CirrusLangs {
             public static final LangEntry expandLoops = ui("workbench.flow.expand_loops");
             public static final LangEntry collapseLoops = ui("workbench.flow.collapse_loops");
             public static final LangEntry zoomPercent = ui("workbench.flow.zoom_percent");
+            public static final LangEntry bannerCompiling = ui("workbench.flow.banner.compiling");
             public static final LangEntry bannerPlanning = ui("workbench.flow.banner.planning");
             public static final LangEntry bannerNoTarget = ui("workbench.flow.banner.no_target");
             public static final LangEntry bannerConflict = ui("workbench.flow.banner.conflict");

@@ -37,6 +37,8 @@ public final class ProductionBeliefSnapshot {
     private final Set<Namespace> preferredSystems;
     private final Set<Namespace> avoidedSystems;
     private final Set<CompiledRecipeKey> pinnedRecipes;
+    private final Map<ComponentStackKey, CompiledRecipeKey> pinnedResourceRecipes;
+    private final Set<CompiledRecipeKey> preferredRecipes;
     private final Set<CompiledRecipeKey> bannedRecipes;
 
     private ProductionBeliefSnapshot(Builder builder) {
@@ -49,6 +51,8 @@ public final class ProductionBeliefSnapshot {
         this.preferredSystems = Collections.unmodifiableSet(new LinkedHashSet<>(builder.preferredSystems));
         this.avoidedSystems = Collections.unmodifiableSet(new LinkedHashSet<>(builder.avoidedSystems));
         this.pinnedRecipes = Collections.unmodifiableSet(new LinkedHashSet<>(builder.pinnedRecipes));
+        this.pinnedResourceRecipes = Collections.unmodifiableMap(new LinkedHashMap<>(builder.pinnedResourceRecipes));
+        this.preferredRecipes = Collections.unmodifiableSet(new LinkedHashSet<>(builder.preferredRecipes));
         this.bannedRecipes = Collections.unmodifiableSet(new LinkedHashSet<>(builder.bannedRecipes));
     }
 
@@ -114,6 +118,14 @@ public final class ProductionBeliefSnapshot {
         return pinnedRecipes;
     }
 
+    public Map<ComponentStackKey, CompiledRecipeKey> pinnedResourceRecipes() {
+        return pinnedResourceRecipes;
+    }
+
+    public Set<CompiledRecipeKey> preferredRecipes() {
+        return preferredRecipes;
+    }
+
     public Set<CompiledRecipeKey> bannedRecipes() {
         return bannedRecipes;
     }
@@ -135,6 +147,8 @@ public final class ProductionBeliefSnapshot {
                 && preferredSystems.equals(other.preferredSystems)
                 && avoidedSystems.equals(other.avoidedSystems)
                 && pinnedRecipes.equals(other.pinnedRecipes)
+                && pinnedResourceRecipes.equals(other.pinnedResourceRecipes)
+                && preferredRecipes.equals(other.preferredRecipes)
                 && bannedRecipes.equals(other.bannedRecipes);
     }
 
@@ -150,6 +164,8 @@ public final class ProductionBeliefSnapshot {
             preferredSystems,
             avoidedSystems,
             pinnedRecipes,
+            pinnedResourceRecipes,
+            preferredRecipes,
             bannedRecipes
         );
     }
@@ -165,6 +181,8 @@ public final class ProductionBeliefSnapshot {
         b.preferredSystems.addAll(preferredSystems);
         b.avoidedSystems.addAll(avoidedSystems);
         b.pinnedRecipes.addAll(pinnedRecipes);
+        b.pinnedResourceRecipes.putAll(pinnedResourceRecipes);
+        b.preferredRecipes.addAll(preferredRecipes);
         b.bannedRecipes.addAll(bannedRecipes);
         return b;
     }
@@ -180,6 +198,8 @@ public final class ProductionBeliefSnapshot {
         private final Set<Namespace> preferredSystems = new LinkedHashSet<>();
         private final Set<Namespace> avoidedSystems = new LinkedHashSet<>();
         private final Set<CompiledRecipeKey> pinnedRecipes = new LinkedHashSet<>();
+        private final Map<ComponentStackKey, CompiledRecipeKey> pinnedResourceRecipes = new LinkedHashMap<>();
+        private final Set<CompiledRecipeKey> preferredRecipes = new LinkedHashSet<>();
         private final Set<CompiledRecipeKey> bannedRecipes = new LinkedHashSet<>();
 
         private Builder() {}
@@ -266,9 +286,27 @@ public final class ProductionBeliefSnapshot {
             return this;
         }
 
+        public Builder pinResourceRecipe(ComponentStackKey resource, CompiledRecipeKey key) {
+            Objects.requireNonNull(resource, "resource");
+            Objects.requireNonNull(key, "key");
+            bannedRecipes.remove(key);
+            pinnedRecipes.add(key);
+            pinnedResourceRecipes.put(resource, key);
+            return this;
+        }
+
+        public Builder preferRecipe(CompiledRecipeKey key) {
+            Objects.requireNonNull(key, "key");
+            bannedRecipes.remove(key);
+            preferredRecipes.add(key);
+            return this;
+        }
+
         public Builder banRecipe(CompiledRecipeKey key) {
             Objects.requireNonNull(key, "key");
             pinnedRecipes.remove(key);
+            preferredRecipes.remove(key);
+            pinnedResourceRecipes.values().removeIf(key::equals);
             bannedRecipes.add(key);
             return this;
         }

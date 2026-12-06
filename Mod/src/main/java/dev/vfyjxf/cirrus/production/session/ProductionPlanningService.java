@@ -404,8 +404,10 @@ public final class ProductionPlanningService implements PlanningService {
                 b.enableWormhole("ns:" + mnr.modNamespace());
             }
         } else if (rule instanceof RecipeRule rr) {
-            if (rr.strength() == RuleStrength.hardPin || rr.strength() == RuleStrength.softPrefer) {
+            if (rr.strength() == RuleStrength.hardPin) {
                 b.pinRecipe(rr.recipeKey());
+            } else if (rr.strength() == RuleStrength.softPrefer) {
+                b.preferRecipe(rr.recipeKey());
             } else if (rr.strength() == RuleStrength.hardBan || rr.strength() == RuleStrength.softPenalize) {
                 b.banRecipe(rr.recipeKey());
             }
@@ -832,7 +834,8 @@ public final class ProductionPlanningService implements PlanningService {
         private record SessionState(
             List<GuidanceRule> sessionRules,
             Map<ComponentStackKey, Long> stockOverrides,
-            Map<ComponentStackKey, Integer> facilityOverrides
+            Map<ComponentStackKey, Integer> facilityOverrides,
+            Map<ComponentStackKey, CompiledRecipeKey> pinnedResourceRecipes
         ) {}
 
         private final PlanningRequest initialRequest;
@@ -843,7 +846,7 @@ public final class ProductionPlanningService implements PlanningService {
 
         Session(PlanningRequest initialRequest) {
             this.initialRequest = initialRequest;
-            this.currentState = new SessionState(List.of(), Map.of(), Map.of());
+            this.currentState = new SessionState(List.of(), Map.of(), Map.of(), Map.of());
             this.currentSolve = solveForState(currentState);
         }
 
@@ -900,6 +903,7 @@ public final class ProductionPlanningService implements PlanningService {
             ).toBuilder();
             state.stockOverrides().forEach(b::putOwnedStock);
             state.facilityOverrides().forEach(b::putOwnedFacilityCount);
+            state.pinnedResourceRecipes().forEach(b::pinResourceRecipe);
             return solveAndAdapt(initialRequest, b.build());
         }
 
@@ -907,6 +911,7 @@ public final class ProductionPlanningService implements PlanningService {
             List<GuidanceRule> rules = new ArrayList<>(state.sessionRules());
             Map<ComponentStackKey, Long> stocks = new LinkedHashMap<>(state.stockOverrides());
             Map<ComponentStackKey, Integer> facs = new LinkedHashMap<>(state.facilityOverrides());
+            Map<ComponentStackKey, CompiledRecipeKey> pinnedByRes = new LinkedHashMap<>(state.pinnedResourceRecipes());
 
             if (feedback instanceof AnswerPromptFeedback apf) {
                 List<DecisionOption> opts = currentSolve.promptOptionsById().get(apf.promptId());
@@ -918,7 +923,10 @@ public final class ProductionPlanningService implements PlanningService {
                                 persistRulesToSharedBeliefs(opt.compiledRules());
                             }
                             if (opt.followUp().isPresent()) {
-                                return applyFeedback(new SessionState(rules, stocks, facs), opt.followUp().get());
+                                return applyFeedback(
+                                    new SessionState(rules, stocks, facs, pinnedByRes),
+                                    opt.followUp().get()
+                                );
                             }
                             break;
                         }
@@ -967,12 +975,44 @@ public final class ProductionPlanningService implements PlanningService {
                     }
                 }
             } else if (feedback instanceof PinResourceRecipeFeedback prf) {
+                // Replace any competing session hard-pin that already produces the same resource.
+                int targetResId = model.universe().resourceIdOf(prf.resource());
+                if (targetResId >= 0) {
+                    rules.removeIf(r -> {
+                        if (!(r instanceof RecipeRule rr) || rr.strength() != RuleStrength.hardPin) {
+                            return false;
+                        }
+                        UniverseRecipe prev = model.universe().recipeByKey(rr.recipeKey());
+                        if (prev == null || prev.outputs().isEmpty()) {
+                            return false;
+                        }
+                        return prev.outputs().getFirst().resourceId() == targetResId;
+                    });
+                }
+                pinnedByRes.put(prf.resource(), prf.recipeKey());
                 rules.add(
-                    new RecipeRule("pin:" + prf.recipeKey().shortString(), GuidanceScope.session, RuleStrength.hardPin, prf.recipeKey())
+                    new RecipeRule(
+                        "pin:" + prf.recipeKey().shortString(),
+                        prf.persistToWorld() ? GuidanceScope.worldSave : GuidanceScope.session,
+                        RuleStrength.hardPin,
+                        prf.recipeKey()
+                    )
                 );
+                if (prf.persistToWorld()) {
+                    sharedBeliefStore.pinRecipe(
+                        prf.recipeKey(),
+                        BeliefProvenance.playerConfirmed,
+                        "Pinned recipe for " + prf.resource().displayId()
+                    );
+                }
             }
 
-            return new SessionState(List.copyOf(rules), Map.copyOf(stocks), Map.copyOf(facs));
+            return new SessionState(
+                List.copyOf(rules),
+                Map.copyOf(stocks),
+                Map.copyOf(facs),
+                Map.copyOf(pinnedByRes)
+            );
         }
 
         private void persistRulesToSharedBeliefs(List<GuidanceRule> rules) {
@@ -1020,6 +1060,20 @@ public final class ProductionPlanningService implements PlanningService {
                             );
                         }
                     });
+                } else if (r instanceof RecipeRule rr) {
+                    if (rr.strength() == RuleStrength.hardPin) {
+                        sharedBeliefStore.pinRecipe(
+                            rr.recipeKey(),
+                            BeliefProvenance.playerConfirmed,
+                            "Pinned recipe rule"
+                        );
+                    } else if (rr.strength() == RuleStrength.hardBan) {
+                        sharedBeliefStore.banRecipe(
+                            rr.recipeKey(),
+                            BeliefProvenance.playerConfirmed,
+                            "Banned recipe rule"
+                        );
+                    }
                 }
             }
         }

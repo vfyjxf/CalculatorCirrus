@@ -253,6 +253,7 @@ cirrus:
         auto_layout: 自动布局
         banner:
           budget_exceeded: 超出规划预算，未找到合成路线
+          compiling: 正在构建配方图…
           conflict: 规则冲突
           no_target: 尚未选择目标
           planning: 规划中…

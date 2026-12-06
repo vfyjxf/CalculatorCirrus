@@ -2620,7 +2620,11 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
             return CirrusLangs.Workbench.Flow.bannerNoTarget.get();
         }
         return switch (phase) {
+            case noGraph -> CirrusLangs.Workbench.Flow.bannerCompiling.get();
             case planning -> CirrusLangs.Workbench.Flow.bannerPlanning.get();
+            case idleNoTarget -> !snapshot.targets().isEmpty()
+                    ? CirrusLangs.Workbench.Flow.bannerPlanning.get()
+                    : CirrusLangs.Workbench.Flow.bannerNoTarget.get();
             case conflictInfeasible -> CirrusLangs.Workbench.Flow.bannerConflict.get();
             case unreachable -> CirrusLangs.Workbench.Flow.bannerUnreachable.get();
             case readyPareto,

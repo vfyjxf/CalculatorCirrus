@@ -61,6 +61,7 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
     public static final int bannerHeight = 18;
     public static final int bannerInset = 8;
 
+    private static final String keyBannerCompiling = "cirrus.ui.workbench.flow.banner.compiling";
     private static final String keyBannerPlanning = "cirrus.ui.workbench.flow.banner.planning";
     private static final String keyBannerNoTarget = "cirrus.ui.workbench.flow.banner.no_target";
     private static final String keyBannerConflict = "cirrus.ui.workbench.flow.banner.conflict";
@@ -257,8 +258,9 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
             return Component.empty();
         }
         return switch (phase) {
+            case noGraph -> Component.translatable(keyBannerCompiling);
             case planning -> Component.translatable(keyBannerPlanning);
-            case idleNoTarget, noGraph, closed -> Component.translatable(keyBannerNoTarget);
+            case idleNoTarget, closed -> Component.translatable(keyBannerNoTarget);
             case conflictInfeasible -> Component.translatable(keyBannerConflict);
             case unreachable -> Component.translatable(keyBannerUnreachable);
             case readyPareto, readyBudgetHit -> Component.empty();
@@ -270,10 +272,10 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
             return palette.textMuted();
         }
         return switch (phase) {
-            case planning -> palette.focusRing();
+            case noGraph, planning -> palette.focusRing();
             case conflictInfeasible -> palette.ruleHardBan();
             case unreachable -> palette.advisoryLastResort();
-            case idleNoTarget, noGraph, closed -> palette.textMuted();
+            case idleNoTarget, closed -> palette.textMuted();
             case readyPareto, readyBudgetHit -> palette.textMuted();
         };
     }
