@@ -13,6 +13,12 @@ import dev.vfyjxf.cirrus.planning.bridge.CirrusCatalogAdapter;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
 import dev.vfyjxf.cirrus.planning.engine.PlanningTraceRecorder;
 import dev.vfyjxf.cirrus.planning.governance.ModpackGovernanceRegistry;
+import dev.vfyjxf.cirrus.production.analytics.PlanTelemetryAnalytics;
+import dev.vfyjxf.cirrus.production.session.ProductionAnalyticsHub;
+import dev.vfyjxf.cirrus.production.session.ProductionRuntimeHost;
+import dev.vfyjxf.cirrus.production.session.ProductionSession;
+import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan;
+import dev.vfyjxf.cirrus.production.solver.ProductionQuery;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -118,6 +124,30 @@ public final class CirrusDiagnosticsCommands {
                                                     )
                                         )
                                         .executes(context -> printTraceStatus(context.getSource()))
+                            )
+                            .then(
+                                Commands.literal("production")
+                                        .then(
+                                            Commands.literal("audit")
+                                                    .executes(context -> printProductionAudit(context.getSource()))
+                                        )
+                                        .then(
+                                            Commands.literal("export")
+                                                    .executes(context -> exportProductionAnalytics(context.getSource()))
+                                        )
+                                        .then(
+                                            Commands.literal("solve")
+                                                    .then(
+                                                        Commands.argument("itemId", StringArgumentType.greedyString())
+                                                                .executes(
+                                                                    context -> solveProductionItem(
+                                                                        context.getSource(),
+                                                                        StringArgumentType.getString(context, "itemId")
+                                                                    )
+                                                                )
+                                                    )
+                                        )
+                                        .executes(context -> printProductionAudit(context.getSource()))
                             )
                 );
     }
@@ -348,5 +378,104 @@ public final class CirrusDiagnosticsCommands {
         } finally {
             PlanningTraceRecorder.setMode(prevMode);
         }
+    }
+
+    private static int printProductionAudit(CommandSourceStack source) {
+        ProductionRuntimeHost host = ProductionRuntimeHost.shared();
+        ProductionAnalyticsHub hub = host.currentAnalyticsHub();
+        if (hub == null) {
+            source.sendFailure(Component.literal("[Cirrus] Production v2 model is not published yet."));
+            return 0;
+        }
+        var audit = hub.packAudit();
+        var q = audit.quotient();
+        var t = audit.thermodynamics();
+        var w = audit.wormholes();
+        source.sendSuccess(
+            () -> Component.literal(
+                String.format(
+                    "[Cirrus Production] phase1=%.1fms | res=%d->%d classes | rec=%d->%d | anomalies=%d | salvage=%d | breeders=%d | wormholes=%d | beliefs=%d",
+                    audit.totalAnalysisMicros() / 1_000.0,
+                    q.rawResourceCount(),
+                    q.quotientClassCount(),
+                    q.rawRecipeCount(),
+                    q.quotientRecipeCount(),
+                    t.anomalyRecipeCount(),
+                    t.salvageRecipeCount(),
+                    t.mandatoryBreederSccCount(),
+                    w.detectedWormholes().size(),
+                    host.sharedBeliefStore().allEntries().size()
+                )
+            ),
+            false
+        );
+        return Command.SINGLE_SUCCESS;
+    }
+
+    private static int exportProductionAnalytics(CommandSourceStack source) {
+        ProductionRuntimeHost host = ProductionRuntimeHost.shared();
+        ProductionAnalyticsHub hub = host.currentAnalyticsHub();
+        if (hub == null) {
+            source.sendFailure(Component.literal("[Cirrus] Production v2 model is not published yet."));
+            return 0;
+        }
+        Path gameDir = FMLPaths.GAMEDIR.get();
+        Path outDir = gameDir == null ? Path.of("logs", "cirrus_traces") : gameDir.resolve("logs").resolve("cirrus_traces");
+        Path outPath = outDir.resolve("production_analytics.json");
+        try {
+            Files.createDirectories(outDir);
+            Files.writeString(
+                outPath,
+                hub.exportPrettyJson(host.sharedBeliefStore(), host.latestPlan()),
+                StandardCharsets.UTF_8
+            );
+            source.sendSuccess(
+                () -> Component.literal("[Cirrus Production] Exported analytics to " + outPath.toAbsolutePath()),
+                false
+            );
+            return Command.SINGLE_SUCCESS;
+        } catch (IOException e) {
+            source.sendFailure(Component.literal("[Cirrus Production] Export failed: " + e.getMessage()));
+            return 0;
+        }
+    }
+
+    private static int solveProductionItem(CommandSourceStack source, String rawId) {
+        ResourceLocation rl = ResourceLocation.tryParse(rawId.trim());
+        if (rl == null || !BuiltInRegistries.ITEM.containsKey(rl)) {
+            source.sendFailure(Component.literal("[Cirrus Production] Unknown item id: " + rawId));
+            return 0;
+        }
+        Item item = BuiltInRegistries.ITEM.get(rl);
+        if (item == Items.AIR) {
+            source.sendFailure(Component.literal("[Cirrus Production] Cannot solve minecraft:air"));
+            return 0;
+        }
+        ProductionRuntimeHost host = ProductionRuntimeHost.shared();
+        ProductionSession session = host.openSession();
+        if (session == null) {
+            source.sendFailure(Component.literal("[Cirrus Production] Model is not published yet."));
+            return 0;
+        }
+        ComponentStackKey key = ComponentStackKey.ofItem(item);
+        MaterializedProductionPlan plan = session.solve(ProductionQuery.transientCraft(key, 1L));
+        host.recordLatestPlan(plan);
+        PlanTelemetryAnalytics tel = PlanTelemetryAnalytics.build(plan);
+        source.sendSuccess(
+            () -> Component.literal(
+                String.format(
+                    "[Cirrus Production] %s | %s | %.1fms | steps=%d | newFac=%d | blockers=%d | consErr=%d",
+                    rl,
+                    tel.status(),
+                    tel.totalMicros() / 1_000.0,
+                    tel.transientStepCount(),
+                    tel.newFacilitiesToBuildCount(),
+                    tel.blockerDecisionCount(),
+                    tel.maxTransientError()
+                )
+            ),
+            false
+        );
+        return Command.SINGLE_SUCCESS;
     }
 }

@@ -11,7 +11,6 @@ import dev.vfyjxf.cirrus.api.recipe.projection.profile.ProjectionProfileStore;
 import dev.vfyjxf.cirrus.planning.core.cost.DefaultCostMetadataProvider;
 import dev.vfyjxf.cirrus.planning.core.human.LayeredHumanGuidanceStore;
 import dev.vfyjxf.cirrus.planning.engine.CirrusPlanningEngine;
-import dev.vfyjxf.cirrus.planning.engine.CirrusPlanningService;
 import dev.vfyjxf.cirrus.planning.engine.DecisionFork;
 import dev.vfyjxf.cirrus.planning.engine.PlanOutcome;
 import dev.vfyjxf.cirrus.planning.engine.PlanningQuery;
@@ -23,7 +22,11 @@ import dev.vfyjxf.cirrus.planning.graph.purify.RecipeGraphPurifier;
 import dev.vfyjxf.cirrus.planning.world.PlanningInventoryView;
 import dev.vfyjxf.cirrus.planning.world.WorldPlanningProfile;
 import dev.vfyjxf.cirrus.planning.world.WorldPlanningProfileStore;
+import dev.vfyjxf.cirrus.production.algebra.AnalyzedProductionModel;
+import dev.vfyjxf.cirrus.production.session.ProductionPlanningService;
+import dev.vfyjxf.cirrus.production.session.ProductionRuntimeHost;
 import dev.vfyjxf.cirrus.recipe.RecipeApiImpl;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.entity.player.Player;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
@@ -272,7 +275,9 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
             CirrusCatalogAdapter.CapturedCatalog captured = capturedOpt.get();
             long tPurifyStart = System.nanoTime();
             RawRecipeGraph layer0 = RawRecipeGraph.fromCatalog(captured.snapshot(), captured.policy());
+            long tLayer0Done = System.nanoTime();
             PurifiedRecipeGraph purifiedGraph = graphPurifier.run(layer0);
+            long tPurifyDone = System.nanoTime();
             CompiledRecipeGraph graph = PurifiedCompiledGraphView.of(purifiedGraph, captured.policy());
             long tCompileDone = System.nanoTime();
             if (isSuperseded(gen, plan.attachEpoch())) {
@@ -280,12 +285,14 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
                 return;
             }
             long version = publishedVersionCounter.incrementAndGet();
-            PlanningService service = new CirrusPlanningService(
-                purifiedGraph,
-                graph,
-                activeProfileStore(),
-                guidanceStore,
-                machinePersistenceListener
+            ProductionRuntimeHost productionHost = ProductionRuntimeHost.shared();
+            AnalyzedProductionModel productionModel = productionHost.publishFromCatalog(
+                captured.snapshot(),
+                (MinecraftServer) null
+            );
+            PlanningService service = new ProductionPlanningService(
+                productionModel,
+                productionHost.sharedBeliefStore()
             );
             PlanningContextFactory factory = new PlanningContextFactory(graph);
             PublishedSnapshot snapshot = new PublishedSnapshot(
@@ -305,13 +312,17 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
             published.set(snapshot);
             long elapsedMs = (System.nanoTime() - t0) / 1_000_000L;
             long captureMs = (tPurifyStart - t0) / 1_000_000L;
-            long purifyMs = (tCompileDone - tPurifyStart) / 1_000_000L;
+            long layer0Ms = (tLayer0Done - tPurifyStart) / 1_000_000L;
+            long purifyMs = (tPurifyDone - tLayer0Done) / 1_000_000L;
+            long viewMs = (tCompileDone - tPurifyDone) / 1_000_000L;
             logger.info(
-                "Published purified planner graph v{} in {} ms (capture={} ms, layer1Purify={} ms, mainLogical={}, branches={}, quarantined={})",
+                "Published purified planner graph v{} in {} ms (capture={} ms, layer0={} ms, layer1Purify={} ms, view={} ms, mainLogical={}, branches={}, quarantined={})",
                 version,
                 elapsedMs,
                 captureMs,
+                layer0Ms,
                 purifyMs,
+                viewMs,
                 purifiedGraph.mainRecipes().size(),
                 purifiedGraph.auditReport().mainBranchCount(),
                 purifiedGraph.auditReport().totalQuarantined()

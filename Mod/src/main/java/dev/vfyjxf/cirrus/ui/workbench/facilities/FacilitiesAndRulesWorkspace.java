@@ -75,7 +75,8 @@ public class FacilitiesAndRulesWorkspace extends CompositeWidget<Widget> {
             CirrusLangs.Workbench.Facilities.autoRecipes
         ),
         optIn(CirrusLangs.Workbench.Facilities.optIn),
-        rules(CirrusLangs.Workbench.Facilities.rules);
+        rules(CirrusLangs.Workbench.Facilities.rules),
+        scan(LangEntry.of("cirrus.ui.workbench.facilities.scan_confirm"));
 
         private final LangEntry label;
 
@@ -228,6 +229,7 @@ public class FacilitiesAndRulesWorkspace extends CompositeWidget<Widget> {
             case recipes -> new AutomatedRecipesPanel(host, palette);
             case optIn -> new OptInSystemsPanel(host, palette);
             case rules -> new GuidanceRulesStudioPanel(host, palette);
+            case scan -> new ScanConfirmPanel(host, palette);
         };
     }
 

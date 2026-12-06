@@ -6,6 +6,7 @@ import dev.vfyjxf.cirrus.production.belief.ProductionBeliefStore;
 import dev.vfyjxf.cirrus.production.runtime.RuntimeLootTruthExtractor;
 import dev.vfyjxf.cirrus.production.runtime.RuntimeScanCollector;
 import dev.vfyjxf.cirrus.production.runtime.RuntimeUniverseAdapter;
+import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan;
 import dev.vfyjxf.cirrus.production.solver.PureJavaMipBackend;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse;
 import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot;
@@ -29,6 +30,8 @@ public final class ProductionRuntimeHost {
     private final RuntimeScanCollector scanCollector = new RuntimeScanCollector();
     private final ProductionBeliefStore sharedBeliefStore = new ProductionBeliefStore();
     private final AtomicReference<@Nullable AnalyzedProductionModel> publishedModel = new AtomicReference<>();
+    private final AtomicReference<@Nullable ProductionAnalyticsHub> publishedAnalytics = new AtomicReference<>();
+    private final AtomicReference<@Nullable MaterializedProductionPlan> latestPlan = new AtomicReference<>();
 
     public static ProductionRuntimeHost shared() {
         return sharedInstance;
@@ -51,16 +54,30 @@ public final class ProductionRuntimeHost {
         Objects.requireNonNull(worldTruth, "worldTruth");
         RecipeUniverse universe = universeAdapter.adapt(catalogSnapshot, worldTruth);
         AnalyzedProductionModel model = AnalyzedProductionModel.analyze(universe);
-        publishedModel.set(model);
+        publishModel(model);
         return model;
     }
 
     public void publishModel(AnalyzedProductionModel model) {
-        publishedModel.set(Objects.requireNonNull(model, "model"));
+        AnalyzedProductionModel nonNull = Objects.requireNonNull(model, "model");
+        publishedModel.set(nonNull);
+        publishedAnalytics.set(new ProductionAnalyticsHub(nonNull));
     }
 
     public @Nullable AnalyzedProductionModel currentModel() {
         return publishedModel.get();
+    }
+
+    public @Nullable ProductionAnalyticsHub currentAnalyticsHub() {
+        return publishedAnalytics.get();
+    }
+
+    public void recordLatestPlan(@Nullable MaterializedProductionPlan plan) {
+        latestPlan.set(plan);
+    }
+
+    public @Nullable MaterializedProductionPlan latestPlan() {
+        return latestPlan.get();
     }
 
     public ProductionBeliefStore sharedBeliefStore() {

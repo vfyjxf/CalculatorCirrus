@@ -2,6 +2,7 @@ package dev.vfyjxf.cirrus.ui.workbench.settings;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.api.planning.graph.GraphCompilationStats;
 import dev.vfyjxf.cirrus.api.recipe.execution.ExecutionObservedStockPolicy;
@@ -12,6 +13,7 @@ import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
 import dev.vfyjxf.cirrus.planning.world.StrategyConfig.StrategyPreset;
 import dev.vfyjxf.cirrus.planning.world.WorldPlanningProfile;
 import dev.vfyjxf.cirrus.planning.world.WorldPlanningProfileStore;
+import dev.vfyjxf.cirrus.production.session.ProductionRuntimeHost;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusThemeTextures;
@@ -28,6 +30,7 @@ import dev.vfyjxf.cirrus.ui.widget.toggle.sw.Slide;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellContext;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeProfiles;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
+import dev.vfyjxf.cirrus.ui.workbench.production.ProductionAnalyticsPanelWidget;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagEdgeStyle;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagLayoutMode;
 import dev.vfyjxf.cloudlib.api.ui.base.CompositeWidget;
@@ -548,7 +551,23 @@ public class SettingsAndDiagnosticsWorkspace extends CompositeWidget<Widget> {
             )
         );
         diagnostics.addContent(actions);
+
+        CirrusSectionWidget analyticsSection = column.section(le("production_analytics"));
+        analyticsSection.addContent(
+            new ProductionAnalyticsPanelWidget(
+                ProductionRuntimeHost.shared(),
+                palette,
+                host::toast,
+                this::exportProductionAnalyticsJson
+            )
+        );
         return column;
+    }
+
+    private void exportProductionAnalyticsJson(String json) {
+        JsonElement parsed = JsonParser.parseString(json);
+        SettingsHost.Transfer transfer = host.writeDiagnostics("cirrus_production_analytics.json", parsed);
+        host.toast(transfer.message());
     }
 
     private void recompile() {
