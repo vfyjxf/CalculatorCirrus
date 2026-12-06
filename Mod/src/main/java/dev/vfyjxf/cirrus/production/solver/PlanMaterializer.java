@@ -13,11 +13,13 @@ import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientPoolHub;
 import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientRecipe;
 import dev.vfyjxf.cirrus.production.belief.ProductionBeliefSnapshot;
 import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan.ConservationAudit;
+import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan.MaterializedCycleLoop;
 import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan.SteadyMachineRequirement;
 import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan.SteadyStateStep;
 import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan.TransientStep;
 import dev.vfyjxf.cirrus.production.solver.SolvedFlowResult.BranchKey;
 import dev.vfyjxf.cirrus.production.solver.SolvedFlowResult.HubTransferKey;
+import dev.vfyjxf.cirrus.production.solver.SolvedFlowResult.WorkingCapitalCycle;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.CandidatePool;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ConsumedInputSlot;
@@ -124,6 +126,7 @@ public final class PlanMaterializer {
         Map<ComponentStackKey, Long> assumedResources = new LinkedHashMap<>();
         Map<ComponentStackKey, Long> transientSurplus = new LinkedHashMap<>();
         List<ComponentStackKey> newFacilitiesToBuild = new ArrayList<>();
+        List<MaterializedCycleLoop> cycleLoops = new ArrayList<>();
 
         if (query.hasTransient()) {
             materializeTransientLayer(
@@ -138,7 +141,8 @@ public final class PlanMaterializer {
                 worldAcquired,
                 assumedResources,
                 transientSurplus,
-                newFacilitiesToBuild
+                newFacilitiesToBuild,
+                cycleLoops
             );
         }
 
@@ -175,7 +179,8 @@ public final class PlanMaterializer {
             flow.blockerDecisions(),
             audit,
             flow.telemetry(),
-            flow.detail()
+            flow.detail(),
+            cycleLoops
         );
     }
 
@@ -354,18 +359,41 @@ public final class PlanMaterializer {
         Map<ComponentStackKey, Long> worldAcquired,
         Map<ComponentStackKey, Long> assumedResources,
         Map<ComponentStackKey, Long> transientSurplus,
-        List<ComponentStackKey> newFacilitiesToBuild
+        List<ComponentStackKey> newFacilitiesToBuild,
+        List<MaterializedCycleLoop> cycleLoops
     ) {
         // 1. Collect total quotient-class lattice demands (query + unowned transient facilities + coupled machines).
         Int2LongOpenHashMap needLattice = new Int2LongOpenHashMap();
+        IntOpenHashSet directQueryClasses = new IntOpenHashSet(query.transientDemands().size() * 2 + 2);
         for (Map.Entry<ComponentStackKey, Long> e : query.transientDemands().entrySet()) {
             int resId = universe.resourceIdOf(e.getKey());
             if (resId < 0) {
                 continue;
             }
             int cid = graph.classIdOfResource(resId);
+            directQueryClasses.add(cid);
             long lat = Math.multiplyExact(e.getValue(), graph.latticeMultiplierOfResource(resId));
             needLattice.addTo(cid, lat);
+        }
+
+        // Budget retained working-capital seeds for non-amplifying cycle carriers (e.g. catalyst / acid seeds)
+        // and track amplifying cycle seed classes so external bootstrap recipes always run >= seedLattice!
+        Int2LongOpenHashMap ampSeedMinByClass = new Int2LongOpenHashMap();
+        Set<BranchKey> allCycleBranches = new LinkedHashSet<>();
+        for (WorkingCapitalCycle wc : flow.workingCapitalCycles()) {
+            allCycleBranches.addAll(wc.orderedBranches());
+            for (Map.Entry<Integer, Long> se : wc.seedLatticeByClass().entrySet()) {
+                int sc = se.getKey();
+                long seedLat = se.getValue();
+                if (seedLat <= 0L) {
+                    continue;
+                }
+                if (wc.amplifyingClasses().contains(sc)) {
+                    ampSeedMinByClass.merge(sc, seedLat, Math::max);
+                } else if (!directQueryClasses.contains(sc)) {
+                    needLattice.addTo(sc, seedLat);
+                }
+            }
         }
 
         // Identify facility classes genuinely referenced by at least one material active transient branch
@@ -498,8 +526,10 @@ public final class PlanMaterializer {
                 double lpProdLattice = 0.0;
                 if (prods != null) {
                     for (BranchKey bk : prods) {
-                        lpProdLattice += flow.transientBranchBatches().getOrDefault(bk, 0.0)
-                                * outputLatticeOf(graph, bk.quotientRecipeId(), cid);
+                        long effOut = netEffectiveOutputLatticeOf(graph, bk.quotientRecipeId(), cid);
+                        if (effOut > 0L) {
+                            lpProdLattice += flow.transientBranchBatches().getOrDefault(bk, 0.0) * effOut;
+                        }
                     }
                 }
                 double lpWorldLattice = lpWorld * scale;
@@ -511,22 +541,75 @@ public final class PlanMaterializer {
                             ? (long) Math.ceil((double) deficit * (lpProdLattice / totalLpSupply))
                             : deficit;
                     long remainingProdTarget = Math.min(deficit, Math.max(1L, prodTarget));
-                    // Distribute across active producers proportionally to LP contribution.
+                    // For amplifying working-capital seed classes (e.g. self_amp_gem), guarantee external
+                    // non-cycle bootstrap producers supply at least the required initial seed before cycle loops.
+                    long ampSeedMin = ampSeedMinByClass.getOrDefault(cid, 0L);
+                    if (ampSeedMin > 0L && stockUsedLattice.get(cid) < ampSeedMin) {
+                        long extProducedSoFar = 0L;
+                        for (BranchKey bk : prods) {
+                            if (!allCycleBranches.contains(bk)) {
+                                extProducedSoFar += Math.multiplyExact(
+                                    intBatches.getOrDefault(bk, 0L),
+                                    outputLatticeOf(graph, bk.quotientRecipeId(), cid)
+                                );
+                            }
+                        }
+                        long seedShortfall = ampSeedMin - stockUsedLattice.get(cid) - extProducedSoFar;
+                        if (seedShortfall > 0L) {
+                            for (BranchKey bk : prods) {
+                                if (allCycleBranches.contains(bk) || seedShortfall <= 0L) {
+                                    continue;
+                                }
+                                long perBatchOut = outputLatticeOf(graph, bk.quotientRecipeId(), cid);
+                                if (perBatchOut <= 0L) {
+                                    continue;
+                                }
+                                long addBatches = Math.ceilDiv(seedShortfall, perBatchOut);
+                                intBatches.merge(bk, addBatches, Math::addExact);
+                                applyBatchEffects(
+                                    graph,
+                                    bk,
+                                    addBatches,
+                                    hubWeights,
+                                    chosenHubMemberByBranchHub,
+                                    producedLattice,
+                                    needLattice
+                                );
+                                long gained = Math.multiplyExact(addBatches, perBatchOut);
+                                seedShortfall -= Math.min(seedShortfall, gained);
+                                remainingProdTarget -= Math.min(remainingProdTarget, gained);
+                                anyChange = true;
+                            }
+                        }
+                    }
+                    // Distribute remaining target across active producers proportionally to remaining LP net contribution.
+                    double remLpNetSum = 0.0;
+                    for (BranchKey bk : prods) {
+                        long effPerBatch = netEffectiveOutputLatticeOf(graph, bk.quotientRecipeId(), cid);
+                        if (effPerBatch > 0L) {
+                            double remB = Math.max(0.0, flow.transientBranchBatches().getOrDefault(bk, 0.0) - intBatches.getOrDefault(bk, 0L));
+                            remLpNetSum += remB * (double) effPerBatch;
+                        }
+                    }
+                    boolean useRemLp = remLpNetSum > 1e-9;
+                    double denomLp = useRemLp ? remLpNetSum : lpProdLattice;
+                    long baseTarget = remainingProdTarget;
                     for (int pi = 0; pi < prods.size() && remainingProdTarget > 0L; pi++) {
                         BranchKey bk = prods.get(pi);
-                        long perBatchOut = outputLatticeOf(graph, bk.quotientRecipeId(), cid);
-                        if (perBatchOut <= 0L) {
+                        long effPerBatch = netEffectiveOutputLatticeOf(graph, bk.quotientRecipeId(), cid);
+                        if (effPerBatch <= 0L) {
                             continue;
                         }
-                        double shareFrac = (flow.transientBranchBatches().getOrDefault(bk, 0.0) * (double) perBatchOut)
-                                / lpProdLattice;
+                        double lpB = flow.transientBranchBatches().getOrDefault(bk, 0.0);
+                        double weightB = useRemLp ? Math.max(0.0, lpB - intBatches.getOrDefault(bk, 0L)) : lpB;
+                        double shareFrac = (weightB * (double) effPerBatch) / denomLp;
                         long share = (pi == prods.size() - 1)
                                 ? remainingProdTarget
-                                : Math.min(remainingProdTarget, Math.max(0L, Math.round((double) prodTarget * shareFrac)));
+                                : Math.min(remainingProdTarget, Math.max(0L, Math.round((double) baseTarget * shareFrac)));
                         if (share <= 0L) {
                             continue;
                         }
-                        long addBatches = Math.ceilDiv(share, perBatchOut);
+                        long addBatches = Math.ceilDiv(share, effPerBatch);
                         intBatches.merge(bk, addBatches, Math::addExact);
                         applyBatchEffects(
                             graph,
@@ -537,7 +620,7 @@ public final class PlanMaterializer {
                             producedLattice,
                             needLattice
                         );
-                        remainingProdTarget -= Math.min(remainingProdTarget, Math.multiplyExact(addBatches, perBatchOut));
+                        remainingProdTarget -= Math.min(remainingProdTarget, Math.multiplyExact(addBatches, effPerBatch));
                         anyChange = true;
                     }
                     // Recompute residual deficit after integer batch rounding.
@@ -549,12 +632,20 @@ public final class PlanMaterializer {
                 }
 
                 if (deficit > 0L) {
-                    if (lpAssume > 1e-9 && lpWorld <= 1e-9) {
-                        assumedLattice.addTo(cid, deficit);
-                    } else {
-                        worldLattice.addTo(cid, deficit);
+                    boolean canDeferToNextCraftSweep = sweep < maxRoundingSweeps - 1
+                            && prods != null
+                            && !prods.isEmpty()
+                            && lpProdLattice > 1e-9
+                            && lpWorld <= 1e-9
+                            && lpAssume <= 1e-9;
+                    if (!canDeferToNextCraftSweep) {
+                        if (lpAssume > 1e-9 && lpWorld <= 1e-9) {
+                            assumedLattice.addTo(cid, deficit);
+                        } else {
+                            worldLattice.addTo(cid, deficit);
+                        }
+                        anyChange = true;
                     }
-                    anyChange = true;
                 }
             }
             if (!anyChange) {
@@ -577,6 +668,7 @@ public final class PlanMaterializer {
 
         // Emit concrete TransientSteps in forward topological order (raw -> intermediates -> targets).
         List<BranchKey> orderedBranches = orderBranchesForward(graph, intBatches.keySet(), topoOrder);
+        Map<BranchKey, Integer> stepIdxByBranch = new HashMap<>(orderedBranches.size() * 2 + 4);
         for (BranchKey bk : orderedBranches) {
             long batches = intBatches.getOrDefault(bk, 0L);
             if (batches <= 0L) {
@@ -635,9 +727,57 @@ public final class PlanMaterializer {
                     reqCats.add(universe.resourceOf(graph.classOf(cc).canonicalResourceId()));
                 }
             }
+            stepIdxByBranch.put(bk, transientSteps.size());
             transientSteps.add(
                 new TransientStep(br.key(), br.systemId(), batches, inMap, outMap, reqMach, reqCats, false)
             );
+        }
+
+        // Preserve concrete materialized working-capital cycle loops (in Petri-Net causal firing order).
+        for (WorkingCapitalCycle wc : flow.workingCapitalCycles()) {
+            List<Integer> stepIndices = new ArrayList<>(wc.orderedBranches().size());
+            boolean complete = !wc.orderedBranches().isEmpty();
+            for (BranchKey bk : wc.orderedBranches()) {
+                Integer idx = stepIdxByBranch.get(bk);
+                if (idx == null) {
+                    complete = false;
+                    break;
+                }
+                stepIndices.add(idx);
+            }
+            if (!complete) {
+                continue;
+            }
+            Map<ComponentStackKey, Long> concreteSeeds = new LinkedHashMap<>(wc.seedLatticeByClass().size() * 2);
+            for (Map.Entry<Integer, Long> se : wc.seedLatticeByClass().entrySet()) {
+                int sc = se.getKey();
+                long seedLat = se.getValue();
+                if (seedLat <= 0L) {
+                    continue;
+                }
+                int chosenResId = -1;
+                for (int sIdx : stepIndices) {
+                    for (ComponentStackKey inKey : transientSteps.get(sIdx).inputs().keySet()) {
+                        int rid = universe.resourceIdOf(inKey);
+                        if (rid >= 0 && graph.classIdOfResource(rid) == sc) {
+                            chosenResId = rid;
+                            break;
+                        }
+                    }
+                    if (chosenResId >= 0) {
+                        break;
+                    }
+                }
+                if (chosenResId < 0) {
+                    chosenResId = graph.classOf(sc).canonicalResourceId();
+                }
+                long mult = Math.max(1L, graph.latticeMultiplierOfResource(chosenResId));
+                long concreteAmt = Math.max(1L, Math.ceilDiv(seedLat, mult));
+                concreteSeeds.merge(universe.resourceOf(chosenResId), concreteAmt, Math::addExact);
+            }
+            if (!concreteSeeds.isEmpty()) {
+                cycleLoops.add(new MaterializedCycleLoop(stepIndices, concreteSeeds));
+            }
         }
 
         // 3. Apply concrete owned stock and expand intra-class quotient conversions (exact conservation!).
@@ -1010,6 +1150,22 @@ public final class PlanMaterializer {
                 needLattice.addTo(chosenClass, needLat);
             }
         }
+    }
+
+    private static long netEffectiveOutputLatticeOf(QuotientGraph graph, int qRecId, int targetClass) {
+        long grossOut = outputLatticeOf(graph, qRecId, targetClass);
+        if (grossOut <= 0L) {
+            return 0L;
+        }
+        QuotientRecipe qr = graph.recipeOf(qRecId);
+        long selfIn = 0L;
+        for (QuotientInputSlot slot : qr.inputs()) {
+            QuotientPoolHub hub = graph.poolHubOf(slot.hubId());
+            if (hub.isSingleton() && hub.memberClassIdsUnsafe()[0] == targetClass) {
+                selfIn += Math.multiplyExact(slot.amount(), hub.memberUnitAmountsUnsafe()[0]);
+            }
+        }
+        return selfIn > 0L && grossOut > selfIn ? grossOut - selfIn : grossOut;
     }
 
     private static long outputLatticeOf(QuotientGraph graph, int qRecId, int targetClass) {

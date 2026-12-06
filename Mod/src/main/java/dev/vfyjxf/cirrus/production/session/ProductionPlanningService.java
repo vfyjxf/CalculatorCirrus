@@ -29,12 +29,14 @@ import dev.vfyjxf.cirrus.api.planning.human.RejectStepFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.ResourceRule;
 import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
 import dev.vfyjxf.cirrus.api.planning.human.SystemRule;
+import dev.vfyjxf.cirrus.api.planning.model.CompiledCycleMacroKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.StockLedger;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.planning.plan.AcquireStep;
 import dev.vfyjxf.cirrus.api.planning.plan.ByproductEntry;
 import dev.vfyjxf.cirrus.api.planning.plan.CraftStep;
+import dev.vfyjxf.cirrus.api.planning.plan.CycleLoopStep;
 import dev.vfyjxf.cirrus.api.planning.plan.PlanStep;
 import dev.vfyjxf.cirrus.api.planning.plan.PreparationSummary;
 import dev.vfyjxf.cirrus.api.planning.plan.ProductionPlan;
@@ -57,6 +59,7 @@ import dev.vfyjxf.cirrus.production.solver.BeliefReachabilityIndex;
 import dev.vfyjxf.cirrus.production.solver.BlockerDecision;
 import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan;
 import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan.ConservationAudit;
+import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan.MaterializedCycleLoop;
 import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan.TransientStep;
 import dev.vfyjxf.cirrus.production.solver.PlanMaterializer;
 import dev.vfyjxf.cirrus.production.solver.ProductionQuery;
@@ -529,10 +532,51 @@ public final class ProductionPlanningService implements PlanningService {
 
         RecipeUniverse universe = model.universe();
         List<TransientStep> tSteps = plan.transientSteps();
+        // Identify materialized working-capital cycle loops that will be folded into native CycleLoopSteps.
+        List<MaterializedCycleLoop> validLoops = new ArrayList<>(plan.cycleLoops().size());
+        Map<Integer, Integer> loopIdxByTransientIdx = new HashMap<>();
+        for (MaterializedCycleLoop mcl : plan.cycleLoops()) {
+            List<Integer> idxs = mcl.transientStepIndices();
+            if (idxs.isEmpty() || mcl.workingSeedAmounts().isEmpty()) {
+                continue;
+            }
+            boolean usable = true;
+            for (int si : idxs) {
+                if (si < 0 || si >= tSteps.size() || loopIdxByTransientIdx.containsKey(si)) {
+                    usable = false;
+                    break;
+                }
+            }
+            if (!usable) {
+                continue;
+            }
+            if (idxs.size() == 1) {
+                TransientStep only = tSteps.get(idxs.getFirst());
+                boolean selfCyclic = false;
+                for (ComponentStackKey inKey : only.inputs().keySet()) {
+                    if (only.outputs().containsKey(inKey)) {
+                        selfCyclic = true;
+                        break;
+                    }
+                }
+                if (!selfCyclic) {
+                    continue;
+                }
+            }
+            int lIdx = validLoops.size();
+            validLoops.add(mcl);
+            for (int si : idxs) {
+                loopIdxByTransientIdx.put(si, lIdx);
+            }
+        }
+
         String[] craftStepIds = new String[tSteps.size()];
         for (int i = 0; i < tSteps.size(); i++) {
             String stepId = "craft_" + i;
             craftStepIds[i] = stepId;
+            if (loopIdxByTransientIdx.containsKey(i)) {
+                continue;
+            }
             TransientStep ts = tSteps.get(i);
             UniverseRecipe ur = universe.recipeByKey(ts.recipeKey());
             Set<ComponentStackKey> pureContainerReturns = null;
@@ -553,6 +597,45 @@ public final class ProductionPlanningService implements PlanningService {
                 } else {
                     craftProducersByRes.computeIfAbsent(outKey, k -> new ArrayList<>(2)).add(stepId);
                     primaryProducerByRes.put(outKey, stepId);
+                }
+            }
+        }
+
+        // Pre-compute loop IDs & net per-iteration deltas so downstream CraftSteps and ProvisionMachineSteps
+        // wire cleanly to CycleLoopStep outputs.
+        String[] loopStepIds = new String[validLoops.size()];
+        long[] loopIterations = new long[validLoops.size()];
+        @SuppressWarnings("unchecked")
+        Map<ComponentStackKey, Long>[] loopNetDeltas = new Map[validLoops.size()];
+        for (int li = 0; li < validLoops.size(); li++) {
+            MaterializedCycleLoop mcl = validLoops.get(li);
+            String loopId = "loop_" + li;
+            loopStepIds[li] = loopId;
+            long iters = 0L;
+            for (int si : mcl.transientStepIndices()) {
+                long b = tSteps.get(si).batches();
+                iters = iters == 0L ? b : gcdLong(iters, b);
+            }
+            if (iters <= 0L) {
+                iters = 1L;
+            }
+            loopIterations[li] = iters;
+            Map<ComponentStackKey, Long> delta = new LinkedHashMap<>();
+            for (int si : mcl.transientStepIndices()) {
+                TransientStep ts = tSteps.get(si);
+                for (Map.Entry<ComponentStackKey, Long> inE : ts.inputs().entrySet()) {
+                    delta.merge(inE.getKey(), -(inE.getValue() / iters), Math::addExact);
+                }
+                for (Map.Entry<ComponentStackKey, Long> outE : ts.outputs().entrySet()) {
+                    delta.merge(outE.getKey(), outE.getValue() / iters, Math::addExact);
+                }
+            }
+            delta.entrySet().removeIf(e -> e.getValue() == 0L);
+            loopNetDeltas[li] = delta;
+            for (Map.Entry<ComponentStackKey, Long> de : delta.entrySet()) {
+                if (de.getValue() > 0L) {
+                    craftProducersByRes.computeIfAbsent(de.getKey(), k -> new ArrayList<>(2)).add(loopId);
+                    primaryProducerByRes.put(de.getKey(), loopId);
                 }
             }
         }
@@ -594,6 +677,9 @@ public final class ProductionPlanningService implements PlanningService {
         }
         List<CraftStep> craftSteps = new ArrayList<>(tSteps.size());
         for (int i = 0; i < tSteps.size(); i++) {
+            if (loopIdxByTransientIdx.containsKey(i)) {
+                continue;
+            }
             TransientStep ts = tSteps.get(i);
             String stepId = craftStepIds[i];
             Set<String> deps = new LinkedHashSet<>();
@@ -695,6 +781,135 @@ public final class ProductionPlanningService implements PlanningService {
             recipeByStepId.put(stepId, ts.recipeKey());
         }
 
+        // Build native CycleLoopSteps for every folded working-capital cycle (in exact Petri-Net firing order).
+        List<CycleLoopStep> cycleLoopSteps = new ArrayList<>(validLoops.size());
+        for (int li = 0; li < validLoops.size(); li++) {
+            MaterializedCycleLoop mcl = validLoops.get(li);
+            String loopId = loopStepIds[li];
+            long iters = loopIterations[li];
+            Map<ComponentStackKey, Long> netDelta = loopNetDeltas[li];
+            List<Integer> idxs = mcl.transientStepIndices();
+
+            List<CraftStep> template = new ArrayList<>(idxs.size());
+            Set<String> loopDeps = new LinkedHashSet<>();
+            double totalCraftOps = 0.0;
+            double totalWaitSec = 0.0;
+            StringBuilder macroSig = new StringBuilder("cycle_");
+            for (int ti = 0; ti < idxs.size(); ti++) {
+                int si = idxs.get(ti);
+                TransientStep ts = tSteps.get(si);
+                UniverseRecipe ur = universe.recipeByKey(ts.recipeKey());
+                long perIterBatches = Math.max(1L, ts.batches() / iters);
+                Map<Integer, SlotBinding> slotBindings = buildSlotBindings(ur, universe, ts.inputs().keySet());
+                Map<Integer, ComponentStackKey> catalystBindings = buildCatalystBindings(
+                    ur,
+                    universe,
+                    ts.requiredCatalysts(),
+                    facProvisionStepByKey
+                );
+                for (ComponentStackKey catKey : catalystBindings.values()) {
+                    String catProv = facProvisionStepByKey.get(catKey);
+                    if (catProv != null) {
+                        loopDeps.add(catProv);
+                    } else {
+                        String catProd = primaryProducerByRes.get(catKey);
+                        if (catProd != null && !catProd.equals(loopId)) {
+                            loopDeps.add(catProd);
+                        }
+                    }
+                }
+                for (ComponentStackKey catKey : ts.requiredCatalysts()) {
+                    String catProv = facProvisionStepByKey.get(catKey);
+                    if (catProv != null) {
+                        loopDeps.add(catProv);
+                    }
+                }
+                Optional<MachineEntry> chosenMachine = Optional.empty();
+                if (ts.requiredMachine() != null) {
+                    ComponentStackKey machKey = ts.requiredMachine();
+                    chosenMachine = Optional.of(MachineEntry.fromKey(machKey));
+                    String facProv = facProvisionStepByKey.get(machKey);
+                    if (facProv != null) {
+                        loopDeps.add(facProv);
+                    } else {
+                        String facProd = primaryProducerByRes.get(machKey);
+                        if (facProd != null && !facProd.equals(loopId)) {
+                            loopDeps.add(facProd);
+                        }
+                    }
+                }
+                double innerWait = (ur != null && ur.durationTicks() > 0L)
+                        ? (ur.durationTicks() * (double) perIterBatches) / 20.0
+                        : 0.0;
+                totalCraftOps += (double) perIterBatches * iters;
+                totalWaitSec += innerWait * iters;
+                template.add(
+                    new CraftStep(
+                        loopId + "_t" + ti,
+                        List.of(),
+                        ts.recipeKey(),
+                        perIterBatches,
+                        chosenMachine,
+                        false,
+                        slotBindings,
+                        catalystBindings,
+                        new CostVector(1.0, 0.0, innerWait, 0.0, 0.0, 1.0)
+                    )
+                );
+                if (ti > 0) {
+                    macroSig.append('|');
+                }
+                macroSig.append(ts.recipeKey().explicitRecipeId().map(Object::toString).orElse(ts.recipeKey().systemId().toString()));
+            }
+            // Wire external bootstrap seed producers (e.g. craft_self_amp_bootstrap / craft_cat5_seed_bootstrap / acid seeds)
+            // and external net-negative feed producers into loopDeps!
+            for (ComponentStackKey seedKey : mcl.workingSeedAmounts().keySet()) {
+                List<String> cProds = craftProducersByRes.get(seedKey);
+                if (cProds != null) {
+                    for (String p : cProds) {
+                        if (!p.equals(loopId)) {
+                            loopDeps.add(p);
+                        }
+                    }
+                }
+                List<String> aProds = acquireProducersByRes.get(seedKey);
+                if (aProds != null) {
+                    loopDeps.addAll(aProds);
+                }
+            }
+            for (Map.Entry<ComponentStackKey, Long> de : netDelta.entrySet()) {
+                if (de.getValue() < 0L) {
+                    List<String> cProds = craftProducersByRes.get(de.getKey());
+                    if (cProds != null) {
+                        for (String p : cProds) {
+                            if (!p.equals(loopId)) {
+                                loopDeps.add(p);
+                            }
+                        }
+                    }
+                    List<String> aProds = acquireProducersByRes.get(de.getKey());
+                    if (aProds != null) {
+                        loopDeps.addAll(aProds);
+                    }
+                }
+            }
+            cycleLoopSteps.add(
+                new CycleLoopStep(
+                    loopId,
+                    List.copyOf(loopDeps),
+                    new CompiledCycleMacroKey(macroSig.toString()),
+                    iters,
+                    mcl.workingSeedAmounts(),
+                    template,
+                    netDelta,
+                    new CostVector(Math.max(1.0, totalCraftOps), 0.0, totalWaitSec, 0.0, 0.0, Math.max(1.0, totalCraftOps))
+                )
+            );
+            if (!template.isEmpty()) {
+                recipeByStepId.put(loopId, template.getFirst().recipeKey());
+            }
+        }
+
         // Target-presence invariant: every requested target resource MUST be visibly represented
         // in the emitted DAG steps (if a target was 100% satisfied directly from ownedStockUsed
         // without any CraftStep or AcquireStep, surface an explicit baseSupply AcquireStep for it).
@@ -721,10 +936,13 @@ public final class ProductionPlanningService implements PlanningService {
             }
         }
 
-        List<PlanStep> rawSteps = new ArrayList<>(acquireSteps.size() + provisionSteps.size() + craftSteps.size());
+        List<PlanStep> rawSteps = new ArrayList<>(
+            acquireSteps.size() + provisionSteps.size() + craftSteps.size() + cycleLoopSteps.size()
+        );
         rawSteps.addAll(acquireSteps);
         rawSteps.addAll(provisionSteps);
         rawSteps.addAll(craftSteps);
+        rawSteps.addAll(cycleLoopSteps);
         List<PlanStep> steps = orderPlanStepsTopologically(rawSteps);
 
         // Verify every requested target appears in the final emitted step list before declaring success!
@@ -826,6 +1044,10 @@ public final class ProductionPlanningService implements PlanningService {
                             return cs.stepId();
                         }
                     }
+                }
+            } else if (s instanceof CycleLoopStep cl) {
+                if (cl.netDeltaPerIteration().getOrDefault(targetKey, 0L) > 0L) {
+                    return cl.stepId();
                 }
             } else if (s instanceof AcquireStep as && targetKey.equals(as.resource())) {
                 return as.stepId();
@@ -1058,7 +1280,30 @@ public final class ProductionPlanningService implements PlanningService {
                 ps.stepCost()
             );
         }
+        if (step instanceof CycleLoopStep cl) {
+            return new CycleLoopStep(
+                cl.stepId(),
+                cleanDeps,
+                cl.macroKey(),
+                cl.iterations(),
+                cl.workingSeedAmounts(),
+                cl.singleIterationTemplate(),
+                cl.netDeltaPerIteration(),
+                cl.stepCost()
+            );
+        }
         return step;
+    }
+
+    private static long gcdLong(long a, long b) {
+        long x = Math.abs(a);
+        long y = Math.abs(b);
+        while (y != 0L) {
+            long t = x % y;
+            x = y;
+            y = t;
+        }
+        return x;
     }
 
     private static Map<Integer, SlotBinding> buildSlotBindings(

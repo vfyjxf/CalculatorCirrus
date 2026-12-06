@@ -532,22 +532,39 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
             }
             DagNodeBox matched = null;
             int matchedLayer = -1;
-            boolean matchedCraft = false;
+            boolean matchedPrimary = false;
+            boolean matchedProducer = false;
             for (DagNodeBox node : result.nodes()) {
                 StepNodeCardRenderer.StepVisuals vis = nodeVisuals.get(node.stepId());
-                if (vis == null || vis.primaryOutput() == null || !targetKeys.contains(vis.primaryOutput())) {
+                if (vis == null) {
                     continue;
                 }
-                boolean isCraft = node.step() instanceof CraftStep;
+                boolean isPrimary = vis.primaryOutput() != null && targetKeys.contains(vis.primaryOutput());
+                boolean isAnyOut = isPrimary;
+                if (!isAnyOut) {
+                    for (ComponentStackKey out : vis.outputs()) {
+                        if (targetKeys.contains(out)) {
+                            isAnyOut = true;
+                            break;
+                        }
+                    }
+                }
+                if (!isAnyOut) {
+                    continue;
+                }
+                boolean isProducer = node.step() instanceof CraftStep || node.step() instanceof CycleLoopStep;
                 if (matched == null
-                        || (isCraft && !matchedCraft)
-                        || (isCraft == matchedCraft && node.layer() > matchedLayer)
-                        || (isCraft == matchedCraft
+                        || (isPrimary && !matchedPrimary)
+                        || (isPrimary == matchedPrimary && isProducer && !matchedProducer)
+                        || (isPrimary == matchedPrimary && isProducer == matchedProducer && node.layer() > matchedLayer)
+                        || (isPrimary == matchedPrimary
+                                && isProducer == matchedProducer
                                 && node.layer() == matchedLayer
                                 && node.stepId().compareTo(matched.stepId()) < 0)) {
                     matched = node;
                     matchedLayer = node.layer();
-                    matchedCraft = isCraft;
+                    matchedPrimary = isPrimary;
+                    matchedProducer = isProducer;
                 }
             }
             if (matched != null) {

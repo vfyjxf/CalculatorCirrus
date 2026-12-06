@@ -94,6 +94,20 @@ public final class MaterializedProductionPlan {
         int steadyResourcesChecked
     ) {}
 
+    /**
+     * Concrete materialized working-capital cycle referencing indices inside {@link #transientSteps()}
+     * in exact Petri-Net causal firing order alongside concrete working-seed amounts.
+     */
+    public record MaterializedCycleLoop(
+        List<Integer> transientStepIndices,
+        Map<ComponentStackKey, Long> workingSeedAmounts
+    ) {
+        public MaterializedCycleLoop {
+            transientStepIndices = List.copyOf(transientStepIndices);
+            workingSeedAmounts = Collections.unmodifiableMap(new LinkedHashMap<>(workingSeedAmounts));
+        }
+    }
+
     private final SolvedFlowResult.Status status;
     private final PlanningMode mode;
     private final List<TransientStep> transientSteps;
@@ -111,6 +125,7 @@ public final class MaterializedProductionPlan {
     private final ConservationAudit conservationAudit;
     private final SolveTelemetry telemetry;
     private final String detail;
+    private final List<MaterializedCycleLoop> cycleLoops;
 
     public MaterializedProductionPlan(
         SolvedFlowResult.Status status,
@@ -131,6 +146,48 @@ public final class MaterializedProductionPlan {
         SolveTelemetry telemetry,
         String detail
     ) {
+        this(
+            status,
+            mode,
+            transientSteps,
+            ownedStockUsed,
+            worldResourcesAcquired,
+            assumedResources,
+            transientSurplus,
+            newFacilitiesToBuild,
+            steadySteps,
+            steadyWorldInputRates,
+            steadyAssumedRates,
+            steadyByproductRates,
+            steadyMachines,
+            blockerDecisions,
+            conservationAudit,
+            telemetry,
+            detail,
+            List.of()
+        );
+    }
+
+    public MaterializedProductionPlan(
+        SolvedFlowResult.Status status,
+        PlanningMode mode,
+        List<TransientStep> transientSteps,
+        Map<ComponentStackKey, Long> ownedStockUsed,
+        Map<ComponentStackKey, Long> worldResourcesAcquired,
+        Map<ComponentStackKey, Long> assumedResources,
+        Map<ComponentStackKey, Long> transientSurplus,
+        List<ComponentStackKey> newFacilitiesToBuild,
+        List<SteadyStateStep> steadySteps,
+        Map<ComponentStackKey, Double> steadyWorldInputRates,
+        Map<ComponentStackKey, Double> steadyAssumedRates,
+        Map<ComponentStackKey, Double> steadyByproductRates,
+        List<SteadyMachineRequirement> steadyMachines,
+        List<BlockerDecision> blockerDecisions,
+        ConservationAudit conservationAudit,
+        SolveTelemetry telemetry,
+        String detail,
+        List<MaterializedCycleLoop> cycleLoops
+    ) {
         this.status = Objects.requireNonNull(status, "status");
         this.mode = Objects.requireNonNull(mode, "mode");
         this.transientSteps = List.copyOf(transientSteps);
@@ -148,6 +205,11 @@ public final class MaterializedProductionPlan {
         this.conservationAudit = Objects.requireNonNull(conservationAudit, "conservationAudit");
         this.telemetry = Objects.requireNonNull(telemetry, "telemetry");
         this.detail = Objects.requireNonNull(detail, "detail");
+        this.cycleLoops = List.copyOf(cycleLoops);
+    }
+
+    public List<MaterializedCycleLoop> cycleLoops() {
+        return cycleLoops;
     }
 
     public SolvedFlowResult.Status status() {

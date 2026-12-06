@@ -27,6 +27,24 @@ public final class SolvedFlowResult {
 
     public record HubTransferKey(int hubId, int memberClassId) {}
 
+    /**
+     * Verified working-capital cycle (self-amplifying loop, regenerative catalyst loop, or coupled
+     * multi-acid chemical chain) that is externally feed-driven and causally seed-bootstrapped.
+     */
+    public record WorkingCapitalCycle(
+        List<BranchKey> orderedBranches,
+        Set<Integer> classIds,
+        Map<Integer, Long> seedLatticeByClass,
+        Set<Integer> amplifyingClasses
+    ) {
+        public WorkingCapitalCycle {
+            orderedBranches = List.copyOf(orderedBranches);
+            classIds = Collections.unmodifiableSet(new LinkedHashSet<>(classIds));
+            seedLatticeByClass = Collections.unmodifiableMap(new LinkedHashMap<>(seedLatticeByClass));
+            amplifyingClasses = Collections.unmodifiableSet(new LinkedHashSet<>(amplifyingClasses));
+        }
+    }
+
     public record SolveTelemetry(
         String backendId,
         long totalMicros,
@@ -67,6 +85,7 @@ public final class SolvedFlowResult {
     private final String detail;
     private final Map<BranchKey, List<Integer>> branchCatalystClasses;
     private final Map<BranchKey, Integer> branchPrimaryFacilityClasses;
+    private final List<WorkingCapitalCycle> workingCapitalCycles;
 
     public SolvedFlowResult(
         Status status,
@@ -184,6 +203,56 @@ public final class SolvedFlowResult {
         Map<BranchKey, List<Integer>> branchCatalystClasses,
         Map<BranchKey, Integer> branchPrimaryFacilityClasses
     ) {
+        this(
+            status,
+            objectiveValue,
+            transientBranchBatches,
+            transientHubTransfers,
+            transientStockUsed,
+            transientWorldAcquired,
+            transientAssumed,
+            transientSurplus,
+            builtFacilityClasses,
+            steadyBranchRates,
+            steadyHubTransferRates,
+            steadyWorldRates,
+            steadyAssumedRates,
+            steadySurplusRates,
+            steadyMachineCounts,
+            durationUnknownMachineClasses,
+            blockerDecisions,
+            telemetry,
+            detail,
+            branchCatalystClasses,
+            branchPrimaryFacilityClasses,
+            List.of()
+        );
+    }
+
+    public SolvedFlowResult(
+        Status status,
+        double objectiveValue,
+        Map<BranchKey, Double> transientBranchBatches,
+        Map<HubTransferKey, Double> transientHubTransfers,
+        Map<Integer, Double> transientStockUsed,
+        Map<Integer, Double> transientWorldAcquired,
+        Map<Integer, Double> transientAssumed,
+        Map<Integer, Double> transientSurplus,
+        Set<Integer> builtFacilityClasses,
+        Map<BranchKey, Double> steadyBranchRates,
+        Map<HubTransferKey, Double> steadyHubTransferRates,
+        Map<Integer, Double> steadyWorldRates,
+        Map<Integer, Double> steadyAssumedRates,
+        Map<Integer, Double> steadySurplusRates,
+        Map<Integer, Double> steadyMachineCounts,
+        Set<Integer> durationUnknownMachineClasses,
+        List<BlockerDecision> blockerDecisions,
+        SolveTelemetry telemetry,
+        String detail,
+        Map<BranchKey, List<Integer>> branchCatalystClasses,
+        Map<BranchKey, Integer> branchPrimaryFacilityClasses,
+        List<WorkingCapitalCycle> workingCapitalCycles
+    ) {
         this.status = Objects.requireNonNull(status, "status");
         this.objectiveValue = objectiveValue;
         this.transientBranchBatches = Collections.unmodifiableMap(new LinkedHashMap<>(transientBranchBatches));
@@ -209,6 +278,11 @@ public final class SolvedFlowResult {
         }
         this.branchCatalystClasses = Collections.unmodifiableMap(catCopy);
         this.branchPrimaryFacilityClasses = Collections.unmodifiableMap(new LinkedHashMap<>(branchPrimaryFacilityClasses));
+        this.workingCapitalCycles = List.copyOf(workingCapitalCycles);
+    }
+
+    public List<WorkingCapitalCycle> workingCapitalCycles() {
+        return workingCapitalCycles;
     }
 
     public Map<BranchKey, List<Integer>> branchCatalystClasses() {
