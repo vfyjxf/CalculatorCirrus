@@ -237,6 +237,63 @@ public final class ProductionBeliefStore {
         return List.copyOf(out);
     }
 
+    public record Memento(
+        Map<ComponentStackKey, Long> ownedStock,
+        Map<ComponentStackKey, Integer> ownedFacilities,
+        Map<ComponentStackKey, LedgerEntry> confirmedWorldSources,
+        Map<ComponentStackKey, LedgerEntry> blockedWorldSources,
+        Map<String, LedgerEntry> enabledWormholes,
+        Map<Namespace, LedgerEntry> preferredSystems,
+        Map<Namespace, LedgerEntry> avoidedSystems,
+        Map<CompiledRecipeKey, LedgerEntry> pinnedRecipes,
+        Map<CompiledRecipeKey, LedgerEntry> bannedRecipes,
+        Map<ComponentStackKey, LedgerEntry> facilityEntries,
+        Map<ComponentStackKey, LedgerEntry> stockEntries
+    ) {}
+
+    public Memento captureMemento() {
+        return new Memento(
+            Map.copyOf(ownedStock),
+            Map.copyOf(ownedFacilities),
+            Map.copyOf(confirmedWorldSources),
+            Map.copyOf(blockedWorldSources),
+            Map.copyOf(enabledWormholes),
+            Map.copyOf(preferredSystems),
+            Map.copyOf(avoidedSystems),
+            Map.copyOf(pinnedRecipes),
+            Map.copyOf(bannedRecipes),
+            Map.copyOf(facilityEntries),
+            Map.copyOf(stockEntries)
+        );
+    }
+
+    public void restore(Memento memento) {
+        Objects.requireNonNull(memento, "memento");
+        ownedStock.clear();
+        ownedStock.putAll(memento.ownedStock());
+        ownedFacilities.clear();
+        ownedFacilities.putAll(memento.ownedFacilities());
+        confirmedWorldSources.clear();
+        confirmedWorldSources.putAll(memento.confirmedWorldSources());
+        blockedWorldSources.clear();
+        blockedWorldSources.putAll(memento.blockedWorldSources());
+        enabledWormholes.clear();
+        enabledWormholes.putAll(memento.enabledWormholes());
+        preferredSystems.clear();
+        preferredSystems.putAll(memento.preferredSystems());
+        avoidedSystems.clear();
+        avoidedSystems.putAll(memento.avoidedSystems());
+        pinnedRecipes.clear();
+        pinnedRecipes.putAll(memento.pinnedRecipes());
+        bannedRecipes.clear();
+        bannedRecipes.putAll(memento.bannedRecipes());
+        facilityEntries.clear();
+        facilityEntries.putAll(memento.facilityEntries());
+        stockEntries.clear();
+        stockEntries.putAll(memento.stockEntries());
+        version++;
+    }
+
     public ProductionBeliefSnapshot snapshot() {
         ProductionBeliefSnapshot.Builder b = ProductionBeliefSnapshot.builder();
         ownedStock.forEach(b::putOwnedStock);

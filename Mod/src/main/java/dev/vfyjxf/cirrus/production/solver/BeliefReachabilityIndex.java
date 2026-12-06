@@ -45,7 +45,7 @@ import java.util.Set;
  * belief snapshot, {@link #extractMinimalUnreachableSourceSccs} computes the exact zero-in-degree
  * strongly connected components of the target-relevant unreachable subgraph.
  */
-final class BeliefReachabilityIndex {
+public final class BeliefReachabilityIndex {
 
     private static final double offlineNaturalRootCost = 1.5;
     private static final double playerConfirmedWorldCost = 1.0;
@@ -95,7 +95,7 @@ final class BeliefReachabilityIndex {
     private final ReachabilityWitness steadyWitness;
     private final long reachabilityMicros;
 
-    BeliefReachabilityIndex(
+    public BeliefReachabilityIndex(
         AnalyzedProductionModel model,
         ProductionBeliefSnapshot belief,
         boolean allowStockOnlySalvage
@@ -276,11 +276,11 @@ final class BeliefReachabilityIndex {
         return graph;
     }
 
-    AnalyzedProductionModel model() {
+    public AnalyzedProductionModel model() {
         return model;
     }
 
-    ProductionBeliefSnapshot belief() {
+    public ProductionBeliefSnapshot belief() {
         return belief;
     }
 

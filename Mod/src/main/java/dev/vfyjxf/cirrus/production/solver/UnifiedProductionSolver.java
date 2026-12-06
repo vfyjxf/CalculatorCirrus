@@ -85,15 +85,26 @@ public final class UnifiedProductionSolver {
         Objects.requireNonNull(belief, "belief");
         Objects.requireNonNull(query, "query");
         Objects.requireNonNull(backend, "backend");
+        boolean allowSalvage = query.limits().allowStockOnlySalvage();
+        BeliefReachabilityIndex index = new BeliefReachabilityIndex(model, belief, allowSalvage);
+        return solve(index, query, backend);
+    }
+
+    public SolvedFlowResult solve(
+        BeliefReachabilityIndex index,
+        ProductionQuery query,
+        SolverBackend backend
+    ) {
+        Objects.requireNonNull(index, "index");
+        Objects.requireNonNull(query, "query");
+        Objects.requireNonNull(backend, "backend");
 
         long tTotalStart = System.nanoTime();
+        AnalyzedProductionModel model = index.model();
         QuotientGraph graph = model.quotientGraph();
         RecipeUniverse universe = model.universe();
         WorkBudget budget = query.limits().workBudget();
         boolean allowSalvage = query.limits().allowStockOnlySalvage();
-
-        // 1. Build belief index and compute forward reachability.
-        BeliefReachabilityIndex index = new BeliefReachabilityIndex(model, belief, allowSalvage);
 
         // 2. Project query demands onto quotient classes in canonical macro-units.
         Int2DoubleOpenHashMap transientDemandMacro = new Int2DoubleOpenHashMap();
