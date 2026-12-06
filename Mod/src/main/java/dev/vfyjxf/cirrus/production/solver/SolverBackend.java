@@ -35,4 +35,19 @@ public interface SolverBackend {
         int maxBranchNodes,
         @Nullable WorkBudget budget
     );
+
+    /**
+     * Solves the mixed-integer linear program reusing an already-solved root LP relaxation result
+     * when available (avoids repeating the exact same root LP solve immediately after pricing).
+     */
+    default MipSolveResult solveMip(
+        MipProgram program,
+        @Nullable WarmStartBasis warmStart,
+        @Nullable MipSolveResult rootLpHint,
+        int maxReweightRounds,
+        int maxBranchNodes,
+        @Nullable WorkBudget budget
+    ) {
+        return solveMip(program, warmStart, maxReweightRounds, maxBranchNodes, budget);
+    }
 }

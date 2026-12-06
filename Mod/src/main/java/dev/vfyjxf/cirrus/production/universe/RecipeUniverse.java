@@ -9,7 +9,10 @@ import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
+import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
+import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.tags.TagKey;
 import org.jspecify.annotations.Nullable;
@@ -235,7 +238,7 @@ public final class RecipeUniverse {
     private final double[] unitDivisors;
     private final List<CandidatePool> pools;
     private final List<UniverseRecipe> recipes;
-    private final Map<CompiledRecipeKey, UniverseRecipe> recipesByKey;
+    private volatile @Nullable Object2IntOpenHashMap<CompiledRecipeKey> recipeIdByKey;
     private final WorldTruthSnapshot worldTruth;
     private final MetadataAvailability metadataAvailability;
 
@@ -255,13 +258,28 @@ public final class RecipeUniverse {
         this.unitDivisors = unitDivisors;
         this.pools = Collections.unmodifiableList(pools);
         this.recipes = Collections.unmodifiableList(recipes);
-        Map<CompiledRecipeKey, UniverseRecipe> byKey = new HashMap<>(Math.max(16, recipes.size() * 2));
-        for (UniverseRecipe r : recipes) {
-            byKey.putIfAbsent(r.key(), r);
-        }
-        this.recipesByKey = Collections.unmodifiableMap(byKey);
         this.worldTruth = worldTruth;
         this.metadataAvailability = metadataAvailability;
+    }
+
+    private Object2IntOpenHashMap<CompiledRecipeKey> ensureRecipeIdByKey() {
+        Object2IntOpenHashMap<CompiledRecipeKey> map = this.recipeIdByKey;
+        if (map != null) {
+            return map;
+        }
+        synchronized (this) {
+            map = this.recipeIdByKey;
+            if (map != null) {
+                return map;
+            }
+            map = new Object2IntOpenHashMap<>(Math.max(16, recipes.size()), 0.75f);
+            map.defaultReturnValue(-1);
+            for (int i = 0, sz = recipes.size(); i < sz; i++) {
+                map.putIfAbsent(recipes.get(i).key(), i);
+            }
+            this.recipeIdByKey = map;
+            return map;
+        }
     }
 
     public long catalogVersion() {
@@ -320,8 +338,13 @@ public final class RecipeUniverse {
         return recipes.get(recipeId);
     }
 
+    public int recipeIdByKey(CompiledRecipeKey key) {
+        return ensureRecipeIdByKey().getInt(key);
+    }
+
     public @Nullable UniverseRecipe recipeByKey(CompiledRecipeKey key) {
-        return recipesByKey.get(key);
+        int id = ensureRecipeIdByKey().getInt(key);
+        return id >= 0 ? recipes.get(id) : null;
     }
 
     public WorldTruthSnapshot worldTruth() {
@@ -356,6 +379,17 @@ public final class RecipeUniverse {
         private final Object2IntOpenHashMap<ComponentStackKey> resourceToId = new Object2IntOpenHashMap<>(2048);
         private final List<CandidatePool> pools = new ArrayList<>(1024);
         private final Map<PoolDedupKey, Integer> poolToId = new HashMap<>(2048);
+        private final Int2IntOpenHashMap singletonPoolIdByRes = new Int2IntOpenHashMap(2048);
+        private long[] poolFnvHash = new long[1024];
+        private long[] resFnvHash = new long[1024];
+        private final Map<Namespace, Namespace> internedNamespaces = new HashMap<>(128);
+        private final Object2LongOpenHashMap<Namespace> nsFnvHash = new Object2LongOpenHashMap<>(128);
+        private final Map<MachineCapabilityId, MachineCapabilityId> internedCapabilities = new HashMap<>(128);
+        private final Map<MachineEntry, MachineEntry> internedMachines = new HashMap<>(256);
+        private final Map<List<MachineEntry>, List<MachineEntry>> internedMachineLists = new HashMap<>(256);
+        private final Map<Set<Namespace>, Set<Namespace>> internedTagSets = new HashMap<>(128);
+        private final Long2ObjectOpenHashMap<ConsumedInputSlot> internedInputSlots = new Long2ObjectOpenHashMap<>(4096);
+        private final Long2ObjectOpenHashMap<ProducedOutputSlot> internedOutputSlots = new Long2ObjectOpenHashMap<>(4096);
         private final List<UniverseRecipe> recipes = new ArrayList<>(4096);
         private WorldTruthSnapshot worldTruth = WorldTruthSnapshot.empty;
         private MetadataAvailability metadataAvailability = MetadataAvailability.fullRuntime;
@@ -363,6 +397,124 @@ public final class RecipeUniverse {
         private Builder(long catalogVersion) {
             this.catalogVersion = catalogVersion;
             this.resourceToId.defaultReturnValue(-1);
+            this.singletonPoolIdByRes.defaultReturnValue(-1);
+        }
+
+        private Namespace internNamespace(Namespace ns) {
+            Namespace existing = internedNamespaces.get(ns);
+            if (existing != null) {
+                return existing;
+            }
+            internedNamespaces.put(ns, ns);
+            nsFnvHash.put(ns, fnvString(fnvInit(), ns.toString()));
+            return ns;
+        }
+
+        private MachineCapabilityId internCapability(MachineCapabilityId cap) {
+            MachineCapabilityId existing = internedCapabilities.get(cap);
+            if (existing != null) {
+                return existing;
+            }
+            MachineCapabilityId canonical = new MachineCapabilityId(internNamespace(cap.id()));
+            internedCapabilities.put(canonical, canonical);
+            return canonical;
+        }
+
+        private List<MachineEntry> internMachineList(List<MachineEntry> raw) {
+            if (raw.isEmpty()) {
+                return List.of();
+            }
+            List<MachineEntry> existing = internedMachineLists.get(raw);
+            if (existing != null) {
+                return existing;
+            }
+            MachineEntry[] dedup = new MachineEntry[raw.size()];
+            for (int i = 0; i < raw.size(); i++) {
+                MachineEntry m = raw.get(i);
+                MachineEntry im = internedMachines.get(m);
+                if (im == null) {
+                    internedMachines.put(m, m);
+                    im = m;
+                }
+                dedup[i] = im;
+            }
+            List<MachineEntry> canonical = List.of(dedup);
+            internedMachineLists.put(canonical, canonical);
+            return canonical;
+        }
+
+        private Set<Namespace> internTagSet(Set<Namespace> raw) {
+            if (raw.isEmpty()) {
+                return Set.of();
+            }
+            Set<Namespace> existing = internedTagSets.get(raw);
+            if (existing != null) {
+                return existing;
+            }
+            Namespace[] arr = new Namespace[raw.size()];
+            int i = 0;
+            for (Namespace ns : raw) {
+                arr[i++] = internNamespace(ns);
+            }
+            Set<Namespace> canonical = Set.of(arr);
+            internedTagSets.put(canonical, canonical);
+            return canonical;
+        }
+
+        private List<ConsumedInputSlot> internInputs(List<ConsumedInputSlot> raw) {
+            int n = raw.size();
+            if (n == 0) {
+                return List.of();
+            }
+            if (n == 1) {
+                return List.of(internInputSlot(raw.get(0)));
+            }
+            ConsumedInputSlot[] arr = new ConsumedInputSlot[n];
+            for (int i = 0; i < n; i++) {
+                arr[i] = internInputSlot(raw.get(i));
+            }
+            return List.of(arr);
+        }
+
+        private ConsumedInputSlot internInputSlot(ConsumedInputSlot slot) {
+            if (slot.predicate().isPresent() || slot.amount() > 0xFFFFFL || slot.poolId() > 0x7FFFFFL) {
+                return slot;
+            }
+            long key = ((long) slot.poolId() << 24) | (slot.amount() << 4) | (slot.matchMode().ordinal() & 0xFL);
+            ConsumedInputSlot existing = internedInputSlots.get(key);
+            if (existing != null) {
+                return existing;
+            }
+            internedInputSlots.put(key, slot);
+            return slot;
+        }
+
+        private List<ProducedOutputSlot> internOutputs(List<ProducedOutputSlot> raw) {
+            int n = raw.size();
+            if (n == 0) {
+                return List.of();
+            }
+            if (n == 1) {
+                return List.of(internOutputSlot(raw.get(0)));
+            }
+            ProducedOutputSlot[] arr = new ProducedOutputSlot[n];
+            for (int i = 0; i < n; i++) {
+                arr[i] = internOutputSlot(raw.get(i));
+            }
+            return List.of(arr);
+        }
+
+        private ProducedOutputSlot internOutputSlot(ProducedOutputSlot slot) {
+            if (!slot.isDeterministic() || slot.amount() > 0xFFFFFL || slot.resourceId() > 0x7FFFFFL) {
+                return slot;
+            }
+            long key = ((long) slot.resourceId() << 20) | slot.amount();
+            ProducedOutputSlot existing = internedOutputSlots.get(key);
+            if (existing != null) {
+                return existing;
+            }
+            internedOutputSlots.put(key, slot);
+            return slot;
         }
 
         public Builder worldTruth(WorldTruthSnapshot worldTruth) {
@@ -384,6 +536,10 @@ public final class RecipeUniverse {
             int id = resources.size();
             resources.add(key);
             resourceToId.put(key, id);
+            if (id >= resFnvHash.length) {
+                resFnvHash = Arrays.copyOf(resFnvHash, resFnvHash.length * 2);
+            }
+            resFnvHash[id] = fnvString(fnvInit(), key.canonicalKey());
             return id;
         }
 
@@ -394,7 +550,13 @@ public final class RecipeUniverse {
         public int internPool(Optional<TagKey<?>> tag, int[] rawResourceIds) {
             Objects.requireNonNull(tag, "tag");
             Objects.requireNonNull(rawResourceIds, "rawResourceIds");
+            if (tag.isEmpty() && rawResourceIds.length == 1) {
+                return internSingletonPool(rawResourceIds[0]);
+            }
             int[] normalized = sortAndDeduplicate(rawResourceIds);
+            if (tag.isEmpty() && normalized.length == 1) {
+                return internSingletonPool(normalized[0]);
+            }
             PoolDedupKey key = new PoolDedupKey(tag, Arrays.hashCode(normalized), normalized);
             Integer existing = poolToId.get(key);
             if (existing != null) {
@@ -403,11 +565,32 @@ public final class RecipeUniverse {
             int id = pools.size();
             pools.add(new CandidatePool(id, tag, normalized));
             poolToId.put(key, id);
+            recordPoolHash(id, normalized);
             return id;
         }
 
         public int internSingletonPool(int resourceId) {
-            return internPool(Optional.empty(), new int[]{resourceId});
+            int existing = singletonPoolIdByRes.get(resourceId);
+            if (existing >= 0) {
+                return existing;
+            }
+            int[] single = new int[]{resourceId};
+            int id = pools.size();
+            pools.add(new CandidatePool(id, Optional.empty(), single));
+            singletonPoolIdByRes.put(resourceId, id);
+            recordPoolHash(id, single);
+            return id;
+        }
+
+        private void recordPoolHash(int poolId, int[] memberIds) {
+            if (poolId >= poolFnvHash.length) {
+                poolFnvHash = Arrays.copyOf(poolFnvHash, Math.max(poolId + 1, poolFnvHash.length * 2));
+            }
+            long h = fnvLong(fnvInit(), memberIds.length);
+            for (int rid : memberIds) {
+                h = fnvLong(h, rid >= 0 && rid < resources.size() ? resFnvHash[rid] : 0L);
+            }
+            poolFnvHash[poolId] = h;
         }
 
         public int addRecipe(
@@ -468,38 +651,45 @@ public final class RecipeUniverse {
             long energyFe,
             long sourceRef
         ) {
+            Namespace canonSys = internNamespace(systemId);
+            MachineCapabilityId canonCap = internCapability(capability);
+            List<MachineEntry> canonMachines = internMachineList(compatibleMachines);
+            Set<Namespace> canonSysTags = internTagSet(systemTags);
+            Set<Namespace> canonCatTags = internTagSet(categoryTags);
+            List<ConsumedInputSlot> canonInputs = internInputs(consumedInputs);
+            List<ProducedOutputSlot> canonOutputs = internOutputs(outputs);
             RecipeOriginKind origin = classifyOrigin(
                 suspiciousDisplay,
-                consumedInputs,
+                canonInputs,
                 channelRequirements,
-                outputs
+                canonOutputs
             );
             long hash = computeRecipeHash(
-                systemId,
-                consumedInputs,
+                canonSys,
+                canonInputs,
                 containerReturns,
                 channelRequirements,
-                outputs
+                canonOutputs
             );
-            CompiledRecipeKey key = new CompiledRecipeKey(systemId, explicitRecipeId, hash);
+            CompiledRecipeKey key = new CompiledRecipeKey(canonSys, explicitRecipeId, hash);
             int recipeId = recipes.size();
             recipes.add(
                 new UniverseRecipe(
                     recipeId,
                     key,
-                    systemId,
-                    capability,
-                    compatibleMachines,
+                    canonSys,
+                    canonCap,
+                    canonMachines,
                     handCraftable,
                     evidenceTier,
                     structuralFidelity,
-                    systemTags,
-                    categoryTags,
+                    canonSysTags,
+                    canonCatTags,
                     origin,
-                    consumedInputs,
+                    canonInputs,
                     containerReturns,
                     channelRequirements,
-                    outputs,
+                    canonOutputs,
                     durationTicks,
                     energyFe,
                     sourceRef
@@ -542,35 +732,27 @@ public final class RecipeUniverse {
             List<ProducedOutputSlot> outputs
         ) {
             long h = fnvInit();
-            h = fnvString(h, systemId.toString());
+            h = fnvLong(h, nsFnvHash.getLong(systemId));
             h = fnvLong(h, consumedInputs.size());
             for (ConsumedInputSlot in : consumedInputs) {
                 h = fnvLong(h, in.amount());
                 h = fnvLong(h, in.matchMode().ordinal());
-                CandidatePool pool = pools.get(in.poolId());
-                h = fnvLong(h, pool.memberIdsUnsafe().length);
-                for (int rid : pool.memberIdsUnsafe()) {
-                    h = fnvString(h, resources.get(rid).canonicalKey());
-                }
+                h = fnvLong(h, poolFnvHash[in.poolId()]);
             }
             h = fnvLong(h, containerReturns.size());
             for (ContainerReturnSlot cr : containerReturns) {
-                h = fnvString(h, resources.get(cr.resourceId()).canonicalKey());
+                h = fnvLong(h, resFnvHash[cr.resourceId()]);
                 h = fnvLong(h, cr.amount());
             }
             h = fnvLong(h, channelRequirements.size());
             for (ChannelRequirement ch : channelRequirements) {
                 h = fnvLong(h, ch.kind().ordinal());
                 h = fnvLong(h, ch.requiredCount());
-                CandidatePool pool = pools.get(ch.poolId());
-                h = fnvLong(h, pool.memberIdsUnsafe().length);
-                for (int rid : pool.memberIdsUnsafe()) {
-                    h = fnvString(h, resources.get(rid).canonicalKey());
-                }
+                h = fnvLong(h, poolFnvHash[ch.poolId()]);
             }
             h = fnvLong(h, outputs.size());
             for (ProducedOutputSlot out : outputs) {
-                h = fnvString(h, resources.get(out.resourceId()).canonicalKey());
+                h = fnvLong(h, resFnvHash[out.resourceId()]);
                 h = fnvLong(h, out.amount());
                 h = fnvLong(h, Math.round(out.chance() * 10_000f));
             }

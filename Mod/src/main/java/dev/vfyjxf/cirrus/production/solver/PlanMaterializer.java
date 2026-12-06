@@ -24,7 +24,9 @@ import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ConsumedInputSlot;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ContainerReturnSlot;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ProducedOutputSlot;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.UniverseRecipe;
+import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2LongOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
 import it.unimi.dsi.fastutil.ints.IntSet;
@@ -911,9 +913,9 @@ public final class PlanMaterializer {
             long rLat = Math.multiplyExact(ret.amount(), graph.latticeMultiplierOfResource(ret.resourceId()));
             producedLattice.addTo(rCid, Math.multiplyExact(addBatches, rLat));
         }
-        Map<Integer, Integer> hubChoices = chosenHubMemberByBranchSlot.computeIfAbsent(bk, k -> new HashMap<>(4));
+        Map<Integer, Integer> hubChoices = null;
         List<QuotientInputSlot> inputs = qr.inputs();
-        for (int si = 0; si < inputs.size(); si++) {
+        for (int si = 0, iSz = inputs.size(); si < iSz; si++) {
             QuotientInputSlot slot = inputs.get(si);
             QuotientPoolHub hub = graph.poolHubOf(slot.hubId());
             if (hub.size() == 0) {
@@ -933,12 +935,20 @@ public final class PlanMaterializer {
                         }
                     }
                 }
+                int chosenClass = hub.memberClassIdsUnsafe()[chosenIdx];
+                if (hubChoices == null) {
+                    hubChoices = chosenHubMemberByBranchSlot.computeIfAbsent(bk, k -> new HashMap<>(4));
+                }
+                hubChoices.putIfAbsent(slot.hubId(), chosenClass);
+                long unitLat = hub.memberUnitAmountsUnsafe()[chosenIdx];
+                long needLat = Math.multiplyExact(addBatches, Math.multiplyExact(slot.amount(), unitLat));
+                needLattice.addTo(chosenClass, needLat);
+            } else {
+                int chosenClass = hub.memberClassIdsUnsafe()[0];
+                long unitLat = hub.memberUnitAmountsUnsafe()[0];
+                long needLat = Math.multiplyExact(addBatches, Math.multiplyExact(slot.amount(), unitLat));
+                needLattice.addTo(chosenClass, needLat);
             }
-            int chosenClass = hub.memberClassIdsUnsafe()[chosenIdx];
-            hubChoices.putIfAbsent(slot.hubId(), chosenClass);
-            long unitLat = hub.memberUnitAmountsUnsafe()[chosenIdx];
-            long needLat = Math.multiplyExact(addBatches, Math.multiplyExact(slot.amount(), unitLat));
-            needLattice.addTo(chosenClass, needLat);
         }
     }
 
@@ -966,13 +976,14 @@ public final class PlanMaterializer {
         IntSet demandClasses
     ) {
         IntOpenHashSet nodes = new IntOpenHashSet(demandClasses);
-        Map<Integer, IntOpenHashSet> adj = new HashMap<>();
-        Map<Integer, Integer> inDeg = new HashMap<>();
+        Int2ObjectOpenHashMap<IntOpenHashSet> adj = new Int2ObjectOpenHashMap<>(flow.transientBranchBatches().size() * 2 + 16);
+        Int2IntOpenHashMap inDeg = new Int2IntOpenHashMap(flow.transientBranchBatches().size() * 2 + 16);
+        IntArrayList inClasses = new IntArrayList(8);
 
         for (BranchKey bk : flow.transientBranchBatches().keySet()) {
             QuotientRecipe qr = graph.recipeOf(bk.quotientRecipeId());
             QuotientBranch br = qr.branches().get(bk.branchIndex());
-            IntArrayList inClasses = new IntArrayList(4);
+            inClasses.clear();
             for (QuotientInputSlot slot : qr.inputs()) {
                 QuotientPoolHub hub = graph.poolHubOf(slot.hubId());
                 for (int mc : hub.memberClassIdsUnsafe()) {
@@ -1003,25 +1014,33 @@ public final class PlanMaterializer {
                 nodes.add(oc);
                 for (int i = 0; i < inClasses.size(); i++) {
                     int ic = inClasses.getInt(i);
-                    if (ic != oc && adj.computeIfAbsent(ic, k -> new IntOpenHashSet(4)).add(oc)) {
-                        inDeg.merge(oc, 1, Integer::sum);
+                    if (ic != oc) {
+                        IntOpenHashSet outSet = adj.get(ic);
+                        if (outSet == null) {
+                            outSet = new IntOpenHashSet(4);
+                            adj.put(ic, outSet);
+                        }
+                        if (outSet.add(oc)) {
+                            inDeg.addTo(oc, 1);
+                        }
                     }
                 }
             }
         }
 
-        ArrayDeque<Integer> q = new ArrayDeque<>();
+        IntArrayList q = new IntArrayList(nodes.size());
+        int qHead = 0;
         var nIt = nodes.iterator();
         while (nIt.hasNext()) {
             int c = nIt.nextInt();
-            if (inDeg.getOrDefault(c, 0) == 0) {
+            if (inDeg.get(c) == 0) {
                 q.add(c);
             }
         }
         List<Integer> order = new ArrayList<>(nodes.size());
         IntOpenHashSet placed = new IntOpenHashSet(nodes.size() * 2);
-        while (!q.isEmpty()) {
-            int u = q.poll();
+        while (qHead < q.size()) {
+            int u = q.getInt(qHead++);
             if (!placed.add(u)) {
                 continue;
             }
@@ -1031,8 +1050,7 @@ public final class PlanMaterializer {
                 var oIt = outs.iterator();
                 while (oIt.hasNext()) {
                     int v = oIt.nextInt();
-                    int d = inDeg.getOrDefault(v, 1) - 1;
-                    inDeg.put(v, d);
+                    int d = inDeg.addTo(v, -1) - 1;
                     if (d <= 0) {
                         q.add(v);
                     }

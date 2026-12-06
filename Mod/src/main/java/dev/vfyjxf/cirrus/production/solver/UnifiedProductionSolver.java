@@ -28,12 +28,17 @@ import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ContainerReturnSlot;
 import it.unimi.dsi.fastutil.doubles.DoubleArrayList;
 import it.unimi.dsi.fastutil.ints.Int2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongArrayList;
 import org.jspecify.annotations.Nullable;
 
+import java.lang.ref.SoftReference;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -77,6 +82,15 @@ public final class UnifiedProductionSolver {
     private static final double steadyByproductSlackCost = 5e-3;
     private static final double defaultSteadyDurationSec = 1.0;
 
+    private record CachedReachability(
+        AnalyzedProductionModel model,
+        ProductionBeliefSnapshot belief,
+        boolean allowSalvage,
+        BeliefReachabilityIndex index
+    ) {}
+
+    private volatile @Nullable SoftReference<CachedReachability> cachedReachabilityRef;
+
     public SolvedFlowResult solve(
         AnalyzedProductionModel model,
         ProductionBeliefSnapshot belief,
@@ -88,7 +102,18 @@ public final class UnifiedProductionSolver {
         Objects.requireNonNull(query, "query");
         Objects.requireNonNull(backend, "backend");
         boolean allowSalvage = query.limits().allowStockOnlySalvage();
-        BeliefReachabilityIndex index = new BeliefReachabilityIndex(model, belief, allowSalvage);
+        SoftReference<CachedReachability> ref = cachedReachabilityRef;
+        CachedReachability cached = ref != null ? ref.get() : null;
+        BeliefReachabilityIndex index;
+        if (cached != null
+                && cached.model() == model
+                && cached.allowSalvage() == allowSalvage
+                && cached.belief().equals(belief)) {
+            index = cached.index();
+        } else {
+            index = new BeliefReachabilityIndex(model, belief, allowSalvage);
+            cachedReachabilityRef = new SoftReference<>(new CachedReachability(model, belief, allowSalvage, index));
+        }
         return solve(index, query, backend);
     }
 
@@ -185,6 +210,14 @@ public final class UnifiedProductionSolver {
         List<BlockerDecision> blockerDecisions = new ArrayList<>();
         int totalLpSolves = 0;
         int totalPivots = 0;
+        @Nullable
+        BuiltRmpProgram phaseAProgram = null;
+        @Nullable
+        WarmStartBasis phaseABasis = null;
+        @Nullable
+        ReachabilityWitness verifiedTransWitness = null;
+        @Nullable
+        ReachabilityWitness verifiedSteadyWitness = null;
 
         if (needsPhaseA) {
             PhaseAResult phaseA = runPhaseALexicographicAbduction(
@@ -204,6 +237,10 @@ public final class UnifiedProductionSolver {
             assumedSteadyClasses.addAll(phaseA.assumedSteadyClasses);
             phaseAEnabledWormholes.addAll(phaseA.enabledWormholeIds);
             blockerDecisions.addAll(phaseA.blockers);
+            phaseAProgram = phaseA.program;
+            phaseABasis = phaseA.basis;
+            verifiedTransWitness = phaseA.verifiedTransWitness;
+            verifiedSteadyWitness = phaseA.verifiedSteadyWitness;
             if (!phaseA.feasible) {
                 return failedResult(
                     SolvedFlowResult.Status.infeasible,
@@ -218,20 +255,25 @@ public final class UnifiedProductionSolver {
         long phaseAMicros = (System.nanoTime() - tPhaseA) / 1_000L;
 
         // 4. Build initial target-directed RMP space under active beliefs + Phase A support.
+        //    Reuse verified Phase A witnesses directly to avoid redundant full-graph reachability walks!
         ReachabilityWitness transWitness = !query.hasTransient()
                 ? index.transientWitness()
-                : (phaseAEnabledWormholes.isEmpty() && assumedTransientClasses.isEmpty()
-                        ? index.transientWitness()
-                        : computeReachabilityWithAssumptions(
-                            index, true, allowSalvage, phaseAEnabledWormholes, assumedTransientClasses
-                        ));
+                : (verifiedTransWitness != null
+                        ? verifiedTransWitness
+                        : (phaseAEnabledWormholes.isEmpty() && assumedTransientClasses.isEmpty()
+                                ? index.transientWitness()
+                                : computeReachabilityWithAssumptions(
+                                    index, true, allowSalvage, phaseAEnabledWormholes, assumedTransientClasses
+                                )));
         ReachabilityWitness steadyWitness = !query.hasSteadyState()
                 ? transWitness
-                : (phaseAEnabledWormholes.isEmpty() && assumedSteadyClasses.isEmpty()
-                        ? index.steadyWitness()
-                        : computeReachabilityWithAssumptions(
-                            index, false, false, phaseAEnabledWormholes, assumedSteadyClasses
-                        ));
+                : (verifiedSteadyWitness != null
+                        ? verifiedSteadyWitness
+                        : (phaseAEnabledWormholes.isEmpty() && assumedSteadyClasses.isEmpty()
+                                ? index.steadyWitness()
+                                : computeReachabilityWithAssumptions(
+                                    index, false, false, phaseAEnabledWormholes, assumedSteadyClasses
+                                )));
 
         ActiveRmpSpace rmp = seedActiveRmp(
             index,
@@ -262,8 +304,16 @@ public final class UnifiedProductionSolver {
             false
         );
 
+        // Lift Phase A's optimal LP basis directly into Phase B's initial RMP (or build exact witness-tree basis
+        // when Phase A was not needed -> 0 Phase-I pivots for BOTH reachable and abducted targets!).
+        WarmStartBasis initialPhaseBBasis = (phaseAProgram != null && phaseABasis != null)
+                ? liftWarmStartBasis(phaseAProgram, built, phaseABasis)
+                : null;
+        if (initialPhaseBBasis == null) {
+            initialPhaseBBasis = buildWitnessWarmStartBasis(built, rmp, transWitness, steadyWitness);
+        }
         WarmStartBasis lastBasis = null;
-        MipSolveResult lpRes = backend.solveLpRelaxation(built.program, null, budget);
+        MipSolveResult lpRes = backend.solveLpRelaxation(built.program, initialPhaseBBasis, budget);
         totalLpSolves += lpRes.lpSolves();
         totalPivots += lpRes.totalPivots();
 
@@ -390,13 +440,12 @@ public final class UnifiedProductionSolver {
         }
         long pricingMicros = (System.nanoTime() - tPricing) / 1_000L;
 
-        // 6. Final Phase B MIP solve (IRLP + light B&B with exact indicator-constraint semantics:
-        // y_f = 0 directly clamps controlled recipe columns to 0; y_f = 1 releases the sum(x_r) <= U_f
-        // relaxation cap so an underestimated U_f can never cause false MIP infeasibility).
+        // 6. Final Phase B MIP solve reusing lpRes directly as rootLpHint (zero redundant root LP!).
         long tMip = System.nanoTime();
         MipSolveResult mipRes = backend.solveMip(
             built.program,
             lastBasis,
+            lpRes,
             query.limits().maxReweightRounds(),
             query.limits().maxBranchNodes(),
             budget
@@ -444,7 +493,11 @@ public final class UnifiedProductionSolver {
         Set<String> enabledWormholeIds,
         List<BlockerDecision> blockers,
         int lpSolves,
-        int pivots
+        int pivots,
+        @Nullable BuiltRmpProgram program,
+        @Nullable WarmStartBasis basis,
+        @Nullable ReachabilityWitness verifiedTransWitness,
+        @Nullable ReachabilityWitness verifiedSteadyWitness
     ) {}
 
     /**
@@ -479,6 +532,8 @@ public final class UnifiedProductionSolver {
         // like atm_star uncover true leaf blockers rather than falling back to the target itself.
         ReachabilityWitness transWitness = index.transientWitness();
         ReachabilityWitness steadyWitness = query.hasSteadyState() ? index.steadyWitness() : transWitness;
+        boolean transWitnessOwned = false;
+        boolean steadyWitnessOwned = false;
         for (int wave = 0; wave < 3; wave++) {
             boolean anyNew = false;
             if (query.hasTransient() && transientTargetClasses.length > 0) {
@@ -547,14 +602,16 @@ public final class UnifiedProductionSolver {
                 break;
             }
             if (query.hasTransient()) {
-                transWitness = computeReachabilityWithAssumptions(
-                    index, true, allowSalvage, candWormholes, candTransAssume
+                transWitness = index.extendForwardReachability(
+                    transWitness, allowSalvage, candWormholes, candTransAssume, transWitnessOwned
                 );
+                transWitnessOwned = true;
             }
             if (query.hasSteadyState()) {
-                steadyWitness = computeReachabilityWithAssumptions(
-                    index, false, false, candWormholes, candSteadyAssume
+                steadyWitness = index.extendForwardReachability(
+                    steadyWitness, false, candWormholes, candSteadyAssume, steadyWitnessOwned
                 );
+                steadyWitnessOwned = true;
             }
         }
 
@@ -562,9 +619,10 @@ public final class UnifiedProductionSolver {
         // transient factory-building layer (since new steady machines may depend on the same world source).
         if (query.hasTransient() && query.hasSteadyState()) {
             candTransAssume.addAll(candSteadyAssume);
-            transWitness = computeReachabilityWithAssumptions(
-                index, true, allowSalvage, candWormholes, candTransAssume
+            transWitness = index.extendForwardReachability(
+                transWitness, allowSalvage, candWormholes, candTransAssume, transWitnessOwned
             );
+            transWitnessOwned = true;
         }
 
         // If any target is STILL unreachable after 3 waves, allow direct target assumption ONLY as an
@@ -588,13 +646,13 @@ public final class UnifiedProductionSolver {
         }
         if (addedFallback) {
             if (query.hasTransient()) {
-                transWitness = computeReachabilityWithAssumptions(
-                    index, true, allowSalvage, candWormholes, candTransAssume
+                transWitness = index.extendForwardReachability(
+                    transWitness, allowSalvage, candWormholes, candTransAssume, transWitnessOwned
                 );
             }
             if (query.hasSteadyState()) {
-                steadyWitness = computeReachabilityWithAssumptions(
-                    index, false, false, candWormholes, candSteadyAssume
+                steadyWitness = index.extendForwardReachability(
+                    steadyWitness, false, candWormholes, candSteadyAssume, steadyWitnessOwned
                 );
             }
         }
@@ -626,7 +684,10 @@ public final class UnifiedProductionSolver {
             true,
             fallbackTargetClasses
         );
-        MipSolveResult res = backend.solveLpRelaxation(phaseAProg.program, null, budget);
+        WarmStartBasis witnessWarmStart = buildWitnessWarmStartBasis(
+            phaseAProg, rmp, transWitness, steadyWitness
+        );
+        MipSolveResult res = backend.solveLpRelaxation(phaseAProg.program, witnessWarmStart, budget);
         IntOpenHashSet selectedTrans = new IntOpenHashSet();
         IntOpenHashSet selectedSteady = new IntOpenHashSet();
         Set<String> selectedWormholes = new LinkedHashSet<>();
@@ -635,26 +696,33 @@ public final class UnifiedProductionSolver {
 
         if (res.isFeasible()) {
             double[] primal = res.primalUnsafe();
-            for (Map.Entry<Integer, Integer> e : phaseAProg.transAssumeColByClass.entrySet()) {
-                double val = primal[e.getValue()];
+            var taIt = phaseAProg.transAssumeColByClass.int2IntEntrySet().fastIterator();
+            while (taIt.hasNext()) {
+                var e = taIt.next();
+                double val = primal[e.getIntValue()];
                 if (val > phaseAAssumeEps) {
-                    int cid = e.getKey();
+                    int cid = e.getIntKey();
                     selectedTrans.add(cid);
                     emitBlockerForClass(cid, val, sccByRepClass, graph, universe, emittedSccReps, blockers);
                 }
             }
-            for (Map.Entry<Integer, Integer> e : phaseAProg.steadyAssumeColByClass.entrySet()) {
-                double val = primal[e.getValue()];
+            var saIt = phaseAProg.steadyAssumeColByClass.int2IntEntrySet().fastIterator();
+            while (saIt.hasNext()) {
+                var e = saIt.next();
+                double val = primal[e.getIntValue()];
                 if (val > phaseAAssumeEps) {
-                    int cid = e.getKey();
+                    int cid = e.getIntKey();
                     selectedSteady.add(cid);
                     emitBlockerForClass(cid, val, sccByRepClass, graph, universe, emittedSccReps, blockers);
                 }
             }
             // Check which candidate wormhole recipes were actually used in Phase A.
-            for (Map.Entry<BranchKey, Integer> e : phaseAProg.transBranchCol.entrySet()) {
-                if (primal[e.getValue()] > phaseAAssumeEps) {
-                    int rid = e.getKey().quotientRecipeId();
+            var tbIt = phaseAProg.transBranchCol.long2IntEntrySet().fastIterator();
+            while (tbIt.hasNext()) {
+                var e = tbIt.next();
+                int col = e.getIntValue();
+                if (primal[col] > phaseAAssumeEps) {
+                    int rid = unpackHi(e.getLongKey());
                     if (index.model().regimeOf(rid) == RecipeRegime.wormholeInfrastructure) {
                         for (String whId : index.wormholeIdsOfRecipe(rid)) {
                             if (candWormholes.contains(whId) && selectedWormholes.add(whId)) {
@@ -664,7 +732,7 @@ public final class UnifiedProductionSolver {
                                         BlockerKind.wormholeGate,
                                         List.of(),
                                         whId,
-                                        primal[e.getValue()],
+                                        primal[col],
                                         "Enable wormhole infrastructure system '" + whId + "' to unlock production"
                                     )
                                 );
@@ -673,9 +741,12 @@ public final class UnifiedProductionSolver {
                     }
                 }
             }
-            for (Map.Entry<BranchKey, Integer> e : phaseAProg.steadyBranchCol.entrySet()) {
-                if (primal[e.getValue()] > phaseAAssumeEps) {
-                    int rid = e.getKey().quotientRecipeId();
+            var sbIt = phaseAProg.steadyBranchCol.long2IntEntrySet().fastIterator();
+            while (sbIt.hasNext()) {
+                var e = sbIt.next();
+                int col = e.getIntValue();
+                if (primal[col] > phaseAAssumeEps) {
+                    int rid = unpackHi(e.getLongKey());
                     if (index.model().regimeOf(rid) == RecipeRegime.wormholeInfrastructure) {
                         for (String whId : index.wormholeIdsOfRecipe(rid)) {
                             if (candWormholes.contains(whId) && selectedWormholes.add(whId)) {
@@ -685,7 +756,7 @@ public final class UnifiedProductionSolver {
                                         BlockerKind.wormholeGate,
                                         List.of(),
                                         whId,
-                                        primal[e.getValue()],
+                                        primal[col],
                                         "Enable wormhole infrastructure system '" + whId + "' for steady-state production"
                                     )
                                 );
@@ -738,6 +809,10 @@ public final class UnifiedProductionSolver {
         // (selectedWormholes, selectedTrans/selectedSteady) without relying on LP relaxation values
         // that may be numerically attenuated across multi-hop facility chains. If any target is still
         // unreachable, walk the exact Phase A acyclic witness tree to collect the exact leaf blockers!
+        @Nullable
+        ReachabilityWitness verifiedTransW = null;
+        @Nullable
+        ReachabilityWitness verifiedSteadyW = null;
         if (query.hasTransient() && transientTargetClasses.length > 0) {
             ReachabilityWitness checkW = computeReachabilityWithAssumptions(
                 index, true, allowSalvage, selectedWormholes, selectedTrans
@@ -762,6 +837,11 @@ public final class UnifiedProductionSolver {
                     emittedSccReps,
                     blockers
                 );
+                verifiedTransW = index.extendForwardReachability(
+                    checkW, allowSalvage, selectedWormholes, selectedTrans, true
+                );
+            } else {
+                verifiedTransW = checkW;
             }
         }
         if (query.hasSteadyState() && steadyTargetClasses.length > 0) {
@@ -788,6 +868,11 @@ public final class UnifiedProductionSolver {
                     emittedSccReps,
                     blockers
                 );
+                verifiedSteadyW = index.extendForwardReachability(
+                    checkW, false, selectedWormholes, selectedSteady, true
+                );
+            } else {
+                verifiedSteadyW = checkW;
             }
         }
 
@@ -798,7 +883,11 @@ public final class UnifiedProductionSolver {
             selectedWormholes,
             blockers,
             res.lpSolves(),
-            res.totalPivots()
+            res.totalPivots(),
+            phaseAProg,
+            res.isFeasible() ? res.basis() : null,
+            verifiedTransW,
+            verifiedSteadyW
         );
     }
 
@@ -983,8 +1072,9 @@ public final class UnifiedProductionSolver {
         Set<String> extraWormholes,
         IntOpenHashSet extraAssumedSeeds
     ) {
-        return index.computeForwardReachability(
-            includeStock,
+        ReachabilityWitness base = includeStock ? index.transientWitness() : index.steadyWitness();
+        return index.extendForwardReachability(
+            base,
             allowSalvage,
             extraWormholes,
             extraAssumedSeeds.isEmpty() ? null : extraAssumedSeeds
@@ -994,12 +1084,12 @@ public final class UnifiedProductionSolver {
     private static final class ActiveRmpSpace {
         final IntOpenHashSet transientClasses = new IntOpenHashSet(128);
         final IntOpenHashSet transientHubs = new IntOpenHashSet(64);
-        final Map<Integer, IntOpenHashSet> transientHubMembers = new HashMap<>(64);
+        final Int2ObjectOpenHashMap<IntOpenHashSet> transientHubMembers = new Int2ObjectOpenHashMap<>(64);
         final LinkedHashSet<BranchKey> transientBranches = new LinkedHashSet<>(256);
 
         final IntOpenHashSet steadyClasses = new IntOpenHashSet(64);
         final IntOpenHashSet steadyHubs = new IntOpenHashSet(32);
-        final Map<Integer, IntOpenHashSet> steadyHubMembers = new HashMap<>(32);
+        final Int2ObjectOpenHashMap<IntOpenHashSet> steadyHubMembers = new Int2ObjectOpenHashMap<>(32);
         final LinkedHashSet<BranchKey> steadyBranches = new LinkedHashSet<>(128);
 
         /** Required facility class per branch (-1 if hand-craftable or owned/no buildable item). */
@@ -1072,7 +1162,7 @@ public final class UnifiedProductionSolver {
         QuotientGraph graph = index.graph();
         IntOpenHashSet activeClasses = transientLayer ? rmp.transientClasses : rmp.steadyClasses;
         IntOpenHashSet activeHubs = transientLayer ? rmp.transientHubs : rmp.steadyHubs;
-        Map<Integer, IntOpenHashSet> hubMembers = transientLayer ? rmp.transientHubMembers : rmp.steadyHubMembers;
+        Int2ObjectOpenHashMap<IntOpenHashSet> hubMembers = transientLayer ? rmp.transientHubMembers : rmp.steadyHubMembers;
         LinkedHashSet<BranchKey> activeBranches = transientLayer ? rmp.transientBranches : rmp.steadyBranches;
 
         int[] wRec = witness.witnessRecipe();
@@ -1111,7 +1201,7 @@ public final class UnifiedProductionSolver {
             // Always resolve the canonical cheapest reachable machine (owned first, else lowest Knuth
             // value) so every recipe sharing a machine pool consolidates onto ONE cheapest workstation
             // instead of accumulating multiple modded furnace/crafting-table variants from BFS order.
-            int bestFac = selectBestFacilityClass(index, br, transientLayer, reachable);
+            int bestFac = selectBestFacilityClass(index, rid, bi, transientLayer, reachable);
             int facClass = bestFac >= -1 ? bestFac : wFac[cid];
 
             // Outputs & container returns.
@@ -1137,9 +1227,9 @@ public final class UnifiedProductionSolver {
                     rmp.steadyMachineFacilities.add(facClass);
                 }
             }
-            List<int[]> catGroups = index.reusableCatalystGroupsOf(br);
-            if (!catGroups.isEmpty()) {
-                IntArrayList chosenCats = new IntArrayList(catGroups.size());
+            int[][] catGroups = index.reusableCatalystGroupsOf(rid, bi);
+            if (catGroups.length > 0) {
+                IntArrayList chosenCats = new IntArrayList(catGroups.length);
                 for (int[] cg : catGroups) {
                     int chosen = pickCheapestReachableClass(index, cg, transientLayer, reachable, knuthVals);
                     if (chosen >= 0) {
@@ -1230,7 +1320,7 @@ public final class UnifiedProductionSolver {
 
         IntOpenHashSet activeClasses = transientLayer ? rmp.transientClasses : rmp.steadyClasses;
         IntOpenHashSet activeHubs = transientLayer ? rmp.transientHubs : rmp.steadyHubs;
-        Map<Integer, IntOpenHashSet> hubMembers = transientLayer ? rmp.transientHubMembers : rmp.steadyHubMembers;
+        Int2ObjectOpenHashMap<IntOpenHashSet> hubMembers = transientLayer ? rmp.transientHubMembers : rmp.steadyHubMembers;
         LinkedHashSet<BranchKey> activeBranches = transientLayer ? rmp.transientBranches : rmp.steadyBranches;
 
         int[] skeletonSnapshot = activeClasses.toIntArray();
@@ -1258,10 +1348,10 @@ public final class UnifiedProductionSolver {
                         continue;
                     }
                     QuotientBranch br = branches.get(bi);
-                    if (index.isBranchBanned(qr, br)) {
+                    if (index.isBranchBanned(qr, bi, br)) {
                         continue;
                     }
-                    int facClass = selectBestFacilityClass(index, br, transientLayer, reachable);
+                    int facClass = selectBestFacilityClass(index, rid, bi, transientLayer, reachable);
                     if (facClass == -2) {
                         continue;
                     }
@@ -1340,7 +1430,7 @@ public final class UnifiedProductionSolver {
         double[] knuthVals,
         IntOpenHashSet activeClasses,
         IntOpenHashSet activeHubs,
-        Map<Integer, IntOpenHashSet> hubMembers,
+        Int2ObjectOpenHashMap<IntOpenHashSet> hubMembers,
         ArrayDeque<Integer> bfs
     ) {
         QuotientGraph graph = index.graph();
@@ -1366,9 +1456,9 @@ public final class UnifiedProductionSolver {
                 rmp.steadyMachineFacilities.add(facClass);
             }
         }
-        List<int[]> catGroups = index.reusableCatalystGroupsOf(br);
-        if (!catGroups.isEmpty()) {
-            IntArrayList chosenCats = new IntArrayList(catGroups.size());
+        int[][] catGroups = index.reusableCatalystGroupsOf(bk.quotientRecipeId(), bk.branchIndex());
+        if (catGroups.length > 0) {
+            IntArrayList chosenCats = new IntArrayList(catGroups.length);
             for (int[] cg : catGroups) {
                 int chosen = pickCheapestReachableClass(index, cg, transientLayer, reachOverride, knuthVals);
                 if (chosen >= 0) {
@@ -1459,62 +1549,421 @@ public final class UnifiedProductionSolver {
     private record ScoredBranch(int rid, int bi, int facClass, double score) {}
 
     /** Compact semantic identifier for rows/columns across expanded pricing-round RMPs. */
-    private record RmpTag(byte kind, int a, int b) {}
+    /** Packs {@code (kind, a, b)} into a single primitive {@code long} (zero object/boxing overhead). */
+    private static long packTag(byte kind, int a, int b) {
+        return ((long) (kind & 0x3F) << 58)
+                | (((long) a & 0x1FFFFFFFL) << 29)
+                | ((long) b & 0x1FFFFFFFL);
+    }
+
+    private static byte tagKind(long tag) {
+        return (byte) (tag >>> 58);
+    }
+
+    private static int tagA(long tag) {
+        return (int) ((tag >>> 29) & 0x1FFFFFFFL);
+    }
+
+    private static long packPair(int hi, int lo) {
+        return (((long) hi) << 32) | (lo & 0xFFFFFFFFL);
+    }
+
+    private static int unpackHi(long pair) {
+        return (int) (pair >>> 32);
+    }
+
+    private static int unpackLo(long pair) {
+        return (int) pair;
+    }
 
     private static final class BuiltRmpProgram {
         final MipProgram program;
-        final Int2IntOpenHashMap transClassRow = new Int2IntOpenHashMap();
-        final Int2IntOpenHashMap transHubRow = new Int2IntOpenHashMap();
-        final Int2IntOpenHashMap steadyClassRow = new Int2IntOpenHashMap();
-        final Int2IntOpenHashMap steadyHubRow = new Int2IntOpenHashMap();
+        final Int2IntOpenHashMap transClassRow;
+        final Int2IntOpenHashMap transHubRow;
+        final Int2IntOpenHashMap steadyClassRow;
+        final Int2IntOpenHashMap steadyHubRow;
 
-        final Map<BranchKey, Integer> transBranchCol = new LinkedHashMap<>();
-        final Map<HubTransferKey, Integer> transHubTransferCol = new LinkedHashMap<>();
-        final Map<Integer, Integer> transStockCol = new LinkedHashMap<>();
-        final Map<Integer, Integer> transWorldCol = new LinkedHashMap<>();
-        final Map<Integer, Integer> transAssumeColByClass = new LinkedHashMap<>();
-        final Map<Integer, Integer> transSurplusCol = new LinkedHashMap<>();
-        final Map<Integer, Integer> facilityBinaryCol = new LinkedHashMap<>();
+        final Long2IntOpenHashMap transBranchCol;
+        final Long2IntOpenHashMap transHubTransferCol;
+        final Int2IntOpenHashMap transStockCol;
+        final Int2IntOpenHashMap transWorldCol;
+        final Int2IntOpenHashMap transAssumeColByClass;
+        final Int2IntOpenHashMap transSurplusCol;
+        final Int2IntOpenHashMap facilityBinaryCol;
 
-        final Map<BranchKey, Integer> steadyBranchCol = new LinkedHashMap<>();
-        final Map<HubTransferKey, Integer> steadyHubTransferCol = new LinkedHashMap<>();
-        final Map<Integer, Integer> steadyWorldCol = new LinkedHashMap<>();
-        final Map<Integer, Integer> steadyAssumeColByClass = new LinkedHashMap<>();
-        final Map<Integer, Integer> steadySurplusCol = new LinkedHashMap<>();
-        final Map<Integer, Integer> steadyMachineCountCol = new LinkedHashMap<>();
+        final Long2IntOpenHashMap steadyBranchCol;
+        final Long2IntOpenHashMap steadyHubTransferCol;
+        final Int2IntOpenHashMap steadyWorldCol;
+        final Int2IntOpenHashMap steadyAssumeColByClass;
+        final Int2IntOpenHashMap steadySurplusCol;
+        final Int2IntOpenHashMap steadyMachineCountCol;
 
-        final Map<RmpTag, Integer> rowByTag;
-        final List<RmpTag> rowTagByRow;
-        final Map<RmpTag, Integer> colByTag;
-        final List<RmpTag> colTagByCol;
+        final Long2IntOpenHashMap rowByTag;
+        final LongArrayList rowTagByRow;
+        final Long2IntOpenHashMap colByTag;
+        final LongArrayList colTagByCol;
         final Int2IntOpenHashMap defaultSlackColByRow;
 
         BuiltRmpProgram(
             MipProgram program,
-            Map<RmpTag, Integer> rowByTag,
-            List<RmpTag> rowTagByRow,
-            Map<RmpTag, Integer> colByTag,
-            List<RmpTag> colTagByCol,
+            Int2IntOpenHashMap transClassRow,
+            Int2IntOpenHashMap transHubRow,
+            Int2IntOpenHashMap steadyClassRow,
+            Int2IntOpenHashMap steadyHubRow,
+            Long2IntOpenHashMap transBranchCol,
+            Long2IntOpenHashMap transHubTransferCol,
+            Int2IntOpenHashMap transStockCol,
+            Int2IntOpenHashMap transWorldCol,
+            Int2IntOpenHashMap transAssumeColByClass,
+            Int2IntOpenHashMap transSurplusCol,
+            Int2IntOpenHashMap facilityBinaryCol,
+            Long2IntOpenHashMap steadyBranchCol,
+            Long2IntOpenHashMap steadyHubTransferCol,
+            Int2IntOpenHashMap steadyWorldCol,
+            Int2IntOpenHashMap steadyAssumeColByClass,
+            Int2IntOpenHashMap steadySurplusCol,
+            Int2IntOpenHashMap steadyMachineCountCol,
+            Long2IntOpenHashMap rowByTag,
+            LongArrayList rowTagByRow,
+            Long2IntOpenHashMap colByTag,
+            LongArrayList colTagByCol,
             Int2IntOpenHashMap defaultSlackColByRow
         ) {
             this.program = program;
+            this.transClassRow = transClassRow;
+            this.transHubRow = transHubRow;
+            this.steadyClassRow = steadyClassRow;
+            this.steadyHubRow = steadyHubRow;
+            this.transBranchCol = transBranchCol;
+            this.transHubTransferCol = transHubTransferCol;
+            this.transStockCol = transStockCol;
+            this.transWorldCol = transWorldCol;
+            this.transAssumeColByClass = transAssumeColByClass;
+            this.transSurplusCol = transSurplusCol;
+            this.facilityBinaryCol = facilityBinaryCol;
+            this.steadyBranchCol = steadyBranchCol;
+            this.steadyHubTransferCol = steadyHubTransferCol;
+            this.steadyWorldCol = steadyWorldCol;
+            this.steadyAssumeColByClass = steadyAssumeColByClass;
+            this.steadySurplusCol = steadySurplusCol;
+            this.steadyMachineCountCol = steadyMachineCountCol;
             this.rowByTag = rowByTag;
             this.rowTagByRow = rowTagByRow;
             this.colByTag = colByTag;
             this.colTagByCol = colTagByCol;
             this.defaultSlackColByRow = defaultSlackColByRow;
-            transClassRow.defaultReturnValue(-1);
-            transHubRow.defaultReturnValue(-1);
-            steadyClassRow.defaultReturnValue(-1);
-            steadyHubRow.defaultReturnValue(-1);
         }
     }
 
     /**
-     * Exact basis lifting across pricing rounds: maps every basic variable from {@code prev} into
-     * {@code next}, fills every newly added zero-RHS row with its unit-diagonal slack/transfer column,
-     * and preserves non-basic upper-bound statuses so the next pricing round starts primal-feasible
-     * with ~0 Phase I pivots.
+     * Constructs an exact, primal-feasible, lower-triangular warm-start basis directly from the
+     * forward reachability witness tree via reverse-topological demand propagation so Phase A
+     * (and cold-start RMP LPs) start at {@code warmMode == 1} with 0 Phase-I pivots instead of
+     * ~500 cold pivots.
+     */
+    private static @Nullable WarmStartBasis buildWitnessWarmStartBasis(
+        BuiltRmpProgram built,
+        ActiveRmpSpace rmp,
+        ReachabilityWitness transWitness,
+        ReachabilityWitness steadyWitness
+    ) {
+        MipProgram prog = built.program;
+        int m = prog.numRows();
+        int n = prog.numCols();
+        if (m == 0 || n == 0) {
+            return null;
+        }
+        int[] colStart = prog.colStartUnsafe();
+        int[] rowIdx = prog.rowIdxUnsafe();
+        double[] values = prog.valuesUnsafe();
+        double[] ub = prog.upperBoundUnsafe();
+
+        int[] twRec = transWitness.witnessRecipe();
+        int[] twBranch = transWitness.witnessBranch();
+        int[] twHubMem = transWitness.witnessHubMember();
+        int[] swRec = steadyWitness.witnessRecipe();
+        int[] swBranch = steadyWitness.witnessBranch();
+        int[] swHubMem = steadyWitness.witnessHubMember();
+
+        // 1. Identify each row's candidate witness supply column (before assigning basis status).
+        int[] supCol = new int[m];
+        byte[] rowKind = new byte[m];
+        int[] rowId = new int[m];
+        for (int r = 0; r < m; r++) {
+            long rTag = built.rowTagByRow.getLong(r);
+            byte kind = tagKind(rTag);
+            int id = tagA(rTag);
+            rowKind[r] = kind;
+            rowId[r] = id;
+            int col = -1;
+            switch (kind) {
+                case 1 -> { // transClassRow
+                    if (id >= 0 && id < twRec.length && twRec[id] >= 0) {
+                        int bCol = built.transBranchCol.get(packPair(twRec[id], twBranch[id]));
+                        if (bCol >= 0) {
+                            col = bCol;
+                        }
+                    }
+                    if (col < 0) {
+                        col = built.transWorldCol.get(id);
+                    }
+                    if (col < 0) {
+                        col = built.transAssumeColByClass.get(id);
+                    }
+                    if (col < 0) {
+                        col = built.transStockCol.get(id);
+                    }
+                }
+                case 2 -> { // transHubRow
+                    if (id >= 0 && id < twHubMem.length && twHubMem[id] >= 0) {
+                        col = built.transHubTransferCol.get(packPair(id, twHubMem[id]));
+                    }
+                }
+                case 3 -> { // steadyClassRow
+                    if (id >= 0 && id < swRec.length && swRec[id] >= 0) {
+                        int bCol = built.steadyBranchCol.get(packPair(swRec[id], swBranch[id]));
+                        if (bCol >= 0) {
+                            col = bCol;
+                        }
+                    }
+                    if (col < 0) {
+                        col = built.steadyWorldCol.get(id);
+                    }
+                    if (col < 0) {
+                        col = built.steadyAssumeColByClass.get(id);
+                    }
+                }
+                case 4 -> { // steadyHubRow
+                    if (id >= 0 && id < swHubMem.length && swHubMem[id] >= 0) {
+                        col = built.steadyHubTransferCol.get(packPair(id, swHubMem[id]));
+                    }
+                }
+                case 5 -> { // transFacActRow
+                    col = built.facilityBinaryCol.get(id);
+                }
+                default -> {
+                    // Slack-only row.
+                }
+            }
+            supCol[r] = col;
+        }
+
+        // 2. Build reverse-topological dependency in-degrees: row r -> every other row k touched by supCol[r]
+        //    (skipping co-output rows sharing the exact same multi-output recipe column).
+        int[] inDeg = new int[m];
+        for (int r = 0; r < m; r++) {
+            int col = supCol[r];
+            if (col < 0) {
+                continue;
+            }
+            int s = colStart[col];
+            int e = colStart[col + 1];
+            for (int p = s; p < e; p++) {
+                int k = rowIdx[p];
+                if (k != r && supCol[k] != col) {
+                    inDeg[k]++;
+                }
+            }
+        }
+
+        int[] order = new int[m];
+        boolean[] visited = new boolean[m];
+        int qh = 0;
+        int qt = 0;
+        for (int r = 0; r < m; r++) {
+            if (inDeg[r] == 0) {
+                order[qt++] = r;
+                visited[r] = true;
+            }
+        }
+        while (qh < qt) {
+            int r = order[qh++];
+            int col = supCol[r];
+            if (col < 0) {
+                continue;
+            }
+            int s = colStart[col];
+            int e = colStart[col + 1];
+            for (int p = s; p < e; p++) {
+                int k = rowIdx[p];
+                if (k != r && supCol[k] != col && !visited[k] && --inDeg[k] == 0) {
+                    order[qt++] = k;
+                    visited[k] = true;
+                }
+            }
+        }
+        for (int r = 0; r < m; r++) {
+            if (!visited[r]) {
+                order[qt++] = r;
+            }
+        }
+
+        // 3. Propagate exact witness demands in reverse-topological order. Any class already covered
+        //    or over-supplied by byproducts (rem <= 0) puts its surplus slack basic instead of running
+        //    a negative witness recipe; any multi-output recipe whose secondary output needs more batches
+        //    swaps the primary output to surplus slack and propagates the extra delta.
+        double[] rem = prog.rhsCopy();
+        int[] basic = new int[m];
+        Arrays.fill(basic, -1);
+        byte[] status = new byte[n];
+        int[] ownerRowOfCol = new int[n];
+        Arrays.fill(ownerRowOfCol, -1);
+
+        for (int oi = 0; oi < m; oi++) {
+            int r = order[oi];
+            byte kind = rowKind[r];
+            int id = rowId[r];
+            int chosen = -1;
+
+            if (kind == 5) { // transFacActRow: sum(x_r) - U_f * y_f + slack = 0
+                int yCol = supCol[r];
+                if (yCol >= 0 && status[yCol] == RevisedSimplexSolver.statusLower) {
+                    double coeff = colCoeffAtRow(colStart, rowIdx, values, yCol, r);
+                    if (coeff < -1e-12) {
+                        double yVal = rem[r] < -1e-12 ? (rem[r] / coeff) : 0.0;
+                        if (yVal <= ub[yCol] + 1e-9) {
+                            chosen = yCol;
+                            if (yVal > 0.0) {
+                                propagateCol(colStart, rowIdx, values, yCol, yVal, rem);
+                            }
+                        }
+                    }
+                }
+            } else if (kind == 1 || kind == 3) { // transClassRow / steadyClassRow
+                if (rem[r] >= -1e-12) {
+                    int col = supCol[r];
+                    if (col >= 0) {
+                        double coeff = colCoeffAtRow(colStart, rowIdx, values, col, r);
+                        if (coeff > 1e-12) {
+                            if (status[col] == RevisedSimplexSolver.statusLower) {
+                                double x = rem[r] > 1e-12 ? (rem[r] / coeff) : 0.0;
+                                if (x <= ub[col] + 1e-9) {
+                                    chosen = col;
+                                    if (x > 0.0) {
+                                        propagateCol(colStart, rowIdx, values, col, x, rem);
+                                    }
+                                } else if (Double.isFinite(ub[col]) && ub[col] > 0.0) {
+                                    // Finite stock exhausted: fix stock at upper bound and cover remainder!
+                                    status[col] = RevisedSimplexSolver.statusUpper;
+                                    propagateCol(colStart, rowIdx, values, col, ub[col], rem);
+                                }
+                            } else if (rem[r] > 1e-12 && status[col] == RevisedSimplexSolver.statusBasic) {
+                                int prevRow = ownerRowOfCol[col];
+                                int prevSlack = prevRow >= 0 ? built.defaultSlackColByRow.get(prevRow) : -1;
+                                if (prevRow >= 0
+                                        && prevSlack >= 0
+                                        && status[prevSlack] == RevisedSimplexSolver.statusLower) {
+                                    // Co-product row needs MORE batches of the same multi-output recipe:
+                                    // swap prevRow to its surplus slack and add delta batches!
+                                    double dx = rem[r] / coeff;
+                                    basic[prevRow] = prevSlack;
+                                    status[prevSlack] = RevisedSimplexSolver.statusBasic;
+                                    ownerRowOfCol[prevSlack] = prevRow;
+                                    chosen = col;
+                                    propagateCol(colStart, rowIdx, values, col, dx, rem);
+                                }
+                            }
+                        }
+                    }
+                    // If stock was capped or witness recipe unavailable, fall back to world/assume/stock.
+                    if (chosen < 0 && rem[r] > 1e-12) {
+                        int fb = findFallbackSupplyCol(built, kind == 1, id, status, ub, rem[r]);
+                        if (fb >= 0) {
+                            double coeff = colCoeffAtRow(colStart, rowIdx, values, fb, r);
+                            if (coeff > 1e-12) {
+                                chosen = fb;
+                                propagateCol(colStart, rowIdx, values, fb, rem[r] / coeff, rem);
+                            }
+                        }
+                    }
+                }
+                // If rem[r] <= 1e-12 (zero demand or byproduct excess), fall through to surplus slack (-1.0)!
+            } else if (kind == 2 || kind == 4) { // transHubRow / steadyHubRow
+                int col = supCol[r];
+                if (col >= 0 && status[col] == RevisedSimplexSolver.statusLower) {
+                    double coeff = colCoeffAtRow(colStart, rowIdx, values, col, r);
+                    if (coeff > 1e-12) {
+                        chosen = col;
+                        if (rem[r] > 1e-12) {
+                            propagateCol(colStart, rowIdx, values, col, rem[r] / coeff, rem);
+                        }
+                    }
+                }
+            }
+
+            if (chosen < 0) {
+                int slack = built.defaultSlackColByRow.get(r);
+                if (slack >= 0 && status[slack] == RevisedSimplexSolver.statusLower) {
+                    chosen = slack;
+                    rem[r] = 0.0;
+                }
+            }
+            if (chosen < 0) {
+                return null;
+            }
+            basic[r] = chosen;
+            status[chosen] = RevisedSimplexSolver.statusBasic;
+            ownerRowOfCol[chosen] = r;
+        }
+        return new WarmStartBasis(m, n, basic, status);
+    }
+
+    private static double colCoeffAtRow(int[] colStart, int[] rowIdx, double[] values, int col, int targetRow) {
+        int s = colStart[col];
+        int e = colStart[col + 1];
+        for (int p = s; p < e; p++) {
+            if (rowIdx[p] == targetRow) {
+                return values[p];
+            }
+        }
+        return 0.0;
+    }
+
+    private static void propagateCol(
+        int[] colStart,
+        int[] rowIdx,
+        double[] values,
+        int col,
+        double amount,
+        double[] rem
+    ) {
+        int s = colStart[col];
+        int e = colStart[col + 1];
+        for (int p = s; p < e; p++) {
+            rem[rowIdx[p]] -= values[p] * amount;
+        }
+    }
+
+    private static int findFallbackSupplyCol(
+        BuiltRmpProgram built,
+        boolean transientLayer,
+        int cid,
+        byte[] status,
+        double[] ub,
+        double needed
+    ) {
+        int wCol = transientLayer ? built.transWorldCol.get(cid) : built.steadyWorldCol.get(cid);
+        if (wCol >= 0 && status[wCol] == RevisedSimplexSolver.statusLower) {
+            return wCol;
+        }
+        int aCol = transientLayer ? built.transAssumeColByClass.get(cid) : built.steadyAssumeColByClass.get(cid);
+        if (aCol >= 0 && status[aCol] == RevisedSimplexSolver.statusLower) {
+            return aCol;
+        }
+        if (transientLayer) {
+            int sCol = built.transStockCol.get(cid);
+            if (sCol >= 0 && status[sCol] == RevisedSimplexSolver.statusLower && needed <= ub[sCol] + 1e-9) {
+                return sCol;
+            }
+        }
+        return -1;
+    }
+
+    /**
+     * Exact basis lifting across Phase A -&gt; Phase B and pricing rounds: maps every basic variable
+     * from {@code prev} into {@code next} (substituting dropped degenerate Phase-A assumption columns
+     * with their exact counterpart surplus slack on the same row), fills newly added zero-RHS rows
+     * with unit-diagonal slacks, and preserves non-basic upper-bound statuses.
      */
     private static @Nullable WarmStartBasis liftWarmStartBasis(
         BuiltRmpProgram prev,
@@ -1537,23 +1986,27 @@ public final class UnifiedProductionSolver {
         byte[] nextStatus = new byte[nextN];
         int write = 0;
 
-        // 1. Lift all previous basic columns into their exact semantic counterparts in next.
+        // 1. Lift all previous basic columns that exist in next (gracefully skipping dropped Phase-A
+        //    only columns/rows rather than discarding the entire 700-column basis!).
         for (int i = 0; i < prevM; i++) {
             int oldCol = prevBasic[i];
             if (oldCol < 0 || oldCol >= prev.colTagByCol.size()) {
                 return null;
             }
-            RmpTag tag = prev.colTagByCol.get(oldCol);
-            Integer mapped = next.colByTag.get(tag);
-            if (mapped == null) {
-                return null;
+            long tag = prev.colTagByCol.getLong(oldCol);
+            int newCol = next.colByTag.get(tag);
+            if (newCol < 0) {
+                byte kind = tagKind(tag);
+                if (kind == 3) {
+                    newCol = next.colByTag.get(packTag((byte) 4, tagA(tag), 0));
+                } else if (kind == 8) {
+                    newCol = next.colByTag.get(packTag((byte) 9, tagA(tag), 0));
+                }
             }
-            int newCol = mapped;
-            if (nextStatus[newCol] == RevisedSimplexSolver.statusBasic) {
-                return null;
+            if (newCol >= 0 && nextStatus[newCol] != RevisedSimplexSolver.statusBasic && write < nextM) {
+                nextBasic[write++] = newCol;
+                nextStatus[newCol] = RevisedSimplexSolver.statusBasic;
             }
-            nextBasic[write++] = newCol;
-            nextStatus[newCol] = RevisedSimplexSolver.statusBasic;
         }
 
         // 2. Lift non-basic upper-bound statuses (e.g. saturated finite owned stock or y_f = 1).
@@ -1561,28 +2014,36 @@ public final class UnifiedProductionSolver {
             if (prevStatus[oldCol] != RevisedSimplexSolver.statusUpper) {
                 continue;
             }
-            RmpTag tag = prev.colTagByCol.get(oldCol);
-            Integer mapped = next.colByTag.get(tag);
-            if (mapped != null && nextStatus[mapped] == RevisedSimplexSolver.statusLower) {
+            long tag = prev.colTagByCol.getLong(oldCol);
+            int mapped = next.colByTag.get(tag);
+            if (mapped >= 0 && nextStatus[mapped] == RevisedSimplexSolver.statusLower) {
                 nextStatus[mapped] = RevisedSimplexSolver.statusUpper;
             }
         }
 
         // 3. Cover every newly added row in next with its unit-diagonal slack / first transfer column.
-        for (int r = 0; r < nextM; r++) {
-            RmpTag rowTag = next.rowTagByRow.get(r);
+        for (int r = 0; r < nextM && write < nextM; r++) {
+            long rowTag = next.rowTagByRow.getLong(r);
             if (prev.rowByTag.containsKey(rowTag)) {
                 continue;
             }
             int slackCol = next.defaultSlackColByRow.get(r);
-            if (slackCol < 0 || nextStatus[slackCol] != RevisedSimplexSolver.statusLower) {
-                return null;
+            if (slackCol >= 0 && nextStatus[slackCol] == RevisedSimplexSolver.statusLower) {
+                nextBasic[write++] = slackCol;
+                nextStatus[slackCol] = RevisedSimplexSolver.statusBasic;
             }
-            if (write >= nextM) {
-                return null;
+        }
+
+        // 4. If Phase A -> Phase B dropped k basic columns, fill the remaining k slots with available
+        //    unit-diagonal slacks so write == nextM and RevisedSimplexSolver keeps all m - k basis cols.
+        if (write < nextM) {
+            for (int r = 0; r < nextM && write < nextM; r++) {
+                int slackCol = next.defaultSlackColByRow.get(r);
+                if (slackCol >= 0 && nextStatus[slackCol] == RevisedSimplexSolver.statusLower) {
+                    nextBasic[write++] = slackCol;
+                    nextStatus[slackCol] = RevisedSimplexSolver.statusBasic;
+                }
             }
-            nextBasic[write++] = slackCol;
-            nextStatus[slackCol] = RevisedSimplexSolver.statusBasic;
         }
 
         if (write != nextM) {
@@ -1626,11 +2087,21 @@ public final class UnifiedProductionSolver {
         @Nullable IntOpenHashSet directFallbackClasses
     ) {
         QuotientGraph graph = index.graph();
-        MipProgram.Builder mb = MipProgram.builder();
-        Map<RmpTag, Integer> rowByTag = new HashMap<>(rmp.transientClasses.size() * 2 + 32);
-        List<RmpTag> rowTagByRow = new ArrayList<>(rmp.transientClasses.size() + 32);
-        Map<RmpTag, Integer> colByTag = new HashMap<>(rmp.transientClasses.size() * 4 + 64);
-        List<RmpTag> colTagByCol = new ArrayList<>(rmp.transientClasses.size() * 2 + 64);
+        int estRows = rmp.transientClasses.size()
+                + rmp.transientHubs.size()
+                + rmp.steadyClasses.size()
+                + rmp.steadyHubs.size()
+                + rmp.unownedTransientFacilities.size()
+                + rmp.steadyMachineFacilities.size() * 4
+                + 32;
+        int estCols = estRows * 2 + rmp.transientBranches.size() + rmp.steadyBranches.size() + 64;
+        MipProgram.Builder mb = MipProgram.builder(estRows, estCols);
+        Long2IntOpenHashMap rowByTag = new Long2IntOpenHashMap(rmp.transientClasses.size() * 2 + 32);
+        rowByTag.defaultReturnValue(-1);
+        LongArrayList rowTagByRow = new LongArrayList(rmp.transientClasses.size() + 32);
+        Long2IntOpenHashMap colByTag = new Long2IntOpenHashMap(rmp.transientClasses.size() * 4 + 64);
+        colByTag.defaultReturnValue(-1);
+        LongArrayList colTagByCol = new LongArrayList(rmp.transientClasses.size() * 2 + 64);
         Int2IntOpenHashMap defaultSlackColByRow = new Int2IntOpenHashMap(rmp.transientClasses.size() + 32);
         defaultSlackColByRow.defaultReturnValue(-1);
 
@@ -1656,16 +2127,24 @@ public final class UnifiedProductionSolver {
         while (tdScaleIt.hasNext()) {
             maxTransientDemand = Math.max(maxTransientDemand, tdScaleIt.nextDouble());
         }
-        Int2DoubleOpenHashMap facTransCapByClass = computePerFacilityTransientCaps(
-            index, rmp, transientDemandMacro, query.hasSteadyState() ? totalSteadyScale : 0.0
-        );
-        var capFloorIt = facTransCapByClass.int2DoubleEntrySet().fastIterator();
-        while (capFloorIt.hasNext()) {
-            var ce = capFloorIt.next();
-            double prevFloor = rmp.facilityCapFloor.getOrDefault(ce.getIntKey(), 0.0);
-            double mono = Math.max(prevFloor, ce.getDoubleValue());
-            ce.setValue(mono);
-            rmp.facilityCapFloor.put(ce.getIntKey(), mono);
+        Int2DoubleOpenHashMap facTransCapByClass;
+        if (rmp.unownedTransientFacilities.isEmpty()) {
+            facTransCapByClass = new Int2DoubleOpenHashMap(4);
+        } else if (!rmp.facilityCapFloor.isEmpty() && rmp.facilityCapFloor.size() >= rmp.unownedTransientFacilities.size()) {
+            // Reuse monotonically-valid facility caps across pricing rounds when no new facilities appeared!
+            facTransCapByClass = rmp.facilityCapFloor;
+        } else {
+            facTransCapByClass = computePerFacilityTransientCaps(
+                index, rmp, transientDemandMacro, query.hasSteadyState() ? totalSteadyScale : 0.0
+            );
+            var capFloorIt = facTransCapByClass.int2DoubleEntrySet().fastIterator();
+            while (capFloorIt.hasNext()) {
+                var ce = capFloorIt.next();
+                double prevFloor = rmp.facilityCapFloor.getOrDefault(ce.getIntKey(), 0.0);
+                double mono = Math.max(prevFloor, ce.getDoubleValue());
+                ce.setValue(mono);
+                rmp.facilityCapFloor.put(ce.getIntKey(), mono);
+            }
         }
         double defaultFacTransCap = 16_000.0;
         double facSteadyCap = Math.max(10_000.0, totalSteadyScale * 128.0);
@@ -1676,13 +2155,13 @@ public final class UnifiedProductionSolver {
             while (cIt.hasNext()) {
                 int cid = cIt.nextInt();
                 double rhs = transientDemandMacro.getOrDefault(cid, 0.0);
-                int r = recordRow(mb.addRow(rhs), new RmpTag((byte) 1, cid, 0), rowByTag, rowTagByRow);
+                int r = recordRow(mb.addRow(rhs), packTag((byte) 1, cid, 0), rowByTag, rowTagByRow);
                 transClassRow.put(cid, r);
             }
             var hIt = rmp.transientHubs.iterator();
             while (hIt.hasNext()) {
                 int hubId = hIt.nextInt();
-                int r = recordRow(mb.addRow(0.0), new RmpTag((byte) 2, hubId, 0), rowByTag, rowTagByRow);
+                int r = recordRow(mb.addRow(0.0), packTag((byte) 2, hubId, 0), rowByTag, rowTagByRow);
                 transHubRow.put(hubId, r);
             }
         }
@@ -1691,13 +2170,13 @@ public final class UnifiedProductionSolver {
             while (cIt.hasNext()) {
                 int cid = cIt.nextInt();
                 double rhs = steadyDemandMacro.getOrDefault(cid, 0.0);
-                int r = recordRow(mb.addRow(rhs), new RmpTag((byte) 3, cid, 0), rowByTag, rowTagByRow);
+                int r = recordRow(mb.addRow(rhs), packTag((byte) 3, cid, 0), rowByTag, rowTagByRow);
                 steadyClassRow.put(cid, r);
             }
             var hIt = rmp.steadyHubs.iterator();
             while (hIt.hasNext()) {
                 int hubId = hIt.nextInt();
-                int r = recordRow(mb.addRow(0.0), new RmpTag((byte) 4, hubId, 0), rowByTag, rowTagByRow);
+                int r = recordRow(mb.addRow(0.0), packTag((byte) 4, hubId, 0), rowByTag, rowTagByRow);
                 steadyHubRow.put(hubId, r);
             }
         }
@@ -1718,21 +2197,21 @@ public final class UnifiedProductionSolver {
             var fIt = rmp.unownedTransientFacilities.iterator();
             while (fIt.hasNext()) {
                 int fc = fIt.nextInt();
-                transFacActRow.put(fc, recordRow(mb.addRow(0.0), new RmpTag((byte) 5, fc, 0), rowByTag, rowTagByRow));
+                transFacActRow.put(fc, recordRow(mb.addRow(0.0), packTag((byte) 5, fc, 0), rowByTag, rowTagByRow));
             }
         }
         if (query.hasSteadyState()) {
             var fIt = rmp.steadyMachineFacilities.iterator();
             while (fIt.hasNext()) {
                 int fc = fIt.nextInt();
-                steadyFacCapRow.put(fc, recordRow(mb.addRow(0.0), new RmpTag((byte) 6, fc, 0), rowByTag, rowTagByRow));
-                steadyFacFloorRow.put(fc, recordRow(mb.addRow(0.0), new RmpTag((byte) 7, fc, 0), rowByTag, rowTagByRow));
-                steadyFacActRow.put(fc, recordRow(mb.addRow(0.0), new RmpTag((byte) 8, fc, 0), rowByTag, rowTagByRow));
+                steadyFacCapRow.put(fc, recordRow(mb.addRow(0.0), packTag((byte) 6, fc, 0), rowByTag, rowTagByRow));
+                steadyFacFloorRow.put(fc, recordRow(mb.addRow(0.0), packTag((byte) 7, fc, 0), rowByTag, rowTagByRow));
+                steadyFacActRow.put(fc, recordRow(mb.addRow(0.0), packTag((byte) 8, fc, 0), rowByTag, rowTagByRow));
                 if (query.hasTransient()) {
                     int owned = index.ownedFacilityCount(fc);
                     coupledBuildRow.put(
                         fc,
-                        recordRow(mb.addRow(-(double) owned), new RmpTag((byte) 9, fc, 0), rowByTag, rowTagByRow)
+                        recordRow(mb.addRow(-(double) owned), packTag((byte) 9, fc, 0), rowByTag, rowTagByRow)
                     );
                 }
             }
@@ -1767,11 +2246,11 @@ public final class UnifiedProductionSolver {
                 if (!hasOwnedSeed && hasAnySeedRow) {
                     breederSeedActRow.put(
                         bIdx,
-                        recordRow(mb.addRow(0.0), new RmpTag((byte) 10, bIdx, 0), rowByTag, rowTagByRow)
+                        recordRow(mb.addRow(0.0), packTag((byte) 10, bIdx, 0), rowByTag, rowTagByRow)
                     );
                     breederSeedSupplyRow.put(
                         bIdx,
-                        recordRow(mb.addRow(0.0), new RmpTag((byte) 11, bIdx, 0), rowByTag, rowTagByRow)
+                        recordRow(mb.addRow(0.0), packTag((byte) 11, bIdx, 0), rowByTag, rowTagByRow)
                     );
                     // Tight root cap (released to +Inf via IndicatorGate when z_b = 1) eliminates
                     // 1e-6 * 1e6 = 1.0 Big-M leakage while remaining 100% exact for arbitrary batch sizes!
@@ -1780,24 +2259,42 @@ public final class UnifiedProductionSolver {
             }
         }
 
-        Map<Integer, IntArrayList> transFacControlledCols = new HashMap<>(transFacActRow.size() * 2 + 4);
-        Map<Integer, IntArrayList> steadyFacControlledCols = new HashMap<>(steadyFacActRow.size() * 2 + 4);
-        Map<Integer, IntArrayList> breederControlledCols = new HashMap<>(breederSeedActRow.size() * 2 + 4);
+        Int2ObjectOpenHashMap<IntArrayList> transFacControlledCols = new Int2ObjectOpenHashMap<>(transFacActRow.size() + 4);
+        Int2ObjectOpenHashMap<IntArrayList> steadyFacControlledCols = new Int2ObjectOpenHashMap<>(steadyFacActRow.size() + 4);
+        Int2ObjectOpenHashMap<IntArrayList> breederControlledCols = new Int2ObjectOpenHashMap<>(breederSeedActRow.size() + 4);
 
-        Map<BranchKey, Integer> transBranchCol = new LinkedHashMap<>();
-        Map<HubTransferKey, Integer> transHubTransferCol = new LinkedHashMap<>();
-        Map<Integer, Integer> transStockCol = new LinkedHashMap<>();
-        Map<Integer, Integer> transWorldCol = new LinkedHashMap<>();
-        Map<Integer, Integer> transAssumeCol = new LinkedHashMap<>();
-        Map<Integer, Integer> transSurplusCol = new LinkedHashMap<>();
-        Map<Integer, Integer> facilityBinaryCol = new LinkedHashMap<>();
+        Long2IntOpenHashMap transBranchCol = new Long2IntOpenHashMap(rmp.transientBranches.size() + 8);
+        transBranchCol.defaultReturnValue(-1);
+        Long2IntOpenHashMap transHubTransferCol = new Long2IntOpenHashMap(rmp.transientHubs.size() * 2 + 8);
+        transHubTransferCol.defaultReturnValue(-1);
+        Int2IntOpenHashMap transStockCol = new Int2IntOpenHashMap(16);
+        transStockCol.defaultReturnValue(-1);
+        Int2IntOpenHashMap transWorldCol = new Int2IntOpenHashMap(64);
+        transWorldCol.defaultReturnValue(-1);
+        Int2IntOpenHashMap transAssumeCol = new Int2IntOpenHashMap(assumedTransClasses.size() + 4);
+        transAssumeCol.defaultReturnValue(-1);
+        Int2IntOpenHashMap transSurplusCol = new Int2IntOpenHashMap(rmp.transientClasses.size() + 8);
+        transSurplusCol.defaultReturnValue(-1);
+        Int2IntOpenHashMap facilityBinaryCol = new Int2IntOpenHashMap(
+            rmp.unownedTransientFacilities.size() + rmp.steadyMachineFacilities.size() + 8
+        );
+        facilityBinaryCol.defaultReturnValue(-1);
 
-        Map<BranchKey, Integer> steadyBranchCol = new LinkedHashMap<>();
-        Map<HubTransferKey, Integer> steadyHubTransferCol = new LinkedHashMap<>();
-        Map<Integer, Integer> steadyWorldCol = new LinkedHashMap<>();
-        Map<Integer, Integer> steadyAssumeCol = new LinkedHashMap<>();
-        Map<Integer, Integer> steadySurplusCol = new LinkedHashMap<>();
-        Map<Integer, Integer> steadyMachineCountCol = new LinkedHashMap<>();
+        Long2IntOpenHashMap steadyBranchCol = new Long2IntOpenHashMap(rmp.steadyBranches.size() + 4);
+        steadyBranchCol.defaultReturnValue(-1);
+        Long2IntOpenHashMap steadyHubTransferCol = new Long2IntOpenHashMap(rmp.steadyHubs.size() * 2 + 4);
+        steadyHubTransferCol.defaultReturnValue(-1);
+        Int2IntOpenHashMap steadyWorldCol = new Int2IntOpenHashMap(16);
+        steadyWorldCol.defaultReturnValue(-1);
+        Int2IntOpenHashMap steadyAssumeCol = new Int2IntOpenHashMap(assumedSteadyClasses.size() + 4);
+        steadyAssumeCol.defaultReturnValue(-1);
+        Int2IntOpenHashMap steadySurplusCol = new Int2IntOpenHashMap(rmp.steadyClasses.size() + 4);
+        steadySurplusCol.defaultReturnValue(-1);
+        Int2IntOpenHashMap steadyMachineCountCol = new Int2IntOpenHashMap(rmp.steadyMachineFacilities.size() + 4);
+        steadyMachineCountCol.defaultReturnValue(-1);
+
+        IntArrayList rowsScratch = new IntArrayList(16);
+        DoubleArrayList valsScratch = new DoubleArrayList(16);
 
         // 2. Add transient resource supply/slack columns.
         if (query.hasTransient()) {
@@ -1808,13 +2305,8 @@ public final class UnifiedProductionSolver {
                 double stockMacro = index.ownedStockMacro(cid);
                 if (stockMacro > 1e-12) {
                     int col = recordCol(
-                        mb.addContinuousCol(
-                            phaseAObjective ? 0.0 : stockConsumptionCost,
-                            stockMacro,
-                            new int[]{row},
-                            new double[]{1.0}
-                        ),
-                        new RmpTag((byte) 1, cid, 0),
+                        mb.addContinuousCol(phaseAObjective ? 0.0 : stockConsumptionCost, stockMacro, row, 1.0),
+                        packTag((byte) 1, cid, 0),
                         colByTag,
                         colTagByCol
                     );
@@ -1825,8 +2317,8 @@ public final class UnifiedProductionSolver {
                             ? 0.0
                             : scaleWorldCost(index.worldAcquisitionCost(cid), query.objectiveProfile());
                     int col = recordCol(
-                        mb.addContinuousCol(wCost, Double.POSITIVE_INFINITY, new int[]{row}, new double[]{1.0}),
-                        new RmpTag((byte) 2, cid, 0),
+                        mb.addContinuousCol(wCost, Double.POSITIVE_INFINITY, row, 1.0),
+                        packTag((byte) 2, cid, 0),
                         colByTag,
                         colTagByCol
                     );
@@ -1838,8 +2330,8 @@ public final class UnifiedProductionSolver {
                             ? (isDirectFallback ? 1000.0 : (index.hasDisabledWormholeProducer(cid) ? 50.0 : 1.0))
                             : 12.0;
                     int col = recordCol(
-                        mb.addContinuousCol(aCost, Double.POSITIVE_INFINITY, new int[]{row}, new double[]{1.0}),
-                        new RmpTag((byte) 3, cid, 0),
+                        mb.addContinuousCol(aCost, Double.POSITIVE_INFINITY, row, 1.0),
+                        packTag((byte) 3, cid, 0),
                         colByTag,
                         colTagByCol
                     );
@@ -1847,13 +2339,8 @@ public final class UnifiedProductionSolver {
                 }
                 // Benign excess / surplus slack (-1.0 * e_c).
                 int eCol = recordCol(
-                    mb.addContinuousCol(
-                        phaseAObjective ? 0.0 : surplusSlackCost,
-                        Double.POSITIVE_INFINITY,
-                        new int[]{row},
-                        new double[]{-1.0}
-                    ),
-                    new RmpTag((byte) 4, cid, 0),
+                    mb.addContinuousCol(phaseAObjective ? 0.0 : surplusSlackCost, Double.POSITIVE_INFINITY, row, -1.0),
+                    packTag((byte) 4, cid, 0),
                     colByTag,
                     colTagByCol
                 );
@@ -1884,17 +2371,12 @@ public final class UnifiedProductionSolver {
                     }
                     double unitMacro = index.toMacroUnits(mc, unitAmts[k]);
                     int col = recordCol(
-                        mb.addContinuousCol(
-                            0.0,
-                            Double.POSITIVE_INFINITY,
-                            new int[]{cRow, hRow},
-                            new double[]{-unitMacro, 1.0}
-                        ),
-                        new RmpTag((byte) 5, hubId, mc),
+                        mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, cRow, -unitMacro, hRow, 1.0),
+                        packTag((byte) 5, hubId, mc),
                         colByTag,
                         colTagByCol
                     );
-                    transHubTransferCol.put(new HubTransferKey(hubId, mc), col);
+                    transHubTransferCol.put(packPair(hubId, mc), col);
                     if (!defaultSlackColByRow.containsKey(hRow)) {
                         defaultSlackColByRow.put(hRow, col);
                     }
@@ -1905,22 +2387,22 @@ public final class UnifiedProductionSolver {
             for (BranchKey bk : rmp.transientBranches) {
                 QuotientRecipe qr = graph.recipeOf(bk.quotientRecipeId());
                 QuotientBranch br = qr.branches().get(bk.branchIndex());
-                IntArrayList rows = new IntArrayList(8);
-                DoubleArrayList vals = new DoubleArrayList(8);
-                populateRecipeFlowEntries(index, qr, br, transClassRow, transHubRow, rows, vals);
+                rowsScratch.clear();
+                valsScratch.clear();
+                populateRecipeFlowEntries(index, qr, br, transClassRow, transHubRow, rowsScratch, valsScratch);
                 int fc = rmp.branchPrimaryFacility.getOrDefault(bk, -1);
                 boolean usesTransFac = fc >= 0 && transFacActRow.containsKey(fc);
                 if (usesTransFac) {
-                    rows.add(transFacActRow.get(fc));
-                    vals.add(1.0);
+                    rowsScratch.add(transFacActRow.get(fc));
+                    valsScratch.add(1.0);
                 }
                 IntArrayList cats = rmp.branchCatalystFacilities.get(bk);
                 if (cats != null) {
                     for (int ci = 0; ci < cats.size(); ci++) {
                         int cc = cats.getInt(ci);
                         if (transFacActRow.containsKey(cc)) {
-                            rows.add(transFacActRow.get(cc));
-                            vals.add(1.0);
+                            rowsScratch.add(transFacActRow.get(cc));
+                            valsScratch.add(1.0);
                         }
                     }
                 }
@@ -1929,18 +2411,18 @@ public final class UnifiedProductionSolver {
                     // Gate ONLY internal breeder-SCC edges (both consuming AND producing inside the same SCC).
                     internalBIdx = internalBreederSccOfRecipe(index, graph, qr, breederSeedActRow);
                     if (internalBIdx >= 0) {
-                        rows.add(breederSeedActRow.get(internalBIdx));
-                        vals.add(1.0);
+                        rowsScratch.add(breederSeedActRow.get(internalBIdx));
+                        valsScratch.add(1.0);
                     }
                 }
                 double rCost = computeBranchCost(index, qr, br, query.objectiveProfile(), phaseAObjective);
                 int col = recordCol(
-                    mb.addContinuousCol(rCost, Double.POSITIVE_INFINITY, rows, vals),
-                    new RmpTag((byte) 6, bk.quotientRecipeId(), bk.branchIndex()),
+                    mb.addContinuousCol(rCost, Double.POSITIVE_INFINITY, rowsScratch, valsScratch),
+                    packTag((byte) 6, bk.quotientRecipeId(), bk.branchIndex()),
                     colByTag,
                     colTagByCol
                 );
-                transBranchCol.put(bk, col);
+                transBranchCol.put(packPair(bk.quotientRecipeId(), bk.branchIndex()), col);
                 if (!phaseAObjective) {
                     if (usesTransFac) {
                         transFacControlledCols.computeIfAbsent(fc, k -> new IntArrayList(4)).add(col);
@@ -1971,8 +2453,8 @@ public final class UnifiedProductionSolver {
                             ? 0.0
                             : scaleWorldCost(index.worldAcquisitionCost(cid), query.objectiveProfile());
                     int col = recordCol(
-                        mb.addContinuousCol(wCost, Double.POSITIVE_INFINITY, new int[]{row}, new double[]{1.0}),
-                        new RmpTag((byte) 7, cid, 0),
+                        mb.addContinuousCol(wCost, Double.POSITIVE_INFINITY, row, 1.0),
+                        packTag((byte) 7, cid, 0),
                         colByTag,
                         colTagByCol
                     );
@@ -1984,21 +2466,16 @@ public final class UnifiedProductionSolver {
                             ? (isDirectFallback ? 1000.0 : (index.hasDisabledWormholeProducer(cid) ? 50.0 : 1.0))
                             : 12.0;
                     int col = recordCol(
-                        mb.addContinuousCol(aCost, Double.POSITIVE_INFINITY, new int[]{row}, new double[]{1.0}),
-                        new RmpTag((byte) 8, cid, 0),
+                        mb.addContinuousCol(aCost, Double.POSITIVE_INFINITY, row, 1.0),
+                        packTag((byte) 8, cid, 0),
                         colByTag,
                         colTagByCol
                     );
                     steadyAssumeCol.put(cid, col);
                 }
                 int eCol = recordCol(
-                    mb.addContinuousCol(
-                        phaseAObjective ? 0.0 : steadyByproductSlackCost,
-                        Double.POSITIVE_INFINITY,
-                        new int[]{row},
-                        new double[]{-1.0}
-                    ),
-                    new RmpTag((byte) 9, cid, 0),
+                    mb.addContinuousCol(phaseAObjective ? 0.0 : steadyByproductSlackCost, Double.POSITIVE_INFINITY, row, -1.0),
+                    packTag((byte) 9, cid, 0),
                     colByTag,
                     colTagByCol
                 );
@@ -2028,17 +2505,12 @@ public final class UnifiedProductionSolver {
                     }
                     double unitMacro = index.toMacroUnits(mc, unitAmts[k]);
                     int col = recordCol(
-                        mb.addContinuousCol(
-                            0.0,
-                            Double.POSITIVE_INFINITY,
-                            new int[]{cRow, hRow},
-                            new double[]{-unitMacro, 1.0}
-                        ),
-                        new RmpTag((byte) 10, hubId, mc),
+                        mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, cRow, -unitMacro, hRow, 1.0),
+                        packTag((byte) 10, hubId, mc),
                         colByTag,
                         colTagByCol
                     );
-                    steadyHubTransferCol.put(new HubTransferKey(hubId, mc), col);
+                    steadyHubTransferCol.put(packPair(hubId, mc), col);
                     if (!defaultSlackColByRow.containsKey(hRow)) {
                         defaultSlackColByRow.put(hRow, col);
                     }
@@ -2048,36 +2520,36 @@ public final class UnifiedProductionSolver {
             for (BranchKey bk : rmp.steadyBranches) {
                 QuotientRecipe qr = graph.recipeOf(bk.quotientRecipeId());
                 QuotientBranch br = qr.branches().get(bk.branchIndex());
-                IntArrayList rows = new IntArrayList(8);
-                DoubleArrayList vals = new DoubleArrayList(8);
-                populateRecipeFlowEntries(index, qr, br, steadyClassRow, steadyHubRow, rows, vals);
+                rowsScratch.clear();
+                valsScratch.clear();
+                populateRecipeFlowEntries(index, qr, br, steadyClassRow, steadyHubRow, rowsScratch, valsScratch);
                 int fc = rmp.branchPrimaryFacility.getOrDefault(bk, -1);
                 boolean usesSteadyFac = fc >= 0 && steadyFacCapRow.containsKey(fc);
                 if (usesSteadyFac) {
                     double durSec = br.durationTicks() > 0L
                             ? (double) br.durationTicks() / 20.0
                             : defaultSteadyDurationSec;
-                    rows.add(steadyFacCapRow.get(fc));
-                    vals.add(-durSec);
-                    rows.add(steadyFacActRow.get(fc));
-                    vals.add(1.0);
+                    rowsScratch.add(steadyFacCapRow.get(fc));
+                    valsScratch.add(-durSec);
+                    rowsScratch.add(steadyFacActRow.get(fc));
+                    valsScratch.add(1.0);
                 }
                 int internalBIdx = -1;
                 if (!phaseAObjective && !breederSeedActRow.isEmpty()) {
                     internalBIdx = internalBreederSccOfRecipe(index, graph, qr, breederSeedActRow);
                     if (internalBIdx >= 0) {
-                        rows.add(breederSeedActRow.get(internalBIdx));
-                        vals.add(1.0);
+                        rowsScratch.add(breederSeedActRow.get(internalBIdx));
+                        valsScratch.add(1.0);
                     }
                 }
                 double rCost = computeBranchCost(index, qr, br, query.objectiveProfile(), phaseAObjective);
                 int col = recordCol(
-                    mb.addContinuousCol(rCost, Double.POSITIVE_INFINITY, rows, vals),
-                    new RmpTag((byte) 11, bk.quotientRecipeId(), bk.branchIndex()),
+                    mb.addContinuousCol(rCost, Double.POSITIVE_INFINITY, rowsScratch, valsScratch),
+                    packTag((byte) 11, bk.quotientRecipeId(), bk.branchIndex()),
                     colByTag,
                     colTagByCol
                 );
-                steadyBranchCol.put(bk, col);
+                steadyBranchCol.put(packPair(bk.quotientRecipeId(), bk.branchIndex()), col);
                 if (!phaseAObjective) {
                     if (usesSteadyFac) {
                         steadyFacControlledCols.computeIfAbsent(fc, k -> new IntArrayList(4)).add(col);
@@ -2108,32 +2580,35 @@ public final class UnifiedProductionSolver {
         var facIt = allFacilityClasses.iterator();
         while (facIt.hasNext()) {
             int fc = facIt.nextInt();
-            IntArrayList yRows = new IntArrayList(4);
-            DoubleArrayList yVals = new DoubleArrayList(4);
+            rowsScratch.clear();
+            valsScratch.clear();
 
             boolean inTransFac = transFacActRow.containsKey(fc);
             boolean inSteadyFac = steadyFacCapRow.containsKey(fc);
             boolean inCoupled = coupledBuildRow.containsKey(fc);
 
+            int transActSlackCol = -1;
             int transReleaseCol = -1;
+            int steadyActSlackCol = -1;
             int steadyReleaseCol = -1;
             if (inTransFac) {
                 int actRow = transFacActRow.get(fc);
                 double localFacCap = facTransCapByClass.getOrDefault(fc, defaultFacTransCap);
-                yRows.add(actRow);
-                yVals.add(-localFacCap);
+                rowsScratch.add(actRow);
+                valsScratch.add(-localFacCap);
                 // Slack: sum x_r - U_f * y_f + slack - release = 0 (release locked at 0 in LP, +Inf when y_f = 1).
                 int actSlack = recordCol(
-                    mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, new int[]{actRow}, new double[]{1.0}),
-                    new RmpTag((byte) 12, fc, 0),
+                    mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, actRow, 1.0),
+                    packTag((byte) 12, fc, 0),
                     colByTag,
                     colTagByCol
                 );
+                transActSlackCol = actSlack;
                 defaultSlackColByRow.put(actRow, actSlack);
                 if (!phaseAObjective) {
                     transReleaseCol = recordCol(
-                        mb.addContinuousCol(0.0, 0.0, new int[]{actRow}, new double[]{-1.0}),
-                        new RmpTag((byte) 13, fc, 0),
+                        mb.addContinuousCol(0.0, 0.0, actRow, -1.0),
+                        packTag((byte) 13, fc, 0),
                         colByTag,
                         colTagByCol
                     );
@@ -2143,57 +2618,54 @@ public final class UnifiedProductionSolver {
                 int capRow = steadyFacCapRow.get(fc);
                 int flrRow = steadyFacFloorRow.get(fc);
                 int actRow = steadyFacActRow.get(fc);
-                yRows.add(flrRow);
-                yVals.add(-1.0);
-                yRows.add(actRow);
-                yVals.add(-facSteadyCap);
+                rowsScratch.add(flrRow);
+                valsScratch.add(-1.0);
+                rowsScratch.add(actRow);
+                valsScratch.add(-facSteadyCap);
 
                 // Parallel machine count M_f >= 0.
-                IntArrayList mRows = new IntArrayList(3);
-                DoubleArrayList mVals = new DoubleArrayList(3);
-                mRows.add(capRow);
-                mVals.add(1.0);
-                mRows.add(flrRow);
-                mVals.add(1.0);
-                if (inCoupled) {
-                    mRows.add(coupledBuildRow.get(fc));
-                    mVals.add(-1.0);
-                }
                 double perMachineCost = phaseAObjective ? 0.0 : (facilityFixedCost * 0.25);
-                int mCol = recordCol(
-                    mb.addContinuousCol(perMachineCost, Double.POSITIVE_INFINITY, mRows, mVals),
-                    new RmpTag((byte) 14, fc, 0),
-                    colByTag,
-                    colTagByCol
-                );
+                int mCol;
+                if (inCoupled) {
+                    mCol = mb.addContinuousCol(
+                        perMachineCost,
+                        Double.POSITIVE_INFINITY,
+                        new int[]{capRow, flrRow, coupledBuildRow.get(fc)},
+                        new double[]{1.0, 1.0, -1.0}
+                    );
+                } else {
+                    mCol = mb.addContinuousCol(perMachineCost, Double.POSITIVE_INFINITY, capRow, 1.0, flrRow, 1.0);
+                }
+                mCol = recordCol(mCol, packTag((byte) 14, fc, 0), colByTag, colTagByCol);
                 steadyMachineCountCol.put(fc, mCol);
 
                 // Slacks for capacity, floor, and activity rows.
                 int capSlack = recordCol(
-                    mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, new int[]{capRow}, new double[]{-1.0}),
-                    new RmpTag((byte) 15, fc, 0),
+                    mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, capRow, -1.0),
+                    packTag((byte) 15, fc, 0),
                     colByTag,
                     colTagByCol
                 );
                 defaultSlackColByRow.put(capRow, capSlack);
                 int flrSlack = recordCol(
-                    mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, new int[]{flrRow}, new double[]{-1.0}),
-                    new RmpTag((byte) 16, fc, 0),
+                    mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, flrRow, -1.0),
+                    packTag((byte) 16, fc, 0),
                     colByTag,
                     colTagByCol
                 );
                 defaultSlackColByRow.put(flrRow, flrSlack);
                 int actSlack = recordCol(
-                    mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, new int[]{actRow}, new double[]{1.0}),
-                    new RmpTag((byte) 17, fc, 0),
+                    mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, actRow, 1.0),
+                    packTag((byte) 17, fc, 0),
                     colByTag,
                     colTagByCol
                 );
+                steadyActSlackCol = actSlack;
                 defaultSlackColByRow.put(actRow, actSlack);
                 if (!phaseAObjective) {
                     steadyReleaseCol = recordCol(
-                        mb.addContinuousCol(0.0, 0.0, new int[]{actRow}, new double[]{-1.0}),
-                        new RmpTag((byte) 18, fc, 0),
+                        mb.addContinuousCol(0.0, 0.0, actRow, -1.0),
+                        packTag((byte) 18, fc, 0),
                         colByTag,
                         colTagByCol
                     );
@@ -2203,23 +2675,13 @@ public final class UnifiedProductionSolver {
                     int cplRow = coupledBuildRow.get(fc);
                     int tRow = transClassRow.get(fc);
                     // extraBuild_f - M_f - slackCouple = -ownedCount  => extraBuild_f >= M_f - ownedCount
-                    IntArrayList ebRows = new IntArrayList(2);
-                    DoubleArrayList ebVals = new DoubleArrayList(2);
-                    ebRows.add(cplRow);
-                    ebVals.add(1.0);
-                    if (tRow >= 0) {
-                        ebRows.add(tRow);
-                        ebVals.add(-1.0);
-                    }
-                    recordCol(
-                        mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, ebRows, ebVals),
-                        new RmpTag((byte) 19, fc, 0),
-                        colByTag,
-                        colTagByCol
-                    );
+                    int ebCol = tRow >= 0
+                            ? mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, cplRow, 1.0, tRow, -1.0)
+                            : mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, cplRow, 1.0);
+                    recordCol(ebCol, packTag((byte) 19, fc, 0), colByTag, colTagByCol);
                     int cplSlack = recordCol(
-                        mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, new int[]{cplRow}, new double[]{-1.0}),
-                        new RmpTag((byte) 20, fc, 0),
+                        mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, cplRow, -1.0),
+                        packTag((byte) 20, fc, 0),
                         colByTag,
                         colTagByCol
                     );
@@ -2228,19 +2690,19 @@ public final class UnifiedProductionSolver {
             }
             // Transient-only unowned facility build demand (-1.0 * y_f in transient class row).
             if (inTransFac && !inCoupled && transClassRow.containsKey(fc)) {
-                yRows.add(transClassRow.get(fc));
-                yVals.add(-1.0);
+                rowsScratch.add(transClassRow.get(fc));
+                valsScratch.add(-1.0);
             }
 
-            if (!yRows.isEmpty()) {
+            if (!rowsScratch.isEmpty()) {
                 double yCost = phaseAObjective
                         ? 0.0
                         : (index.ownedFacilityCount(fc) > 0 ? 0.01 : facilityFixedCost);
                 int yCol = recordCol(
                     phaseAObjective
-                            ? mb.addContinuousCol(yCost, 1.0, yRows, yVals)
-                            : mb.addBinaryCol(yCost, yRows, yVals, "fac:" + fc),
-                    new RmpTag((byte) 21, fc, 0),
+                            ? mb.addContinuousCol(yCost, 1.0, rowsScratch, valsScratch)
+                            : mb.addBinaryCol(yCost, rowsScratch, valsScratch, "fac"),
+                    packTag((byte) 21, fc, 0),
                     colByTag,
                     colTagByCol
                 );
@@ -2250,11 +2712,21 @@ public final class UnifiedProductionSolver {
                     }
                     if (transReleaseCol >= 0) {
                         IntArrayList ctrl = transFacControlledCols.get(fc);
-                        mb.addIndicatorGate(yCol, transReleaseCol, ctrl != null ? ctrl.toIntArray() : new int[0]);
+                        mb.addIndicatorGate(
+                            yCol,
+                            transActSlackCol,
+                            transReleaseCol,
+                            ctrl != null ? ctrl.toIntArray() : new int[0]
+                        );
                     }
                     if (steadyReleaseCol >= 0) {
                         IntArrayList ctrl = steadyFacControlledCols.get(fc);
-                        mb.addIndicatorGate(yCol, steadyReleaseCol, ctrl != null ? ctrl.toIntArray() : new int[0]);
+                        mb.addIndicatorGate(
+                            yCol,
+                            steadyActSlackCol,
+                            steadyReleaseCol,
+                            ctrl != null ? ctrl.toIntArray() : new int[0]
+                        );
                     }
                 }
                 facilityBinaryCol.put(fc, yCol);
@@ -2276,13 +2748,8 @@ public final class UnifiedProductionSolver {
                     if (tRow >= 0) {
                         // Seed injection s_{b,mc} >= 0: consumes 1 unit of mc, supplies 1 seed to supRow.
                         recordCol(
-                            mb.addContinuousCol(
-                                0.0,
-                                Double.POSITIVE_INFINITY,
-                                new int[]{tRow, supRow},
-                                new double[]{-1.0, 1.0}
-                            ),
-                            new RmpTag((byte) 22, bIdx, mc),
+                            mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, tRow, -1.0, supRow, 1.0),
+                            packTag((byte) 22, bIdx, mc),
                             colByTag,
                             colTagByCol
                         );
@@ -2293,31 +2760,31 @@ public final class UnifiedProductionSolver {
                         5.0,
                         new int[]{actRow, supRow},
                         new double[]{-bCap, -1.0},
-                        "seed_scc:" + bIdx
+                        "seed"
                     ),
-                    new RmpTag((byte) 23, bIdx, 0),
+                    packTag((byte) 23, bIdx, 0),
                     colByTag,
                     colTagByCol
                 );
                 mb.markPreferredIncumbentBinary(zCol);
                 int bActSlack = recordCol(
-                    mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, new int[]{actRow}, new double[]{1.0}),
-                    new RmpTag((byte) 24, bIdx, 0),
+                    mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, actRow, 1.0),
+                    packTag((byte) 24, bIdx, 0),
                     colByTag,
                     colTagByCol
                 );
                 defaultSlackColByRow.put(actRow, bActSlack);
                 int breederReleaseCol = recordCol(
-                    mb.addContinuousCol(0.0, 0.0, new int[]{actRow}, new double[]{-1.0}),
-                    new RmpTag((byte) 25, bIdx, 0),
+                    mb.addContinuousCol(0.0, 0.0, actRow, -1.0),
+                    packTag((byte) 25, bIdx, 0),
                     colByTag,
                     colTagByCol
                 );
                 IntArrayList bCtrl = breederControlledCols.get(bIdx);
-                mb.addIndicatorGate(zCol, breederReleaseCol, bCtrl != null ? bCtrl.toIntArray() : new int[0]);
+                mb.addIndicatorGate(zCol, bActSlack, breederReleaseCol, bCtrl != null ? bCtrl.toIntArray() : new int[0]);
                 int bSupSlack = recordCol(
-                    mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, new int[]{supRow}, new double[]{-1.0}),
-                    new RmpTag((byte) 26, bIdx, 0),
+                    mb.addContinuousCol(0.0, Double.POSITIVE_INFINITY, supRow, -1.0),
+                    packTag((byte) 26, bIdx, 0),
                     colByTag,
                     colTagByCol
                 );
@@ -2325,39 +2792,38 @@ public final class UnifiedProductionSolver {
             }
         }
 
-        BuiltRmpProgram built = new BuiltRmpProgram(
+        return new BuiltRmpProgram(
             mb.build(),
+            transClassRow,
+            transHubRow,
+            steadyClassRow,
+            steadyHubRow,
+            transBranchCol,
+            transHubTransferCol,
+            transStockCol,
+            transWorldCol,
+            transAssumeCol,
+            transSurplusCol,
+            facilityBinaryCol,
+            steadyBranchCol,
+            steadyHubTransferCol,
+            steadyWorldCol,
+            steadyAssumeCol,
+            steadySurplusCol,
+            steadyMachineCountCol,
             rowByTag,
             rowTagByRow,
             colByTag,
             colTagByCol,
             defaultSlackColByRow
         );
-        built.transClassRow.putAll(transClassRow);
-        built.transHubRow.putAll(transHubRow);
-        built.steadyClassRow.putAll(steadyClassRow);
-        built.steadyHubRow.putAll(steadyHubRow);
-        built.transBranchCol.putAll(transBranchCol);
-        built.transHubTransferCol.putAll(transHubTransferCol);
-        built.transStockCol.putAll(transStockCol);
-        built.transWorldCol.putAll(transWorldCol);
-        built.transAssumeColByClass.putAll(transAssumeCol);
-        built.transSurplusCol.putAll(transSurplusCol);
-        built.facilityBinaryCol.putAll(facilityBinaryCol);
-        built.steadyBranchCol.putAll(steadyBranchCol);
-        built.steadyHubTransferCol.putAll(steadyHubTransferCol);
-        built.steadyWorldCol.putAll(steadyWorldCol);
-        built.steadyAssumeColByClass.putAll(steadyAssumeCol);
-        built.steadySurplusCol.putAll(steadySurplusCol);
-        built.steadyMachineCountCol.putAll(steadyMachineCountCol);
-        return built;
     }
 
     private static int recordRow(
         int rowIdx,
-        RmpTag tag,
-        Map<RmpTag, Integer> rowByTag,
-        List<RmpTag> rowTagByRow
+        long tag,
+        Long2IntOpenHashMap rowByTag,
+        LongArrayList rowTagByRow
     ) {
         rowByTag.put(tag, rowIdx);
         rowTagByRow.add(tag);
@@ -2366,9 +2832,9 @@ public final class UnifiedProductionSolver {
 
     private static int recordCol(
         int colIdx,
-        RmpTag tag,
-        Map<RmpTag, Integer> colByTag,
-        List<RmpTag> colTagByCol
+        long tag,
+        Long2IntOpenHashMap colByTag,
+        LongArrayList colTagByCol
     ) {
         colByTag.put(tag, colIdx);
         colTagByCol.add(tag);
@@ -2425,13 +2891,17 @@ public final class UnifiedProductionSolver {
         }
         int[] activeRids = uniqueRids.toIntArray();
 
-        for (int pass = 0; pass < 48; pass++) {
+        // Reuse one scratch map across passes & use indexed loops (zero Iterator / Integer boxing!).
+        Int2DoubleOpenHashMap passReq = new Int2DoubleOpenHashMap(classDemand.size() + 32);
+        for (int pass = 0; pass < 16; pass++) {
             boolean changed = false;
-            Int2DoubleOpenHashMap passReq = new Int2DoubleOpenHashMap(classDemand.size() + 16);
-            for (int rid : activeRids) {
-                QuotientRecipe qr = graph.recipeOf(rid);
+            passReq.clear();
+            for (int ri = 0; ri < activeRids.length; ri++) {
+                QuotientRecipe qr = graph.recipeOf(activeRids[ri]);
                 double maxBatches = 0.0;
-                for (QuotientOutputSlot out : qr.outputs()) {
+                List<QuotientOutputSlot> qOuts = qr.outputs();
+                for (int oi = 0; oi < qOuts.size(); oi++) {
+                    QuotientOutputSlot out = qOuts.get(oi);
                     double d = classDemand.getOrDefault(out.classId(), 0.0);
                     if (d <= 0.0) {
                         continue;
@@ -2450,7 +2920,9 @@ public final class UnifiedProductionSolver {
                 if (maxBatches > maxCap) {
                     maxBatches = maxCap;
                 }
-                for (QuotientInputSlot in : qr.inputs()) {
+                List<QuotientInputSlot> qIns = qr.inputs();
+                for (int ii = 0; ii < qIns.size(); ii++) {
+                    QuotientInputSlot in = qIns.get(ii);
                     QuotientPoolHub hub = graph.poolHubOf(in.hubId());
                     if (hub.isSingleton()) {
                         int mc = hub.memberClassIdsUnsafe()[0];
@@ -2551,6 +3023,7 @@ public final class UnifiedProductionSolver {
                 rmp,
                 built.transClassRow,
                 built.transHubRow,
+                built.transBranchCol,
                 dual,
                 true,
                 allowSalvage,
@@ -2565,6 +3038,7 @@ public final class UnifiedProductionSolver {
                 rmp,
                 built.steadyClassRow,
                 built.steadyHubRow,
+                built.steadyBranchCol,
                 dual,
                 false,
                 false,
@@ -2583,6 +3057,7 @@ public final class UnifiedProductionSolver {
         ActiveRmpSpace rmp,
         Int2IntOpenHashMap classRow,
         Int2IntOpenHashMap hubRow,
+        Long2IntOpenHashMap activeBranchCols,
         double[] dual,
         boolean transientLayer,
         boolean allowSalvage,
@@ -2594,7 +3069,7 @@ public final class UnifiedProductionSolver {
         double[] knuthVals = index.model().creationValues().latticeUnitValueByClass();
         IntOpenHashSet activeClasses = transientLayer ? rmp.transientClasses : rmp.steadyClasses;
         IntOpenHashSet activeHubs = transientLayer ? rmp.transientHubs : rmp.steadyHubs;
-        Map<Integer, IntOpenHashSet> hubMembers = transientLayer ? rmp.transientHubMembers : rmp.steadyHubMembers;
+        Int2ObjectOpenHashMap<IntOpenHashSet> hubMembers = transientLayer ? rmp.transientHubMembers : rmp.steadyHubMembers;
         LinkedHashSet<BranchKey> activeBranches = transientLayer ? rmp.transientBranches : rmp.steadyBranches;
 
         List<PricedCandidate> improving = new ArrayList<>(32);
@@ -2650,13 +3125,17 @@ public final class UnifiedProductionSolver {
                     continue;
                 }
                 double outDualSum = 0.0;
-                for (QuotientOutputSlot out : qr.outputs()) {
+                List<QuotientOutputSlot> qOuts = qr.outputs();
+                for (int oi = 0, oSz = qOuts.size(); oi < oSz; oi++) {
+                    QuotientOutputSlot out = qOuts.get(oi);
                     int oRow = classRow.get(out.classId());
                     if (oRow >= 0) {
                         outDualSum += index.toMacroUnits(out.classId(), out.latticeAmount()) * dual[oRow];
                     }
                 }
-                for (ContainerReturnSlot ret : qr.containerReturns()) {
+                List<ContainerReturnSlot> qRets = qr.containerReturns();
+                for (int ri = 0, rSz = qRets.size(); ri < rSz; ri++) {
+                    ContainerReturnSlot ret = qRets.get(ri);
                     int rcId = graph.classIdOfResource(ret.resourceId());
                     int rRow = classRow.get(rcId);
                     if (rRow >= 0) {
@@ -2666,7 +3145,9 @@ public final class UnifiedProductionSolver {
                 }
                 double inDualSum = 0.0;
                 boolean pricingValid = true;
-                for (QuotientInputSlot slot : qr.inputs()) {
+                List<QuotientInputSlot> qIns = qr.inputs();
+                for (int ii = 0, iSz = qIns.size(); ii < iSz; ii++) {
+                    QuotientInputSlot slot = qIns.get(ii);
                     QuotientPoolHub hub = graph.poolHubOf(slot.hubId());
                     if (hub.isSingleton()) {
                         int mc = hub.memberClassIdsUnsafe()[0];
@@ -2697,8 +3178,9 @@ public final class UnifiedProductionSolver {
                                     continue;
                                 }
                                 double uM = index.toMacroUnits(mc, us[k]);
-                                double pi = classRow.containsKey(mc)
-                                        ? dual[classRow.get(mc)]
+                                int mcRow = classRow.get(mc);
+                                double pi = mcRow >= 0
+                                        ? dual[mcRow]
                                         : (index.isWorldSource(mc)
                                                 ? scaleWorldCost(index.worldAcquisitionCost(mc), query.objectiveProfile())
                                                 : knuthVals[mc]);
@@ -2718,16 +3200,15 @@ public final class UnifiedProductionSolver {
                     continue;
                 }
                 List<QuotientBranch> branches = qr.branches();
-                for (int bi = 0; bi < branches.size(); bi++) {
-                    BranchKey bk = new BranchKey(rid, bi);
-                    if (activeBranches.contains(bk)) {
+                for (int bi = 0, bSz = branches.size(); bi < bSz; bi++) {
+                    if (activeBranchCols.containsKey(packPair(rid, bi))) {
                         continue;
                     }
                     QuotientBranch br = branches.get(bi);
-                    if (index.isBranchBanned(qr, br)) {
+                    if (index.isBranchBanned(qr, bi, br)) {
                         continue;
                     }
-                    int facClass = selectBestFacilityClass(index, br, transientLayer, reachOverride);
+                    int facClass = selectBestFacilityClass(index, rid, bi, transientLayer, reachOverride);
                     if (facClass == -2) {
                         continue;
                     }
@@ -2899,17 +3380,23 @@ public final class UnifiedProductionSolver {
         QuotientGraph graph = index.graph();
 
         Map<BranchKey, Double> transBranches = new LinkedHashMap<>();
-        for (Map.Entry<BranchKey, Integer> e : built.transBranchCol.entrySet()) {
-            double v = primal[e.getValue()];
+        var tbIt = built.transBranchCol.long2IntEntrySet().fastIterator();
+        while (tbIt.hasNext()) {
+            var e = tbIt.next();
+            double v = primal[e.getIntValue()];
             if (v > activeFlowEps) {
-                transBranches.put(e.getKey(), v);
+                long k = e.getLongKey();
+                transBranches.put(new BranchKey(unpackHi(k), unpackLo(k)), v);
             }
         }
         Map<HubTransferKey, Double> transHubs = new LinkedHashMap<>();
-        for (Map.Entry<HubTransferKey, Integer> e : built.transHubTransferCol.entrySet()) {
-            double v = primal[e.getValue()];
+        var thIt = built.transHubTransferCol.long2IntEntrySet().fastIterator();
+        while (thIt.hasNext()) {
+            var e = thIt.next();
+            double v = primal[e.getIntValue()];
             if (v > activeFlowEps) {
-                transHubs.put(e.getKey(), v);
+                long k = e.getLongKey();
+                transHubs.put(new HubTransferKey(unpackHi(k), unpackLo(k)), v);
             }
         }
         Map<Integer, Double> transStock = extractPositiveMap(built.transStockCol, primal);
@@ -2918,21 +3405,28 @@ public final class UnifiedProductionSolver {
         Map<Integer, Double> transSurplus = extractPositiveMap(built.transSurplusCol, primal);
 
         Set<Integer> builtFacilities = new LinkedHashSet<>();
-        for (Map.Entry<Integer, Integer> e : built.facilityBinaryCol.entrySet()) {
-            if (primal[e.getValue()] > 0.5 && index.ownedFacilityCount(e.getKey()) == 0) {
-                builtFacilities.add(e.getKey());
+        var fbIt = built.facilityBinaryCol.int2IntEntrySet().fastIterator();
+        while (fbIt.hasNext()) {
+            var e = fbIt.next();
+            if (primal[e.getIntValue()] > 0.5 && index.ownedFacilityCount(e.getIntKey()) == 0) {
+                builtFacilities.add(e.getIntKey());
             }
         }
 
         Map<BranchKey, Double> steadyBranches = new LinkedHashMap<>();
         Set<Integer> durationUnknownMachines = new LinkedHashSet<>();
-        for (Map.Entry<BranchKey, Integer> e : built.steadyBranchCol.entrySet()) {
-            double v = primal[e.getValue()];
+        var sbIt = built.steadyBranchCol.long2IntEntrySet().fastIterator();
+        while (sbIt.hasNext()) {
+            var e = sbIt.next();
+            double v = primal[e.getIntValue()];
             if (v > activeFlowEps) {
-                steadyBranches.put(e.getKey(), v);
-                QuotientBranch br = graph.recipeOf(e.getKey().quotientRecipeId()).branches().get(e.getKey().branchIndex());
+                long k = e.getLongKey();
+                int rid = unpackHi(k);
+                int bi = unpackLo(k);
+                steadyBranches.put(new BranchKey(rid, bi), v);
+                QuotientBranch br = graph.recipeOf(rid).branches().get(bi);
                 if (br.durationTicks() == 0L) {
-                    int[] machs = index.machineClassesOf(br);
+                    int[] machs = index.machineClassesOf(rid, bi);
                     if (machs.length > 0) {
                         durationUnknownMachines.add(machs[0]);
                     }
@@ -2940,10 +3434,13 @@ public final class UnifiedProductionSolver {
             }
         }
         Map<HubTransferKey, Double> steadyHubs = new LinkedHashMap<>();
-        for (Map.Entry<HubTransferKey, Integer> e : built.steadyHubTransferCol.entrySet()) {
-            double v = primal[e.getValue()];
+        var shIt = built.steadyHubTransferCol.long2IntEntrySet().fastIterator();
+        while (shIt.hasNext()) {
+            var e = shIt.next();
+            double v = primal[e.getIntValue()];
             if (v > activeFlowEps) {
-                steadyHubs.put(e.getKey(), v);
+                long k = e.getLongKey();
+                steadyHubs.put(new HubTransferKey(unpackHi(k), unpackLo(k)), v);
             }
         }
         Map<Integer, Double> steadyWorld = extractPositiveMap(built.steadyWorldCol, primal);
@@ -3000,26 +3497,27 @@ public final class UnifiedProductionSolver {
         );
     }
 
-    private static Map<Integer, Double> extractPositiveMap(Map<Integer, Integer> colMap, double[] primal) {
+    private static Map<Integer, Double> extractPositiveMap(Int2IntOpenHashMap colMap, double[] primal) {
         Map<Integer, Double> out = new LinkedHashMap<>();
-        for (Map.Entry<Integer, Integer> e : colMap.entrySet()) {
-            double v = primal[e.getValue()];
+        var it = colMap.int2IntEntrySet().fastIterator();
+        while (it.hasNext()) {
+            var e = it.next();
+            double v = primal[e.getIntValue()];
             if (v > activeFlowEps) {
-                out.put(e.getKey(), v);
+                out.put(e.getIntKey(), v);
             }
         }
         return out;
     }
 
     private static double computeMaxLpResidual(MipProgram prog, double[] primal) {
-        double[] zero = new double[prog.numCols()];
-        var shifted = prog.toShiftedLp(prog.costCopy(), zero, prog.upperBoundCopy());
-        var lp = shifted.lp();
-        double[] ax = new double[lp.numRows()];
-        int[] cs = lp.colStart();
-        int[] ri = lp.rowIdx();
-        double[] vals = lp.values();
-        for (int j = 0; j < lp.numCols(); j++) {
+        int m = prog.numRows();
+        int n = prog.numCols();
+        double[] ax = new double[m];
+        int[] cs = prog.colStartUnsafe();
+        int[] ri = prog.rowIdxUnsafe();
+        double[] vals = prog.valuesUnsafe();
+        for (int j = 0; j < n; j++) {
             double x = primal[j];
             if (x == 0.0) {
                 continue;
@@ -3029,8 +3527,8 @@ public final class UnifiedProductionSolver {
             }
         }
         double maxErr = 0.0;
-        double[] rhs = lp.rhs();
-        for (int i = 0; i < rhs.length; i++) {
+        double[] rhs = prog.rhsUnsafe();
+        for (int i = 0; i < m; i++) {
             maxErr = Math.max(maxErr, Math.abs(ax[i] - rhs[i]));
         }
         return maxErr;
@@ -3085,11 +3583,12 @@ public final class UnifiedProductionSolver {
      */
     private static int selectBestFacilityClass(
         BeliefReachabilityIndex index,
-        QuotientBranch br,
+        int rid,
+        int bi,
         boolean transientLayer,
         boolean @Nullable [] reachOverride
     ) {
-        int[] machs = index.machineClassesOf(br);
+        int[] machs = index.machineClassesOf(rid, bi);
         if (machs.length == 0) {
             return -1;
         }

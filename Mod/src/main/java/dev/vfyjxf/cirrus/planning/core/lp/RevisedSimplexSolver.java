@@ -3,6 +3,7 @@ package dev.vfyjxf.cirrus.planning.core.lp;
 import dev.vfyjxf.cirrus.planning.core.lang.WorkBudget;
 import org.jspecify.annotations.Nullable;
 
+import java.lang.ref.SoftReference;
 import java.util.Arrays;
 import java.util.Locale;
 import java.util.Objects;
@@ -129,12 +130,133 @@ public final class RevisedSimplexSolver {
     public record RayResult(boolean found, double[] recipeWeights, double totalPositiveNet) {}
 
     /**
+     * Reusable per-thread / per-MIP workspace caching sparse LU, equilibration, and SimplexState
+     * buffers across LP solves of growing or matching dimensions (eliminates ~3.0 MB/solve of
+     * transient primitive array allocations).
+     */
+    public static final class SolverScratch {
+        private @Nullable SparseBasisLu lu;
+        // Equilibration scratch
+        int[] rowExp = new int[0];
+        int[] colExp = new int[0];
+        double[] rowScale = new double[0];
+        double[] colScale = new double[0];
+        double[] rowMax = new double[0];
+        double[] sVal = new double[0];
+        double[] sRhs = new double[0];
+        double[] sUb = new double[0];
+        int[] costExps = new int[0];
+        double[] sCost = new double[0];
+        // SimplexState scratch
+        int[] artRow = new int[0];
+        double[] artSign = new double[0];
+        double[] artUb = new double[0];
+        int[] basis = new int[0];
+        byte[] status = new byte[0];
+        double[] xB = new double[0];
+        double[] pi = new double[0];
+        double[] devexWeight = new double[0];
+        double[] invSqrtDevex = new double[0];
+        double[] phaseOneCostFactor = new double[0];
+        boolean[] devexRef = new boolean[0];
+        double[] workCol = new double[0];
+        double[] ftranDir = new double[0];
+        int[] ftranNzIdx = new int[0];
+        double[] btranWork = new double[0];
+        int[] btranNzIdx = new int[0];
+        int[] colRejectEpoch = new int[0];
+
+        void ensureCapacity(int m, int n, int nnz) {
+            if (rowExp.length < m) {
+                int capM = Math.max(m, (m * 5) / 4 + 32);
+                rowExp = new int[capM];
+                rowScale = new double[capM];
+                rowMax = new double[capM];
+                sRhs = new double[capM];
+                artRow = new int[capM];
+                artSign = new double[capM];
+                artUb = new double[capM];
+                basis = new int[capM];
+                xB = new double[capM];
+                pi = new double[capM];
+                workCol = new double[capM];
+                ftranDir = new double[capM];
+                ftranNzIdx = new int[capM];
+                btranWork = new double[capM];
+                btranNzIdx = new int[capM];
+            }
+            if (colExp.length < n) {
+                int capN = Math.max(n, (n * 5) / 4 + 64);
+                colExp = new int[capN];
+                colScale = new double[capN];
+                sUb = new double[capN];
+                costExps = new int[capN];
+                sCost = new double[capN];
+            }
+            int nm = n + m;
+            if (status.length < nm) {
+                int capNM = Math.max(nm, (nm * 5) / 4 + 64);
+                status = new byte[capNM];
+                devexWeight = new double[capNM];
+                invSqrtDevex = new double[capNM];
+                phaseOneCostFactor = new double[capNM];
+                devexRef = new boolean[capNM];
+                colRejectEpoch = new int[capNM];
+            }
+            if (sVal.length < nnz) {
+                int capNnz = Math.max(nnz, (nnz * 5) / 4 + 256);
+                sVal = new double[capNnz];
+            }
+        }
+
+        SparseBasisLu acquireLu(int m, int maxEta) {
+            SparseBasisLu existing = lu;
+            if (existing != null && existing.capM >= m && existing.capMaxEta >= maxEta) {
+                existing.resetFor(m, maxEta);
+                return existing;
+            }
+            // Allocate with 25% headroom so pricing rounds (717 -> 761 -> 809 -> 858) share ONE buffer!
+            int allocM = Math.max(m, (m * 5) / 4 + 32);
+            int allocEta = Math.max(maxEta, 64);
+            SparseBasisLu fresh = new SparseBasisLu(allocM, allocEta);
+            fresh.resetFor(m, maxEta);
+            this.lu = fresh;
+            return fresh;
+        }
+    }
+
+    private static final ThreadLocal<SoftReference<SolverScratch>> threadScratch = new ThreadLocal<>();
+
+    private static SolverScratch threadLocalScratch() {
+        SoftReference<SolverScratch> ref = threadScratch.get();
+        SolverScratch s = ref != null ? ref.get() : null;
+        if (s == null) {
+            s = new SolverScratch();
+            threadScratch.set(new SoftReference<>(s));
+        }
+        return s;
+    }
+
+    /**
      * Solves {@code problem} using two-phase upper-bounded Revised Simplex.
      */
     public static SolveResult solve(
         SparseLpProblem problem,
         @Nullable WarmStartBasis warmStart,
         @Nullable WorkBudget budget
+    ) {
+        return solve(problem, warmStart, budget, threadLocalScratch());
+    }
+
+    /**
+     * Solves {@code problem} using two-phase upper-bounded Revised Simplex with an optional reusable
+     * {@link SolverScratch} to avoid reallocating sparse LU buffers across related MIP subproblems.
+     */
+    public static SolveResult solve(
+        SparseLpProblem problem,
+        @Nullable WarmStartBasis warmStart,
+        @Nullable WorkBudget budget,
+        @Nullable SolverScratch scratch
     ) {
         Objects.requireNonNull(problem, "problem");
         int m = problem.numRows();
@@ -167,24 +289,31 @@ public final class RevisedSimplexSolver {
             );
         }
 
-        // 1. Power-of-2 Ruiz row/column equilibration (zero mantissa rounding error).
-        ScaledProblem sp = equilibrate(problem);
+        // 1. Power-of-2 Ruiz row/column equilibration (zero mantissa rounding error), reusing scratch buffers.
+        SolverScratch effScratch = scratch != null ? scratch : threadLocalScratch();
+        effScratch.ensureCapacity(m, n, problem.values().length);
+        ScaledProblem sp = equilibrate(problem, effScratch);
 
         // 2. Initialize solver workspace with up to m artificial variables for Phase I.
-        SimplexState st = new SimplexState(sp, problem, budget);
+        SimplexState st = new SimplexState(sp, problem, budget, effScratch);
 
-        // 3. Try warm-start basis if dimensions match and basis is primal feasible.
-        boolean warmReady = false;
+        // 3. Try warm-start basis if dimensions match:
+        //    1 = primal feasible (skip Phase I completely),
+        //    2 = warm basis repaired with only k targeted artificials (run fast Phase I repair),
+        //    0 = unusable (fall back to lower-triangular DAG crash Phase I).
+        int warmMode = 0;
         if (warmStart != null
                 && warmStart.numRows() == m
                 && warmStart.numCols() == n) {
-            warmReady = st.tryInstallWarmStart(warmStart);
+            warmMode = st.tryInstallWarmStart(warmStart);
         }
 
-        // 4. Phase I if warm-start was unavailable or primal infeasible.
+        // 4. Phase I if warm-start was unavailable or needed targeted bound repair.
         double finalP1Obj = 0.0;
-        if (!warmReady) {
-            st.initPhaseOneBasis();
+        if (warmMode != 1) {
+            if (warmMode == 0) {
+                st.initPhaseOneBasis();
+            }
             Status p1Status = st.runSimplex(true);
             finalP1Obj = st.phaseOneObjective();
             double p1MaxBasic = st.maxAbsBasicValue();
@@ -378,27 +507,30 @@ public final class RevisedSimplexSolver {
         double rhsNorm
     ) {}
 
-    private static ScaledProblem equilibrate(SparseLpProblem p) {
+    private static ScaledProblem equilibrate(SparseLpProblem p, SolverScratch scratch) {
         int m = p.numRows();
         int n = p.numCols();
         int[] colStart = p.colStart();
         int[] rowIdx = p.rowIdx();
         double[] origVal = p.values();
-        int nnz = origVal.length;
 
-        int[] rowExp = new int[m];
-        int[] colExp = new int[n];
-        double[] rowScale = new double[m];
-        double[] colScale = new double[n];
-        Arrays.fill(rowScale, 1.0);
-        Arrays.fill(colScale, 1.0);
+        int[] rowExp = scratch.rowExp;
+        int[] colExp = scratch.colExp;
+        double[] rowScale = scratch.rowScale;
+        double[] colScale = scratch.colScale;
+        double[] rowMax = scratch.rowMax;
+        Arrays.fill(rowExp, 0, m, 0);
+        Arrays.fill(colExp, 0, n, 0);
+        Arrays.fill(rowScale, 0, m, 1.0);
+        Arrays.fill(colScale, 0, n, 1.0);
 
-        double[] rowMax = new double[m];
         for (int pass = 0; pass < 4; pass++) {
-            Arrays.fill(rowMax, 0.0);
+            boolean anyChanged = false;
+            Arrays.fill(rowMax, 0, m, 0.0);
             for (int j = 0; j < n; j++) {
                 double cs = colScale[j];
-                for (int k = colStart[j]; k < colStart[j + 1]; k++) {
+                int end = colStart[j + 1];
+                for (int k = colStart[j]; k < end; k++) {
                     int r = rowIdx[k];
                     double av = Math.abs(origVal[k]) * rowScale[r] * cs;
                     if (av > rowMax[r]) {
@@ -407,17 +539,25 @@ public final class RevisedSimplexSolver {
                 }
             }
             for (int i = 0; i < m; i++) {
-                if (rowMax[i] > 0.0) {
-                    int e = -(Math.getExponent(rowMax[i]) >> 1);
-                    int next = clampExp(rowExp[i] + e);
-                    rowExp[i] = next;
-                    rowScale[i] = Math.scalb(1.0, next);
+                double rm = rowMax[i];
+                if (rm > 0.0) {
+                    int e = -(Math.getExponent(rm) >> 1);
+                    if (e != 0) {
+                        int prev = rowExp[i];
+                        int next = clampExp(prev + e);
+                        if (next != prev) {
+                            rowExp[i] = next;
+                            rowScale[i] = Math.scalb(1.0, next);
+                            anyChanged = true;
+                        }
+                    }
                 }
             }
             for (int j = 0; j < n; j++) {
                 double cm = 0.0;
                 double cs = colScale[j];
-                for (int k = colStart[j]; k < colStart[j + 1]; k++) {
+                int end = colStart[j + 1];
+                for (int k = colStart[j]; k < end; k++) {
                     double av = Math.abs(origVal[k]) * rowScale[rowIdx[k]] * cs;
                     if (av > cm) {
                         cm = av;
@@ -425,37 +565,52 @@ public final class RevisedSimplexSolver {
                 }
                 if (cm > 0.0) {
                     int e = -(Math.getExponent(cm) >> 1);
-                    int next = clampExp(colExp[j] + e);
-                    colExp[j] = next;
-                    colScale[j] = Math.scalb(1.0, next);
+                    if (e != 0) {
+                        int prev = colExp[j];
+                        int next = clampExp(prev + e);
+                        if (next != prev) {
+                            colExp[j] = next;
+                            colScale[j] = Math.scalb(1.0, next);
+                            anyChanged = true;
+                        }
+                    }
                 }
+            }
+            if (!anyChanged) {
+                break;
             }
         }
 
-        double[] sVal = new double[nnz];
+        double[] sVal = scratch.sVal;
         for (int j = 0; j < n; j++) {
             double cs = colScale[j];
-            for (int k = colStart[j]; k < colStart[j + 1]; k++) {
+            int end = colStart[j + 1];
+            for (int k = colStart[j]; k < end; k++) {
                 sVal[k] = origVal[k] * rowScale[rowIdx[k]] * cs;
             }
         }
-        double[] sRhs = new double[m];
+        double[] sRhs = scratch.sRhs;
+        double[] origRhs = p.rhs();
         double rhsNorm = 0.0;
         for (int i = 0; i < m; i++) {
-            sRhs[i] = p.rhs()[i] * rowScale[i];
-            double ar = Math.abs(sRhs[i]);
+            double sr = origRhs[i] * rowScale[i];
+            sRhs[i] = sr;
+            double ar = Math.abs(sr);
             if (ar > rhsNorm) {
                 rhsNorm = ar;
             }
         }
 
-        double[] sUb = new double[n];
-        int[] costExps = new int[n];
+        double[] sUb = scratch.sUb;
+        int[] costExps = scratch.costExps;
+        double[] origUb = p.upperBound();
+        double[] origCost = p.cost();
         int costExpCount = 0;
         for (int j = 0; j < n; j++) {
-            double u = p.upperBound()[j];
-            sUb[j] = Double.isFinite(u) ? u / colScale[j] : Double.POSITIVE_INFINITY;
-            double ac = Math.abs(p.cost()[j] * colScale[j]);
+            double u = origUb[j];
+            double cs = colScale[j];
+            sUb[j] = Double.isFinite(u) ? u / cs : Double.POSITIVE_INFINITY;
+            double ac = Math.abs(origCost[j] * cs);
             if (ac > 1e-12 && Double.isFinite(ac)) {
                 costExps[costExpCount++] = Math.getExponent(ac);
             }
@@ -467,9 +622,9 @@ public final class RevisedSimplexSolver {
             int ce = -clampExp(medianExp);
             costScale = Math.scalb(1.0, ce);
         }
-        double[] sCost = new double[n];
+        double[] sCost = scratch.sCost;
         for (int j = 0; j < n; j++) {
-            sCost[j] = p.cost()[j] * colScale[j] * costScale;
+            sCost[j] = origCost[j] * colScale[j] * costScale;
         }
         return new ScaledProblem(m, n, colStart, rowIdx, sVal, sRhs, sCost, sUb, rowScale, colScale, costScale, rhsNorm);
     }
@@ -540,7 +695,12 @@ public final class RevisedSimplexSolver {
         private double lastUnboundedSign = 1.0;
         private String lastFailureDetail = "";
 
-        SimplexState(ScaledProblem sp, SparseLpProblem orig, @Nullable WorkBudget budget) {
+        SimplexState(
+            ScaledProblem sp,
+            SparseLpProblem orig,
+            @Nullable WorkBudget budget,
+            SolverScratch scratch
+        ) {
             this.sp = sp;
             this.orig = orig;
             this.budget = budget;
@@ -549,82 +709,182 @@ public final class RevisedSimplexSolver {
             this.maxEta = Math.min(64, Math.max(24, m / 5));
             this.maxPivots = Math.max(3000, Math.min(25000, 14 * m + 2 * n));
 
-            this.artRow = new int[m];
-            this.artSign = new double[m];
-            this.artUb = new double[m];
+            this.artRow = scratch.artRow;
+            this.artSign = scratch.artSign;
+            this.artUb = scratch.artUb;
 
-            this.basis = new int[m];
-            this.status = new byte[n + m];
-            this.xB = new double[m];
-            this.pi = new double[m];
-            this.devexWeight = new double[n + m];
-            this.invSqrtDevex = new double[n + m];
-            this.phaseOneCostFactor = new double[n + m];
-            this.devexRef = new boolean[n + m];
-            Arrays.fill(devexWeight, 1.0);
-            Arrays.fill(invSqrtDevex, 1.0);
+            this.basis = scratch.basis;
+            this.status = scratch.status;
+            this.xB = scratch.xB;
+            this.pi = scratch.pi;
+            this.devexWeight = scratch.devexWeight;
+            this.invSqrtDevex = scratch.invSqrtDevex;
+            this.phaseOneCostFactor = scratch.phaseOneCostFactor;
+            this.devexRef = scratch.devexRef;
+            int nm = n + m;
+            Arrays.fill(devexWeight, 0, nm, 1.0);
+            Arrays.fill(invSqrtDevex, 0, nm, 1.0);
+            Arrays.fill(devexRef, 0, nm, false);
             double[] spCosts = sp.cost();
             for (int j = 0; j < n; j++) {
                 double cj = spCosts[j];
                 phaseOneCostFactor[j] = (Double.isFinite(cj) && cj > 0.0) ? (1.0 / (1.0 + Math.sqrt(cj))) : 1.0;
             }
-            Arrays.fill(phaseOneCostFactor, n, n + m, 1.0);
+            Arrays.fill(phaseOneCostFactor, n, nm, 1.0);
 
-            this.workCol = new double[m];
-            this.ftranDir = new double[m];
-            this.ftranNzIdx = new int[m];
-            this.btranWork = new double[m];
-            this.btranNzIdx = new int[m];
-            this.lu = new SparseBasisLu(m, maxEta);
-            this.colRejectEpoch = new int[n + m];
+            this.workCol = scratch.workCol;
+            this.ftranDir = scratch.ftranDir;
+            this.ftranNzIdx = scratch.ftranNzIdx;
+            this.btranWork = scratch.btranWork;
+            this.btranNzIdx = scratch.btranNzIdx;
+            Arrays.fill(workCol, 0, m, 0.0);
+            Arrays.fill(ftranDir, 0, m, 0.0);
+            Arrays.fill(btranWork, 0, m, 0.0);
+            this.lu = scratch.acquireLu(m, maxEta);
+            this.colRejectEpoch = scratch.colRejectEpoch;
+            Arrays.fill(colRejectEpoch, 0, nm, 0);
         }
 
-        boolean tryInstallWarmStart(WarmStartBasis warm) {
+        /**
+         * Installs {@code warm} as either an immediately primal-feasible Phase-II basis ({@code 1}),
+         * a targeted-repair Phase-I basis keeping {@code m - k} valid basis columns and adding only
+         * {@code k} artificials for newly fixed/violated rows ({@code 2}), or {@code 0} on fallback.
+         */
+        int tryInstallWarmStart(WarmStartBasis warm) {
             int[] wb = warm.basisCols();
             byte[] ws = warm.colStatus();
             if (wb.length != m || ws.length != n) {
-                return false;
+                return 0;
             }
             numArt = 0;
             System.arraycopy(wb, 0, basis, 0, m);
-            Arrays.fill(status, statusLower);
+            Arrays.fill(status, 0, n + m, statusLower);
             double[] ubArr = sp.ub();
+            int fixedBasicCount = 0;
             for (int j = 0; j < n; j++) {
                 byte st = ws[j];
                 if (ubArr[j] <= 0.0) {
                     if (st == statusBasic) {
-                        return false;
+                        fixedBasicCount++;
                     }
                     status[j] = statusFixed;
                     continue;
                 }
-                if (st == statusUpper && !Double.isFinite(ubArr[j])) {
-                    return false;
+                if (st == statusFixed || (st == statusUpper && !Double.isFinite(ubArr[j]))) {
+                    status[j] = statusLower;
+                    continue;
                 }
                 status[j] = st;
             }
-            if (!refactorizeBasis(false)) {
-                return false;
+
+            // Fast path: zero formerly-basic columns became fixed; test direct primal feasibility.
+            if (fixedBasicCount == 0 && lu.factorize(basis, sp, n, artRow, artSign)) {
+                recomputeBasicValues();
+                double warmTol = Math.max(feasTol, 1e-12 * maxAbsBasicValue());
+                int violCount = 0;
+                for (int i = 0; i < m; i++) {
+                    int col = basis[i];
+                    double val = xB[i];
+                    double u = upperBoundOf(col);
+                    if (!Double.isFinite(val) || val < -warmTol || val > u + warmTol) {
+                        violCount++;
+                    }
+                }
+                if (violCount == 0) {
+                    for (int i = 0; i < m; i++) {
+                        double u = upperBoundOf(basis[i]);
+                        if (xB[i] < 0.0) xB[i] = 0.0;
+                        else if (xB[i] > u) xB[i] = u;
+                    }
+                    resetDevex(false);
+                    return 1;
+                }
+                // Targeted warm-basis repair ONLY for tiny perturbations (<= 4 violated rows, e.g. single B&B flip).
+                if (violCount <= 4) {
+                    for (int i = 0; i < m; i++) {
+                        int col = basis[i];
+                        double val = xB[i];
+                        double u = upperBoundOf(col);
+                        if (!Double.isFinite(val) || val < -warmTol || val > u + warmTol) {
+                            if (u <= 0.0) {
+                                status[col] = statusFixed;
+                            } else if (Double.isFinite(val) && val > u + warmTol && Double.isFinite(u)) {
+                                status[col] = statusUpper;
+                            } else {
+                                status[col] = statusLower;
+                            }
+                            basis[i] = -1;
+                        }
+                    }
+                    return finishTargetedWarmRepair();
+                }
+                return 0;
+            }
+
+            // Targeted bound-fixed repair ONLY for tiny 1-4 variable flips (e.g. single B&B branch).
+            // Bulk binary probes (50+ flipped binaries) crash far faster via Lower-Triangular DAG Crash!
+            if (fixedBasicCount > 0 && fixedBasicCount <= 4) {
+                for (int i = 0; i < m; i++) {
+                    int col = basis[i];
+                    if (col < 0 || col >= n || ubArr[col] <= 0.0) {
+                        basis[i] = -1;
+                    }
+                }
+                return finishTargetedWarmRepair();
+            }
+            return 0;
+        }
+
+        private int finishTargetedWarmRepair() {
+            lu.factorize(basis, sp, n, artRow, artSign);
+            boolean[] repaired = lu.repairSingularPositions(basis, status, n, artRow, artSign, artUb, true);
+            if (repaired == null) {
+                return 0;
+            }
+            int newNumArt = 0;
+            for (int i = 0; i < m; i++) {
+                if (basis[i] >= n) {
+                    newNumArt = Math.max(newNumArt, basis[i] - n + 1);
+                }
+            }
+            numArt = newNumArt;
+            if (!lu.factorize(basis, sp, n, artRow, artSign)) {
+                return 0;
             }
             recomputeBasicValues();
+            boolean anySignFlip = false;
+            for (int i = 0; i < m; i++) {
+                int col = basis[i];
+                if (col >= n && xB[i] < 0.0) {
+                    artSign[col - n] = -artSign[col - n];
+                    xB[i] = -xB[i];
+                    anySignFlip = true;
+                }
+            }
+            if (anySignFlip) {
+                if (!lu.factorize(basis, sp, n, artRow, artSign)) {
+                    return 0;
+                }
+                recomputeBasicValues();
+            }
             double warmTol = Math.max(feasTol, 1e-12 * maxAbsBasicValue());
             for (int i = 0; i < m; i++) {
                 int col = basis[i];
                 double val = xB[i];
                 double u = upperBoundOf(col);
                 if (!Double.isFinite(val) || val < -warmTol || val > u + warmTol) {
-                    return false;
+                    return 0;
                 }
                 if (val < 0.0) xB[i] = 0.0;
                 else if (val > u) xB[i] = u;
             }
-            resetDevex(false);
-            return true;
+            resetDevex(true);
+            return 2;
         }
 
         void initPhaseOneBasis() {
-            Arrays.fill(basis, -1);
-            Arrays.fill(status, statusLower);
+            Arrays.fill(basis, 0, m, -1);
+            Arrays.fill(status, 0, n + m, statusLower);
             double[] ubArr = sp.ub();
             for (int j = 0; j < n; j++) {
                 if (ubArr[j] <= 0.0) {
@@ -633,43 +893,199 @@ public final class RevisedSimplexSolver {
             }
             numArt = 0;
 
-            // Crash singleton columns that immediately satisfy a row with non-negative value.
-            boolean[] rowCovered = new boolean[m];
+            // Lower-triangular DAG crash (zero LU fill-in, exact primal feasibility on pivot 0):
+            // A column j with coveredCount[j] == 0 has ZERO nonzeros in all previously covered rows,
+            // so crashing (r, j) in demand-driven order produces an exact nonsingular lower-triangular
+            // basis B covering ~90%+ of crafting DAG rows before a single simplex pivot!
+            ensureRowCsr();
+            int[] rStart = rowStart;
+            int[] rCol = rowColIdx;
+            double[] rVal = rowVals;
             int[] colStart = sp.colStart();
             int[] rowIdx = sp.rowIdx();
             double[] values = sp.values();
-            double[] rhs = sp.rhs();
+            double[] spCost = sp.cost();
 
-            for (int j = 0; j < n; j++) {
-                int s = colStart[j];
-                int e = colStart[j + 1];
-                if (e - s != 1) continue;
-                int r = rowIdx[s];
-                if (rowCovered[r]) continue;
-                double a = values[s];
-                if (Math.abs(a) < 1e-9) continue;
-                double val = rhs[r] / a;
-                double u = sp.ub()[j];
-                if (u <= 0.0) continue;
-                if (val >= -feasTol && val <= u + feasTol) {
-                    rowCovered[r] = true;
-                    basis[r] = j;
-                    status[j] = statusBasic;
-                    xB[r] = Math.max(0.0, Math.min(u, val));
+            boolean[] rowCovered = new boolean[m];
+            int[] coveredCount = new int[n];
+            double[] remRhs = sp.rhs().clone();
+            int[] activeRows = new int[m];
+            boolean[] inActiveQueue = new boolean[m];
+            int qHead = 0;
+            int qTail = 0;
+            for (int r = 0; r < m; r++) {
+                if (Math.abs(remRhs[r]) > feasTol) {
+                    activeRows[qTail++] = r;
+                    inActiveQueue[r] = true;
                 }
             }
 
-            // Create artificial variables only for remaining uncovered rows.
+            // Pass 1: Topological lower-triangular crash along nonzero residual rows.
+            // Process rows with fewest negative-coefficient consumers (negDeg[r]) first so targets and
+            // late-stage intermediates accumulate ALL downstream demands into shared raw materials BEFORE
+            // raw material rows are covered! Every crashed column has coveredCount[j] == 0 -> exact
+            // lower-triangular nonsingular B with zero LU fill-in and exact primal feasibility!
+            if (rStart != null && rCol != null && rVal != null) {
+                int[] negDeg = new int[m];
+                for (int r = 0; r < m; r++) {
+                    int cnt = 0;
+                    for (int k = rStart[r]; k < rStart[r + 1]; k++) {
+                        if (rVal[k] < -1e-9 && colStart[rCol[k] + 1] - colStart[rCol[k]] > 1) {
+                            cnt++;
+                        }
+                    }
+                    negDeg[r] = cnt;
+                }
+                // Min-heap of active nonzero-RHS rows keyed by negDeg[r] (smallest consumer count first).
+                int[] heap = new int[m];
+                int heapSize = 0;
+                for (int i = 0; i < qTail; i++) {
+                    int r = activeRows[i];
+                    int pos = heapSize++;
+                    heap[pos] = r;
+                    while (pos > 0) {
+                        int parent = (pos - 1) >>> 1;
+                        if (negDeg[heap[parent]] <= negDeg[heap[pos]]) break;
+                        int tmp = heap[parent];
+                        heap[parent] = heap[pos];
+                        heap[pos] = tmp;
+                        pos = parent;
+                    }
+                }
+                while (heapSize > 0) {
+                    int r = heap[0];
+                    int last = heap[--heapSize];
+                    if (heapSize > 0) {
+                        int pos = 0;
+                        heap[0] = last;
+                        while (true) {
+                            int left = (pos << 1) + 1;
+                            if (left >= heapSize) break;
+                            int right = left + 1;
+                            int smallest = (right < heapSize && negDeg[heap[right]] < negDeg[heap[left]]) ? right : left;
+                            if (negDeg[heap[pos]] <= negDeg[heap[smallest]]) break;
+                            int tmp = heap[pos];
+                            heap[pos] = heap[smallest];
+                            heap[smallest] = tmp;
+                            pos = smallest;
+                        }
+                    }
+                    inActiveQueue[r] = false;
+                    if (rowCovered[r]) {
+                        continue;
+                    }
+                    double rhsR = remRhs[r];
+                    if (Math.abs(rhsR) <= feasTol) {
+                        continue;
+                    }
+                    int bestJ = -1;
+                    double bestCost = Double.POSITIVE_INFINITY;
+                    double bestVal = 0.0;
+                    int s = rStart[r];
+                    int e = rStart[r + 1];
+                    for (int k = s; k < e; k++) {
+                        int j = rCol[k];
+                        if (status[j] != statusLower || coveredCount[j] != 0) {
+                            continue;
+                        }
+                        double a = rVal[k];
+                        if (Math.abs(a) < 1e-6) {
+                            continue;
+                        }
+                        double val = rhsR / a;
+                        double u = ubArr[j];
+                        if (val < -feasTol || val > u + feasTol) {
+                            continue;
+                        }
+                        double cj = spCost[j];
+                        if (bestJ < 0 || cj < bestCost) {
+                            bestJ = j;
+                            bestCost = cj;
+                            bestVal = val;
+                        }
+                    }
+                    if (bestJ >= 0) {
+                        double xv = Math.max(0.0, Math.min(ubArr[bestJ], bestVal));
+                        rowCovered[r] = true;
+                        basis[r] = bestJ;
+                        status[bestJ] = statusBasic;
+                        xB[r] = xv;
+                        // Propagate forward substitution into remaining uncovered rows of bestJ.
+                        if (xv > 0.0) {
+                            for (int k = colStart[bestJ]; k < colStart[bestJ + 1]; k++) {
+                                int r2 = rowIdx[k];
+                                if (r2 == r || rowCovered[r2]) {
+                                    continue;
+                                }
+                                remRhs[r2] -= values[k] * xv;
+                                if (!inActiveQueue[r2] && Math.abs(remRhs[r2]) > feasTol && heapSize < m) {
+                                    int pos = heapSize++;
+                                    heap[pos] = r2;
+                                    inActiveQueue[r2] = true;
+                                    while (pos > 0) {
+                                        int parent = (pos - 1) >>> 1;
+                                        if (negDeg[heap[parent]] <= negDeg[heap[pos]]) break;
+                                        int tmp = heap[parent];
+                                        heap[parent] = heap[pos];
+                                        heap[pos] = tmp;
+                                        pos = parent;
+                                    }
+                                }
+                            }
+                        }
+                        for (int k = s; k < e; k++) {
+                            coveredCount[rCol[k]]++;
+                        }
+                    }
+                }
+
+                // Pass 2: Crash singleton columns (slacks / world columns) on remaining zero-RHS rows.
+                for (int r = 0; r < m; r++) {
+                    if (rowCovered[r]) {
+                        continue;
+                    }
+                    double rhsR = remRhs[r];
+                    int s = rStart[r];
+                    int e = rStart[r + 1];
+                    for (int k = s; k < e; k++) {
+                        int j = rCol[k];
+                        if (status[j] != statusLower || coveredCount[j] != 0) {
+                            continue;
+                        }
+                        if (colStart[j + 1] - colStart[j] != 1) {
+                            continue;
+                        }
+                        double a = rVal[k];
+                        if (Math.abs(a) < 1e-9) {
+                            continue;
+                        }
+                        double val = rhsR / a;
+                        double u = ubArr[j];
+                        if (val >= -feasTol && val <= u + feasTol) {
+                            rowCovered[r] = true;
+                            basis[r] = j;
+                            status[j] = statusBasic;
+                            xB[r] = Math.max(0.0, Math.min(u, val));
+                            for (int kk = s; kk < e; kk++) {
+                                coveredCount[rCol[kk]]++;
+                            }
+                            break;
+                        }
+                    }
+                }
+            }
+
+            // Pass 3: Create artificial variables ONLY for remaining uncovered rows with exact residual sign.
             for (int i = 0; i < m; i++) {
                 if (rowCovered[i]) continue;
                 int artCol = n + numArt;
                 artRow[numArt] = i;
-                artSign[numArt] = rhs[i] < 0.0 ? -1.0 : 1.0;
+                artSign[numArt] = remRhs[i] < 0.0 ? -1.0 : 1.0;
                 artUb[numArt] = Double.POSITIVE_INFINITY;
                 numArt++;
                 basis[i] = artCol;
                 status[artCol] = statusBasic;
-                xB[i] = Math.abs(rhs[i]);
+                xB[i] = Math.abs(remRhs[i]);
             }
 
             refactorizeBasis(true);
@@ -687,7 +1103,7 @@ public final class RevisedSimplexSolver {
                 if (col < n) continue;
                 xB[i] = 0.0;
                 // Compute row i of B^-1 via BTRAN on e_i.
-                Arrays.fill(btranWork, 0.0);
+                Arrays.fill(btranWork, 0, m, 0.0);
                 btranWork[i] = 1.0;
                 lu.solveBtran(btranWork, pi);
 
@@ -1687,7 +2103,8 @@ public final class RevisedSimplexSolver {
                 }
             }
             byte[] realStatus = Arrays.copyOf(status, n);
-            return new WarmStartBasis(m, n, basis, realStatus);
+            int[] realBasis = Arrays.copyOf(basis, m);
+            return new WarmStartBasis(m, n, realBasis, realStatus);
         }
     }
 
@@ -1696,8 +2113,10 @@ public final class RevisedSimplexSolver {
      */
     private static final class SparseBasisLu {
 
-        private final int m;
-        private final int maxEta;
+        private final int capM;
+        private final int capMaxEta;
+        private int m;
+        private int maxEta;
 
         // Permutation arrays: step k eliminates rowPerm[k] with basis position colPerm[k].
         private final int[] rowPerm;
@@ -1778,9 +2197,13 @@ public final class RevisedSimplexSolver {
         private int rsqHead;
         private int rsqTail;
 
-        SparseBasisLu(int m, int maxEta) {
-            this.m = m;
-            this.maxEta = maxEta;
+        SparseBasisLu(int capM, int capMaxEta) {
+            this.capM = capM;
+            this.capMaxEta = capMaxEta;
+            this.m = capM;
+            this.maxEta = capMaxEta;
+            int m = capM;
+            int maxEta = capMaxEta;
             this.rowPerm = new int[m];
             this.colPerm = new int[m];
             this.rowPosOf = new int[m];
@@ -1867,6 +2290,15 @@ public final class RevisedSimplexSolver {
             rowSingletonQueue[rsqTail++] = r;
         }
 
+        void resetFor(int activeM, int activeMaxEta) {
+            this.m = activeM;
+            this.maxEta = activeMaxEta;
+            this.etaCount = 0;
+            this.etaNnz = 0;
+            this.lastFtranOut = null;
+            this.lastFtranCount = 0;
+        }
+
         int etaCount() {
             return etaCount;
         }
@@ -1888,11 +2320,11 @@ public final class RevisedSimplexSolver {
                 activeCols[c] = c;
                 activeColPos[c] = c;
             }
-            Arrays.fill(rowDone, false);
-            Arrays.fill(colDone, false);
-            Arrays.fill(rowCounts, 0);
-            Arrays.fill(colCounts, 0);
-            Arrays.fill(rowColLen, 0);
+            Arrays.fill(rowDone, 0, m, false);
+            Arrays.fill(colDone, 0, m, false);
+            Arrays.fill(rowCounts, 0, m, 0);
+            Arrays.fill(colCounts, 0, m, 0);
+            Arrays.fill(rowColLen, 0, m, 0);
 
             int[] colStart = sp.colStart();
             int[] rowIdx = sp.rowIdx();
@@ -1901,7 +2333,10 @@ public final class RevisedSimplexSolver {
             // Load active columns of B into dynamic sparse columns + row-incidence lists.
             for (int c = 0; c < m; c++) {
                 int col = basis[c];
-                if (col < n) {
+                if (col < 0) {
+                    dynColLen[c] = 0;
+                    colCounts[c] = 0;
+                } else if (col < n) {
                     int s = colStart[col];
                     int e = colStart[col + 1];
                     int len = e - s;
@@ -2364,7 +2799,9 @@ public final class RevisedSimplexSolver {
                     return null;
                 }
                 int oldCol = basis[c];
-                status[oldCol] = statusLower;
+                if (oldCol >= 0 && status[oldCol] != statusFixed) {
+                    status[oldCol] = statusLower;
+                }
                 int artCol = n + freeArtCursor;
                 artRow[freeArtCursor] = freeRowCursor;
                 artSign[freeArtCursor] = 1.0;

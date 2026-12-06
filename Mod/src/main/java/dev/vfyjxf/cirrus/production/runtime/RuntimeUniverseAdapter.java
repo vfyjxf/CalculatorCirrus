@@ -47,6 +47,17 @@ public final class RuntimeUniverseAdapter {
     private static final long maxSensibleAmount = 1_000_000_000L;
     private static final Namespace minecraftCraftingSystem = Namespace.ofMc("crafting");
     private static final Namespace itemContentType = Namespace.ofMc("item");
+    private static final Namespace[] canonicalTagNamespaces = new Namespace[CanonicalRecipeTag.values().length];
+
+    private static Namespace canonicalTagNamespace(CanonicalRecipeTag tag) {
+        int ord = tag.ordinal();
+        Namespace cached = canonicalTagNamespaces[ord];
+        if (cached == null) {
+            cached = CirrusNamespaces.ofInternal("canonical/" + tag.name());
+            canonicalTagNamespaces[ord] = cached;
+        }
+        return cached;
+    }
 
     /**
      * Resolves an item's crafting-remainder container (e.g. {@code water_bucket -> bucket})
@@ -94,14 +105,25 @@ public final class RuntimeUniverseAdapter {
         boolean sawEnergy = false;
         boolean sawChance = false;
         Map<ComponentStackKey, Optional<ComponentStackKey>> remainderCache = new HashMap<>(512);
+        Map<Namespace, MachineCapabilityId> capCache = new HashMap<>(64);
+
+        // Reuse per-recipe scratch lists across all 20k-100k raw recipes to eliminate GC churn.
+        List<ProducedOutputSlot> outputs = new ArrayList<>(8);
+        List<ConsumedInputSlot> consumedInputs = new ArrayList<>(12);
+        List<int[]> consumedInputPoolMembers = new ArrayList<>(12);
+        List<ChannelRequirement> channels = new ArrayList<>(4);
+        List<ContainerReturnSlot> containerReturns = new ArrayList<>(4);
+        Set<Namespace> canonicalTagNs = new LinkedHashSet<>(8);
 
         for (RawRecipeRecord raw : snapshot.recipes()) {
             if (raw == null) {
                 continue;
             }
-            List<ProducedOutputSlot> outputs = new ArrayList<>(raw.outputs().size());
+            outputs.clear();
             boolean invalid = false;
-            for (RawOutputSlot out : raw.outputs()) {
+            List<RawOutputSlot> rawOuts = raw.outputs();
+            for (int oi = 0, oSz = rawOuts.size(); oi < oSz; oi++) {
+                RawOutputSlot out = rawOuts.get(oi);
                 if (out == null || out.amount() <= 0L || out.amount() > maxSensibleAmount) {
                     invalid = true;
                     break;
@@ -116,13 +138,15 @@ public final class RuntimeUniverseAdapter {
                 continue;
             }
 
-            List<ConsumedInputSlot> consumedInputs = new ArrayList<>(raw.inputs().size());
-            List<int[]> consumedInputPoolMembers = new ArrayList<>(raw.inputs().size());
-            List<ChannelRequirement> channels = new ArrayList<>(2);
-            List<ContainerReturnSlot> containerReturns = new ArrayList<>(2);
+            consumedInputs.clear();
+            consumedInputPoolMembers.clear();
+            channels.clear();
+            containerReturns.clear();
             int totalInputSlots = 0;
 
-            for (RawIngredientSlot in : raw.inputs()) {
+            List<RawIngredientSlot> rawIns = raw.inputs();
+            for (int ii = 0, iSz = rawIns.size(); ii < iSz; ii++) {
+                RawIngredientSlot in = rawIns.get(ii);
                 if (in == null || (in.candidates().isEmpty() && in.predicate().isEmpty())) {
                     invalid = true;
                     break;
@@ -131,11 +155,13 @@ public final class RuntimeUniverseAdapter {
                     invalid = true;
                     break;
                 }
-                int[] candIds = new int[in.candidates().size()];
-                for (int i = 0; i < in.candidates().size(); i++) {
-                    candIds[i] = builder.internResource(in.candidates().get(i));
+                List<ComponentStackKey> cands = in.candidates();
+                int cSz = cands.size();
+                int[] candIds = new int[cSz];
+                for (int i = 0; i < cSz; i++) {
+                    candIds[i] = builder.internResource(cands.get(i));
                 }
-                if (candIds.length == 0 && in.predicate().isEmpty()) {
+                if (cSz == 0 && in.predicate().isEmpty()) {
                     invalid = true;
                     break;
                 }
@@ -158,8 +184,8 @@ public final class RuntimeUniverseAdapter {
                     );
                     consumedInputPoolMembers.add(candIds);
                     // Extract objective runtime crafting remainder (e.g., bucket/bottle/bowl) on singleton inputs.
-                    if (in.candidates().size() == 1 && isVanillaCraftingSystem(raw.systemId())) {
-                        ComponentStackKey sole = in.candidates().getFirst();
+                    if (cSz == 1 && isVanillaCraftingSystem(raw.systemId())) {
+                        ComponentStackKey sole = cands.getFirst();
                         Optional<ComponentStackKey> remainder = remainderCache.computeIfAbsent(
                             sole,
                             remainderResolver::resolveRemainder
@@ -178,10 +204,11 @@ public final class RuntimeUniverseAdapter {
             boolean handCraftable = isHandCraftable(raw, totalInputSlots);
             boolean suspiciousJeiDisplay = isDisplayOnlyRecord(raw);
 
-            Set<Namespace> canonicalTagNs = new LinkedHashSet<>(raw.canonicalTags().size());
+            canonicalTagNs.clear();
             for (CanonicalRecipeTag tag : raw.canonicalTags()) {
-                canonicalTagNs.add(CirrusNamespaces.ofInternal("canonical/" + tag.name()));
+                canonicalTagNs.add(canonicalTagNamespace(tag));
             }
+            MachineCapabilityId cap = capCache.computeIfAbsent(raw.systemId(), MachineCapabilityId::new);
 
             long durationTicks = extractDurationTicks(raw.recipeValues());
             long energyFe = extractEnergyFe(raw.recipeValues());
@@ -217,7 +244,7 @@ public final class RuntimeUniverseAdapter {
                     builder.addRecipe(
                         raw.systemId(),
                         splitId,
-                        new MachineCapabilityId(raw.systemId()),
+                        cap,
                         raw.machines(),
                         handCraftable,
                         raw.evidenceTier(),
@@ -240,7 +267,7 @@ public final class RuntimeUniverseAdapter {
             builder.addRecipe(
                 raw.systemId(),
                 raw.explicitId(),
-                new MachineCapabilityId(raw.systemId()),
+                cap,
                 raw.machines(),
                 handCraftable,
                 raw.evidenceTier(),

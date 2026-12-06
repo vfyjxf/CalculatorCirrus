@@ -16,8 +16,9 @@ import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ProducedOutputSlot;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.UniverseRecipe;
 import it.unimi.dsi.fastutil.ints.Int2LongLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
-import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import net.minecraft.tags.TagKey;
+import org.jspecify.annotations.Nullable;
 
 import java.math.BigInteger;
 import java.util.ArrayList;
@@ -63,11 +64,16 @@ public final class QuotientCompressor {
         this.maxClassRatioSpan = maxClassRatioSpan;
     }
 
-    private record OrderedPair(int from, int to) {}
+    private static final long[] unitMult = new long[]{1L};
+    private static final int[] emptyIntArray = new int[0];
 
     private record DirectedSiso(int recipeId, int from, long fromAmt, int to, long toAmt, boolean handOnlyFree) {}
 
     private record ConservedPair(int u, int v, long num, long den) {}
+
+    private static long packIntPair(int hi, int lo) {
+        return (((long) hi) << 32) | (lo & 0xFFFFFFFFL);
+    }
 
     public QuotientGraph compress(RecipeUniverse universe) {
         Objects.requireNonNull(universe, "universe");
@@ -76,20 +82,22 @@ public final class QuotientCompressor {
 
         // 1. Collect all deterministic SISO same-content-type edges to identify conserved pairs
         //    and explicitly count machine-gated pairs skipped for analytics transparency.
-        Map<OrderedPair, List<DirectedSiso>> sisoByPair = new HashMap<>(4096);
+        Long2ObjectOpenHashMap<List<DirectedSiso>> sisoByPair = new Long2ObjectOpenHashMap<>(4096);
         int[] externalProducerCount = new int[resCount];
         for (UniverseRecipe r : rawRecipes) {
             if (r.originKind() != RecipeOriginKind.standard) {
                 continue;
             }
-            for (ProducedOutputSlot out : r.outputs()) {
-                externalProducerCount[out.resourceId()]++;
+            List<ProducedOutputSlot> rOuts = r.outputs();
+            for (int oi = 0; oi < rOuts.size(); oi++) {
+                externalProducerCount[rOuts.get(oi).resourceId()]++;
             }
-            if (r.consumedInputs().size() != 1 || r.outputs().size() != 1) {
+            List<ConsumedInputSlot> rIns = r.consumedInputs();
+            if (rIns.size() != 1 || rOuts.size() != 1) {
                 continue;
             }
-            ConsumedInputSlot in = r.consumedInputs().get(0);
-            ProducedOutputSlot out = r.outputs().get(0);
+            ConsumedInputSlot in = rIns.get(0);
+            ProducedOutputSlot out = rOuts.get(0);
             if (!out.isDeterministic() || in.predicate().isPresent()) {
                 continue;
             }
@@ -108,19 +116,28 @@ public final class QuotientCompressor {
             boolean handOnlyFree = r.handCraftable()
                     && r.channelRequirements().isEmpty()
                     && r.containerReturns().isEmpty();
-            sisoByPair.computeIfAbsent(new OrderedPair(from, to), k -> new ArrayList<>(2))
-                    .add(new DirectedSiso(r.recipeId(), from, in.amount(), to, out.amount(), handOnlyFree));
+            long pairKey = packIntPair(from, to);
+            List<DirectedSiso> list = sisoByPair.get(pairKey);
+            if (list == null) {
+                list = new ArrayList<>(2);
+                sisoByPair.put(pairKey, list);
+            }
+            list.add(new DirectedSiso(r.recipeId(), from, in.amount(), to, out.amount(), handOnlyFree));
         }
 
         List<ConservedPair> handConservedPairs = new ArrayList<>();
         int machineGatedPairsSkipped = 0;
 
-        for (Map.Entry<OrderedPair, List<DirectedSiso>> entry : sisoByPair.entrySet()) {
-            OrderedPair p = entry.getKey();
-            if (p.from >= p.to) {
+        var sisoIt = sisoByPair.long2ObjectEntrySet().fastIterator();
+        while (sisoIt.hasNext()) {
+            var entry = sisoIt.next();
+            long pk = entry.getLongKey();
+            int from = (int) (pk >>> 32);
+            int to = (int) pk;
+            if (from >= to) {
                 continue;
             }
-            List<DirectedSiso> revList = sisoByPair.get(new OrderedPair(p.to, p.from));
+            List<DirectedSiso> revList = sisoByPair.get(packIntPair(to, from));
             if (revList == null || revList.isEmpty()) {
                 continue;
             }
@@ -129,8 +146,10 @@ public final class QuotientCompressor {
             boolean handConserved = false;
             long bestNum = 0L;
             long bestDen = 0L;
-            for (DirectedSiso f : fwdList) {
-                for (DirectedSiso rev : revList) {
+            for (int fi = 0; fi < fwdList.size(); fi++) {
+                DirectedSiso f = fwdList.get(fi);
+                for (int ri = 0; ri < revList.size(); ri++) {
+                    DirectedSiso rev = revList.get(ri);
                     if (isExactConserved(f.fromAmt, f.toAmt, rev.fromAmt, rev.toAmt)) {
                         anyConserved = true;
                         if (f.handOnlyFree && rev.handOnlyFree) {
@@ -152,10 +171,10 @@ public final class QuotientCompressor {
                 // acquisition of each resource is preserved without unnecessary conversion steps.
                 boolean distinctWorldSources = bestNum == 1L
                         && bestDen == 1L
-                        && universe.worldTruth().worldSources().containsKey(universe.resourceOf(p.from))
-                        && universe.worldTruth().worldSources().containsKey(universe.resourceOf(p.to));
+                        && universe.worldTruth().worldSources().containsKey(universe.resourceOf(from))
+                        && universe.worldTruth().worldSources().containsKey(universe.resourceOf(to));
                 if (!distinctWorldSources) {
-                    handConservedPairs.add(new ConservedPair(p.from, p.to, bestNum, bestDen));
+                    handConservedPairs.add(new ConservedPair(from, to, bestNum, bestDen));
                 }
             } else if (anyConserved) {
                 machineGatedPairsSkipped++;
@@ -170,33 +189,31 @@ public final class QuotientCompressor {
                     .thenComparingInt(ConservedPair::v)
         );
 
-        // 2. Bounded-span exact rational union-find over hand-craftable conserved pairs.
-        //    Maintains value(x) = wNum[x] / wDen[x] relative to its component root.
+        // 2. Bounded-span exact integer-lattice union-find over hand-craftable conserved pairs.
+        //    Maintains finest-lattice positive integer weight wNum[x] (denominator is ALWAYS 1 after
+        //    every committed merge, bounded by maxClassRatioSpan <= 10_000 — zero BigInteger garbage!).
         int[] parent = new int[resCount];
-        BigInteger[] wNum = new BigInteger[resCount];
-        BigInteger[] wDen = new BigInteger[resCount];
+        long[] wNum = new long[resCount];
         @SuppressWarnings("unchecked")
         IntArrayList[] compMembers = new IntArrayList[resCount];
         for (int i = 0; i < resCount; i++) {
             parent[i] = i;
-            wNum[i] = BigInteger.ONE;
-            wDen[i] = BigInteger.ONE;
+            wNum[i] = 1L;
         }
 
         int ratioSpanPairsSkipped = 0;
         int inconsistentRatioPairsSkipped = 0;
+        long[] trialInts = new long[32];
 
         for (ConservedPair cp : handConservedPairs) {
             int ru = findRoot(parent, cp.u);
             int rv = findRoot(parent, cp.v);
-            BigInteger edgeNum = BigInteger.valueOf(cp.num);
-            BigInteger edgeDen = BigInteger.valueOf(cp.den);
+            long edgeNum = cp.num;
+            long edgeDen = cp.den;
             // Relation: value(v) / value(u) == edgeNum / edgeDen.
             if (ru == rv) {
-                // Verify exact rational consistency: w(v)/w(u) == edgeNum/edgeDen.
-                BigInteger lhs = wNum[cp.v].multiply(wDen[cp.u]).multiply(edgeDen);
-                BigInteger rhs = wDen[cp.v].multiply(wNum[cp.u]).multiply(edgeNum);
-                if (!lhs.equals(rhs)) {
+                // Verify exact rational consistency: wNum[v] * edgeDen == wNum[u] * edgeNum.
+                if (!isExactConserved(wNum[cp.v], edgeNum, edgeDen, wNum[cp.u])) {
                     inconsistentRatioPairsSkipped++;
                 }
                 continue;
@@ -204,67 +221,82 @@ public final class QuotientCompressor {
 
             IntArrayList listU = ensureMembers(compMembers, ru);
             IntArrayList listV = ensureMembers(compMembers, rv);
+            int uSize = listU.size();
+            int vSize = listV.size();
+            int mergedSize = uSize + vSize;
+
             // Scale factor k = kNum/kDen applied to comp(rv) so value_new(v) = value(u) * (edgeNum / edgeDen):
-            //   w_new(x in rv) = w(x) * k, where k = (w(u) / w(v)) * (edgeNum / edgeDen).
-            BigInteger kNum = wNum[cp.u].multiply(wDen[cp.v]).multiply(edgeNum);
-            BigInteger kDen = wDen[cp.u].multiply(wNum[cp.v]).multiply(edgeDen);
-            BigInteger kg = kNum.gcd(kDen);
-            kNum = kNum.divide(kg);
-            kDen = kDen.divide(kg);
-
-            int mergedSize = listU.size() + listV.size();
-            BigInteger[] trialNums = new BigInteger[mergedSize];
-            BigInteger[] trialDens = new BigInteger[mergedSize];
-            BigInteger lcmDen = BigInteger.ONE;
-            for (int i = 0; i < listU.size(); i++) {
-                int m = listU.getInt(i);
-                trialNums[i] = wNum[m];
-                trialDens[i] = wDen[m];
-                lcmDen = lcm(lcmDen, trialDens[i]);
-            }
-            for (int i = 0; i < listV.size(); i++) {
-                int m = listV.getInt(i);
-                BigInteger tn = wNum[m].multiply(kNum);
-                BigInteger td = wDen[m].multiply(kDen);
-                BigInteger g = tn.gcd(td);
-                tn = tn.divide(g);
-                td = td.divide(g);
-                trialNums[listU.size() + i] = tn;
-                trialDens[listU.size() + i] = td;
-                lcmDen = lcm(lcmDen, td);
+            //   w_new(x in ru) = wNum[x] * kDen,  w_new(y in rv) = wNum[y] * kNum,  divided by global gcd.
+            long kNum = safeMul(wNum[cp.u], edgeNum);
+            long kDen = safeMul(wNum[cp.v], edgeDen);
+            if (kNum <= 0L || kDen <= 0L) {
+                BigInteger bkNum = BigInteger.valueOf(wNum[cp.u]).multiply(BigInteger.valueOf(edgeNum));
+                BigInteger bkDen = BigInteger.valueOf(wNum[cp.v]).multiply(BigInteger.valueOf(edgeDen));
+                BigInteger bkg = bkNum.gcd(bkDen);
+                bkNum = bkNum.divide(bkg);
+                bkDen = bkDen.divide(bkg);
+                if (bkNum.bitLength() > 62 || bkDen.bitLength() > 62) {
+                    ratioSpanPairsSkipped++;
+                    continue;
+                }
+                kNum = bkNum.longValue();
+                kDen = bkDen.longValue();
+            } else {
+                long kg = gcd(kNum, kDen);
+                kNum /= kg;
+                kDen /= kg;
             }
 
-            // Compute finest integer lattice multipliers and check max span <= maxClassRatioSpan.
-            BigInteger[] ints = new BigInteger[mergedSize];
-            BigInteger gcdAll = BigInteger.ZERO;
-            for (int i = 0; i < mergedSize; i++) {
-                ints[i] = trialNums[i].multiply(lcmDen.divide(trialDens[i]));
-                gcdAll = gcdAll.equals(BigInteger.ZERO) ? ints[i] : gcdAll.gcd(ints[i]);
+            if (trialInts.length < mergedSize) {
+                trialInts = new long[Math.max(mergedSize, trialInts.length * 2)];
             }
-            BigInteger maxMult = BigInteger.ZERO;
-            for (int i = 0; i < mergedSize; i++) {
-                ints[i] = ints[i].divide(gcdAll);
-                if (ints[i].compareTo(maxMult) > 0) {
-                    maxMult = ints[i];
+            long gcdAll = 0L;
+            boolean overflow = false;
+            for (int i = 0; i < uSize; i++) {
+                long val = safeMul(wNum[listU.getInt(i)], kDen);
+                if (val <= 0L) {
+                    overflow = true;
+                    break;
+                }
+                trialInts[i] = val;
+                gcdAll = gcdAll == 0L ? val : gcd(gcdAll, val);
+            }
+            if (!overflow) {
+                for (int i = 0; i < vSize; i++) {
+                    long val = safeMul(wNum[listV.getInt(i)], kNum);
+                    if (val <= 0L) {
+                        overflow = true;
+                        break;
+                    }
+                    trialInts[uSize + i] = val;
+                    gcdAll = gcdAll == 0L ? val : gcd(gcdAll, val);
                 }
             }
-            if (maxMult.compareTo(BigInteger.valueOf(maxClassRatioSpan)) > 0) {
+            if (overflow) {
+                ratioSpanPairsSkipped++;
+                continue;
+            }
+            long maxMult = 0L;
+            for (int i = 0; i < mergedSize; i++) {
+                long norm = trialInts[i] / gcdAll;
+                trialInts[i] = norm;
+                if (norm > maxMult) {
+                    maxMult = norm;
+                }
+            }
+            if (maxMult > maxClassRatioSpan) {
                 ratioSpanPairsSkipped++;
                 continue;
             }
 
-            // Commit merge into ru with normalized finest-lattice integer weights (den = 1)!
-            int uSize = listU.size();
+            // Commit merge into ru with normalized finest-lattice integer weights!
             for (int i = 0; i < uSize; i++) {
-                int m = listU.getInt(i);
-                wNum[m] = ints[i];
-                wDen[m] = BigInteger.ONE;
+                wNum[listU.getInt(i)] = trialInts[i];
             }
-            for (int i = 0; i < listV.size(); i++) {
+            for (int i = 0; i < vSize; i++) {
                 int m = listV.getInt(i);
                 parent[m] = ru;
-                wNum[m] = ints[uSize + i];
-                wDen[m] = BigInteger.ONE;
+                wNum[m] = trialInts[uSize + i];
                 listU.add(m);
             }
             compMembers[rv] = null;
@@ -275,12 +307,14 @@ public final class QuotientCompressor {
         long[] resourceMult = new long[resCount];
         Arrays.fill(resourceToClass, -1);
 
-        List<int[]> classMemberArrs = new ArrayList<>(resCount);
-        List<long[]> classMultArrs = new ArrayList<>(resCount);
-        List<Integer> classCanonicalRes = new ArrayList<>(resCount);
-        List<Long> classMaxSpan = new ArrayList<>(resCount);
-        List<Double> classUnitDivisor = new ArrayList<>(resCount);
-        List<List<InternalConversion>> classInternalConvs = new ArrayList<>(resCount);
+        int[][] classMemberArrs = new int[resCount][];
+        long[][] classMultArrs = new long[resCount][];
+        int[] classCanonicalRes = new int[resCount];
+        long[] classMaxSpan = new long[resCount];
+        double[] classUnitDivisor = new double[resCount];
+        @SuppressWarnings("unchecked")
+        List<InternalConversion>[] classInternalConvs = new List[resCount];
+        int classCount = 0;
 
         for (int r = 0; r < resCount; r++) {
             if (resourceToClass[r] >= 0) {
@@ -288,16 +322,15 @@ public final class QuotientCompressor {
             }
             int root = findRoot(parent, r);
             IntArrayList mems = compMembers[root];
-            int cid = classMemberArrs.size();
+            int cid = classCount++;
             if (mems == null || mems.size() <= 1) {
                 resourceToClass[r] = cid;
                 resourceMult[r] = 1L;
-                classMemberArrs.add(new int[]{r});
-                classMultArrs.add(new long[]{1L});
-                classCanonicalRes.add(r);
-                classMaxSpan.add(1L);
-                classUnitDivisor.add(universe.unitDivisorOf(r));
-                classInternalConvs.add(new ArrayList<>(0));
+                classMemberArrs[cid] = new int[]{r};
+                classMultArrs[cid] = unitMult;
+                classCanonicalRes[cid] = r;
+                classMaxSpan[cid] = 1L;
+                classUnitDivisor[cid] = universe.unitDivisorOf(r);
             } else {
                 int sz = mems.size();
                 int[] mArr = mems.toIntArray();
@@ -309,7 +342,7 @@ public final class QuotientCompressor {
                 long bestCanonMult = Long.MAX_VALUE;
                 for (int i = 0; i < sz; i++) {
                     int m = mArr[i];
-                    long mult = wNum[m].longValueExact();
+                    long mult = wNum[m];
                     resourceToClass[m] = cid;
                     resourceMult[m] = mult;
                     multArr[i] = mult;
@@ -323,15 +356,13 @@ public final class QuotientCompressor {
                         canonical = m;
                     }
                 }
-                classMemberArrs.add(mArr);
-                classMultArrs.add(multArr);
-                classCanonicalRes.add(canonical);
-                classMaxSpan.add(maxSpan);
-                classUnitDivisor.add(universe.unitDivisorOf(canonical));
-                classInternalConvs.add(new ArrayList<>(sz));
+                classMemberArrs[cid] = mArr;
+                classMultArrs[cid] = multArr;
+                classCanonicalRes[cid] = canonical;
+                classMaxSpan[cid] = maxSpan;
+                classUnitDivisor[cid] = universe.unitDivisorOf(canonical);
             }
         }
-        int classCount = classMemberArrs.size();
 
         // 4. Lift all recipes into quotient space, extract exact conserved internal conversions,
         //    build exact Bipartite Pool Hubs, and merge isomorphic quotient recipes.
@@ -341,6 +372,15 @@ public final class QuotientCompressor {
         Map<QuotientRecipeSig, RecipeAccumulator> mergedRecipes = new LinkedHashMap<>(rawRecipes.size());
         int internalConversionRecipeCount = 0;
 
+        // Memoize (rawPoolId -> quotient hubId & factored lattice scale) so shared pools are mapped
+        // once across all 20k-100k recipes instead of allocating a hash map on every input slot!
+        int rawPoolCount = universe.poolCount();
+        int[] rawPoolToHubId = new int[rawPoolCount];
+        long[] rawPoolScale = new long[rawPoolCount];
+        Arrays.fill(rawPoolToHubId, -1);
+        Int2LongLinkedOpenHashMap minMultScratch = new Int2LongLinkedOpenHashMap(16);
+        Int2LongLinkedOpenHashMap detOutScratch = new Int2LongLinkedOpenHashMap(8);
+
         for (UniverseRecipe r : rawRecipes) {
             // Check if this is an exact conserved internal conversion inside a merged QuotientClass.
             if (isConservedInternalConversion(r, universe, resourceToClass, resourceMult)) {
@@ -349,220 +389,308 @@ public final class QuotientCompressor {
                 int fromRes = universe.poolOf(in.poolId()).singletonResourceId();
                 int toRes = out.resourceId();
                 int cid = resourceToClass[fromRes];
-                classInternalConvs.get(cid).add(
+                List<InternalConversion> convs = classInternalConvs[cid];
+                if (convs == null) {
+                    convs = new ArrayList<>(4);
+                    classInternalConvs[cid] = convs;
+                }
+                convs.add(
                     new InternalConversion(r.recipeId(), r.key(), fromRes, in.amount(), toRes, out.amount())
                 );
                 internalConversionRecipeCount++;
                 continue;
             }
 
-            List<QuotientInputSlot> qInputs = new ArrayList<>(r.consumedInputs().size());
+            List<ConsumedInputSlot> rawInputs = r.consumedInputs();
+            int rawInSize = rawInputs.size();
+            List<QuotientInputSlot> qInputs = rawInSize == 0
+                    ? List.of()
+                    : (rawInSize == 1 ? null : new ArrayList<>(rawInSize));
             boolean inputOverflow = false;
-            for (ConsumedInputSlot in : r.consumedInputs()) {
-                CandidatePool rawPool = universe.poolOf(in.poolId());
-                int[] rawMembers = rawPool.memberIdsUnsafe();
-                if (rawMembers.length == 0) {
-                    int emptyHub = internHub(poolHubs, hubToId, rawPool.tag(), new int[0], new long[0]);
-                    qInputs.add(new QuotientInputSlot(emptyHub, in.amount(), in.matchMode(), in.predicate().isPresent()));
-                    continue;
-                }
-                // Map each raw candidate into (classId -> minimum lattice amount needed per 1 abstract slot unit).
-                Int2LongLinkedOpenHashMap minMultByClass = new Int2LongLinkedOpenHashMap(rawMembers.length * 2);
-                for (int rid : rawMembers) {
-                    int cid = resourceToClass[rid];
-                    long mult = resourceMult[rid];
-                    long prev = minMultByClass.getOrDefault(cid, Long.MAX_VALUE);
-                    if (mult < prev) {
-                        minMultByClass.put(cid, mult);
+            for (int ii = 0; ii < rawInSize; ii++) {
+                ConsumedInputSlot in = rawInputs.get(ii);
+                int rawPid = in.poolId();
+                int hubId = rawPoolToHubId[rawPid];
+                long gUnits;
+                if (hubId >= 0) {
+                    gUnits = rawPoolScale[rawPid];
+                } else {
+                    CandidatePool rawPool = universe.poolOf(rawPid);
+                    int[] rawMembers = rawPool.memberIdsUnsafe();
+                    if (rawMembers.length == 0) {
+                        hubId = internHub(poolHubs, hubToId, rawPool.tag(), emptyIntArray, new long[0]);
+                        gUnits = 1L;
+                    } else if (rawMembers.length == 1) {
+                        int rid = rawMembers[0];
+                        int cid = resourceToClass[rid];
+                        gUnits = resourceMult[rid];
+                        hubId = internHub(poolHubs, hubToId, rawPool.tag(), new int[]{cid}, unitMult);
+                    } else {
+                        minMultScratch.clear();
+                        for (int rid : rawMembers) {
+                            int cid = resourceToClass[rid];
+                            long mult = resourceMult[rid];
+                            long prev = minMultScratch.getOrDefault(cid, Long.MAX_VALUE);
+                            if (mult < prev) {
+                                minMultScratch.put(cid, mult);
+                            }
+                        }
+                        int hubLen = minMultScratch.size();
+                        int[] hubClasses = new int[hubLen];
+                        int idx = 0;
+                        var kIt = minMultScratch.keySet().iterator();
+                        while (kIt.hasNext()) {
+                            hubClasses[idx++] = kIt.nextInt();
+                        }
+                        if (hubLen > 1) {
+                            Arrays.sort(hubClasses);
+                        }
+                        long[] hubUnits = new long[hubLen];
+                        gUnits = 0L;
+                        for (int i = 0; i < hubLen; i++) {
+                            long u = minMultScratch.get(hubClasses[i]);
+                            hubUnits[i] = u;
+                            gUnits = gUnits == 0L ? u : gcd(gUnits, u);
+                        }
+                        if (gUnits > 1L) {
+                            for (int i = 0; i < hubLen; i++) {
+                                hubUnits[i] /= gUnits;
+                            }
+                        }
+                        hubId = internHub(poolHubs, hubToId, rawPool.tag(), hubClasses, hubUnits);
                     }
+                    rawPoolToHubId[rawPid] = hubId;
+                    rawPoolScale[rawPid] = gUnits;
                 }
-                int hubLen = minMultByClass.size();
-                int[] hubClasses = new int[hubLen];
-                int idx = 0;
-                var kIt = minMultByClass.keySet().iterator();
-                while (kIt.hasNext()) {
-                    hubClasses[idx++] = kIt.nextInt();
-                }
-                Arrays.sort(hubClasses);
-                long[] hubUnits = new long[hubLen];
-                long gUnits = 0L;
-                for (int i = 0; i < hubLen; i++) {
-                    long u = minMultByClass.get(hubClasses[i]);
-                    hubUnits[i] = u;
-                    gUnits = gUnits == 0L ? u : gcd(gUnits, u);
-                }
-                // Factor common multiplier gUnits into slot.amount so identical pools share ONE hub!
                 long scaledSlotAmt = safeMul(in.amount(), gUnits);
                 if (scaledSlotAmt <= 0L) {
                     inputOverflow = true;
                     break;
                 }
-                if (gUnits > 1L) {
-                    for (int i = 0; i < hubLen; i++) {
-                        hubUnits[i] /= gUnits;
-                    }
+                QuotientInputSlot qSlot = new QuotientInputSlot(hubId, scaledSlotAmt, in.matchMode(), in.predicate().isPresent());
+                if (rawInSize == 1 || qInputs == null) {
+                    qInputs = List.of(qSlot);
+                } else {
+                    qInputs.add(qSlot);
                 }
-                int hubId = internHub(poolHubs, hubToId, rawPool.tag(), hubClasses, hubUnits);
-                qInputs.add(new QuotientInputSlot(hubId, scaledSlotAmt, in.matchMode(), in.predicate().isPresent()));
             }
-            if (inputOverflow) {
+            if (inputOverflow || qInputs == null) {
                 continue;
             }
 
             // Aggregate outputs in quotient class lattice units (exact deterministic outputs merged per class).
-            List<QuotientOutputSlot> qOutputs = new ArrayList<>(r.outputs().size());
-            boolean outputOverflow = false;
-            Int2LongLinkedOpenHashMap detOutByClass = new Int2LongLinkedOpenHashMap(r.outputs().size() * 2);
-            List<QuotientOutputSlot> probOuts = null;
-            for (ProducedOutputSlot out : r.outputs()) {
-                int cid = resourceToClass[out.resourceId()];
+            List<ProducedOutputSlot> rawOuts = r.outputs();
+            List<QuotientOutputSlot> qOutputs;
+            if (rawOuts.isEmpty()) {
+                qOutputs = List.of();
+            } else if (rawOuts.size() == 1) {
+                ProducedOutputSlot out = rawOuts.get(0);
                 long latticeAmt = safeMul(out.amount(), resourceMult[out.resourceId()]);
                 if (latticeAmt <= 0L) {
-                    outputOverflow = true;
-                    break;
+                    continue;
                 }
-                if (out.isDeterministic()) {
-                    long prev = detOutByClass.getOrDefault(cid, 0L);
-                    long sum = safeAdd(prev, latticeAmt);
-                    if (sum <= 0L) {
+                qOutputs = List.of(
+                    new QuotientOutputSlot(
+                        resourceToClass[out.resourceId()],
+                        latticeAmt,
+                        out.isDeterministic() ? 1.0f : out.chance()
+                    )
+                );
+            } else {
+                qOutputs = new ArrayList<>(rawOuts.size());
+                boolean outputOverflow = false;
+                detOutScratch.clear();
+                List<QuotientOutputSlot> probOuts = null;
+                for (int oi = 0; oi < rawOuts.size(); oi++) {
+                    ProducedOutputSlot out = rawOuts.get(oi);
+                    int cid = resourceToClass[out.resourceId()];
+                    long latticeAmt = safeMul(out.amount(), resourceMult[out.resourceId()]);
+                    if (latticeAmt <= 0L) {
                         outputOverflow = true;
                         break;
                     }
-                    detOutByClass.put(cid, sum);
-                } else {
-                    if (probOuts == null) {
-                        probOuts = new ArrayList<>(2);
+                    if (out.isDeterministic()) {
+                        long prev = detOutScratch.getOrDefault(cid, 0L);
+                        long sum = safeAdd(prev, latticeAmt);
+                        if (sum <= 0L) {
+                            outputOverflow = true;
+                            break;
+                        }
+                        detOutScratch.put(cid, sum);
+                    } else {
+                        if (probOuts == null) {
+                            probOuts = new ArrayList<>(2);
+                        }
+                        probOuts.add(new QuotientOutputSlot(cid, latticeAmt, out.chance()));
                     }
-                    probOuts.add(new QuotientOutputSlot(cid, latticeAmt, out.chance()));
+                }
+                if (outputOverflow) {
+                    continue;
+                }
+                if (!detOutScratch.isEmpty()) {
+                    int[] outClasses = detOutScratch.keySet().toIntArray();
+                    if (outClasses.length > 1) {
+                        Arrays.sort(outClasses);
+                    }
+                    for (int oc : outClasses) {
+                        qOutputs.add(new QuotientOutputSlot(oc, detOutScratch.get(oc), 1.0f));
+                    }
+                }
+                if (probOuts != null) {
+                    probOuts.sort(
+                        Comparator.comparingInt(QuotientOutputSlot::classId)
+                                .thenComparingLong(QuotientOutputSlot::latticeAmount)
+                    );
+                    qOutputs.addAll(probOuts);
                 }
             }
-            if (outputOverflow) {
-                continue;
-            }
-            if (!detOutByClass.isEmpty()) {
-                int[] outClasses = detOutByClass.keySet().toIntArray();
-                Arrays.sort(outClasses);
-                for (int oc : outClasses) {
-                    qOutputs.add(new QuotientOutputSlot(oc, detOutByClass.get(oc), 1.0f));
-                }
-            }
-            if (probOuts != null) {
-                probOuts.sort(
-                    Comparator.comparingInt(QuotientOutputSlot::classId)
-                            .thenComparingLong(QuotientOutputSlot::latticeAmount)
+
+            if (qInputs.size() > 1) {
+                qInputs.sort(
+                    Comparator.comparingInt(QuotientInputSlot::hubId)
+                            .thenComparingLong(QuotientInputSlot::amount)
+                            .thenComparing(QuotientInputSlot::matchMode)
                 );
-                qOutputs.addAll(probOuts);
             }
 
-            qInputs.sort(
-                Comparator.comparingInt(QuotientInputSlot::hubId)
-                        .thenComparingLong(QuotientInputSlot::amount)
-                        .thenComparing(QuotientInputSlot::matchMode)
-            );
-
-            QuotientBranch branch = new QuotientBranch(
-                r.recipeId(),
-                r.key(),
-                r.systemId(),
-                r.capability(),
-                r.compatibleMachines(),
-                r.handCraftable(),
-                r.evidenceTier(),
-                r.structuralFidelity(),
-                r.systemTags(),
-                r.categoryTags(),
-                r.channelRequirements(),
-                r.durationTicks(),
-                r.energyFe()
-            );
+            QuotientBranch branch = new QuotientBranch(r);
 
             QuotientRecipeSig sig = new QuotientRecipeSig(r.originKind(), qInputs, qOutputs, r.containerReturns());
-            RecipeAccumulator acc = mergedRecipes.computeIfAbsent(
-                sig,
-                k -> new RecipeAccumulator(r.originKind(), qInputs, qOutputs, r.containerReturns())
-            );
-            acc.branches.add(branch);
+            RecipeAccumulator acc = mergedRecipes.get(sig);
+            if (acc == null) {
+                mergedRecipes.put(
+                    sig,
+                    new RecipeAccumulator(r.originKind(), qInputs, qOutputs, r.containerReturns(), branch)
+                );
+            } else {
+                acc.addBranch(branch);
+            }
         }
 
-        // 5. Finalize QuotientClasses, QuotientRecipes, and adjacency indices.
+        // 5. Finalize QuotientClasses, QuotientRecipes, and exact 2-pass primitive adjacency indices
+        //    (eliminating ~45k temporary IntArrayList objects and redundant copies!).
         List<QuotientClass> finalClasses = new ArrayList<>(classCount);
         for (int cid = 0; cid < classCount; cid++) {
             finalClasses.add(
                 new QuotientClass(
                     cid,
-                    classCanonicalRes.get(cid),
-                    classMemberArrs.get(cid),
-                    classMultArrs.get(cid),
-                    classMaxSpan.get(cid),
-                    classUnitDivisor.get(cid),
-                    classInternalConvs.get(cid)
+                    classCanonicalRes[cid],
+                    classMemberArrs[cid],
+                    classMultArrs[cid],
+                    classMaxSpan[cid],
+                    classUnitDivisor[cid],
+                    classInternalConvs[cid] != null ? classInternalConvs[cid] : List.of()
                 )
             );
         }
 
-        List<QuotientRecipe> finalRecipes = new ArrayList<>(mergedRecipes.size());
-        @SuppressWarnings("unchecked")
-        IntArrayList[] prodLists = new IntArrayList[classCount];
-        @SuppressWarnings("unchecked")
-        IntArrayList[] directConsLists = new IntArrayList[classCount];
-        @SuppressWarnings("unchecked")
-        IntArrayList[] hubConsLists = new IntArrayList[poolHubs.size()];
+        int finalRecCount = mergedRecipes.size();
+        int hubCount = poolHubs.size();
+        List<QuotientRecipe> finalRecipes = new ArrayList<>(finalRecCount);
+        int[] prodCount = new int[classCount];
+        int[] directConsCount = new int[classCount];
+        int[] hubConsCount = new int[hubCount];
+        int[] seenOutEpoch = new int[classCount];
+        int[] seenDirectEpoch = new int[classCount];
+        int[] seenHubEpoch = new int[hubCount];
 
         int nextQRecId = 0;
         for (RecipeAccumulator acc : mergedRecipes.values()) {
             int qrid = nextQRecId++;
+            int epoch = qrid + 1;
             QuotientRecipe qr = new QuotientRecipe(
                 qrid,
                 acc.originKind,
                 acc.inputs,
                 acc.outputs,
                 acc.containerReturns,
-                acc.branches
+                acc.toBranchList()
             );
             finalRecipes.add(qr);
 
-            IntOpenHashSet seenOut = new IntOpenHashSet(qr.outputs().size() * 2);
-            for (QuotientOutputSlot out : qr.outputs()) {
-                if (seenOut.add(out.classId())) {
-                    if (prodLists[out.classId()] == null) {
-                        prodLists[out.classId()] = new IntArrayList(4);
-                    }
-                    prodLists[out.classId()].add(qrid);
+            List<QuotientOutputSlot> qOuts = qr.outputs();
+            for (int oi = 0; oi < qOuts.size(); oi++) {
+                int oc = qOuts.get(oi).classId();
+                if (seenOutEpoch[oc] != epoch) {
+                    seenOutEpoch[oc] = epoch;
+                    prodCount[oc]++;
                 }
             }
-            IntOpenHashSet seenHub = new IntOpenHashSet(qr.inputs().size() * 2);
-            IntOpenHashSet seenDirect = new IntOpenHashSet(qr.inputs().size() * 2);
-            for (QuotientInputSlot in : qr.inputs()) {
-                int hid = in.hubId();
+            List<QuotientInputSlot> qIns = qr.inputs();
+            for (int ii = 0; ii < qIns.size(); ii++) {
+                int hid = qIns.get(ii).hubId();
                 QuotientPoolHub hub = poolHubs.get(hid);
                 if (hub.isSingleton()) {
                     int cid = hub.memberClassIdsUnsafe()[0];
-                    if (seenDirect.add(cid)) {
-                        if (directConsLists[cid] == null) {
-                            directConsLists[cid] = new IntArrayList(4);
-                        }
-                        directConsLists[cid].add(qrid);
+                    if (seenDirectEpoch[cid] != epoch) {
+                        seenDirectEpoch[cid] = epoch;
+                        directConsCount[cid]++;
                     }
-                } else if (hub.size() > 1 && seenHub.add(hid)) {
-                    if (hubConsLists[hid] == null) {
-                        hubConsLists[hid] = new IntArrayList(4);
-                    }
-                    hubConsLists[hid].add(qrid);
+                } else if (hub.size() > 1 && seenHubEpoch[hid] != epoch) {
+                    seenHubEpoch[hid] = epoch;
+                    hubConsCount[hid]++;
                 }
             }
         }
 
-        @SuppressWarnings("unchecked")
-        IntArrayList[] classHubLists = new IntArrayList[classCount];
-        for (QuotientPoolHub hub : poolHubs) {
+        int[][] prodAdj = allocateAdj(prodCount);
+        int[][] directConsAdj = allocateAdj(directConsCount);
+        int[][] hubConsAdj = allocateAdj(hubConsCount);
+        Arrays.fill(prodCount, 0);
+        Arrays.fill(directConsCount, 0);
+        Arrays.fill(hubConsCount, 0);
+        Arrays.fill(seenOutEpoch, 0);
+        Arrays.fill(seenDirectEpoch, 0);
+        Arrays.fill(seenHubEpoch, 0);
+
+        for (int qrid = 0; qrid < finalRecCount; qrid++) {
+            int epoch = qrid + 1;
+            QuotientRecipe qr = finalRecipes.get(qrid);
+            List<QuotientOutputSlot> qOuts = qr.outputs();
+            for (int oi = 0; oi < qOuts.size(); oi++) {
+                int oc = qOuts.get(oi).classId();
+                if (seenOutEpoch[oc] != epoch) {
+                    seenOutEpoch[oc] = epoch;
+                    prodAdj[oc][prodCount[oc]++] = qrid;
+                }
+            }
+            List<QuotientInputSlot> qIns = qr.inputs();
+            for (int ii = 0; ii < qIns.size(); ii++) {
+                int hid = qIns.get(ii).hubId();
+                QuotientPoolHub hub = poolHubs.get(hid);
+                if (hub.isSingleton()) {
+                    int cid = hub.memberClassIdsUnsafe()[0];
+                    if (seenDirectEpoch[cid] != epoch) {
+                        seenDirectEpoch[cid] = epoch;
+                        directConsAdj[cid][directConsCount[cid]++] = qrid;
+                    }
+                } else if (hub.size() > 1 && seenHubEpoch[hid] != epoch) {
+                    seenHubEpoch[hid] = epoch;
+                    hubConsAdj[hid][hubConsCount[hid]++] = qrid;
+                }
+            }
+        }
+
+        int[] classHubCount = new int[classCount];
+        for (int hi = 0; hi < hubCount; hi++) {
+            QuotientPoolHub hub = poolHubs.get(hi);
             if (hub.size() <= 1) {
                 continue;
             }
             for (int cid : hub.memberClassIdsUnsafe()) {
-                if (classHubLists[cid] == null) {
-                    classHubLists[cid] = new IntArrayList(4);
-                }
-                classHubLists[cid].add(hub.hubId());
+                classHubCount[cid]++;
+            }
+        }
+        int[][] classHubAdj = allocateAdj(classHubCount);
+        Arrays.fill(classHubCount, 0);
+        for (int hi = 0; hi < hubCount; hi++) {
+            QuotientPoolHub hub = poolHubs.get(hi);
+            if (hub.size() <= 1) {
+                continue;
+            }
+            int hubId = hub.hubId();
+            for (int cid : hub.memberClassIdsUnsafe()) {
+                classHubAdj[cid][classHubCount[cid]++] = hubId;
             }
         }
 
@@ -573,10 +701,10 @@ public final class QuotientCompressor {
             resourceMult,
             poolHubs,
             finalRecipes,
-            toPrimitiveAdj(prodLists),
-            toPrimitiveAdj(directConsLists),
-            toPrimitiveAdj(classHubLists),
-            toPrimitiveAdj(hubConsLists),
+            prodAdj,
+            directConsAdj,
+            classHubAdj,
+            hubConsAdj,
             internalConversionRecipeCount,
             machineGatedPairsSkipped,
             ratioSpanPairsSkipped,
@@ -612,9 +740,14 @@ public final class QuotientCompressor {
         if (resourceToClass[from] != resourceToClass[to]) {
             return false;
         }
-        BigInteger inLat = BigInteger.valueOf(in.amount()).multiply(BigInteger.valueOf(resourceMult[from]));
-        BigInteger outLat = BigInteger.valueOf(out.amount()).multiply(BigInteger.valueOf(resourceMult[to]));
-        return inLat.equals(outLat);
+        long inLat = safeMul(in.amount(), resourceMult[from]);
+        long outLat = safeMul(out.amount(), resourceMult[to]);
+        if (inLat > 0L && outLat > 0L) {
+            return inLat == outLat;
+        }
+        BigInteger inBig = BigInteger.valueOf(in.amount()).multiply(BigInteger.valueOf(resourceMult[from]));
+        BigInteger outBig = BigInteger.valueOf(out.amount()).multiply(BigInteger.valueOf(resourceMult[to]));
+        return inBig.equals(outBig);
     }
 
     private record HubDedupKey(Optional<TagKey<?>> tag, int hash, int[] classes, long[] units) {
@@ -665,26 +798,42 @@ public final class QuotientCompressor {
         final List<QuotientInputSlot> inputs;
         final List<QuotientOutputSlot> outputs;
         final List<ContainerReturnSlot> containerReturns;
-        final List<QuotientBranch> branches = new ArrayList<>(2);
+        final QuotientBranch firstBranch;
+        @Nullable
+        List<QuotientBranch> multiBranches;
 
         RecipeAccumulator(
             RecipeOriginKind originKind,
             List<QuotientInputSlot> inputs,
             List<QuotientOutputSlot> outputs,
-            List<ContainerReturnSlot> containerReturns
+            List<ContainerReturnSlot> containerReturns,
+            QuotientBranch firstBranch
         ) {
             this.originKind = originKind;
             this.inputs = inputs;
             this.outputs = outputs;
             this.containerReturns = containerReturns;
+            this.firstBranch = firstBranch;
+        }
+
+        void addBranch(QuotientBranch branch) {
+            if (multiBranches == null) {
+                multiBranches = new ArrayList<>(4);
+                multiBranches.add(firstBranch);
+            }
+            multiBranches.add(branch);
+        }
+
+        List<QuotientBranch> toBranchList() {
+            return multiBranches == null ? List.of(firstBranch) : multiBranches;
         }
     }
 
-    private static int[][] toPrimitiveAdj(IntArrayList[] lists) {
-        int[][] out = new int[lists.length][];
-        int[] empty = new int[0];
-        for (int i = 0; i < lists.length; i++) {
-            out[i] = lists[i] != null ? lists[i].toIntArray() : empty;
+    private static int[][] allocateAdj(int[] counts) {
+        int[][] out = new int[counts.length][];
+        for (int i = 0; i < counts.length; i++) {
+            int c = counts[i];
+            out[i] = c == 0 ? emptyIntArray : new int[c];
         }
         return out;
     }
@@ -714,6 +863,9 @@ public final class QuotientCompressor {
     }
 
     private static boolean isExactConserved(long a, long b, long c, long d) {
+        if (a <= 3_000_000_000L && b <= 3_000_000_000L && c <= 3_000_000_000L && d <= 3_000_000_000L) {
+            return a * c == b * d;
+        }
         return BigInteger.valueOf(a)
                 .multiply(BigInteger.valueOf(c))
                 .equals(BigInteger.valueOf(b).multiply(BigInteger.valueOf(d)));

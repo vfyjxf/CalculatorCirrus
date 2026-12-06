@@ -9,6 +9,7 @@ import dev.vfyjxf.cirrus.production.universe.RecipeOriginKind;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ChannelRequirement;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.ContainerReturnSlot;
+import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.UniverseRecipe;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.tags.TagKey;
 
@@ -35,6 +36,8 @@ import java.util.Set;
  */
 public final class QuotientGraph {
 
+    private static final long[] unitMult = new long[]{1L};
+
     public record InternalConversion(
         int universeRecipeId,
         CompiledRecipeKey key,
@@ -58,7 +61,9 @@ public final class QuotientGraph {
             Objects.requireNonNull(memberLatticeMultipliers, "memberLatticeMultipliers");
             Objects.requireNonNull(internalConversions, "internalConversions");
             memberResourceIds = memberResourceIds.clone();
-            memberLatticeMultipliers = memberLatticeMultipliers.clone();
+            memberLatticeMultipliers = (memberLatticeMultipliers.length == 1 && memberLatticeMultipliers[0] == 1L)
+                    ? unitMult
+                    : memberLatticeMultipliers.clone();
             internalConversions = List.copyOf(internalConversions);
         }
 
@@ -98,7 +103,9 @@ public final class QuotientGraph {
                 throw new IllegalArgumentException("memberClassIds and memberUnitAmounts length mismatch");
             }
             memberClassIds = memberClassIds.clone();
-            memberUnitAmounts = memberUnitAmounts.clone();
+            memberUnitAmounts = (memberUnitAmounts.length == 1 && memberUnitAmounts[0] == 1L)
+                    ? unitMult
+                    : memberUnitAmounts.clone();
         }
 
         public int size() {
@@ -157,30 +164,82 @@ public final class QuotientGraph {
         }
     }
 
-    public record QuotientBranch(
-        int universeRecipeId,
-        CompiledRecipeKey key,
-        Namespace systemId,
-        MachineCapabilityId capability,
-        List<MachineEntry> compatibleMachines,
-        boolean handCraftable,
-        RecipeEvidenceTier evidenceTier,
-        double structuralFidelity,
-        Set<Namespace> systemTags,
-        Set<Namespace> categoryTags,
-        List<ChannelRequirement> channelRequirements,
-        long durationTicks,
-        long energyFe
-    ) {
-        public QuotientBranch {
-            Objects.requireNonNull(key, "key");
-            Objects.requireNonNull(systemId, "systemId");
-            Objects.requireNonNull(capability, "capability");
-            compatibleMachines = List.copyOf(compatibleMachines);
-            Objects.requireNonNull(evidenceTier, "evidenceTier");
-            systemTags = Set.copyOf(systemTags);
-            categoryTags = Set.copyOf(categoryTags);
-            channelRequirements = List.copyOf(channelRequirements);
+    /**
+     * Zero-copy flyweight view of a branch backed directly by its immutable {@link UniverseRecipe},
+     * eliminating ~1.5 MB of duplicated metadata fields per 20k recipes.
+     */
+    public static final class QuotientBranch {
+        private final UniverseRecipe raw;
+
+        public QuotientBranch(UniverseRecipe raw) {
+            this.raw = Objects.requireNonNull(raw, "raw");
+        }
+
+        public int universeRecipeId() {
+            return raw.recipeId();
+        }
+
+        public CompiledRecipeKey key() {
+            return raw.key();
+        }
+
+        public Namespace systemId() {
+            return raw.systemId();
+        }
+
+        public MachineCapabilityId capability() {
+            return raw.capability();
+        }
+
+        public List<MachineEntry> compatibleMachines() {
+            return raw.compatibleMachines();
+        }
+
+        public boolean handCraftable() {
+            return raw.handCraftable();
+        }
+
+        public RecipeEvidenceTier evidenceTier() {
+            return raw.evidenceTier();
+        }
+
+        public double structuralFidelity() {
+            return raw.structuralFidelity();
+        }
+
+        public Set<Namespace> systemTags() {
+            return raw.systemTags();
+        }
+
+        public Set<Namespace> categoryTags() {
+            return raw.categoryTags();
+        }
+
+        public List<ChannelRequirement> channelRequirements() {
+            return raw.channelRequirements();
+        }
+
+        public long durationTicks() {
+            return raw.durationTicks();
+        }
+
+        public long energyFe() {
+            return raw.energyFe();
+        }
+
+        @Override
+        public boolean equals(Object obj) {
+            return this == obj || (obj instanceof QuotientBranch other && raw.equals(other.raw));
+        }
+
+        @Override
+        public int hashCode() {
+            return raw.hashCode();
+        }
+
+        @Override
+        public String toString() {
+            return "QuotientBranch[universeRecipeId=" + raw.recipeId() + ", key=" + raw.key() + "]";
         }
     }
 

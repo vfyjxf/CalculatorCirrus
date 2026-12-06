@@ -8,14 +8,15 @@ import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientRecipe;
 import dev.vfyjxf.cirrus.production.universe.RecipeOriginKind;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
+import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.objects.Object2IntOpenHashMap;
 import org.jspecify.annotations.Nullable;
 
 import java.math.BigInteger;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -118,6 +119,9 @@ public final class WormholeSystemDetector {
         Map<Namespace, IntArrayList> recipesBySystem = new LinkedHashMap<>();
         Object2IntOpenHashMap<String> externalConsumerRecipeCountByNs = new Object2IntOpenHashMap<>();
 
+        Set<Namespace> branchSystemsScratch = new LinkedHashSet<>(4);
+        Set<String> consumedNsScratch = new LinkedHashSet<>(8);
+        Set<String> producedNsScratch = new LinkedHashSet<>(4);
         for (int rid = 0; rid < recipeCount; rid++) {
             QuotientRecipe qr = recipes.get(rid);
             RecipeOriginKind ok = qr.originKind();
@@ -136,31 +140,49 @@ public final class WormholeSystemDetector {
             totalEligibleRecipes++;
 
             // Register under each distinct branch system.
-            Set<Namespace> branchSystems = new LinkedHashSet<>(2);
-            for (var br : qr.branches()) {
-                branchSystems.add(br.systemId());
-            }
-            for (Namespace sys : branchSystems) {
+            var branches = qr.branches();
+            if (branches.size() == 1) {
+                Namespace sys = branches.get(0).systemId();
                 recipesBySystem.computeIfAbsent(sys, k -> new IntArrayList(8)).add(rid);
+            } else {
+                branchSystemsScratch.clear();
+                for (int bi = 0; bi < branches.size(); bi++) {
+                    branchSystemsScratch.add(branches.get(bi).systemId());
+                }
+                for (Namespace sys : branchSystemsScratch) {
+                    recipesBySystem.computeIfAbsent(sys, k -> new IntArrayList(8)).add(rid);
+                }
             }
 
             // Measure namespace ubiquity (fraction of recipes outside ns that consume items from ns).
-            Set<String> consumedNs = new LinkedHashSet<>(4);
+            consumedNsScratch.clear();
             for (QuotientInputSlot slot : qr.inputs()) {
                 QuotientPoolHub hub = graph.poolHubOf(slot.hubId());
                 if (hub.size() <= 4) {
                     for (int mc : hub.memberClassIdsUnsafe()) {
-                        consumedNs.add(classNamespace[mc]);
+                        consumedNsScratch.add(classNamespace[mc]);
                     }
                 }
             }
-            Set<String> producedNs = new LinkedHashSet<>(2);
-            for (QuotientOutputSlot out : qr.outputs()) {
-                producedNs.add(classNamespace[out.classId()]);
-            }
-            for (String ns : consumedNs) {
-                if (!producedNs.contains(ns)) {
-                    externalConsumerRecipeCountByNs.addTo(ns, 1);
+            if (!consumedNsScratch.isEmpty()) {
+                var qOuts = qr.outputs();
+                if (qOuts.size() == 1) {
+                    String prodNs = classNamespace[qOuts.get(0).classId()];
+                    for (String ns : consumedNsScratch) {
+                        if (!prodNs.equals(ns)) {
+                            externalConsumerRecipeCountByNs.addTo(ns, 1);
+                        }
+                    }
+                } else {
+                    producedNsScratch.clear();
+                    for (int oi = 0; oi < qOuts.size(); oi++) {
+                        producedNsScratch.add(classNamespace[qOuts.get(oi).classId()]);
+                    }
+                    for (String ns : consumedNsScratch) {
+                        if (!producedNsScratch.contains(ns)) {
+                            externalConsumerRecipeCountByNs.addTo(ns, 1);
+                        }
+                    }
                 }
             }
         }
@@ -337,13 +359,23 @@ public final class WormholeSystemDetector {
         double totalJointMass = 0.0;
 
         // Memoized backward root trace for classes owned by ownerNamespace (avoids repeated BFS!).
-        Map<Integer, RootTraceOutcome> rootTraceCache = new HashMap<>(64);
+        Int2ObjectOpenHashMap<RootTraceOutcome> rootTraceCache = new Int2ObjectOpenHashMap<>(64);
+        IntOpenHashSet traceVisited = new IntOpenHashSet(32);
+        IntOpenHashSet traceExtRoots = new IntOpenHashSet(16);
+        IntArrayList traceQNodes = new IntArrayList(32);
+        IntArrayList traceQDepths = new IntArrayList(32);
+
+        IntArrayList recExtOuts = new IntArrayList(4);
+        IntOpenHashSet recipeBoundaryClasses = new IntOpenHashSet(8);
+        Set<String> recipeBoundaryNs = new LinkedHashSet<>(8);
+        IntOpenHashSet recExtOutSet = new IntOpenHashSet(8);
+        IntArrayList nonSelfRoots = new IntArrayList(8);
 
         for (int i = 0; i < candidateRecipes.size(); i++) {
             int rid = candidateRecipes.getInt(i);
             QuotientRecipe qr = graph.recipeOf(rid);
 
-            IntArrayList recExtOuts = new IntArrayList(2);
+            recExtOuts.clear();
             for (QuotientOutputSlot out : qr.outputs()) {
                 int oc = out.classId();
                 boolean isExt = kind == CandidateKind.recipeSystem || !ownerNamespace.equals(classNamespace[oc]);
@@ -377,9 +409,9 @@ public final class WormholeSystemDetector {
             }
 
             boolean recipeCollapsed = true;
-            IntOpenHashSet recipeBoundaryClasses = new IntOpenHashSet(4);
-            Set<String> recipeBoundaryNs = new LinkedHashSet<>(4);
-            IntOpenHashSet recExtOutSet = new IntOpenHashSet(recExtOuts.size() * 2);
+            recipeBoundaryClasses.clear();
+            recipeBoundaryNs.clear();
+            recExtOutSet.clear();
             for (int oi = 0; oi < recExtOuts.size(); oi++) {
                 recExtOutSet.add(recExtOuts.getInt(oi));
             }
@@ -397,12 +429,30 @@ public final class WormholeSystemDetector {
                         break;
                     }
                 }
+                // Zero-allocation fast path when repClass is already outside ownerNamespace!
+                if (!ownerNamespace.equals(classNamespace[repClass])) {
+                    if (!recExtOutSet.contains(repClass)) {
+                        recipeCollapsed = false;
+                    }
+                    recipeBoundaryClasses.add(repClass);
+                    recipeBoundaryNs.add(classNamespace[repClass]);
+                    continue;
+                }
                 RootTraceOutcome traced = traceToExternalRootBoundary(
-                    repClass, ownerNamespace, graph, classNamespace, eligible, rootTraceCache
+                    repClass,
+                    ownerNamespace,
+                    graph,
+                    classNamespace,
+                    eligible,
+                    rootTraceCache,
+                    traceVisited,
+                    traceExtRoots,
+                    traceQNodes,
+                    traceQDepths
                 );
                 // Any backward trace that loops back to this recipe's OWN output class (e.g.
                 // ingot -> seed -> essence -> ingot) is a cyclic seed-replicator, NOT an external feedstock.
-                List<Integer> nonSelfRoots = new ArrayList<>(traced.externalRoots.size());
+                nonSelfRoots.clear();
                 for (int rootClass : traced.externalRoots) {
                     if (!recExtOutSet.contains(rootClass)) {
                         nonSelfRoots.add(rootClass);
@@ -410,7 +460,8 @@ public final class WormholeSystemDetector {
                 }
                 if (!traced.collapsed && !nonSelfRoots.isEmpty()) {
                     recipeCollapsed = false;
-                    for (int rootClass : nonSelfRoots) {
+                    for (int ri = 0; ri < nonSelfRoots.size(); ri++) {
+                        int rootClass = nonSelfRoots.getInt(ri);
                         recipeBoundaryClasses.add(rootClass);
                         recipeBoundaryNs.add(classNamespace[rootClass]);
                     }
@@ -515,7 +566,10 @@ public final class WormholeSystemDetector {
         );
     }
 
-    private record RootTraceOutcome(boolean collapsed, List<Integer> externalRoots) {}
+    private static final int[] emptyIntArray = new int[0];
+    private static final RootTraceOutcome collapsedOutcome = new RootTraceOutcome(true, emptyIntArray);
+
+    private record RootTraceOutcome(boolean collapsed, int[] externalRoots) {}
 
     /**
      * Traces an internal intermediate owned by {@code ownerNamespace} backward up to
@@ -530,26 +584,30 @@ public final class WormholeSystemDetector {
         QuotientGraph graph,
         String[] classNamespace,
         boolean[] eligible,
-        Map<Integer, RootTraceOutcome> cache
+        Int2ObjectOpenHashMap<RootTraceOutcome> cache,
+        IntOpenHashSet visited,
+        IntOpenHashSet externalRoots,
+        IntArrayList qNodes,
+        IntArrayList qDepths
     ) {
-        if (!ownerNamespace.equals(classNamespace[startClass])) {
-            return new RootTraceOutcome(false, List.of(startClass));
-        }
         RootTraceOutcome cached = cache.get(startClass);
         if (cached != null) {
             return cached;
         }
 
-        IntOpenHashSet visited = new IntOpenHashSet(16);
-        IntOpenHashSet externalRoots = new IntOpenHashSet(8);
-        ArrayDeque<int[]> queue = new ArrayDeque<>();
+        visited.clear();
+        externalRoots.clear();
+        qNodes.clear();
+        qDepths.clear();
         visited.add(startClass);
-        queue.add(new int[]{startClass, 0});
+        qNodes.add(startClass);
+        qDepths.add(0);
+        int qHead = 0;
 
-        while (!queue.isEmpty() && externalRoots.size() < 8) {
-            int[] cur = queue.poll();
-            int cid = cur[0];
-            int depth = cur[1];
+        while (qHead < qNodes.size() && externalRoots.size() < 8) {
+            int cid = qNodes.getInt(qHead);
+            int depth = qDepths.getInt(qHead);
+            qHead++;
             if (depth >= maxBackwardRootTraceDepth) {
                 continue;
             }
@@ -599,7 +657,8 @@ public final class WormholeSystemDetector {
                         if (!ownerNamespace.equals(classNamespace[mc])) {
                             externalRoots.add(mc);
                         } else if (visited.add(mc)) {
-                            queue.add(new int[]{mc, depth + 1});
+                            qNodes.add(mc);
+                            qDepths.add(depth + 1);
                         }
                     }
                 }
@@ -610,8 +669,8 @@ public final class WormholeSystemDetector {
         }
 
         RootTraceOutcome outcome = externalRoots.isEmpty()
-                ? new RootTraceOutcome(true, List.of())
-                : new RootTraceOutcome(false, List.copyOf(externalRoots));
+                ? collapsedOutcome
+                : new RootTraceOutcome(false, externalRoots.toIntArray());
         cache.put(startClass, outcome);
         return outcome;
     }
@@ -735,14 +794,24 @@ public final class WormholeSystemDetector {
         return sys.root();
     }
 
-    private record SisoPairKey(int fromClass, int toClass) {}
-
     private record SisoRatioRec(int rid, long inAmt, long outAmt) {}
+
+    private static long packIntPair(int hi, int lo) {
+        return (((long) hi) << 32) | (lo & 0xFFFFFFFFL);
+    }
+
+    private static boolean isExactProductEqual(long a, long b, long c, long d) {
+        if (a <= 3_000_000_000L && b <= 3_000_000_000L && c <= 3_000_000_000L && d <= 3_000_000_000L) {
+            return a * b == c * d;
+        }
+        return BigInteger.valueOf(a).multiply(BigInteger.valueOf(b))
+                .equals(BigInteger.valueOf(c).multiply(BigInteger.valueOf(d)));
+    }
 
     private static boolean[] detectConservedReversibleSisoRecipes(QuotientGraph graph, boolean[] eligible) {
         int recipeCount = graph.recipeCount();
         boolean[] flags = new boolean[recipeCount];
-        Map<SisoPairKey, List<SisoRatioRec>> byPair = new HashMap<>(2048);
+        Long2ObjectOpenHashMap<List<SisoRatioRec>> byPair = new Long2ObjectOpenHashMap<>(2048);
         for (int rid = 0; rid < recipeCount; rid++) {
             if (!eligible[rid]) {
                 continue;
@@ -764,23 +833,33 @@ public final class WormholeSystemDetector {
             }
             long inAmt = in.amount() * hub.memberUnitAmountsUnsafe()[0];
             long outAmt = out.latticeAmount();
-            byPair.computeIfAbsent(new SisoPairKey(from, to), k -> new ArrayList<>(2))
-                    .add(new SisoRatioRec(rid, inAmt, outAmt));
+            long pk = packIntPair(from, to);
+            List<SisoRatioRec> list = byPair.get(pk);
+            if (list == null) {
+                list = new ArrayList<>(2);
+                byPair.put(pk, list);
+            }
+            list.add(new SisoRatioRec(rid, inAmt, outAmt));
         }
-        for (Map.Entry<SisoPairKey, List<SisoRatioRec>> e : byPair.entrySet()) {
-            SisoPairKey pk = e.getKey();
-            if (pk.fromClass >= pk.toClass) {
+        var it = byPair.long2ObjectEntrySet().fastIterator();
+        while (it.hasNext()) {
+            var e = it.next();
+            long pk = e.getLongKey();
+            int from = (int) (pk >>> 32);
+            int to = (int) pk;
+            if (from >= to) {
                 continue;
             }
-            List<SisoRatioRec> rev = byPair.get(new SisoPairKey(pk.toClass, pk.fromClass));
+            List<SisoRatioRec> rev = byPair.get(packIntPair(to, from));
             if (rev == null) {
                 continue;
             }
-            for (SisoRatioRec f : e.getValue()) {
-                for (SisoRatioRec r : rev) {
-                    if (BigInteger.valueOf(f.inAmt)
-                            .multiply(BigInteger.valueOf(r.inAmt))
-                            .equals(BigInteger.valueOf(f.outAmt).multiply(BigInteger.valueOf(r.outAmt)))) {
+            List<SisoRatioRec> fwd = e.getValue();
+            for (int fi = 0; fi < fwd.size(); fi++) {
+                SisoRatioRec f = fwd.get(fi);
+                for (int ri = 0; ri < rev.size(); ri++) {
+                    SisoRatioRec r = rev.get(ri);
+                    if (isExactProductEqual(f.inAmt, r.inAmt, f.outAmt, r.outAmt)) {
                         flags[f.rid] = true;
                         flags[r.rid] = true;
                     }

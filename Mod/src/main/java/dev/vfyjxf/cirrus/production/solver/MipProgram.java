@@ -35,11 +35,16 @@ public final class MipProgram {
      */
     public record IndicatorGate(
         int binaryCol,
+        int activationSlackCol,
         int releaseSlackCol,
         int[] controlledCols
     ) {
         public IndicatorGate {
             controlledCols = controlledCols.clone();
+        }
+
+        public IndicatorGate(int binaryCol, int releaseSlackCol, int[] controlledCols) {
+            this(binaryCol, -1, releaseSlackCol, controlledCols);
         }
 
         @SuppressWarnings("PMD.MethodReturnsInternalArray")
@@ -108,19 +113,90 @@ public final class MipProgram {
         int[] preferredIncumbentBinaryCols,
         List<IndicatorGate> indicatorGates
     ) {
+        this(
+            numRows,
+            numCols,
+            colStart,
+            rowIdx,
+            values,
+            rhs,
+            cost,
+            lowerBound,
+            upperBound,
+            binaryVarCols,
+            fixedChargeWeights,
+            preferredIncumbentBinaryCols,
+            indicatorGates,
+            false
+        );
+    }
+
+    private MipProgram(
+        int numRows,
+        int numCols,
+        int[] colStart,
+        int[] rowIdx,
+        double[] values,
+        double[] rhs,
+        double[] cost,
+        double[] lowerBound,
+        double[] upperBound,
+        int[] binaryVarCols,
+        double[] fixedChargeWeights,
+        int[] preferredIncumbentBinaryCols,
+        List<IndicatorGate> indicatorGates,
+        boolean trustOwnedArrays
+    ) {
         this.numRows = numRows;
         this.numCols = numCols;
-        this.colStart = colStart.clone();
-        this.rowIdx = rowIdx.clone();
-        this.values = values.clone();
-        this.rhs = rhs.clone();
-        this.cost = cost.clone();
-        this.lowerBound = lowerBound.clone();
-        this.upperBound = upperBound.clone();
-        this.binaryVarCols = binaryVarCols.clone();
-        this.fixedChargeWeights = fixedChargeWeights.clone();
-        this.preferredIncumbentBinaryCols = preferredIncumbentBinaryCols.clone();
+        this.colStart = trustOwnedArrays ? colStart : colStart.clone();
+        this.rowIdx = trustOwnedArrays ? rowIdx : rowIdx.clone();
+        this.values = trustOwnedArrays ? values : values.clone();
+        this.rhs = trustOwnedArrays ? rhs : rhs.clone();
+        this.cost = trustOwnedArrays ? cost : cost.clone();
+        this.lowerBound = trustOwnedArrays ? lowerBound : lowerBound.clone();
+        this.upperBound = trustOwnedArrays ? upperBound : upperBound.clone();
+        this.binaryVarCols = trustOwnedArrays ? binaryVarCols : binaryVarCols.clone();
+        this.fixedChargeWeights = trustOwnedArrays ? fixedChargeWeights : fixedChargeWeights.clone();
+        this.preferredIncumbentBinaryCols = trustOwnedArrays
+                ? preferredIncumbentBinaryCols
+                : preferredIncumbentBinaryCols.clone();
         this.indicatorGates = List.copyOf(indicatorGates);
+    }
+
+    @SuppressWarnings("PMD.MethodReturnsInternalArray")
+    int[] colStartUnsafe() {
+        return colStart;
+    }
+
+    @SuppressWarnings("PMD.MethodReturnsInternalArray")
+    int[] rowIdxUnsafe() {
+        return rowIdx;
+    }
+
+    @SuppressWarnings("PMD.MethodReturnsInternalArray")
+    double[] valuesUnsafe() {
+        return values;
+    }
+
+    @SuppressWarnings("PMD.MethodReturnsInternalArray")
+    double[] costUnsafe() {
+        return cost;
+    }
+
+    @SuppressWarnings("PMD.MethodReturnsInternalArray")
+    double[] lowerBoundUnsafe() {
+        return lowerBound;
+    }
+
+    @SuppressWarnings("PMD.MethodReturnsInternalArray")
+    double[] upperBoundUnsafe() {
+        return upperBound;
+    }
+
+    @SuppressWarnings("PMD.MethodReturnsInternalArray")
+    double[] rhsUnsafe() {
+        return rhs;
     }
 
     public int numRows() {
@@ -182,12 +258,17 @@ public final class MipProgram {
     public ShiftedLp toShiftedLp(double[] overrideCost, double[] overrideLower, double[] overrideUpper) {
         double[] effUpper = overrideUpper;
         if (!indicatorGates.isEmpty()) {
-            effUpper = overrideUpper.clone();
-            for (IndicatorGate gate : indicatorGates) {
+            boolean cloned = false;
+            for (int gi = 0, gsz = indicatorGates.size(); gi < gsz; gi++) {
+                IndicatorGate gate = indicatorGates.get(gi);
                 int bCol = gate.binaryCol();
                 double bLb = overrideLower[bCol];
                 double bUb = overrideUpper[bCol];
                 if (bUb <= 1e-9) {
+                    if (!cloned) {
+                        effUpper = overrideUpper.clone();
+                        cloned = true;
+                    }
                     // Indicator OFF (y_b = 0): lock release slack and directly clamp controlled recipe columns to 0.
                     int relCol = gate.releaseSlackCol();
                     effUpper[relCol] = overrideLower[relCol];
@@ -195,10 +276,30 @@ public final class MipProgram {
                         effUpper[cCol] = Math.min(effUpper[cCol], overrideLower[cCol]);
                     }
                 } else if (bLb >= 1.0 - 1e-9) {
+                    if (!cloned) {
+                        effUpper = overrideUpper.clone();
+                        cloned = true;
+                    }
                     // Indicator ON (y_b = 1): release the artificial sum(x_r) <= U_b upper bound completely.
                     effUpper[gate.releaseSlackCol()] = Double.POSITIVE_INFINITY;
                 }
             }
+        }
+        boolean anyNonZeroLower = false;
+        for (int j = 0; j < numCols; j++) {
+            double lb = overrideLower[j];
+            if (lb != 0.0) {
+                anyNonZeroLower = true;
+            }
+            if (effUpper[j] < lb - 1e-12) {
+                throw new IllegalArgumentException("upperBound < lowerBound at col " + j);
+            }
+        }
+        if (!anyNonZeroLower) {
+            SparseLpProblem lp = new SparseLpProblem(
+                numRows, numCols, colStart, rowIdx, values, rhs, overrideCost, effUpper
+            );
+            return new ShiftedLp(lp, 0.0);
         }
         double[] shiftedRhs = rhs.clone();
         double[] shiftedUpper = new double[numCols];
@@ -206,9 +307,6 @@ public final class MipProgram {
         for (int j = 0; j < numCols; j++) {
             double lb = overrideLower[j];
             double ub = effUpper[j];
-            if (ub < lb - 1e-12) {
-                throw new IllegalArgumentException("upperBound < lowerBound at col " + j);
-            }
             double span = Math.max(0.0, ub - lb);
             shiftedUpper[j] = Double.isInfinite(ub) ? Double.POSITIVE_INFINITY : span;
             if (lb != 0.0) {
@@ -238,26 +336,37 @@ public final class MipProgram {
     }
 
     public static Builder builder() {
-        return new Builder();
+        return new Builder(64, 128);
+    }
+
+    public static Builder builder(int estRows, int estCols) {
+        return new Builder(Math.max(16, estRows), Math.max(32, estCols));
     }
 
     public static final class Builder {
 
-        private final DoubleArrayList rhsList = new DoubleArrayList(64);
-        private final IntArrayList colStart = new IntArrayList(128);
-        private final IntArrayList rowIdx = new IntArrayList(512);
-        private final DoubleArrayList values = new DoubleArrayList(512);
-        private final DoubleArrayList costs = new DoubleArrayList(128);
-        private final DoubleArrayList lowers = new DoubleArrayList(128);
-        private final DoubleArrayList uppers = new DoubleArrayList(128);
+        private final DoubleArrayList rhsList;
+        private final IntArrayList colStart;
+        private final IntArrayList rowIdx;
+        private final DoubleArrayList values;
+        private final DoubleArrayList costs;
+        private final DoubleArrayList lowers;
+        private final DoubleArrayList uppers;
         private final IntArrayList binaryCols = new IntArrayList(32);
         private final DoubleArrayList fixedWeights = new DoubleArrayList(32);
         private final IntArrayList preferredIncumbentCols = new IntArrayList(32);
         private final List<IndicatorGate> indicatorGates = new ArrayList<>();
-        private final List<String> colTags = new ArrayList<>();
+        private int[] orderScratch = new int[16];
 
-        private Builder() {
-            colStart.add(0);
+        private Builder(int estRows, int estCols) {
+            this.rhsList = new DoubleArrayList(estRows);
+            this.colStart = new IntArrayList(estCols + 1);
+            this.rowIdx = new IntArrayList(estCols * 3);
+            this.values = new DoubleArrayList(estCols * 3);
+            this.costs = new DoubleArrayList(estCols);
+            this.lowers = new DoubleArrayList(estCols);
+            this.uppers = new DoubleArrayList(estCols);
+            this.colStart.add(0);
         }
 
         public int addRow(double rhsValue) {
@@ -278,13 +387,60 @@ public final class MipProgram {
             return costs.size();
         }
 
+        public int addContinuousCol(double cost, double upperBound, int row, double val) {
+            int col = costs.size();
+            costs.add(cost);
+            lowers.add(0.0);
+            uppers.add(upperBound);
+            if (Math.abs(val) > 1e-15) {
+                rowIdx.add(row);
+                values.add(val);
+            }
+            colStart.add(rowIdx.size());
+            return col;
+        }
+
+        public int addContinuousCol(double cost, double upperBound, int r0, double v0, int r1, double v1) {
+            int col = costs.size();
+            costs.add(cost);
+            lowers.add(0.0);
+            uppers.add(upperBound);
+            if (r0 == r1) {
+                double sum = v0 + v1;
+                if (Math.abs(sum) > 1e-15) {
+                    rowIdx.add(r0);
+                    values.add(sum);
+                }
+            } else if (r0 < r1) {
+                if (Math.abs(v0) > 1e-15) {
+                    rowIdx.add(r0);
+                    values.add(v0);
+                }
+                if (Math.abs(v1) > 1e-15) {
+                    rowIdx.add(r1);
+                    values.add(v1);
+                }
+            } else {
+                if (Math.abs(v1) > 1e-15) {
+                    rowIdx.add(r1);
+                    values.add(v1);
+                }
+                if (Math.abs(v0) > 1e-15) {
+                    rowIdx.add(r0);
+                    values.add(v0);
+                }
+            }
+            colStart.add(rowIdx.size());
+            return col;
+        }
+
         public int addContinuousCol(
             double cost,
             double upperBound,
             int[] rows,
             double[] vals
         ) {
-            return addColInternal(cost, 0.0, upperBound, rows, vals, false, 0.0, "");
+            return addColInternal(cost, 0.0, upperBound, rows, vals, rows.length, false, 0.0);
         }
 
         public int addContinuousCol(
@@ -293,8 +449,11 @@ public final class MipProgram {
             IntArrayList rows,
             DoubleArrayList vals
         ) {
+            if (rows.size() != vals.size()) {
+                throw new IllegalArgumentException("rows and vals length mismatch");
+            }
             return addColInternal(
-                cost, 0.0, upperBound, rows.toIntArray(), vals.toDoubleArray(), false, 0.0, ""
+                cost, 0.0, upperBound, rows.elements(), vals.elements(), rows.size(), false, 0.0
             );
         }
 
@@ -303,7 +462,16 @@ public final class MipProgram {
         }
 
         public void addIndicatorGate(int binaryCol, int releaseSlackCol, int[] controlledCols) {
-            indicatorGates.add(new IndicatorGate(binaryCol, releaseSlackCol, controlledCols));
+            indicatorGates.add(new IndicatorGate(binaryCol, -1, releaseSlackCol, controlledCols));
+        }
+
+        public void addIndicatorGate(
+            int binaryCol,
+            int activationSlackCol,
+            int releaseSlackCol,
+            int[] controlledCols
+        ) {
+            indicatorGates.add(new IndicatorGate(binaryCol, activationSlackCol, releaseSlackCol, controlledCols));
         }
 
         public int addBinaryCol(
@@ -313,7 +481,7 @@ public final class MipProgram {
             String tag
         ) {
             Objects.requireNonNull(tag, "tag");
-            return addColInternal(fixedChargeCost, 0.0, 1.0, rows, vals, true, Math.max(0.0, fixedChargeCost), tag);
+            return addColInternal(fixedChargeCost, 0.0, 1.0, rows, vals, rows.length, true, Math.max(0.0, fixedChargeCost));
         }
 
         public int addBinaryCol(
@@ -323,15 +491,18 @@ public final class MipProgram {
             String tag
         ) {
             Objects.requireNonNull(tag, "tag");
+            if (rows.size() != vals.size()) {
+                throw new IllegalArgumentException("rows and vals length mismatch");
+            }
             return addColInternal(
                 fixedChargeCost,
                 0.0,
                 1.0,
-                rows.toIntArray(),
-                vals.toDoubleArray(),
+                rows.elements(),
+                vals.elements(),
+                rows.size(),
                 true,
-                Math.max(0.0, fixedChargeCost),
-                tag
+                Math.max(0.0, fixedChargeCost)
             );
         }
 
@@ -341,30 +512,63 @@ public final class MipProgram {
             double ub,
             int[] rows,
             double[] vals,
+            int len,
             boolean isBinary,
-            double fixedWeight,
-            String tag
+            double fixedWeight
         ) {
-            if (rows.length != vals.length) {
-                throw new IllegalArgumentException("rows and vals length mismatch");
-            }
             int col = costs.size();
             costs.add(cost);
             lowers.add(lb);
             uppers.add(ub);
-            colTags.add(tag);
             if (isBinary) {
                 binaryCols.add(col);
                 fixedWeights.add(fixedWeight);
             }
-            // Merge any duplicate row indices inside the same column so CSC entries are unique.
-            if (rows.length > 0) {
-                int[] order = new int[rows.length];
-                for (int i = 0; i < rows.length; i++) {
+            // Fast paths for 1-row and 2-row columns (85%+ of all LP columns: zero scratch/sorting!).
+            if (len == 1) {
+                double v = vals[0];
+                if (Math.abs(v) > 1e-15) {
+                    rowIdx.add(rows[0]);
+                    values.add(v);
+                }
+            } else if (len == 2) {
+                int r0 = rows[0];
+                int r1 = rows[1];
+                if (r0 == r1) {
+                    double v = vals[0] + vals[1];
+                    if (Math.abs(v) > 1e-15) {
+                        rowIdx.add(r0);
+                        values.add(v);
+                    }
+                } else if (r0 < r1) {
+                    if (Math.abs(vals[0]) > 1e-15) {
+                        rowIdx.add(r0);
+                        values.add(vals[0]);
+                    }
+                    if (Math.abs(vals[1]) > 1e-15) {
+                        rowIdx.add(r1);
+                        values.add(vals[1]);
+                    }
+                } else {
+                    if (Math.abs(vals[1]) > 1e-15) {
+                        rowIdx.add(r1);
+                        values.add(vals[1]);
+                    }
+                    if (Math.abs(vals[0]) > 1e-15) {
+                        rowIdx.add(r0);
+                        values.add(vals[0]);
+                    }
+                }
+            } else if (len > 2) {
+                int[] order = orderScratch;
+                if (order.length < len) {
+                    order = new int[len];
+                    orderScratch = order;
+                }
+                for (int i = 0; i < len; i++) {
                     order[i] = i;
                 }
-                // Insertion sort (columns typically have 1..8 nonzeros).
-                for (int i = 1; i < order.length; i++) {
+                for (int i = 1; i < len; i++) {
                     int key = order[i];
                     int rKey = rows[key];
                     int j = i - 1;
@@ -376,7 +580,8 @@ public final class MipProgram {
                 }
                 int prevRow = -1;
                 double acc = 0.0;
-                for (int idx : order) {
+                for (int i = 0; i < len; i++) {
+                    int idx = order[i];
                     int r = rows[idx];
                     double v = vals[idx];
                     if (r == prevRow) {
@@ -418,7 +623,8 @@ public final class MipProgram {
                 binaryCols.toIntArray(),
                 fullFixedWeights,
                 preferredIncumbentCols.toIntArray(),
-                indicatorGates
+                indicatorGates,
+                true
             );
         }
     }

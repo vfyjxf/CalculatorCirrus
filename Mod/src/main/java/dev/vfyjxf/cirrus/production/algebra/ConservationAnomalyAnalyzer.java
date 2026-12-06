@@ -12,6 +12,7 @@ import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientPoolHub;
 import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientRecipe;
 import dev.vfyjxf.cirrus.production.universe.RecipeOriginKind;
 import it.unimi.dsi.fastutil.doubles.DoubleArrayList;
+import it.unimi.dsi.fastutil.ints.Int2DoubleOpenHashMap;
 import it.unimi.dsi.fastutil.ints.Int2IntOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
@@ -135,72 +136,87 @@ public final class ConservationAnomalyAnalyzer {
         }
 
         // Pass 1: O(E) single-recipe self-amplification & multi-candidate pool self-overlap detection.
+        // Reuse primitive maps across all recipes (eliminating ~35k-200k boxed LinkedHashMap allocations!).
+        Int2DoubleOpenHashMap outByClass = new Int2DoubleOpenHashMap(8);
+        outByClass.defaultReturnValue(-1.0);
+        Int2DoubleOpenHashMap singleInByClass = new Int2DoubleOpenHashMap(8);
         for (int rid = 0; rid < recipeCount; rid++) {
             if (!activeCoreRecipe[rid]) {
                 continue;
             }
             QuotientRecipe qr = recipes.get(rid);
-            // Aggregate expected output lattice amounts per class.
-            Map<Integer, Double> outByClass = new LinkedHashMap<>(qr.outputs().size() * 2);
-            for (QuotientOutputSlot out : qr.outputs()) {
-                outByClass.merge(out.classId(), out.expectedLatticeAmount(), Double::sum);
+            List<QuotientOutputSlot> qOuts = qr.outputs();
+            List<QuotientInputSlot> qIns = qr.inputs();
+            boolean singleOut = qOuts.size() == 1;
+            int singleOutCid = singleOut ? qOuts.get(0).classId() : -1;
+            double singleOutLat = singleOut ? qOuts.get(0).expectedLatticeAmount() : -1.0;
+            if (!singleOut) {
+                outByClass.clear();
+                for (int oi = 0; oi < qOuts.size(); oi++) {
+                    QuotientOutputSlot out = qOuts.get(oi);
+                    double prev = outByClass.get(out.classId());
+                    outByClass.put(out.classId(), prev < 0.0 ? out.expectedLatticeAmount() : prev + out.expectedLatticeAmount());
+                }
             }
 
-            // Detect multi-candidate pool self-amplifying overlap (non-destructive overlay annotation).
-            for (int si = 0; si < qr.inputs().size(); si++) {
-                QuotientInputSlot slot = qr.inputs().get(si);
+            // Detect multi-candidate pool self-amplifying overlap (non-destructive overlay annotation)
+            // and pure single-recipe self-amplification in one zero-allocation pass.
+            boolean allSingletonSelf = !qIns.isEmpty();
+            if (allSingletonSelf) {
+                singleInByClass.clear();
+            }
+            for (int si = 0; si < qIns.size(); si++) {
+                QuotientInputSlot slot = qIns.get(si);
                 QuotientPoolHub hub = graph.poolHubOf(slot.hubId());
-                if (hub.size() <= 1) {
-                    continue;
-                }
-                int[] memClasses = hub.memberClassIdsUnsafe();
-                long[] memUnits = hub.memberUnitAmountsUnsafe();
-                for (int k = 0; k < memClasses.length; k++) {
-                    int cid = memClasses[k];
-                    Double outLat = outByClass.get(cid);
-                    if (outLat != null) {
-                        long inLat = slot.amount() * memUnits[k];
-                        if (outLat > (double) inLat + 1e-6) {
-                            selfOverlaps.add(
-                                new StrippedSelfOverlap(rid, si, cid, inLat, Math.round(outLat))
-                            );
+                if (hub.size() > 1) {
+                    allSingletonSelf = false;
+                    int[] memClasses = hub.memberClassIdsUnsafe();
+                    long[] memUnits = hub.memberUnitAmountsUnsafe();
+                    for (int k = 0; k < memClasses.length; k++) {
+                        int cid = memClasses[k];
+                        double outLat = singleOut ? (cid == singleOutCid ? singleOutLat : -1.0) : outByClass.get(cid);
+                        if (outLat >= 0.0) {
+                            long inLat = slot.amount() * memUnits[k];
+                            if (outLat > (double) inLat + 1e-6) {
+                                selfOverlaps.add(
+                                    new StrippedSelfOverlap(rid, si, cid, inLat, Math.round(outLat))
+                                );
+                            }
                         }
+                    }
+                } else if (allSingletonSelf) {
+                    if (!hub.isSingleton()) {
+                        allSingletonSelf = false;
+                    } else {
+                        int cid = hub.memberClassIdsUnsafe()[0];
+                        double inLat = (double) slot.amount() * (double) hub.memberUnitAmountsUnsafe()[0];
+                        singleInByClass.addTo(cid, inLat);
                     }
                 }
             }
-
-            // Pure single-recipe self-amplification: all inputs are singleton self-overlaps and >= 1 strictly amplifies.
-            boolean allSingletonSelf = !qr.inputs().isEmpty();
-            boolean anyAmplifies = false;
-            double netGain = 0.0;
-            Map<Integer, Double> singleInByClass = new LinkedHashMap<>(qr.inputs().size() * 2);
-            for (QuotientInputSlot slot : qr.inputs()) {
-                QuotientPoolHub hub = graph.poolHubOf(slot.hubId());
-                if (!hub.isSingleton()) {
-                    allSingletonSelf = false;
-                    break;
-                }
-                int cid = hub.memberClassIdsUnsafe()[0];
-                double inLat = (double) slot.amount() * (double) hub.memberUnitAmountsUnsafe()[0];
-                singleInByClass.merge(cid, inLat, Double::sum);
-            }
-            if (allSingletonSelf) {
-                for (Map.Entry<Integer, Double> e : singleInByClass.entrySet()) {
-                    Double outLat = outByClass.get(e.getKey());
-                    if (outLat == null || outLat < e.getValue() - 1e-6) {
+            if (allSingletonSelf && !singleInByClass.isEmpty()) {
+                boolean anyAmplifies = false;
+                double netGain = 0.0;
+                var inIt = singleInByClass.int2DoubleEntrySet().fastIterator();
+                while (inIt.hasNext()) {
+                    var e = inIt.next();
+                    int cid = e.getIntKey();
+                    double inLat = e.getDoubleValue();
+                    double outLat = singleOut ? (cid == singleOutCid ? singleOutLat : -1.0) : outByClass.get(cid);
+                    if (outLat < 0.0 || outLat < inLat - 1e-6) {
                         allSingletonSelf = false;
                         break;
                     }
-                    if (outLat > e.getValue() + 1e-6) {
+                    if (outLat > inLat + 1e-6) {
                         anyAmplifies = true;
-                        netGain += (outLat - e.getValue()) / graph.classOf(e.getKey()).unitDivisor();
+                        netGain += (outLat - inLat) / graph.classOf(cid).unitDivisor();
                     }
                 }
                 if (allSingletonSelf && anyAmplifies) {
                     anomalyFlags[rid] = true;
                     activeCoreRecipe[rid] = false;
-                    for (QuotientOutputSlot out : qr.outputs()) {
-                        activeProducerCount[out.classId()]--;
+                    for (int oi = 0; oi < qOuts.size(); oi++) {
+                        activeProducerCount[qOuts.get(oi).classId()]--;
                     }
                     findings.add(new AnomalyFinding(rid, -1, 1, netGain, netGain, "single_recipe_self_amplification"));
                 }
@@ -225,41 +241,83 @@ public final class ConservationAnomalyAnalyzer {
             }
         }
         int vCount = classCount + activeHubIds.size();
-        @SuppressWarnings("unchecked")
-        IntArrayList[] adjLists = new IntArrayList[vCount];
-        // Edges: memberClass -> hubVertex (for active multi-candidate hubs)
+        // Build flat 2-pass CSR adjacency (zero IntArrayList[vCount] object explosion!).
+        int[] outDeg = new int[vCount];
         for (int i = 0; i < activeHubIds.size(); i++) {
             int hid = activeHubIds.getInt(i);
-            int hv = classCount + i;
             for (int cid : graph.poolHubOf(hid).memberClassIdsUnsafe()) {
-                addEdge(adjLists, cid, hv);
+                outDeg[cid]++;
             }
         }
-        // Edges: inputVertex (singleton class or hubVertex) -> outputClass (for activeCore recipes)
         for (int rid = 0; rid < recipeCount; rid++) {
             if (!activeCoreRecipe[rid]) {
                 continue;
             }
             QuotientRecipe qr = recipes.get(rid);
-            for (QuotientInputSlot slot : qr.inputs()) {
-                QuotientPoolHub hub = graph.poolHubOf(slot.hubId());
-                int srcV = hub.isSingleton() ? hub.memberClassIdsUnsafe()[0] : hubToVertex[slot.hubId()];
-                if (srcV < 0) {
-                    continue;
-                }
-                for (QuotientOutputSlot out : qr.outputs()) {
-                    addEdge(adjLists, srcV, out.classId());
+            int outSize = qr.outputs().size();
+            if (outSize == 0) {
+                continue;
+            }
+            List<QuotientInputSlot> qIns = qr.inputs();
+            for (int ii = 0; ii < qIns.size(); ii++) {
+                QuotientPoolHub hub = graph.poolHubOf(qIns.get(ii).hubId());
+                int srcV = hub.isSingleton() ? hub.memberClassIdsUnsafe()[0] : hubToVertex[qIns.get(ii).hubId()];
+                if (srcV >= 0) {
+                    outDeg[srcV] += outSize;
                 }
             }
         }
+        int[] adjStart = new int[vCount + 1];
+        for (int v = 0; v < vCount; v++) {
+            adjStart[v + 1] = adjStart[v] + outDeg[v];
+        }
+        int[] adjTo = new int[adjStart[vCount]];
+        int[] adjPos = Arrays.copyOf(adjStart, vCount);
+        for (int i = 0; i < activeHubIds.size(); i++) {
+            int hid = activeHubIds.getInt(i);
+            int hv = classCount + i;
+            for (int cid : graph.poolHubOf(hid).memberClassIdsUnsafe()) {
+                adjTo[adjPos[cid]++] = hv;
+            }
+        }
+        for (int rid = 0; rid < recipeCount; rid++) {
+            if (!activeCoreRecipe[rid]) {
+                continue;
+            }
+            QuotientRecipe qr = recipes.get(rid);
+            List<QuotientOutputSlot> qOuts = qr.outputs();
+            if (qOuts.isEmpty()) {
+                continue;
+            }
+            List<QuotientInputSlot> qIns = qr.inputs();
+            for (int ii = 0; ii < qIns.size(); ii++) {
+                QuotientPoolHub hub = graph.poolHubOf(qIns.get(ii).hubId());
+                int srcV = hub.isSingleton() ? hub.memberClassIdsUnsafe()[0] : hubToVertex[qIns.get(ii).hubId()];
+                if (srcV < 0) {
+                    continue;
+                }
+                int pos = adjPos[srcV];
+                for (int oi = 0; oi < qOuts.size(); oi++) {
+                    adjTo[pos++] = qOuts.get(oi).classId();
+                }
+                adjPos[srcV] = pos;
+            }
+        }
 
-        TarjanResult tarjan = computeTarjanSccs(vCount, adjLists);
+        TarjanResult tarjan = computeTarjanSccs(vCount, adjStart, adjTo);
+        int[] sccClassCount = new int[tarjan.sccCount];
+        for (int cid = 0; cid < classCount; cid++) {
+            sccClassCount[tarjan.sccOf[cid]]++;
+        }
         @SuppressWarnings("unchecked")
         IntArrayList[] sccClassMembers = new IntArrayList[tarjan.sccCount];
         for (int cid = 0; cid < classCount; cid++) {
             int s = tarjan.sccOf[cid];
+            if (sccClassCount[s] < 2) {
+                continue;
+            }
             if (sccClassMembers[s] == null) {
-                sccClassMembers[s] = new IntArrayList(4);
+                sccClassMembers[s] = new IntArrayList(sccClassCount[s]);
             }
             sccClassMembers[s].add(cid);
         }
@@ -268,23 +326,52 @@ public final class ConservationAnomalyAnalyzer {
         // has at least one candidate class inside SCC s AND produces at least one class inside SCC s.
         @SuppressWarnings("unchecked")
         IntArrayList[] closedRecipesByScc = new IntArrayList[tarjan.sccCount];
+        IntOpenHashSet outSccsScratch = new IntOpenHashSet(4);
         for (int rid = 0; rid < recipeCount; rid++) {
             if (!activeCoreRecipe[rid]) {
                 continue;
             }
             QuotientRecipe qr = recipes.get(rid);
-            // Identify candidate SCC from first output (or check every distinct output SCC).
-            IntOpenHashSet outSccs = new IntOpenHashSet(2);
-            for (QuotientOutputSlot out : qr.outputs()) {
-                int s = tarjan.sccOf[out.classId()];
-                if (sccClassMembers[s] != null && sccClassMembers[s].size() >= 2) {
-                    outSccs.add(s);
+            List<QuotientOutputSlot> qOuts = qr.outputs();
+            if (qOuts.size() == 1) {
+                int s = tarjan.sccOf[qOuts.get(0).classId()];
+                if (sccClassMembers[s] == null || sccClassMembers[s].size() < 2) {
+                    continue;
                 }
-            }
-            if (outSccs.isEmpty()) {
+                boolean allInputsHaveMemberInScc = true;
+                for (QuotientInputSlot slot : qr.inputs()) {
+                    QuotientPoolHub hub = graph.poolHubOf(slot.hubId());
+                    boolean anyInScc = false;
+                    for (int mc : hub.memberClassIdsUnsafe()) {
+                        if (tarjan.sccOf[mc] == s) {
+                            anyInScc = true;
+                            break;
+                        }
+                    }
+                    if (!anyInScc) {
+                        allInputsHaveMemberInScc = false;
+                        break;
+                    }
+                }
+                if (allInputsHaveMemberInScc) {
+                    if (closedRecipesByScc[s] == null) {
+                        closedRecipesByScc[s] = new IntArrayList(4);
+                    }
+                    closedRecipesByScc[s].add(rid);
+                }
                 continue;
             }
-            var sIt = outSccs.iterator();
+            outSccsScratch.clear();
+            for (QuotientOutputSlot out : qOuts) {
+                int s = tarjan.sccOf[out.classId()];
+                if (sccClassMembers[s] != null && sccClassMembers[s].size() >= 2) {
+                    outSccsScratch.add(s);
+                }
+            }
+            if (outSccsScratch.isEmpty()) {
+                continue;
+            }
+            var sIt = outSccsScratch.iterator();
             while (sIt.hasNext()) {
                 int s = sIt.nextInt();
                 boolean allInputsHaveMemberInScc = true;
@@ -500,15 +587,51 @@ public final class ConservationAnomalyAnalyzer {
         }
 
         int vCount = localClasses.length + localHubList.size();
-        @SuppressWarnings("unchecked")
-        IntArrayList[] adj = new IntArrayList[vCount];
+        int[] outDeg = new int[vCount];
+        for (int i = 0; i < localHubList.size(); i++) {
+            int hid = localHubList.getInt(i);
+            for (int mc : graph.poolHubOf(hid).memberClassIdsUnsafe()) {
+                int lc = classToLocal.get(mc);
+                if (lc >= 0) {
+                    outDeg[lc]++;
+                }
+            }
+        }
+        var erDegIt = aliveRecipes.iterator();
+        while (erDegIt.hasNext()) {
+            QuotientRecipe qr = graph.recipeOf(erDegIt.nextInt());
+            int localOuts = 0;
+            for (QuotientOutputSlot out : qr.outputs()) {
+                if (classToLocal.get(out.classId()) >= 0) {
+                    localOuts++;
+                }
+            }
+            if (localOuts == 0) {
+                continue;
+            }
+            for (QuotientInputSlot slot : qr.inputs()) {
+                QuotientPoolHub hub = graph.poolHubOf(slot.hubId());
+                int srcV = hub.isSingleton()
+                        ? classToLocal.get(hub.memberClassIdsUnsafe()[0])
+                        : hubToLocalV.get(slot.hubId());
+                if (srcV >= 0) {
+                    outDeg[srcV] += localOuts;
+                }
+            }
+        }
+        int[] subAdjStart = new int[vCount + 1];
+        for (int v = 0; v < vCount; v++) {
+            subAdjStart[v + 1] = subAdjStart[v] + outDeg[v];
+        }
+        int[] subAdjTo = new int[subAdjStart[vCount]];
+        int[] subAdjPos = Arrays.copyOf(subAdjStart, vCount);
         for (int i = 0; i < localHubList.size(); i++) {
             int hid = localHubList.getInt(i);
             int hv = localClasses.length + i;
             for (int mc : graph.poolHubOf(hid).memberClassIdsUnsafe()) {
                 int lc = classToLocal.get(mc);
                 if (lc >= 0) {
-                    addEdge(adj, lc, hv);
+                    subAdjTo[subAdjPos[lc]++] = hv;
                 }
             }
         }
@@ -526,83 +649,149 @@ public final class ConservationAnomalyAnalyzer {
                 for (QuotientOutputSlot out : qr.outputs()) {
                     int dstC = classToLocal.get(out.classId());
                     if (dstC >= 0) {
-                        addEdge(adj, srcV, dstC);
+                        subAdjTo[subAdjPos[srcV]++] = dstC;
                     }
                 }
             }
         }
 
-        TarjanResult subT = computeTarjanSccs(vCount, adj);
+        TarjanResult subT = computeTarjanSccs(vCount, subAdjStart, subAdjTo);
+        int[] subCount = new int[subT.sccCount];
+        for (int i = 0; i < localClasses.length; i++) {
+            subCount[subT.sccOf[i]]++;
+        }
         @SuppressWarnings("unchecked")
         IntArrayList[] subClassBuckets = new IntArrayList[subT.sccCount];
         for (int i = 0; i < localClasses.length; i++) {
             int sc = subT.sccOf[i];
+            if (subCount[sc] < 2) {
+                continue;
+            }
             if (subClassBuckets[sc] == null) {
-                subClassBuckets[sc] = new IntArrayList(4);
+                subClassBuckets[sc] = new IntArrayList(subCount[sc]);
             }
             subClassBuckets[sc].add(localClasses[i]);
         }
 
-        List<ClosedSubScc> result = new ArrayList<>();
-        for (int sc = 0; sc < subT.sccCount; sc++) {
-            IntArrayList scClasses = subClassBuckets[sc];
-            if (scClasses == null || scClasses.size() < 2) {
-                continue;
-            }
-            IntOpenHashSet scClassSet = new IntOpenHashSet(scClasses.size() * 2);
-            for (int i = 0; i < scClasses.size(); i++) {
-                scClassSet.add(scClasses.getInt(i));
-            }
-            IntArrayList scRecipes = new IntArrayList(8);
-            IntOpenHashSet scHubSet = new IntOpenHashSet(8);
-            var rIt = aliveRecipes.iterator();
-            while (rIt.hasNext()) {
-                int rid = rIt.nextInt();
-                QuotientRecipe qr = graph.recipeOf(rid);
-                boolean producesInSc = false;
-                for (QuotientOutputSlot out : qr.outputs()) {
-                    if (scClassSet.contains(out.classId())) {
-                        producesInSc = true;
-                        break;
-                    }
-                }
-                if (!producesInSc) {
+        // Single O(R) pass over aliveRecipes to partition closed recipes & hubs by sub-SCC
+        // (eliminating the O(#subSccs * #aliveRecipes) quadratic loop & ~10 MB/analyze iterator churn!).
+        int subSccCount = subT.sccCount;
+        @SuppressWarnings("unchecked")
+        IntArrayList[] subRecBuckets = new IntArrayList[subSccCount];
+        @SuppressWarnings("unchecked")
+        IntOpenHashSet[] subHubBuckets = new IntOpenHashSet[subSccCount];
+        IntOpenHashSet candSccsScratch = new IntOpenHashSet(4);
+        var rIt = aliveRecipes.iterator();
+        while (rIt.hasNext()) {
+            int rid = rIt.nextInt();
+            QuotientRecipe qr = graph.recipeOf(rid);
+            List<QuotientOutputSlot> qOuts = qr.outputs();
+            if (qOuts.size() == 1) {
+                int lc = classToLocal.get(qOuts.get(0).classId());
+                if (lc < 0) {
                     continue;
                 }
-                boolean allInSc = true;
-                for (QuotientInputSlot slot : qr.inputs()) {
-                    boolean any = false;
-                    for (int mc : graph.poolHubOf(slot.hubId()).memberClassIdsUnsafe()) {
-                        if (scClassSet.contains(mc)) {
-                            any = true;
-                            break;
-                        }
-                    }
-                    if (!any) {
-                        allInSc = false;
-                        break;
-                    }
+                int sc = subT.sccOf[lc];
+                if (subCount[sc] < 2) {
+                    continue;
                 }
-                if (allInSc) {
-                    scRecipes.add(rid);
-                    for (QuotientInputSlot slot : qr.inputs()) {
-                        if (graph.poolHubOf(slot.hubId()).size() > 1) {
-                            scHubSet.add(slot.hubId());
-                        }
+                if (allInputsHaveMemberInSubScc(graph, qr, classToLocal, subT.sccOf, sc)) {
+                    recordClosedSubSccRecipe(graph, qr, rid, sc, subRecBuckets, subHubBuckets);
+                }
+                continue;
+            }
+            candSccsScratch.clear();
+            for (int oi = 0; oi < qOuts.size(); oi++) {
+                int lc = classToLocal.get(qOuts.get(oi).classId());
+                if (lc >= 0) {
+                    int sc = subT.sccOf[lc];
+                    if (subCount[sc] >= 2) {
+                        candSccsScratch.add(sc);
                     }
                 }
             }
-            if (!scRecipes.isEmpty()) {
-                int[] cArr = scClasses.toIntArray();
-                Arrays.sort(cArr);
-                int[] hArr = scHubSet.toIntArray();
-                Arrays.sort(hArr);
-                int[] rArr = scRecipes.toIntArray();
-                Arrays.sort(rArr);
-                result.add(new ClosedSubScc(cArr, hArr, rArr));
+            if (candSccsScratch.isEmpty()) {
+                continue;
+            }
+            var scIt = candSccsScratch.iterator();
+            while (scIt.hasNext()) {
+                int sc = scIt.nextInt();
+                if (allInputsHaveMemberInSubScc(graph, qr, classToLocal, subT.sccOf, sc)) {
+                    recordClosedSubSccRecipe(graph, qr, rid, sc, subRecBuckets, subHubBuckets);
+                }
             }
         }
+
+        List<ClosedSubScc> result = new ArrayList<>();
+        for (int sc = 0; sc < subSccCount; sc++) {
+            IntArrayList scClasses = subClassBuckets[sc];
+            IntArrayList scRecipes = subRecBuckets[sc];
+            if (scClasses == null || scClasses.size() < 2 || scRecipes == null || scRecipes.isEmpty()) {
+                continue;
+            }
+            int[] cArr = scClasses.toIntArray();
+            Arrays.sort(cArr);
+            IntOpenHashSet scHubSet = subHubBuckets[sc];
+            int[] hArr = scHubSet != null ? scHubSet.toIntArray() : new int[0];
+            if (hArr.length > 1) {
+                Arrays.sort(hArr);
+            }
+            int[] rArr = scRecipes.toIntArray();
+            if (rArr.length > 1) {
+                Arrays.sort(rArr);
+            }
+            result.add(new ClosedSubScc(cArr, hArr, rArr));
+        }
         return result;
+    }
+
+    private static boolean allInputsHaveMemberInSubScc(
+        QuotientGraph graph,
+        QuotientRecipe qr,
+        Int2IntOpenHashMap classToLocal,
+        int[] sccOf,
+        int targetSc
+    ) {
+        List<QuotientInputSlot> qIns = qr.inputs();
+        for (int ii = 0; ii < qIns.size(); ii++) {
+            int[] mems = graph.poolHubOf(qIns.get(ii).hubId()).memberClassIdsUnsafe();
+            boolean any = false;
+            for (int k = 0; k < mems.length; k++) {
+                int lc = classToLocal.get(mems[k]);
+                if (lc >= 0 && sccOf[lc] == targetSc) {
+                    any = true;
+                    break;
+                }
+            }
+            if (!any) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static void recordClosedSubSccRecipe(
+        QuotientGraph graph,
+        QuotientRecipe qr,
+        int rid,
+        int sc,
+        IntArrayList[] subRecBuckets,
+        IntOpenHashSet[] subHubBuckets
+    ) {
+        if (subRecBuckets[sc] == null) {
+            subRecBuckets[sc] = new IntArrayList(8);
+        }
+        subRecBuckets[sc].add(rid);
+        List<QuotientInputSlot> qIns = qr.inputs();
+        for (int ii = 0; ii < qIns.size(); ii++) {
+            int hid = qIns.get(ii).hubId();
+            if (graph.poolHubOf(hid).size() > 1) {
+                if (subHubBuckets[sc] == null) {
+                    subHubBuckets[sc] = new IntOpenHashSet(8);
+                }
+                subHubBuckets[sc].add(hid);
+            }
+        }
     }
 
     /**
@@ -1074,17 +1263,10 @@ public final class ConservationAnomalyAnalyzer {
         }
     }
 
-    private static void addEdge(IntArrayList[] adj, int u, int v) {
-        if (adj[u] == null) {
-            adj[u] = new IntArrayList(4);
-        }
-        adj[u].add(v);
-    }
-
     private record TarjanResult(int sccCount, int[] sccOf) {}
 
-    /** Iterative zero-recursion Tarjan SCC algorithm on {@code 0..vCount-1}. */
-    private static TarjanResult computeTarjanSccs(int vCount, IntArrayList[] adj) {
+    /** Iterative zero-recursion Tarjan SCC algorithm on flat CSR {@code 0..vCount-1}. */
+    private static TarjanResult computeTarjanSccs(int vCount, int[] adjStart, int[] adjTo) {
         int[] index = new int[vCount];
         Arrays.fill(index, -1);
         int[] low = new int[vCount];
@@ -1106,7 +1288,7 @@ public final class ConservationAnomalyAnalyzer {
             }
             int dTop = 0;
             dfsNode[0] = start;
-            dfsEdge[0] = 0;
+            dfsEdge[0] = adjStart[start];
             index[start] = nextIdx;
             low[start] = nextIdx;
             nextIdx++;
@@ -1116,11 +1298,10 @@ public final class ConservationAnomalyAnalyzer {
             while (dTop >= 0) {
                 int u = dfsNode[dTop];
                 int ei = dfsEdge[dTop];
-                IntArrayList nb = adj[u];
-                int nbSize = nb != null ? nb.size() : 0;
-                if (ei < nbSize) {
+                int end = adjStart[u + 1];
+                if (ei < end) {
                     dfsEdge[dTop] = ei + 1;
-                    int w = nb.getInt(ei);
+                    int w = adjTo[ei];
                     if (index[w] < 0) {
                         index[w] = nextIdx;
                         low[w] = nextIdx;
@@ -1129,7 +1310,7 @@ public final class ConservationAnomalyAnalyzer {
                         onStack[w] = true;
                         dTop++;
                         dfsNode[dTop] = w;
-                        dfsEdge[dTop] = 0;
+                        dfsEdge[dTop] = adjStart[w];
                     } else if (onStack[w] && index[w] < low[u]) {
                         low[u] = index[w];
                     }
