@@ -50,14 +50,37 @@ public final class ProductionBeliefStore {
     private final Map<CompiledRecipeKey, LedgerEntry> bannedRecipes = new LinkedHashMap<>();
     private final Map<ComponentStackKey, LedgerEntry> facilityEntries = new LinkedHashMap<>();
     private final Map<ComponentStackKey, LedgerEntry> stockEntries = new LinkedHashMap<>();
+    private long version;
+
+    public long version() {
+        return version;
+    }
+
+    public void clearAll() {
+        ownedStock.clear();
+        ownedFacilities.clear();
+        confirmedWorldSources.clear();
+        blockedWorldSources.clear();
+        enabledWormholes.clear();
+        preferredSystems.clear();
+        avoidedSystems.clear();
+        pinnedRecipes.clear();
+        bannedRecipes.clear();
+        facilityEntries.clear();
+        stockEntries.clear();
+        version++;
+    }
 
     public void setOwnedStock(ComponentStackKey key, long amount, BeliefProvenance provenance, String note) {
         Objects.requireNonNull(key, "key");
         Objects.requireNonNull(provenance, "provenance");
         Objects.requireNonNull(note, "note");
         if (amount <= 0L) {
-            ownedStock.remove(key);
+            boolean removed = ownedStock.remove(key) != null;
             stockEntries.remove(key);
+            if (removed) {
+                version++;
+            }
             return;
         }
         ownedStock.put(key, amount);
@@ -65,6 +88,7 @@ public final class ProductionBeliefStore {
             key,
             new LedgerEntry("stock:" + key.displayId(), EntryKind.ownedStock, key.displayId(), amount, provenance, note)
         );
+        version++;
     }
 
     public void confirmOwnedFacility(ComponentStackKey key, int count, BeliefProvenance provenance, String note) {
@@ -72,8 +96,11 @@ public final class ProductionBeliefStore {
         Objects.requireNonNull(provenance, "provenance");
         Objects.requireNonNull(note, "note");
         if (count <= 0) {
-            ownedFacilities.remove(key);
+            boolean removed = ownedFacilities.remove(key) != null;
             facilityEntries.remove(key);
+            if (removed) {
+                version++;
+            }
             return;
         }
         ownedFacilities.put(key, count);
@@ -83,6 +110,7 @@ public final class ProductionBeliefStore {
                 "facility:" + key.displayId(), EntryKind.ownedFacility, key.displayId(), count, provenance, note
             )
         );
+        version++;
     }
 
     public void confirmWorldSource(ComponentStackKey key, BeliefProvenance provenance, String note) {
@@ -96,6 +124,7 @@ public final class ProductionBeliefStore {
                 "world_src:" + key.displayId(), EntryKind.confirmedWorldSource, key.displayId(), 1L, provenance, note
             )
         );
+        version++;
     }
 
     public void blockWorldSource(ComponentStackKey key, BeliefProvenance provenance, String note) {
@@ -109,6 +138,7 @@ public final class ProductionBeliefStore {
                 "world_block:" + key.displayId(), EntryKind.blockedWorldSource, key.displayId(), 1L, provenance, note
             )
         );
+        version++;
     }
 
     public void enableWormhole(String wormholeId, BeliefProvenance provenance, String note) {
@@ -119,10 +149,13 @@ public final class ProductionBeliefStore {
             wormholeId,
             new LedgerEntry("wormhole:" + wormholeId, EntryKind.enabledWormhole, wormholeId, 1L, provenance, note)
         );
+        version++;
     }
 
     public void disableWormhole(String wormholeId) {
-        enabledWormholes.remove(wormholeId);
+        if (enabledWormholes.remove(wormholeId) != null) {
+            version++;
+        }
     }
 
     public void preferSystem(Namespace systemId, BeliefProvenance provenance, String note) {
@@ -134,6 +167,7 @@ public final class ProductionBeliefStore {
                 "sys_prefer:" + systemId, EntryKind.preferredSystem, systemId.toString(), 1L, provenance, note
             )
         );
+        version++;
     }
 
     public void avoidSystem(Namespace systemId, BeliefProvenance provenance, String note) {
@@ -145,6 +179,7 @@ public final class ProductionBeliefStore {
                 "sys_avoid:" + systemId, EntryKind.avoidedSystem, systemId.toString(), 1L, provenance, note
             )
         );
+        version++;
     }
 
     public void pinRecipe(CompiledRecipeKey key, BeliefProvenance provenance, String note) {
@@ -156,6 +191,7 @@ public final class ProductionBeliefStore {
                 "rec_pin:" + key.shortString(), EntryKind.pinnedRecipe, key.shortString(), 1L, provenance, note
             )
         );
+        version++;
     }
 
     public void banRecipe(CompiledRecipeKey key, BeliefProvenance provenance, String note) {
@@ -167,35 +203,24 @@ public final class ProductionBeliefStore {
                 "rec_ban:" + key.shortString(), EntryKind.bannedRecipe, key.shortString(), 1L, provenance, note
             )
         );
+        version++;
     }
 
     public boolean removeByEntryId(String entryId) {
         Objects.requireNonNull(entryId, "entryId");
-        if (removeMatching(stockEntries, ownedStock, entryId)) {
-            return true;
+        boolean removed = removeMatching(stockEntries, ownedStock, entryId)
+                || removeMatching(facilityEntries, ownedFacilities, entryId)
+                || removeEntryMap(confirmedWorldSources, entryId)
+                || removeEntryMap(blockedWorldSources, entryId)
+                || removeEntryMap(enabledWormholes, entryId)
+                || removeEntryMap(preferredSystems, entryId)
+                || removeEntryMap(avoidedSystems, entryId)
+                || removeEntryMap(pinnedRecipes, entryId)
+                || removeEntryMap(bannedRecipes, entryId);
+        if (removed) {
+            version++;
         }
-        if (removeMatching(facilityEntries, ownedFacilities, entryId)) {
-            return true;
-        }
-        if (removeEntryMap(confirmedWorldSources, entryId)) {
-            return true;
-        }
-        if (removeEntryMap(blockedWorldSources, entryId)) {
-            return true;
-        }
-        if (removeEntryMap(enabledWormholes, entryId)) {
-            return true;
-        }
-        if (removeEntryMap(preferredSystems, entryId)) {
-            return true;
-        }
-        if (removeEntryMap(avoidedSystems, entryId)) {
-            return true;
-        }
-        if (removeEntryMap(pinnedRecipes, entryId)) {
-            return true;
-        }
-        return removeEntryMap(bannedRecipes, entryId);
+        return removed;
     }
 
     public List<LedgerEntry> allEntries() {
