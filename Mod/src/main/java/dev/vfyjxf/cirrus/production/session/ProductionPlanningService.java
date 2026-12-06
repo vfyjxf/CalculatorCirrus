@@ -49,6 +49,7 @@ import dev.vfyjxf.cirrus.production.algebra.AnalyzedProductionModel;
 import dev.vfyjxf.cirrus.production.belief.BeliefProvenance;
 import dev.vfyjxf.cirrus.production.belief.ProductionBeliefSnapshot;
 import dev.vfyjxf.cirrus.production.belief.ProductionBeliefStore;
+import dev.vfyjxf.cirrus.production.solver.BeliefReachabilityIndex;
 import dev.vfyjxf.cirrus.production.solver.BlockerDecision;
 import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan;
 import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan.ConservationAudit;
@@ -91,6 +92,13 @@ public final class ProductionPlanningService implements PlanningService {
     private final UnifiedProductionSolver solver = new UnifiedProductionSolver();
     private final PlanMaterializer materializer = new PlanMaterializer();
     private final @Nullable ProductionRuntimeHost telemetrySink;
+    private volatile @Nullable CachedReachability cachedReachability;
+
+    private record CachedReachability(
+        ProductionBeliefSnapshot belief,
+        boolean allowSalvage,
+        BeliefReachabilityIndex index
+    ) {}
 
     public ProductionPlanningService(AnalyzedProductionModel model, ProductionBeliefStore sharedBeliefStore) {
         this(model, sharedBeliefStore, new PureJavaMipBackend(), ProductionRuntimeHost.shared());
@@ -130,12 +138,24 @@ public final class ProductionPlanningService implements PlanningService {
 
     private AdaptedSolve solveAndAdapt(PlanningRequest request, ProductionBeliefSnapshot belief) {
         ProductionQuery query = buildQuery(request);
-        SolvedFlowResult flow = solver.solve(model, belief, query, backend);
+        boolean allowSalvage = query.limits().allowStockOnlySalvage();
+        BeliefReachabilityIndex index = getOrBuildReachability(belief, allowSalvage);
+        SolvedFlowResult flow = solver.solve(index, query, backend);
         MaterializedProductionPlan plan = materializer.materialize(model, belief, query, flow);
         if (telemetrySink != null) {
             telemetrySink.recordLatestPlan(plan);
         }
         return adaptToPlanningResult(plan);
+    }
+
+    private BeliefReachabilityIndex getOrBuildReachability(ProductionBeliefSnapshot belief, boolean allowSalvage) {
+        CachedReachability cached = cachedReachability;
+        if (cached != null && cached.allowSalvage() == allowSalvage && cached.belief().equals(belief)) {
+            return cached.index();
+        }
+        BeliefReachabilityIndex fresh = new BeliefReachabilityIndex(model, belief, allowSalvage);
+        cachedReachability = new CachedReachability(belief, allowSalvage, fresh);
+        return fresh;
     }
 
     private static ProductionQuery buildQuery(PlanningRequest request) {

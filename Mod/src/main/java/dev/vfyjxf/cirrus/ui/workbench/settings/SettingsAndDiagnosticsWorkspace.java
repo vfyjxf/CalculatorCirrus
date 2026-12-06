@@ -558,7 +558,13 @@ public class SettingsAndDiagnosticsWorkspace extends CompositeWidget<Widget> {
                 ProductionRuntimeHost.shared(),
                 palette,
                 host::toast,
-                this::exportProductionAnalyticsJson
+                this::exportProductionAnalyticsJson,
+                () -> {
+                    WorkbenchShellContext shell = resolvedShell();
+                    if (shell != null) {
+                        shell.requestReplan();
+                    }
+                }
             )
         );
         return column;

@@ -9,7 +9,9 @@ import dev.vfyjxf.cirrus.production.belief.ScanObservation;
 import dev.vfyjxf.cirrus.production.runtime.RuntimeScanCollector;
 import dev.vfyjxf.cirrus.production.session.ProductionRuntimeHost;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
+import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
 import dev.vfyjxf.cirrus.ui.widget.common.CirrusButtonWidget;
+import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellContext;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import net.minecraft.client.Minecraft;
@@ -74,6 +76,12 @@ public final class ScanConfirmPanel extends FacilitiesAndRulesWorkspace.Panel {
         ProductionBeliefStore store = ProductionRuntimeHost.shared().sharedBeliefStore();
         int applied = extractor.applySelectedCandidates(store, batch, selectedIds);
         host().toast(Component.literal("Applied " + applied + " confirmed production belief(s)."));
+        if (applied > 0) {
+            WorkbenchShellContext shell = CirrusUiTheme.shellContext(this);
+            if (shell != null) {
+                shell.requestReplan();
+            }
+        }
         // Re-extract so applied items disappear cleanly from the pending list.
         this.currentBatch = null;
         this.selectedIds.clear();

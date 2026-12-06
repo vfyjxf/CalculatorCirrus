@@ -65,6 +65,14 @@ public final class RuntimeUniverseAdapter {
     }
 
     public RecipeUniverse adapt(RawRecipeCatalogSnapshot snapshot, WorldTruthSnapshot worldTruth) {
+        return adapt(snapshot, worldTruth, !worldTruth.worldSources().isEmpty());
+    }
+
+    public RecipeUniverse adapt(
+        RawRecipeCatalogSnapshot snapshot,
+        WorldTruthSnapshot worldTruth,
+        boolean completeWorldTruth
+    ) {
         Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(worldTruth, "worldTruth");
 
@@ -196,7 +204,13 @@ public final class RuntimeUniverseAdapter {
         }
 
         builder.metadataAvailability(
-            new MetadataAvailability(sawDuration, sawEnergy, sawChance, true, !worldTruth.isEmpty())
+            new MetadataAvailability(
+                sawDuration,
+                sawEnergy,
+                sawChance,
+                true,
+                completeWorldTruth && !worldTruth.worldSources().isEmpty()
+            )
         );
         return builder.build();
     }

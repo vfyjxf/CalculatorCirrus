@@ -112,6 +112,40 @@ public final class ProductionBeliefSnapshot {
         return bannedRecipes;
     }
 
+    @Override
+    public boolean equals(Object o) {
+        if (this == o) {
+            return true;
+        }
+        if (!(o instanceof ProductionBeliefSnapshot other)) {
+            return false;
+        }
+        return ownedStock.equals(other.ownedStock)
+                && ownedFacilityCounts.equals(other.ownedFacilityCounts)
+                && confirmedWorldSources.equals(other.confirmedWorldSources)
+                && blockedWorldSources.equals(other.blockedWorldSources)
+                && enabledWormholeIds.equals(other.enabledWormholeIds)
+                && preferredSystems.equals(other.preferredSystems)
+                && avoidedSystems.equals(other.avoidedSystems)
+                && pinnedRecipes.equals(other.pinnedRecipes)
+                && bannedRecipes.equals(other.bannedRecipes);
+    }
+
+    @Override
+    public int hashCode() {
+        return Objects.hash(
+            ownedStock,
+            ownedFacilityCounts,
+            confirmedWorldSources,
+            blockedWorldSources,
+            enabledWormholeIds,
+            preferredSystems,
+            avoidedSystems,
+            pinnedRecipes,
+            bannedRecipes
+        );
+    }
+
     public Builder toBuilder() {
         Builder b = new Builder();
         b.ownedStock.putAll(ownedStock);

@@ -225,6 +225,7 @@ cirrus:
         rule_type: 规则类型
         rules: 引导规则
         save_rule: 保存规则
+        scan_confirm: 扫描与确认
         scope:
           default: 整合包默认
           query: 本次查询
@@ -435,6 +436,7 @@ cirrus:
         no_graph: 规划图尚未发布
         persist_world: 反馈默认持久化到世界
         planner: 规划
+        production_analytics: 产线分析与信念账本
         progression: 进度
         progression.nether: 下界
         progression.overworld: 主世界

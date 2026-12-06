@@ -225,6 +225,7 @@ cirrus:
         rule_type: Rule Type
         rules: Guidance Rules
         save_rule: Save Rule
+        scan_confirm: Scan & Confirm
         scope:
           default: Modpack Default
           query: Query Local
@@ -435,6 +436,7 @@ cirrus:
         no_graph: Planner graph is not published yet
         persist_world: Persist Feedback To World
         planner: Planner
+        production_analytics: Production Analytics
         progression: Progression
         progression.nether: Nether
         progression.overworld: Overworld

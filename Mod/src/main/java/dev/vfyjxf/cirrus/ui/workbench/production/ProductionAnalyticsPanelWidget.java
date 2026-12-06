@@ -81,6 +81,7 @@ public final class ProductionAnalyticsPanelWidget extends WidgetGroup<Widget> {
     private final Supplier<CirrusPalette> palette;
     private final Consumer<Component> toastSink;
     private final Consumer<String> jsonExportSink;
+    private final Runnable onBeliefMutated;
 
     private AnalyticsTab activeTab = AnalyticsTab.audit;
     private final WidgetGroup<Widget> actionBar = new WidgetGroup<>();
@@ -91,10 +92,21 @@ public final class ProductionAnalyticsPanelWidget extends WidgetGroup<Widget> {
         Consumer<Component> toastSink,
         Consumer<String> jsonExportSink
     ) {
+        this(runtimeHost, palette, toastSink, jsonExportSink, () -> {});
+    }
+
+    public ProductionAnalyticsPanelWidget(
+        ProductionRuntimeHost runtimeHost,
+        Supplier<CirrusPalette> palette,
+        Consumer<Component> toastSink,
+        Consumer<String> jsonExportSink,
+        Runnable onBeliefMutated
+    ) {
         this.runtimeHost = Objects.requireNonNull(runtimeHost, "runtimeHost");
         this.palette = Objects.requireNonNull(palette, "palette");
         this.toastSink = Objects.requireNonNull(toastSink, "toastSink");
         this.jsonExportSink = Objects.requireNonNull(jsonExportSink, "jsonExportSink");
+        this.onBeliefMutated = Objects.requireNonNull(onBeliefMutated, "onBeliefMutated");
 
         useStyle(flexColumn(), alignSelfStretch(), gap(4), minWidth(0), boxSizingBorderBox());
 
@@ -163,6 +175,7 @@ public final class ProductionAnalyticsPanelWidget extends WidgetGroup<Widget> {
                         .onPress(() -> {
                             if (store.removeByEntryId(latest.entryId())) {
                                 toastSink.accept(Component.literal("Reverted belief: " + latest.entryId()));
+                                onBeliefMutated.run();
                                 rebuildActionBar();
                             }
                         });
@@ -174,6 +187,7 @@ public final class ProductionAnalyticsPanelWidget extends WidgetGroup<Widget> {
                         .onPress(() -> {
                             store.clearAll();
                             toastSink.accept(Component.literal("Cleared all custom production beliefs."));
+                            onBeliefMutated.run();
                             rebuildActionBar();
                         });
                 clearBtn.useStyle(flexShrink(0));
@@ -203,6 +217,7 @@ public final class ProductionAnalyticsPanelWidget extends WidgetGroup<Widget> {
             store.enableWormhole(wormholeId, BeliefProvenance.playerConfirmed, "Toggled in Wormhole Analytics");
             toastSink.accept(Component.literal("Enabled wormhole: " + wormholeId));
         }
+        onBeliefMutated.run();
         rebuildActionBar();
     }
 

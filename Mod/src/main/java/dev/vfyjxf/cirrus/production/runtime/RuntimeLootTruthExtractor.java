@@ -24,6 +24,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.NoiseGeneratorSettings;
 import net.minecraft.world.level.levelgen.feature.ConfiguredFeature;
 import net.minecraft.world.level.levelgen.feature.configurations.DiskConfiguration;
 import net.minecraft.world.level.levelgen.feature.configurations.FeatureConfiguration;
@@ -70,10 +71,11 @@ public final class RuntimeLootTruthExtractor {
         // 1. Container-fluid links & infinite renewable fluids from BuiltInRegistries.FLUID.
         extractFluidTruth(builder);
 
-        // 2. Objective world-gen blocks & spring fluids from Registries.CONFIGURED_FEATURE.
+        // 2. Objective world-gen blocks & terrain/spring fluids from CONFIGURED_FEATURE + NOISE_SETTINGS.
         Set<Block> worldGenBlocks = new LinkedHashSet<>();
         if (registryAccess != null) {
             extractConfiguredFeatureTruth(registryAccess, worldGenBlocks, builder);
+            extractNoiseSettingsTruth(registryAccess, worldGenBlocks, builder);
         }
 
         // 3. Resolve block drops for ONLY verified world-gen blocks.
@@ -105,11 +107,15 @@ public final class RuntimeLootTruthExtractor {
 
     public WorldTruthSnapshot extractFromBuiltInRegistriesOnly() {
         WorldTruthSnapshot.Builder builder = WorldTruthSnapshot.builder();
-        extractFluidTruth(builder);
+        extractFluidTruth(builder, false);
         return builder.build();
     }
 
     private static void extractFluidTruth(WorldTruthSnapshot.Builder builder) {
+        extractFluidTruth(builder, true);
+    }
+
+    private static void extractFluidTruth(WorldTruthSnapshot.Builder builder, boolean includeNaturalFluids) {
         try {
             for (Fluid fluid : BuiltInRegistries.FLUID) {
                 if (fluid == Fluids.EMPTY || !fluid.isSource(fluid.defaultFluidState())) {
@@ -125,7 +131,8 @@ public final class RuntimeLootTruthExtractor {
                     ComponentStackKey.fromItemStack(new ItemStack(bucket))
                             .ifPresent(bucketKey -> builder.containerFluidLink(bucketKey, fluidKey));
                 }
-                if (fluid.getFluidType().canConvertToSource(fluid.defaultFluidState(), null, null)) {
+                if (includeNaturalFluids
+                        && fluid.getFluidType().canConvertToSource(fluid.defaultFluidState(), null, null)) {
                     builder.worldSource(fluidKey, WorldSourceKind.naturalFluid, 0.25, false);
                 }
             }
@@ -211,6 +218,39 @@ public final class RuntimeLootTruthExtractor {
             }
         } catch (RuntimeException | LinkageError ignored) {
             // Safe fallback if a modded FeatureConfiguration throws on null RandomSource/BlockPos.
+        }
+    }
+
+    private static void extractNoiseSettingsTruth(
+        RegistryAccess registryAccess,
+        Set<Block> worldGenBlocks,
+        WorldTruthSnapshot.Builder builder
+    ) {
+        try {
+            Optional<Registry<NoiseGeneratorSettings>> optReg = registryAccess.registry(Registries.NOISE_SETTINGS);
+            if (optReg.isEmpty()) {
+                return;
+            }
+            for (NoiseGeneratorSettings settings : optReg.get()) {
+                BlockState defBlock = settings.defaultBlock();
+                if (defBlock != null && !defBlock.isAir()) {
+                    worldGenBlocks.add(defBlock.getBlock());
+                }
+                BlockState defFluid = settings.defaultFluid();
+                if (defFluid != null && !defFluid.getFluidState().isEmpty()) {
+                    Fluid f = defFluid.getFluidState().getType();
+                    if (f != Fluids.EMPTY) {
+                        builder.worldSource(
+                            ComponentStackKey.ofFluid(f),
+                            WorldSourceKind.naturalFluid,
+                            0.4,
+                            false
+                        );
+                    }
+                }
+            }
+        } catch (RuntimeException | LinkageError ignored) {
+            // Safe fallback when NoiseGeneratorSettings registry is unavailable.
         }
     }
 

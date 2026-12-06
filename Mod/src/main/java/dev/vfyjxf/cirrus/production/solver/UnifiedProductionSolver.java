@@ -525,17 +525,22 @@ public final class UnifiedProductionSolver {
             );
         }
 
-        // If any target is STILL unreachable after 3 waves, allow direct target assumption as final fallback.
+        // If any target is STILL unreachable after 3 waves, allow direct target assumption ONLY as an
+        // ultra-high-cost last-resort fallback so Phase A never cheats by assuming a craftable endgame
+        // target directly when real leaf blockers exist.
+        IntOpenHashSet fallbackTargetClasses = new IntOpenHashSet();
         boolean addedFallback = false;
         for (int tc : transientTargetClasses) {
             if (!transWitness.reachable()[tc]) {
                 candTransAssume.add(tc);
+                fallbackTargetClasses.add(tc);
                 addedFallback = true;
             }
         }
         for (int sc : steadyTargetClasses) {
             if (!steadyWitness.reachable()[sc]) {
                 candSteadyAssume.add(sc);
+                fallbackTargetClasses.add(sc);
                 addedFallback = true;
             }
         }
@@ -569,7 +574,8 @@ public final class UnifiedProductionSolver {
             steadyDemandMacro,
             candTransAssume,
             candSteadyAssume,
-            true
+            true,
+            fallbackTargetClasses
         );
         MipSolveResult res = backend.solveLpRelaxation(phaseAProg.program, null, budget);
         IntOpenHashSet selectedTrans = new IntOpenHashSet();
@@ -1395,6 +1401,30 @@ public final class UnifiedProductionSolver {
         IntOpenHashSet assumedSteadyClasses,
         boolean phaseAObjective
     ) {
+        return buildRmpProgram(
+            index,
+            query,
+            rmp,
+            transientDemandMacro,
+            steadyDemandMacro,
+            assumedTransClasses,
+            assumedSteadyClasses,
+            phaseAObjective,
+            null
+        );
+    }
+
+    private BuiltRmpProgram buildRmpProgram(
+        BeliefReachabilityIndex index,
+        ProductionQuery query,
+        ActiveRmpSpace rmp,
+        Int2DoubleOpenHashMap transientDemandMacro,
+        Int2DoubleOpenHashMap steadyDemandMacro,
+        IntOpenHashSet assumedTransClasses,
+        IntOpenHashSet assumedSteadyClasses,
+        boolean phaseAObjective,
+        @Nullable IntOpenHashSet directFallbackClasses
+    ) {
         QuotientGraph graph = index.graph();
         MipProgram.Builder mb = MipProgram.builder();
 
@@ -1552,7 +1582,8 @@ public final class UnifiedProductionSolver {
                     transWorldCol.put(cid, col);
                 }
                 if (assumedTransClasses.contains(cid)) {
-                    double aCost = phaseAObjective ? 1.0 : 12.0;
+                    boolean isDirectFallback = directFallbackClasses != null && directFallbackClasses.contains(cid);
+                    double aCost = phaseAObjective ? (isDirectFallback ? 1000.0 : 1.0) : 12.0;
                     int col = mb.addContinuousCol(aCost, Double.POSITIVE_INFINITY, new int[]{row}, new double[]{1.0});
                     transAssumeCol.put(cid, col);
                 }
@@ -1648,7 +1679,8 @@ public final class UnifiedProductionSolver {
                     steadyWorldCol.put(cid, col);
                 }
                 if (assumedSteadyClasses.contains(cid)) {
-                    double aCost = phaseAObjective ? 1.0 : 12.0;
+                    boolean isDirectFallback = directFallbackClasses != null && directFallbackClasses.contains(cid);
+                    double aCost = phaseAObjective ? (isDirectFallback ? 1000.0 : 1.0) : 12.0;
                     int col = mb.addContinuousCol(aCost, Double.POSITIVE_INFINITY, new int[]{row}, new double[]{1.0});
                     steadyAssumeCol.put(cid, col);
                 }

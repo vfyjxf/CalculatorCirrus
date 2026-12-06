@@ -28,6 +28,7 @@ import dev.vfyjxf.cirrus.production.session.ProductionRuntimeHost;
 import dev.vfyjxf.cirrus.recipe.RecipeApiImpl;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.entity.player.Player;
+import net.neoforged.neoforge.server.ServerLifecycleHooks;
 import org.jspecify.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -286,9 +287,10 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
             }
             long version = publishedVersionCounter.incrementAndGet();
             ProductionRuntimeHost productionHost = ProductionRuntimeHost.shared();
+            MinecraftServer activeServer = safeCurrentServer();
             AnalyzedProductionModel productionModel = productionHost.publishFromCatalog(
                 captured.snapshot(),
-                (MinecraftServer) null
+                activeServer
             );
             PlanningService service = new ProductionPlanningService(
                 productionModel,
@@ -335,6 +337,14 @@ public final class CirrusPlanningRuntime implements AutoCloseable {
             if (generation.get() == gen) {
                 compiling.set(false);
             }
+        }
+    }
+
+    private static @Nullable MinecraftServer safeCurrentServer() {
+        try {
+            return ServerLifecycleHooks.getCurrentServer();
+        } catch (RuntimeException | LinkageError ignored) {
+            return null;
         }
     }
 

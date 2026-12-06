@@ -209,7 +209,8 @@ public final class BeliefReachabilityIndex {
         this.worldAcquisitionCost = new double[classCount];
         Arrays.fill(this.worldAcquisitionCost, Double.POSITIVE_INFINITY);
 
-        boolean hasWorldTruth = universe.metadataAvailability().hasWorldTruth() && !worldTruth.isEmpty();
+        boolean hasWorldTruth = universe.metadataAvailability().hasWorldTruth()
+                && !worldTruth.worldSources().isEmpty();
         if (hasWorldTruth) {
             for (Map.Entry<ComponentStackKey, WorldSourceFact> e : worldTruth.worldSources().entrySet()) {
                 int resId = universe.resourceIdOf(e.getKey());
@@ -226,8 +227,38 @@ public final class BeliefReachabilityIndex {
                     Math.max(0.5, e.getValue().objectiveDifficulty())
                 );
             }
+            // Also include strictly zero-producer singleton items (no recipe of any kind produces them
+            // and they are not a multi-member reversible cycle) so uncraftable raw materials / drops
+            // remain obtainable even when runtime LootTable pools are private.
+            for (int cid = 0; cid < classCount; cid++) {
+                if (!blockedWorldClass[cid]
+                        && !worldSourceClass[cid]
+                        && graph.classOf(cid).memberCount() == 1
+                        && graph.producersOfClass(cid).length == 0) {
+                    worldSourceClass[cid] = true;
+                    worldAcquisitionCost[cid] = offlineNaturalRootCost;
+                }
+            }
         } else {
-            // Offline mode without runtime loot tables: classes with ZERO eligible non-self core/generator/
+            // Apply any partial runtime world-source facts (e.g. natural fluids / worldgen blocks)
+            // first so they get their objective difficulty, then fill remaining natural pack roots
+            // via Phase 1's Knuth root classification.
+            for (Map.Entry<ComponentStackKey, WorldSourceFact> e : worldTruth.worldSources().entrySet()) {
+                int resId = universe.resourceIdOf(e.getKey());
+                if (resId < 0) {
+                    continue;
+                }
+                int cid = graph.classIdOfResource(resId);
+                if (blockedWorldClass[cid]) {
+                    continue;
+                }
+                worldSourceClass[cid] = true;
+                worldAcquisitionCost[cid] = Math.min(
+                    worldAcquisitionCost[cid],
+                    Math.max(0.5, e.getValue().objectiveDifficulty())
+                );
+            }
+            // Offline / partial-loot mode: classes with ZERO eligible non-self core/generator/
             // enabled-wormhole producers are natural pack roots (ores, logs, drops), whereas classes inside
             // deadlocked closed producer cycles are NOT marked as roots and surface cleanly as SCC blockers.
             boolean[] hasNonSelfCoreProducer = new boolean[classCount];
@@ -243,12 +274,11 @@ public final class BeliefReachabilityIndex {
                     }
                 }
             }
-            // Offline mode without runtime loot tables: use Phase 1's Knuth source roots (zero-producer
-            // raw materials plus canonical roots of unsettled closed natural-block cycles such as
-            // cobblestone <-> stone or diorite <-> diorite_tiles).
             boolean[] knuthRoots = model.creationValues().rootClass();
             for (int cid = 0; cid < classCount; cid++) {
-                if (!blockedWorldClass[cid] && (!hasNonSelfCoreProducer[cid] || knuthRoots[cid])) {
+                if (!blockedWorldClass[cid]
+                        && !worldSourceClass[cid]
+                        && (!hasNonSelfCoreProducer[cid] || knuthRoots[cid])) {
                     worldSourceClass[cid] = true;
                     worldAcquisitionCost[cid] = offlineNaturalRootCost;
                 }
@@ -715,7 +745,7 @@ public final class BeliefReachabilityIndex {
         Map<Integer, IntOpenHashSet> predsInU = new LinkedHashMap<>();
         IntOpenHashSet facilityOnlyClasses = new IntOpenHashSet();
 
-        int maxUnreachExplore = 2048;
+        int maxUnreachExplore = 16384;
         while (!bfs.isEmpty() && unreachableSet.size() < maxUnreachExplore) {
             int cid = bfs.poll();
             IntOpenHashSet preds = predsInU.computeIfAbsent(cid, k -> new IntOpenHashSet(4));
