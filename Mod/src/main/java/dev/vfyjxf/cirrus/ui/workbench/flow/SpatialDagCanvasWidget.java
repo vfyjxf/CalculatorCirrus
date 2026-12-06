@@ -512,22 +512,60 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         if (result.isEmpty()) {
             return;
         }
-        DagNodeBox targetNode = null;
-        int bestLayer = -1;
-        for (DagNodeBox node : result.nodes()) {
-            if (node.layer() > bestLayer
-                    || (node.layer() == bestLayer
-                            && targetNode != null
-                            && node.stepId().compareTo(targetNode.stepId()) < 0)) {
-                bestLayer = node.layer();
-                targetNode = node;
-            }
-        }
+        DagNodeBox targetNode = findPreferredTargetNode(result, visuals);
         if (targetNode != null) {
             DagViewport target = new DagViewport(viewport.camX(), viewport.camY(), viewport.zoom());
             target.focusOn(targetNode, Math.max(1, width()), Math.max(1, height()));
             animateCameraTo(target.camX(), target.camY(), target.zoom());
         }
+    }
+
+    private @Nullable DagNodeBox findPreferredTargetNode(
+        PlanDagLayoutResult result,
+        Map<String, StepNodeCardRenderer.StepVisuals> nodeVisuals
+    ) {
+        WorkbenchUiSnapshot snapshot = host != null ? host.snapshot() : lastCheckedSnapshot;
+        if (snapshot != null && !snapshot.targets().isEmpty()) {
+            Set<ComponentStackKey> targetKeys = new TreeSet<>();
+            for (var td : snapshot.targets()) {
+                targetKeys.add(td.resource());
+            }
+            DagNodeBox matched = null;
+            int matchedLayer = -1;
+            boolean matchedCraft = false;
+            for (DagNodeBox node : result.nodes()) {
+                StepNodeCardRenderer.StepVisuals vis = nodeVisuals.get(node.stepId());
+                if (vis == null || vis.primaryOutput() == null || !targetKeys.contains(vis.primaryOutput())) {
+                    continue;
+                }
+                boolean isCraft = node.step() instanceof CraftStep;
+                if (matched == null
+                        || (isCraft && !matchedCraft)
+                        || (isCraft == matchedCraft && node.layer() > matchedLayer)
+                        || (isCraft == matchedCraft
+                                && node.layer() == matchedLayer
+                                && node.stepId().compareTo(matched.stepId()) < 0)) {
+                    matched = node;
+                    matchedLayer = node.layer();
+                    matchedCraft = isCraft;
+                }
+            }
+            if (matched != null) {
+                return matched;
+            }
+        }
+        DagNodeBox fallback = null;
+        int bestLayer = -1;
+        for (DagNodeBox node : result.nodes()) {
+            if (node.layer() > bestLayer
+                    || (node.layer() == bestLayer
+                            && fallback != null
+                            && node.stepId().compareTo(fallback.stepId()) < 0)) {
+                bestLayer = node.layer();
+                fallback = node;
+            }
+        }
+        return fallback;
     }
 
     public boolean focusStep(@Nullable String stepId) {
@@ -930,13 +968,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
             }
         }
         if (chosen == null) {
-            int bestLayer = -1;
-            for (DagNodeBox node : current.nodes()) {
-                if (node.layer() > bestLayer) {
-                    bestLayer = node.layer();
-                    chosen = node;
-                }
-            }
+            chosen = findPreferredTargetNode(current, currentVisuals);
         }
         if (chosen == null) {
             return null;

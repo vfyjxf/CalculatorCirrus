@@ -695,7 +695,24 @@ public final class UnifiedProductionSolver {
             }
         }
 
-        // 7. Decode primal solution and verify exact LP conservation residuals.
+        // 7. Strict numerical & target-satisfaction verification before decoding:
+        //    NEVER emit a feasible/optimal plan whose LP conservation residual broke or whose
+        //    requested transient target row is unsatisfied!
+        double finalResidual = computeMaxLpResidual(built.program, mipRes.primalUnsafe());
+        if (!Double.isFinite(finalResidual)
+                || finalResidual > 0.1
+                || (query.hasTransient() && !allTransientTargetsCovered(built, mipRes.primalUnsafe(), transientDemandMacro))) {
+            return failedResult(
+                SolvedFlowResult.Status.numericalError,
+                blockerDecisions,
+                backend.backendId(),
+                tTotalStart,
+                index.reachabilityMicros(),
+                "target_coverage_or_residual_guard_failed:res=" + finalResidual
+            );
+        }
+
+        // 8. Decode primal solution and verify exact LP conservation residuals.
         return decodeSolution(
             index,
             rmp,
@@ -4549,10 +4566,68 @@ public final class UnifiedProductionSolver {
         if (br.handCraftable()) {
             base *= 0.85;
         }
+        if (br.evidenceTier() == RecipeEvidenceTier.tierC) {
+            // Prefer verified RecipeManager/native recipes (tierA/tierB) over JEI-scraped fallbacks,
+            // and strongly penalize un-attributed machine-free tierC trade/interaction categories
+            // (e.g. villager/wandering-trader) and tierC worker generators when real crafting exists.
+            base += 0.35;
+            boolean unattributedNonHand = !br.handCraftable() && br.compatibleMachines().isEmpty();
+            if (unattributedNonHand) {
+                base += 4.0;
+            } else
+                if (qr.originKind() == RecipeOriginKind.zeroInputGenerator
+                        || qr.originKind() == RecipeOriginKind.catalystOnlyGenerator) {
+                            base += 2.5;
+                        }
+        }
         if (index.model().regimeOf(qr.quotientRecipeId()) == RecipeRegime.stockOnlySalvage) {
             base += 0.5;
         }
         return Math.max(0.01, base);
+    }
+
+    private static boolean allTransientTargetsCovered(
+        BuiltRmpProgram built,
+        double[] primal,
+        Int2DoubleOpenHashMap transientDemandMacro
+    ) {
+        if (transientDemandMacro.isEmpty()) {
+            return true;
+        }
+        MipProgram prog = built.program;
+        int[] cs = prog.colStartUnsafe();
+        int[] ri = prog.rowIdxUnsafe();
+        double[] vals = prog.valuesUnsafe();
+        int n = prog.numCols();
+        var tIt = transientDemandMacro.int2DoubleEntrySet().fastIterator();
+        while (tIt.hasNext()) {
+            var e = tIt.next();
+            int cid = e.getIntKey();
+            double need = e.getDoubleValue();
+            if (need <= 1e-9) {
+                continue;
+            }
+            int row = built.transClassRow.get(cid);
+            if (row < 0) {
+                return false;
+            }
+            double net = 0.0;
+            for (int j = 0; j < n; j++) {
+                double x = primal[j];
+                if (x == 0.0) {
+                    continue;
+                }
+                for (int p = cs[j]; p < cs[j + 1]; p++) {
+                    if (ri[p] == row) {
+                        net += vals[p] * x;
+                    }
+                }
+            }
+            if (net < need - Math.max(1e-2, need * 1e-3)) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static double scaleWorldCost(double baseCost, ObjectiveProfile profile) {
@@ -4714,6 +4789,16 @@ public final class UnifiedProductionSolver {
             score -= 10.0;
         } else if (index.belief().avoidedSystems().contains(br.systemId())) {
             score += 80.0;
+        }
+        if (br.evidenceTier() == RecipeEvidenceTier.tierC) {
+            score += 15.0;
+            if (!br.handCraftable() && facClass < 0) {
+                score += 250.0;
+            } else
+                if (qr.originKind() == RecipeOriginKind.zeroInputGenerator
+                        || qr.originKind() == RecipeOriginKind.catalystOnlyGenerator) {
+                            score += 120.0;
+                        }
         }
         // Add approximate input Knuth cost per unit output.
         double inVal = 0.0;

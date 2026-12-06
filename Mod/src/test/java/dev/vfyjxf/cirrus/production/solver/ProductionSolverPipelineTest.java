@@ -931,4 +931,144 @@ class ProductionSolverPipelineTest {
         assertEquals(0L, plan.assumedResources().getOrDefault(star, 0L), "Must NOT directly assume target atm_star");
         assertEquals(9L, plan.assumedResources().getOrDefault(shard, 0L), "Must assume the missing 9 shards");
     }
+
+    @Test
+    void orphanedUnifiedTagSiblingIsNeverTreatedAsWorldSource() {
+        ComponentStackKey rawIron = item("minecraft:raw_iron");
+        ComponentStackKey ironIngot = item("minecraft:iron_ingot");
+        ComponentStackKey craftableGear = item("moda:iron_gear");
+        ComponentStackKey orphanedGear = item("modb:iron_gear");
+        ComponentStackKey machineFrame = item("moda:machine_frame");
+
+        // modb:iron_gear has NO recipe (unified away) and is tagged in #c:gears/iron alongside moda:iron_gear,
+        // and even appears in chestLoot — structurally it is an orphaned tag sibling, NOT a free base source!
+        WorldTruthSnapshot truth = WorldTruthSnapshot.builder()
+                .worldSource(rawIron, WorldSourceKind.blockDrop, 1.0, false)
+                .worldSource(orphanedGear, WorldSourceKind.chestLoot, 1.0, false)
+                .build();
+
+        RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
+                .worldTruth(truth)
+                .metadataAvailability(MetadataAvailability.fullRuntime);
+        int idRawIron = ub.internResource(rawIron);
+        int idIngot = ub.internResource(ironIngot);
+        int idCraftGear = ub.internResource(craftableGear);
+        int idOrphanGear = ub.internResource(orphanedGear);
+        int idFrame = ub.internResource(machineFrame);
+
+        addHandRecipe(ub, "moda:smelt_iron", List.of(amt(rawIron, 1)), List.of(amt(ironIngot, 1)));
+        addHandRecipe(ub, "moda:craft_iron_gear", List.of(amt(ironIngot, 4)), List.of(amt(craftableGear, 1)));
+
+        int gearPool = ub.internPool(
+            Optional.empty(),
+            new int[]{idOrphanGear, idCraftGear}
+        );
+        ub.addRecipe(
+            sysCrafting,
+            Optional.of(ResourceLocation.parse("moda:machine_frame")),
+            new MachineCapabilityId(sysCrafting),
+            List.of(),
+            true,
+            RecipeEvidenceTier.tierA,
+            1.0,
+            Set.of(),
+            Set.of(),
+            false,
+            List.of(new ConsumedInputSlot(gearPool, 2L, SlotMatchMode.identity, Optional.empty())),
+            List.of(),
+            List.of(),
+            List.of(new ProducedOutputSlot(idFrame, 1L, 1.0f)),
+            0L,
+            0L
+        );
+
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(ub.build());
+        MaterializedProductionPlan plan = solveAndMaterialize(
+            model,
+            ProductionBeliefSnapshot.empty(),
+            ProductionQuery.transientCraft(machineFrame, 1L)
+        );
+        assertTrue(plan.isFeasible());
+        assertTrue(plan.conservationAudit().transientExactConserved());
+        assertEquals(
+            0L,
+            plan.worldResourcesAcquired().getOrDefault(orphanedGear, 0L),
+            "Orphaned unified tag sibling modb:iron_gear must NEVER be treated as a free world source"
+        );
+        assertEquals(
+            8L,
+            plan.worldResourcesAcquired().getOrDefault(rawIron, 0L),
+            "2 gears x 4 ingots must decompose all the way down to 8 raw_iron"
+        );
+        assertTrue(
+            plan.transientSteps().stream().anyMatch(ts -> ts.outputs().containsKey(craftableGear)),
+            "Craftable sibling moda:iron_gear must be crafted"
+        );
+    }
+
+    @Test
+    void unattributedMachineFreeTierCRecipeLosesToVerifiedCrafting() {
+        ComponentStackKey emerald = item("minecraft:emerald");
+        ComponentStackKey rawIron = item("minecraft:raw_iron");
+        ComponentStackKey ironIngot = item("minecraft:iron_ingot");
+        ComponentStackKey ironGear = item("test:iron_gear");
+
+        WorldTruthSnapshot truth = WorldTruthSnapshot.builder()
+                .worldSource(emerald, WorldSourceKind.blockDrop, 1.0, false)
+                .worldSource(rawIron, WorldSourceKind.blockDrop, 1.0, false)
+                .build();
+
+        RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
+                .worldTruth(truth)
+                .metadataAvailability(MetadataAvailability.fullRuntime);
+        int idEmerald = ub.internResource(emerald);
+        int idRawIron = ub.internResource(rawIron);
+        int idIngot = ub.internResource(ironIngot);
+        int idGear = ub.internResource(ironGear);
+
+        // Verified Tier-A chain: raw_iron -> iron_ingot -> iron_gear.
+        addHandRecipe(ub, "test:smelt_iron", List.of(amt(rawIron, 1)), List.of(amt(ironIngot, 1)));
+        addHandRecipe(ub, "test:craft_iron_gear", List.of(amt(ironIngot, 4)), List.of(amt(ironGear, 1)));
+
+        // Unattributed machine-free Tier-C recipe (e.g., JEI villager trade): 1 emerald -> 1 iron_gear.
+        Namespace sysTrade = OfflineContentTypes.parseNamespace("jeistuff:villager_trade");
+        ub.addRecipe(
+            sysTrade,
+            Optional.of(ResourceLocation.parse("jeistuff:trade_gear")),
+            new MachineCapabilityId(sysTrade),
+            List.of(),
+            false,
+            RecipeEvidenceTier.tierC,
+            1.0,
+            Set.of(),
+            Set.of(),
+            false,
+            List.of(new ConsumedInputSlot(ub.internSingletonPool(idEmerald), 1L, SlotMatchMode.identity, Optional.empty())),
+            List.of(),
+            List.of(),
+            List.of(new ProducedOutputSlot(idGear, 1L, 1.0f)),
+            0L,
+            0L
+        );
+
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(ub.build());
+        MaterializedProductionPlan plan = solveAndMaterialize(
+            model,
+            ProductionBeliefSnapshot.empty(),
+            ProductionQuery.transientCraft(ironGear, 1L)
+        );
+        assertTrue(plan.isFeasible());
+        assertTrue(plan.conservationAudit().transientExactConserved());
+        assertFalse(plan.transientSteps().isEmpty());
+        assertEquals(
+            0L,
+            plan.worldResourcesAcquired().getOrDefault(emerald, 0L),
+            "Verified Tier-A crafting chain must beat unattributed machine-free Tier-C trade"
+        );
+        assertEquals(
+            4L,
+            plan.worldResourcesAcquired().getOrDefault(rawIron, 0L),
+            "Must craft iron_gear from 4 raw_iron"
+        );
+    }
 }

@@ -75,6 +75,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -174,12 +175,12 @@ public final class ProductionPlanningService implements PlanningService {
         if (telemetrySink != null) {
             telemetrySink.recordLatestPlan(plan);
         }
-        AdaptedSolve adapted = adaptToPlanningResult(plan);
+        AdaptedSolve adapted = adaptToPlanningResult(request, plan);
         if (PlanningTraceRecorder.mode() != PlanningTraceRecorder.Mode.off) {
             PlanningTraceRecorder.recordExternal(
                 request,
                 adapted.result(),
-                buildTracePayload(belief, flow, plan),
+                buildTracePayload(request, belief, flow, plan, adapted.result()),
                 compiledView
             );
         }
@@ -187,9 +188,11 @@ public final class ProductionPlanningService implements PlanningService {
     }
 
     private JsonObject buildTracePayload(
+        PlanningRequest request,
         ProductionBeliefSnapshot belief,
         SolvedFlowResult flow,
-        MaterializedProductionPlan plan
+        MaterializedProductionPlan plan,
+        PlanningResult adaptedResult
     ) {
         JsonObject root = new JsonObject();
         root.addProperty("engine", "production_v2");
@@ -263,6 +266,24 @@ public final class ProductionPlanningService implements PlanningService {
         summaryObj.addProperty("worldResourcesAcquired", plan.worldResourcesAcquired().size());
         summaryObj.addProperty("assumedResources", plan.assumedResources().size());
         summaryObj.addProperty("blockerCount", plan.blockerDecisions().size());
+        ProductionPlan emittedPlan = !adaptedResult.paretoPlans().isEmpty()
+                ? adaptedResult.paretoPlans().getFirst()
+                : (!adaptedResult.conditionalPlans().isEmpty() ? adaptedResult.conditionalPlans().getFirst() : null);
+        if (emittedPlan != null) {
+            JsonArray targetStepArr = new JsonArray();
+            boolean allVisible = true;
+            for (TargetDemand td : request.targets()) {
+                ComponentStackKey targetKey = td.resource();
+                String matchedId = findStepProducingTarget(emittedPlan.steps(), targetKey, model.universe());
+                if (matchedId != null) {
+                    targetStepArr.add(matchedId);
+                } else {
+                    allVisible = false;
+                }
+            }
+            summaryObj.addProperty("allTargetsVisible", allVisible);
+            summaryObj.add("targetStepIds", targetStepArr);
+        }
         root.add("planSummary", summaryObj);
 
         if (!plan.blockerDecisions().isEmpty()) {
@@ -425,7 +446,7 @@ public final class ProductionPlanningService implements PlanningService {
         }
     }
 
-    private AdaptedSolve adaptToPlanningResult(MaterializedProductionPlan plan) {
+    private AdaptedSolve adaptToPlanningResult(PlanningRequest request, MaterializedProductionPlan plan) {
         Map<String, List<DecisionOption>> promptOptionsById = new LinkedHashMap<>();
         List<DecisionPrompt> prompts = buildDecisionPrompts(plan.blockerDecisions(), promptOptionsById);
 
@@ -674,11 +695,47 @@ public final class ProductionPlanningService implements PlanningService {
             recipeByStepId.put(stepId, ts.recipeKey());
         }
 
+        // Target-presence invariant: every requested target resource MUST be visibly represented
+        // in the emitted DAG steps (if a target was 100% satisfied directly from ownedStockUsed
+        // without any CraftStep or AcquireStep, surface an explicit baseSupply AcquireStep for it).
+        for (TargetDemand td : request.targets()) {
+            ComponentStackKey targetKey = td.resource();
+            if (craftProducersByRes.containsKey(targetKey) || acquireProducersByRes.containsKey(targetKey)) {
+                continue;
+            }
+            long fromStock = plan.ownedStockUsed().getOrDefault(targetKey, 0L);
+            if (fromStock > 0L) {
+                String stockStepId = "acq_stock_" + (acqIdx++);
+                acquireSteps.add(
+                    new AcquireStep(
+                        stockStepId,
+                        List.of(),
+                        targetKey,
+                        fromStock,
+                        AcquisitionKind.baseSupply,
+                        CostVector.zero
+                    )
+                );
+                acquireProducersByRes.computeIfAbsent(targetKey, k -> new ArrayList<>(1)).add(stockStepId);
+                primaryProducerByRes.putIfAbsent(targetKey, stockStepId);
+            }
+        }
+
         List<PlanStep> rawSteps = new ArrayList<>(acquireSteps.size() + provisionSteps.size() + craftSteps.size());
         rawSteps.addAll(acquireSteps);
         rawSteps.addAll(provisionSteps);
         rawSteps.addAll(craftSteps);
         List<PlanStep> steps = orderPlanStepsTopologically(rawSteps);
+
+        // Verify every requested target appears in the final emitted step list before declaring success!
+        boolean allTargetsVisible = true;
+        List<String> certNotes = new ArrayList<>();
+        for (TargetDemand td : request.targets()) {
+            if (findStepProducingTarget(steps, td.resource(), universe) == null) {
+                allTargetsVisible = false;
+                certNotes.add("missingTargetStep=" + td.resource().displayId());
+            }
+        }
 
         // 4. Surplus byproducts.
         List<ByproductEntry> byproducts = new ArrayList<>();
@@ -698,16 +755,17 @@ public final class ProductionPlanningService implements PlanningService {
             List.of()
         );
         ConservationAudit audit = plan.conservationAudit();
+        if (!audit.transientExactConserved()) {
+            certNotes.add("maxTransientError=" + audit.maxTransientError());
+        }
         VerificationCertificate cert = new VerificationCertificate(
-            audit.transientExactConserved() && audit.steadyConserved(),
+            audit.transientExactConserved() && audit.steadyConserved() && allTargetsVisible,
+            true,
+            audit.transientExactConserved() && allTargetsVisible,
             true,
             audit.transientExactConserved(),
             true,
-            audit.transientExactConserved(),
-            true,
-            audit.transientExactConserved()
-                    ? List.of()
-                    : List.of("maxTransientError=" + audit.maxTransientError())
+            certNotes
         );
         CostVector totalCost = new CostVector(
             steps.size(),
@@ -737,6 +795,15 @@ public final class ProductionPlanningService implements PlanningService {
             apiPlan = apiPlan.asConditionalDraft(missingKeys);
         }
 
+        if (!allTargetsVisible) {
+            return new AdaptedSolve(
+                new PlanningResult(PlanningStatus.provenInfeasible, List.of(), List.of(), prompts, diag),
+                plan,
+                promptOptionsById,
+                recipeByStepId
+            );
+        }
+
         PlanningResult result = conditional
                 ? new PlanningResult(PlanningStatus.conditional, List.of(), List.of(apiPlan), prompts, diag)
                 : new PlanningResult(PlanningStatus.feasible, List.of(apiPlan), List.of(), prompts, diag);
@@ -744,19 +811,49 @@ public final class ProductionPlanningService implements PlanningService {
         return new AdaptedSolve(result, plan, promptOptionsById, recipeByStepId);
     }
 
+    private static @Nullable String findStepProducingTarget(
+        List<PlanStep> steps,
+        ComponentStackKey targetKey,
+        RecipeUniverse universe
+    ) {
+        for (int i = steps.size() - 1; i >= 0; i--) {
+            PlanStep s = steps.get(i);
+            if (s instanceof CraftStep cs) {
+                UniverseRecipe ur = universe.recipeByKey(cs.recipeKey());
+                if (ur != null) {
+                    for (RecipeUniverse.ProducedOutputSlot out : ur.outputs()) {
+                        if (targetKey.equals(universe.resourceOf(out.resourceId()))) {
+                            return cs.stepId();
+                        }
+                    }
+                }
+            } else if (s instanceof AcquireStep as && targetKey.equals(as.resource())) {
+                return as.stepId();
+            }
+        }
+        return null;
+    }
+
     /**
-     * Orders plan steps in clean topological order (all Acquire/Craft/ProvisionMachine dependencies
-     * before their consumers) so UI DAG renderers and checklists always see a coherent forward graph.
+     * Orders plan steps in strict topological order (all Acquire/Craft/ProvisionMachine dependencies
+     * before their consumers). When any rare residual cycle remains, computes exact Tarjan SCC
+     * condensation topological order (upstream SCCs strictly before downstream/target SCCs) and
+     * strips ONLY intra-SCC back-edges so downstream final targets NEVER lose upstream dependencies
+     * and ALWAYS remain at the rightmost layer of the DAG!
      */
-    private static List<PlanStep> orderPlanStepsTopologically(List<PlanStep> rawSteps) {
+    static List<PlanStep> orderPlanStepsTopologically(List<PlanStep> rawSteps) {
         if (rawSteps.size() <= 1) {
             return rawSteps;
         }
-        Map<String, PlanStep> byId = new LinkedHashMap<>(rawSteps.size() * 2);
-        Map<String, List<String>> succs = new HashMap<>(rawSteps.size() * 2);
-        Map<String, Integer> inDeg = new HashMap<>(rawSteps.size() * 2);
-        for (PlanStep s : rawSteps) {
+        int n = rawSteps.size();
+        Map<String, PlanStep> byId = new LinkedHashMap<>(n * 2);
+        Map<String, Integer> idxOf = new HashMap<>(n * 2);
+        Map<String, List<String>> succs = new HashMap<>(n * 2);
+        Map<String, Integer> inDeg = new HashMap<>(n * 2);
+        for (int i = 0; i < n; i++) {
+            PlanStep s = rawSteps.get(i);
             byId.put(s.stepId(), s);
+            idxOf.put(s.stepId(), i);
             inDeg.put(s.stepId(), 0);
         }
         for (PlanStep s : rawSteps) {
@@ -770,14 +867,14 @@ public final class ProductionPlanningService implements PlanningService {
             }
             inDeg.put(sid, validDeps);
         }
-        ArrayDeque<String> ready = new ArrayDeque<>(rawSteps.size());
+        ArrayDeque<String> ready = new ArrayDeque<>(n);
         for (PlanStep s : rawSteps) {
             if (inDeg.getOrDefault(s.stepId(), 0) == 0) {
                 ready.add(s.stepId());
             }
         }
-        List<PlanStep> ordered = new ArrayList<>(rawSteps.size());
-        Set<String> placed = new LinkedHashSet<>(rawSteps.size() * 2);
+        List<PlanStep> ordered = new ArrayList<>(n);
+        Set<String> placed = new LinkedHashSet<>(n * 2);
         while (!ready.isEmpty()) {
             String sid = ready.poll();
             if (!placed.add(sid)) {
@@ -795,24 +892,113 @@ public final class ProductionPlanningService implements PlanningService {
                 }
             }
         }
-        if (placed.size() == rawSteps.size()) {
+        if (placed.size() == n) {
             return ordered;
         }
-        // If any rare feedback edge remained (e.g. mandatory breeder loop or budget-capped causal cut),
-        // place remaining steps and strip ONLY strict DFS back-edges from dependsOnStepIds so the
-        // emitted ProductionPlan is guaranteed 100% acyclic for UI DAG layering!
-        for (PlanStep s : rawSteps) {
-            if (placed.add(s.stepId())) {
-                ordered.add(s);
+        // Exact Tarjan SCC condensation topological ordering: Tarjan emits SCCs in reverse topological
+        // order (sinks/final targets = sid 0, sources = sid sccCount-1). Iterating sid from sccCount-1
+        // down to 0 guarantees EVERY inter-SCC edge goes strictly forward (dp < i), so ONLY true
+        // intra-SCC cycle back-edges are ever stripped — final targets NEVER lose upstream edges!
+        int[] dfn = new int[n];
+        Arrays.fill(dfn, -1);
+        int[] low = new int[n];
+        boolean[] onStack = new boolean[n];
+        int[] stack = new int[n];
+        int[] sccOf = new int[n];
+        Arrays.fill(sccOf, -1);
+        int[] dfsNode = new int[n];
+        int[] dfsEdge = new int[n];
+        int sTop = 0;
+        int nextDfn = 0;
+        int sccCount = 0;
+        for (int start = 0; start < n; start++) {
+            if (dfn[start] >= 0) {
+                continue;
+            }
+            int dTop = 0;
+            dfsNode[0] = start;
+            dfsEdge[0] = 0;
+            dfn[start] = low[start] = nextDfn++;
+            stack[sTop++] = start;
+            onStack[start] = true;
+            while (dTop >= 0) {
+                int u = dfsNode[dTop];
+                List<String> outs = succs.getOrDefault(rawSteps.get(u).stepId(), List.of());
+                int ei = dfsEdge[dTop];
+                if (ei < outs.size()) {
+                    dfsEdge[dTop] = ei + 1;
+                    Integer wObj = idxOf.get(outs.get(ei));
+                    if (wObj == null) {
+                        continue;
+                    }
+                    int w = wObj;
+                    if (dfn[w] < 0) {
+                        dfn[w] = low[w] = nextDfn++;
+                        stack[sTop++] = w;
+                        onStack[w] = true;
+                        dTop++;
+                        dfsNode[dTop] = w;
+                        dfsEdge[dTop] = 0;
+                    } else if (onStack[w] && dfn[w] < low[u]) {
+                        low[u] = dfn[w];
+                    }
+                } else {
+                    if (low[u] == dfn[u]) {
+                        int sid = sccCount++;
+                        while (true) {
+                            int w = stack[--sTop];
+                            onStack[w] = false;
+                            sccOf[w] = sid;
+                            if (w == u) {
+                                break;
+                            }
+                        }
+                    }
+                    dTop--;
+                    if (dTop >= 0) {
+                        int p = dfsNode[dTop];
+                        if (low[u] < low[p]) {
+                            low[p] = low[u];
+                        }
+                    }
+                }
             }
         }
-        Map<String, Integer> pos = new HashMap<>(ordered.size() * 2);
-        for (int i = 0; i < ordered.size(); i++) {
-            pos.put(ordered.get(i).stepId(), i);
+        @SuppressWarnings("unchecked")
+        List<Integer>[] membersByScc = new List[sccCount];
+        for (int i = 0; i < n; i++) {
+            int sid = sccOf[i];
+            if (membersByScc[sid] == null) {
+                membersByScc[sid] = new ArrayList<>(2);
+            }
+            membersByScc[sid].add(i);
         }
-        List<PlanStep> acyclic = new ArrayList<>(ordered.size());
-        for (int i = 0; i < ordered.size(); i++) {
-            PlanStep s = ordered.get(i);
+        List<PlanStep> sccOrdered = new ArrayList<>(n);
+        for (int sid = sccCount - 1; sid >= 0; sid--) {
+            List<Integer> mems = membersByScc[sid];
+            if (mems != null) {
+                if (mems.size() > 1) {
+                    mems.sort((a, b) -> {
+                        int pa = stepSccOrderPriority(rawSteps.get(a));
+                        int pb = stepSccOrderPriority(rawSteps.get(b));
+                        if (pa != pb) {
+                            return Integer.compare(pa, pb);
+                        }
+                        return Integer.compare(a, b);
+                    });
+                }
+                for (int u : mems) {
+                    sccOrdered.add(rawSteps.get(u));
+                }
+            }
+        }
+        Map<String, Integer> pos = new HashMap<>(n * 2);
+        for (int i = 0; i < sccOrdered.size(); i++) {
+            pos.put(sccOrdered.get(i).stepId(), i);
+        }
+        List<PlanStep> acyclic = new ArrayList<>(n);
+        for (int i = 0; i < sccOrdered.size(); i++) {
+            PlanStep s = sccOrdered.get(i);
             boolean anyBack = false;
             for (String dep : s.dependsOnStepIds()) {
                 Integer dp = pos.get(dep);
@@ -835,6 +1021,16 @@ public final class ProductionPlanningService implements PlanningService {
             }
         }
         return acyclic;
+    }
+
+    private static int stepSccOrderPriority(PlanStep step) {
+        if (step instanceof AcquireStep) {
+            return 0;
+        }
+        if (step instanceof ProvisionMachineStep) {
+            return 1;
+        }
+        return 2;
     }
 
     private static PlanStep withFilteredDeps(PlanStep step, List<String> cleanDeps) {

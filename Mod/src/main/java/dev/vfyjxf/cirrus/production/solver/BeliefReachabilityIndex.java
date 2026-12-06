@@ -286,9 +286,35 @@ public final class BeliefReachabilityIndex {
         //    when unreachable from Pass 1 AND all their non-self core producers depend on other mobDrop
         //    classes (e.g. mutual string <-> wool cycles, NEVER zombie -> iron_ingot or witch -> glass_bottle).
         boolean[] isMobDropClass = new boolean[classCount];
+        boolean[] primaryWorldTruthClass = new boolean[classCount];
         double[] deferredMobDropCost = new double[classCount];
         Arrays.fill(deferredMobDropCost, Double.POSITIVE_INFINITY);
         boolean anyDeferredMobDrop = false;
+
+        if (hasWorldTruth) {
+            for (Map.Entry<ComponentStackKey, WorldSourceFact> e : worldTruth.worldSources().entrySet()) {
+                WorldSourceKind kind = e.getValue().kind();
+                if (kind == WorldSourceKind.naturalFluid || kind == WorldSourceKind.blockDrop) {
+                    int resId = universe.resourceIdOf(e.getKey());
+                    if (resId >= 0) {
+                        int cid = graph.classIdOfResource(resId);
+                        if (!blockedWorldClass[cid] && !bannedClass[cid]) {
+                            primaryWorldTruthClass[cid] = true;
+                        }
+                    }
+                }
+            }
+        }
+        // Detect orphaned unified-away tag siblings purely from graph structure (ZERO hardcoding):
+        // e.g. Almost Unified deletes recipes for mod-B's iron_gear / plate_aluminum / iron_dust while
+        // keeping it inside #c:gears/iron or #c:plates/aluminum alongside craftable mod-A's unified item.
+        // An orphaned sibling has:
+        //   (1) no eligible core producer, (2) not a primary naturalFluid/blockDrop,
+        //   (3) zero direct singleton consumers, (4) not a machine/catalyst facility, and
+        //   (5) >= 1 pool hub, EVERY one of which already contains a craftable or primary-world sibling.
+        boolean[] orphanedTagSibling = computeOrphanedTagSiblings(
+            graph, tables, hasNonSelfCoreProducer, primaryWorldTruthClass
+        );
 
         if (hasWorldTruth) {
             for (Map.Entry<ComponentStackKey, WorldSourceFact> e : worldTruth.worldSources().entrySet()) {
@@ -309,26 +335,27 @@ public final class BeliefReachabilityIndex {
                 if (kind == WorldSourceKind.naturalFluid || kind == WorldSourceKind.blockDrop) {
                     worldSourceClass[cid] = true;
                     worldAcquisitionCost[cid] = Math.min(worldAcquisitionCost[cid], cost);
-                } else if (!hasNonSelfCoreProducer[cid]) {
-                    // Genuinely uncraftable mob drop, chest artifact, or gameplay item.
+                } else if (!hasNonSelfCoreProducer[cid] && !orphanedTagSibling[cid]) {
+                    // Genuinely uncraftable mob drop, chest artifact, or gameplay item (never an orphaned tag sibling).
                     worldSourceClass[cid] = true;
                     worldAcquisitionCost[cid] = Math.min(worldAcquisitionCost[cid], cost);
-                } else if (kind == WorldSourceKind.mobDrop) {
+                } else if (kind == WorldSourceKind.mobDrop && !orphanedTagSibling[cid]) {
                     if (cost < deferredMobDropCost[cid]) {
                         deferredMobDropCost[cid] = cost;
                         anyDeferredMobDrop = true;
                     }
                 }
-                // Craftable chestLoot / archaeologyOrGameplay is intentionally NEVER admitted:
-                // processed parts (rods, plates, ingots, dusts) must decompose down to raw ores/sieves.
+                // Craftable chestLoot / archaeologyOrGameplay and orphaned unified tag siblings are
+                // intentionally NEVER admitted: processed parts (gears, rods, plates, ingots, dusts)
+                // must decompose cleanly through their craftable sibling down to raw ores/base materials.
             }
-            // Also include strictly zero-producer singleton items (no recipe of any kind produces them
-            // and they are not a multi-member reversible cycle) so uncraftable raw materials / drops
-            // remain obtainable even when runtime LootTable pools are private.
+            // Also include strictly zero-producer singleton items that are NOT orphaned tag siblings
+            // (so uncraftable raw materials / drops / multiblocks stay obtainable when LootTable pools are private).
             for (int cid = 0; cid < classCount; cid++) {
                 if (!blockedWorldClass[cid]
                         && !bannedClass[cid]
                         && !worldSourceClass[cid]
+                        && !orphanedTagSibling[cid]
                         && graph.classOf(cid).memberCount() == 1
                         && graph.producersOfClass(cid).length == 0) {
                     worldSourceClass[cid] = true;
@@ -355,13 +382,14 @@ public final class BeliefReachabilityIndex {
                 );
             }
             // Offline / partial-loot mode: classes with ZERO eligible non-self core/generator/
-            // enabled-wormhole producers are natural pack roots (ores, logs, drops), whereas classes inside
-            // deadlocked closed producer cycles are NOT marked as roots and surface cleanly as SCC blockers.
+            // enabled-wormhole producers (and not orphaned unified tag siblings!) are natural pack roots,
+            // whereas classes inside deadlocked closed producer cycles surface cleanly as SCC blockers.
             boolean[] knuthRoots = model.creationValues().rootClass();
             for (int cid = 0; cid < classCount; cid++) {
                 if (!blockedWorldClass[cid]
                         && !bannedClass[cid]
                         && !worldSourceClass[cid]
+                        && !orphanedTagSibling[cid]
                         && (!hasNonSelfCoreProducer[cid] || knuthRoots[cid])) {
                     worldSourceClass[cid] = true;
                     worldAcquisitionCost[cid] = offlineNaturalRootCost;
@@ -391,8 +419,10 @@ public final class BeliefReachabilityIndex {
             for (int cid = 0; cid < classCount; cid++) {
                 if (!worldSourceClass[cid]
                         && !pass1Reachable[cid]
+                        && !orphanedTagSibling[cid]
                         && Double.isFinite(deferredMobDropCost[cid])
-                        && allNonSelfCoreProducersConsumeMobDrop(cid, isMobDropClass)) {
+                        && allNonSelfCoreProducersConsumeMobDrop(cid, isMobDropClass)
+                        && !allHubsAlreadyReachable(graph, cid, pass1Reachable)) {
                     worldSourceClass[cid] = true;
                     worldAcquisitionCost[cid] = deferredMobDropCost[cid];
                     admittedAnyMobCycle = true;
@@ -853,7 +883,8 @@ public final class BeliefReachabilityIndex {
                 }
                 int[] machs = rMachs[bi];
                 int[][] cats = rChans[bi];
-                boolean machReady = machs.length == 0 || branchHasOwnedMachine(machs);
+                boolean machReady = (br.handCraftable() && machs.length == 0)
+                        || (machs.length > 0 && branchHasOwnedMachine(machs));
                 if (!machReady) {
                     continue;
                 }
@@ -1067,7 +1098,8 @@ public final class BeliefReachabilityIndex {
                     }
                     int[] machs = rMachs[bi];
                     int[][] cats = rChans[bi];
-                    boolean machReady = machs.length == 0 || branchHasOwnedMachine(machs);
+                    boolean machReady = (br.handCraftable() && machs.length == 0)
+                            || (machs.length > 0 && branchHasOwnedMachine(machs));
                     if (!machReady) {
                         continue;
                     }
@@ -1229,7 +1261,8 @@ public final class BeliefReachabilityIndex {
                 }
             }
             if (catsOk) {
-                boolean isFast = chosenFac < 0 || ownedFacilityCount[chosenFac] > 0;
+                boolean isFast = (br.handCraftable() && chosenFac < 0)
+                        || (chosenFac >= 0 && ownedFacilityCount[chosenFac] > 0);
                 fireRecipe(
                     rid, qr, bi, chosenFac, isFast,
                     reachable, witnessRecipe, witnessBranch, witnessFacility,
@@ -1238,6 +1271,71 @@ public final class BeliefReachabilityIndex {
                 return;
             }
         }
+    }
+
+    private static boolean[] computeOrphanedTagSiblings(
+        QuotientGraph graph,
+        ModelReachabilityTables tables,
+        boolean[] hasNonSelfCoreProducer,
+        boolean[] primaryWorldTruthClass
+    ) {
+        int classCount = graph.classCount();
+        boolean[] orphaned = new boolean[classCount];
+        int[][] facToRecs = tables.facilityToRecipes;
+        for (int cid = 0; cid < classCount; cid++) {
+            if (hasNonSelfCoreProducer[cid] || primaryWorldTruthClass[cid]) {
+                continue;
+            }
+            if (graph.directConsumersOfClass(cid).length > 0 || facToRecs[cid].length > 0) {
+                continue;
+            }
+            int[] hubs = graph.hubsContainingClass(cid);
+            if (hubs.length == 0) {
+                continue;
+            }
+            boolean everyHubHasViableSibling = true;
+            for (int hid : hubs) {
+                QuotientPoolHub hub = graph.poolHubOf(hid);
+                boolean found = false;
+                for (int mc : hub.memberClassIdsUnsafe()) {
+                    if (mc != cid && (hasNonSelfCoreProducer[mc] || primaryWorldTruthClass[mc])) {
+                        found = true;
+                        break;
+                    }
+                }
+                if (!found) {
+                    everyHubHasViableSibling = false;
+                    break;
+                }
+            }
+            if (everyHubHasViableSibling) {
+                orphaned[cid] = true;
+            }
+        }
+        return orphaned;
+    }
+
+    private static boolean allHubsAlreadyReachable(QuotientGraph graph, int cid, boolean[] pass1Reachable) {
+        if (graph.directConsumersOfClass(cid).length > 0) {
+            return false;
+        }
+        int[] hubs = graph.hubsContainingClass(cid);
+        if (hubs.length == 0) {
+            return false;
+        }
+        for (int hid : hubs) {
+            boolean anyReachable = false;
+            for (int mc : graph.poolHubOf(hid).memberClassIdsUnsafe()) {
+                if (mc != cid && pass1Reachable[mc]) {
+                    anyReachable = true;
+                    break;
+                }
+            }
+            if (!anyReachable) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private boolean allNonSelfCoreProducersConsumeMobDrop(int targetClass, boolean[] isMobDropClass) {

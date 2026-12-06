@@ -1,11 +1,13 @@
 package dev.vfyjxf.cirrus.production.session;
 
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningBudget;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningContext;
 import dev.vfyjxf.cirrus.api.planning.context.ProgressionState;
+import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.api.planning.human.AnswerPromptFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceScope;
@@ -15,7 +17,9 @@ import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
+import dev.vfyjxf.cirrus.api.planning.model.StockLedger;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
+import dev.vfyjxf.cirrus.api.planning.plan.AcquireStep;
 import dev.vfyjxf.cirrus.api.planning.plan.CraftStep;
 import dev.vfyjxf.cirrus.api.planning.plan.PlanStep;
 import dev.vfyjxf.cirrus.api.planning.plan.ProvisionMachineStep;
@@ -665,5 +669,145 @@ class ProductionPlanningServiceTest {
             reachableFromTarget.size(),
             "Zero floating/disconnected nodes allowed: every step including ProvisionMachineStep must connect to target"
         );
+    }
+
+    @Test
+    void ownedStockTargetStillSurfacesVisibleAcquireStepAndPassesCertificate() {
+        ComponentStackKey rawIron = item("minecraft:raw_iron");
+        ComponentStackKey ironIngot = item("minecraft:iron_ingot");
+
+        RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
+                .worldTruth(
+                    WorldTruthSnapshot.builder()
+                            .worldSource(rawIron, WorldSourceKind.blockDrop, 1.0, false)
+                            .build()
+                )
+                .metadataAvailability(MetadataAvailability.fullRuntime);
+        int idRaw = ub.internResource(rawIron);
+        int idIngot = ub.internResource(ironIngot);
+        Namespace craft = Namespace.ofMc("crafting");
+        ub.addRecipe(
+            craft, Optional.of(ResourceLocation.parse("minecraft:iron_ingot")), new MachineCapabilityId(craft),
+            List.of(), true, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(new ConsumedInputSlot(ub.internSingletonPool(idRaw), 1L, SlotMatchMode.identity, Optional.empty())),
+            List.of(), List.of(), List.of(new ProducedOutputSlot(idIngot, 1L, 1.0f)), 0L, 0L
+        );
+
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(ub.build());
+        ProductionPlanningService service = new ProductionPlanningService(model, new ProductionBeliefStore());
+
+        InventorySnapshot stockWithTarget = new InventorySnapshot(
+            new StockLedger(Map.of(ironIngot, 5L)),
+            StockLedger.empty
+        );
+        PlanningContext ctx = new PlanningContext(
+            stockWithTarget,
+            FacilitySnapshot.empty,
+            (res, amt, prog) -> Optional.empty(),
+            DefaultHumanGuidanceView.empty(),
+            ProgressionState.overworldDefault
+        );
+        PlanningResult res = service.planOnce(
+            new PlanningRequest(
+                List.of(new TargetDemand(ironIngot, 3L)),
+                ctx,
+                PlanningProfile.defaultBalanced(),
+                new PlanningBudget(Duration.ofSeconds(1), Duration.ofSeconds(3), 500, 1000, 3, 5, true, true)
+            )
+        );
+        assertEquals(PlanningStatus.feasible, res.status());
+        var plan = res.paretoPlans().getFirst();
+        assertTrue(plan.certificate().valid(), "Certificate must validate target visibility");
+        assertFalse(plan.steps().isEmpty(), "Plan must not be empty when target is satisfied from stock");
+        assertTrue(
+            plan.steps().stream().anyMatch(
+                s -> s instanceof AcquireStep a
+                        && a.resource().equals(ironIngot)
+                        && a.acquisitionKind() == AcquisitionKind.baseSupply
+                        && a.amount() == 3L
+            ),
+            "100% stock-satisfied target must still surface an explicit baseSupply AcquireStep"
+        );
+    }
+
+    @Test
+    void sccTopologicalOrderingKeepsDownstreamTargetLastAndAvoidsFloatingProvisionStep() {
+        ComponentStackKey raw = item("testmod:raw");
+        ComponentStackKey machine = item("testmod:press");
+        Namespace craft = Namespace.ofMc("crafting");
+        CompiledRecipeKey keyCycleA = new CompiledRecipeKey(craft, Optional.of(ResourceLocation.parse("testmod:cycle_a")), 1L);
+        CompiledRecipeKey keyCycleB = new CompiledRecipeKey(craft, Optional.of(ResourceLocation.parse("testmod:cycle_b")), 2L);
+        CompiledRecipeKey keyTarget = new CompiledRecipeKey(craft, Optional.of(ResourceLocation.parse("testmod:final_target")), 3L);
+
+        // Deliberately put craft_target BEFORE the upstream cycle AND put fac_0 AFTER its consumer craft_b!
+        PlanStep acq = new AcquireStep("acq_0", List.of(), raw, 4L, AcquisitionKind.manualGather, CostVector.zero);
+        PlanStep target = new CraftStep(
+            "craft_target",
+            List.of("craft_b"),
+            keyTarget,
+            1L,
+            Optional.empty(),
+            false,
+            Map.of(),
+            Map.of(),
+            CostVector.zero
+        );
+        PlanStep craftA = new CraftStep(
+            "craft_a",
+            List.of("acq_0", "craft_b"),
+            keyCycleA,
+            1L,
+            Optional.empty(),
+            false,
+            Map.of(),
+            Map.of(),
+            CostVector.zero
+        );
+        PlanStep craftB = new CraftStep(
+            "craft_b",
+            List.of("fac_0"),
+            keyCycleB,
+            1L,
+            Optional.of(MachineEntry.fromKey(machine)),
+            false,
+            Map.of(),
+            Map.of(),
+            CostVector.zero
+        );
+        PlanStep fac = new ProvisionMachineStep(
+            "fac_0",
+            List.of("craft_a"),
+            MachineEntry.fromKey(machine),
+            Optional.empty(),
+            1,
+            true,
+            CostVector.zero
+        );
+
+        List<PlanStep> ordered = ProductionPlanningService.orderPlanStepsTopologically(
+            List.of(acq, target, craftA, craftB, fac)
+        );
+        assertEquals(5, ordered.size());
+        // Downstream final target MUST be last and MUST preserve its upstream dependency on craft_b!
+        PlanStep last = ordered.getLast();
+        assertEquals("craft_target", last.stepId(), "Downstream target step must be ordered strictly after upstream SCC");
+        assertTrue(last.dependsOnStepIds().contains("craft_b"), "Downstream target must never lose its inter-SCC dependency");
+
+        // ProvisionMachineStep inside the SCC must keep at least one outgoing edge (not floating!).
+        boolean facConsumed = ordered.stream().anyMatch(s -> s.dependsOnStepIds().contains("fac_0"));
+        assertTrue(facConsumed, "ProvisionMachineStep inside a residual SCC must precede its consumer (zero floating sinks)");
+
+        // Resulting ordering must be strictly acyclic (all deps appear strictly earlier).
+        Map<String, Integer> pos = new HashMap<>();
+        for (int i = 0; i < ordered.size(); i++) {
+            pos.put(ordered.get(i).stepId(), i);
+        }
+        for (int i = 0; i < ordered.size(); i++) {
+            for (String dep : ordered.get(i).dependsOnStepIds()) {
+                Integer dp = pos.get(dep);
+                assertNotNull(dp);
+                assertTrue(dp < i, "Ordered plan must be strictly acyclic: " + dep + " -> " + ordered.get(i).stepId());
+            }
+        }
     }
 }
