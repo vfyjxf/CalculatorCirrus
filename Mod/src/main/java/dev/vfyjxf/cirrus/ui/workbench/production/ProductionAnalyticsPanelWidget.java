@@ -248,7 +248,8 @@ public final class ProductionAnalyticsPanelWidget extends WidgetGroup<Widget> {
         rows.add(new DisplayRow("Multi-Member Classes / Internal", q.multiMemberClassCount() + " / " + q.internalConversionRecipeCount()));
         rows.add(new DisplayRow("Pools -> Bipartite Hubs", q.rawPoolCount() + " -> " + q.quotientPoolHubCount()));
         rows.add(new DisplayRow("Hidden-Machine Guards Skipped", Integer.toString(q.machineGatedPairsSkipped())));
-        rows.add(new DisplayRow("World Truth / Container Returns", meta.hasWorldTruth() + " / " + meta.hasExplicitContainerReturns()));
+        int truthCount = hub.model().universe().worldTruth().worldSources().size();
+        rows.add(new DisplayRow("World Truth Sources / Complete", truthCount + " / " + meta.hasWorldTruth()));
         rows.add(new DisplayRow("Duration / Energy / Chance Meta", meta.hasDurations() + " / " + meta.hasEnergy() + " / " + meta.hasChances()));
         return rows;
     }

@@ -43,9 +43,10 @@ public final class ProductionRuntimeHost {
     ) {
         Objects.requireNonNull(catalogSnapshot, "catalogSnapshot");
         WorldTruthSnapshot truth = lootTruthExtractor.extract(server);
-        // Runtime LootTable.pools is private in vanilla 1.21, so runtime worldgen extraction enriches
-        // natural pack roots rather than replacing them (completeWorldTruth = false).
-        RecipeUniverse universe = universeAdapter.adapt(catalogSnapshot, truth, false);
+        // When a server is available, RuntimeLootTruthExtractor parses full CONFIGURED_FEATURE,
+        // NOISE_SETTINGS/SurfaceRules, and recursive LootTable pools via NeoForge Access Transformers.
+        boolean completeTruth = server != null && !truth.worldSources().isEmpty();
+        RecipeUniverse universe = universeAdapter.adapt(catalogSnapshot, truth, completeTruth);
         AnalyzedProductionModel model = AnalyzedProductionModel.analyze(universe);
         publishModel(model);
         return model;

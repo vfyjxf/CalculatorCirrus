@@ -76,7 +76,14 @@ public record WorldTruthSnapshot(
             boolean reusableCatalyst
         ) {
             Objects.requireNonNull(resource, "resource");
-            worldSources.put(resource, new WorldSourceFact(resource, kind, objectiveDifficulty, reusableCatalyst));
+            WorldSourceFact candidate = new WorldSourceFact(resource, kind, objectiveDifficulty, reusableCatalyst);
+            worldSources.merge(
+                resource,
+                candidate,
+                (existing, incoming) -> incoming.objectiveDifficulty() < existing.objectiveDifficulty()
+                        ? incoming
+                        : existing
+            );
             return this;
         }
 

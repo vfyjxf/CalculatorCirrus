@@ -391,15 +391,18 @@ public final class CirrusDiagnosticsCommands {
         var q = audit.quotient();
         var t = audit.thermodynamics();
         var w = audit.wormholes();
+        int worldTruthCount = hub.model().universe().worldTruth().worldSources().size();
         source.sendSuccess(
             () -> Component.literal(
                 String.format(
-                    "[Cirrus Production] phase1=%.1fms | res=%d->%d classes | rec=%d->%d | anomalies=%d | salvage=%d | breeders=%d | wormholes=%d | beliefs=%d",
+                    "[Cirrus Production] phase1=%.1fms | res=%d->%d classes | rec=%d->%d | worldTruth=%d (complete=%s) | anomalies=%d | salvage=%d | breeders=%d | wormholes=%d | beliefs=%d",
                     audit.totalAnalysisMicros() / 1_000.0,
                     q.rawResourceCount(),
                     q.quotientClassCount(),
                     q.rawRecipeCount(),
                     q.quotientRecipeCount(),
+                    worldTruthCount,
+                    audit.metadataAvailability().hasWorldTruth(),
                     t.anomalyRecipeCount(),
                     t.salvageRecipeCount(),
                     t.mandatoryBreederSccCount(),
