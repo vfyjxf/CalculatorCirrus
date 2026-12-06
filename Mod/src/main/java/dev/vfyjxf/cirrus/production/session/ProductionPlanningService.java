@@ -166,9 +166,8 @@ public final class ProductionPlanningService implements PlanningService {
     ) {}
 
     private AdaptedSolve solveAndAdapt(PlanningRequest request, ProductionBeliefSnapshot belief) {
+        BeliefReachabilityIndex index = getOrBuildReachability(belief, true);
         ProductionQuery query = buildQuery(request);
-        boolean allowSalvage = query.limits().allowStockOnlySalvage();
-        BeliefReachabilityIndex index = getOrBuildReachability(belief, allowSalvage);
         SolvedFlowResult flow = solver.solve(index, query, backend);
         MaterializedProductionPlan plan = materializer.materialize(model, belief, query, flow);
         if (telemetrySink != null) {

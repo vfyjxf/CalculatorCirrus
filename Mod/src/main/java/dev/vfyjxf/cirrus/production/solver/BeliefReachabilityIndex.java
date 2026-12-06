@@ -4,18 +4,13 @@ import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.production.algebra.AnalyzedProductionModel;
-import dev.vfyjxf.cirrus.production.algebra.ConservationAnomalyAnalyzer.MandatoryBreederScc;
 import dev.vfyjxf.cirrus.production.algebra.QuotientGraph;
 import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientBranch;
-import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientClass;
 import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientInputSlot;
 import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientOutputSlot;
 import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientPoolHub;
 import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientRecipe;
 import dev.vfyjxf.cirrus.production.algebra.RecipeRegime;
-import dev.vfyjxf.cirrus.production.algebra.WormholeSystemDetector;
-import dev.vfyjxf.cirrus.production.algebra.WormholeSystemDetector.CandidateKind;
-import dev.vfyjxf.cirrus.production.algebra.WormholeSystemDetector.CandidateMetrics;
 import dev.vfyjxf.cirrus.production.belief.ProductionBeliefSnapshot;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.CandidatePool;
@@ -24,6 +19,7 @@ import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot;
 import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot.WorldSourceFact;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
 import it.unimi.dsi.fastutil.ints.IntOpenHashSet;
+import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -75,6 +71,7 @@ public final class BeliefReachabilityIndex {
     private final QuotientGraph graph;
     private final RecipeUniverse universe;
     private final ProductionBeliefSnapshot belief;
+    private final ModelReachabilityTables tables;
 
     /** Canonical macro-unit divisor per class: memberLatticeMultipliers[0] * unitDivisor. */
     private final double[] macroLatticeScale;
@@ -97,9 +94,9 @@ public final class BeliefReachabilityIndex {
     /** Maps quotient class ID -> mandatory breeder SCC index, or -1 if none. */
     private final int[] breederSccByClass;
 
-    /** Reachability witnesses under currently enabled beliefs (without unconfirmed wormholes). */
+    /** Reachability witnesses under currently enabled beliefs (steady witness computed lazily). */
     private final ReachabilityWitness transientWitness;
-    private final ReachabilityWitness steadyWitness;
+    private @Nullable ReachabilityWitness steadyWitness;
     private final long reachabilityMicros;
 
     public BeliefReachabilityIndex(
@@ -113,15 +110,11 @@ public final class BeliefReachabilityIndex {
         this.belief = Objects.requireNonNull(belief, "belief");
         long t0 = System.nanoTime();
 
+        this.tables = ModelReachabilityTables.of(model);
         int classCount = graph.classCount();
         int recipeCount = graph.recipeCount();
 
-        this.macroLatticeScale = new double[classCount];
-        for (int cid = 0; cid < classCount; cid++) {
-            QuotientClass qc = graph.classOf(cid);
-            long canonMult = qc.memberLatticeMultipliersUnsafe()[0];
-            this.macroLatticeScale[cid] = Math.max(1.0, (double) canonMult * qc.unitDivisor());
-        }
+        this.macroLatticeScale = tables.macroLatticeScale;
 
         // 1. Project owned stock and facilities onto quotient classes.
         this.ownedStockLattice = new long[classCount];
@@ -179,8 +172,8 @@ public final class BeliefReachabilityIndex {
             }
         }
 
-        // 2. Map wormhole recipes to their detected wormhole identifiers and check enabled status.
-        this.wormholeIdsByRecipe = buildWormholeIndex(model);
+        // 2. Reuse precomputed wormhole index and check enabled status.
+        this.wormholeIdsByRecipe = tables.wormholeIdsByRecipe;
         this.wormholeEnabledRecipe = new boolean[recipeCount];
         Set<String> enabledWh = belief.enabledWormholeIds();
         if (!enabledWh.isEmpty()) {
@@ -194,15 +187,8 @@ public final class BeliefReachabilityIndex {
             }
         }
 
-        // 3. Index mandatory breeder SCCs.
-        this.breederSccByClass = new int[classCount];
-        Arrays.fill(this.breederSccByClass, -1);
-        List<MandatoryBreederScc> breeders = model.conservationAnalysis().mandatoryBreederSccs();
-        for (int bIdx = 0; bIdx < breeders.size(); bIdx++) {
-            for (int cid : breeders.get(bIdx).classIds()) {
-                this.breederSccByClass[cid] = bIdx;
-            }
-        }
+        // 3. Reuse precomputed mandatory breeder SCC index.
+        this.breederSccByClass = tables.breederSccByClass;
 
         // 4. Compute banned classes, hard-pinned producer classes, and world-acquirable sources.
         this.bannedClass = new boolean[classCount];
@@ -376,9 +362,8 @@ public final class BeliefReachabilityIndex {
             }
         }
 
-        // 5. Compute monotone cost-tiered forward reachability witnesses for transient and steady modes.
-        this.transientWitness = computeForwardReachability(true, allowStockOnlySalvage, Set.of());
-        this.steadyWitness = computeForwardReachability(false, false, Set.of());
+        // 5. Compute monotone cost-tiered forward reachability witness for transient mode (steady is lazy).
+        this.transientWitness = computeForwardReachability(true, allowStockOnlySalvage, Set.of(), null);
         this.reachabilityMicros = (System.nanoTime() - t0) / 1_000L;
     }
 
@@ -443,7 +428,7 @@ public final class BeliefReachabilityIndex {
     }
 
     boolean isSteadyReachable(int classId) {
-        return steadyWitness.reachable()[classId];
+        return steadyWitness().reachable()[classId];
     }
 
     ReachabilityWitness transientWitness() {
@@ -451,7 +436,12 @@ public final class BeliefReachabilityIndex {
     }
 
     ReachabilityWitness steadyWitness() {
-        return steadyWitness;
+        ReachabilityWitness w = steadyWitness;
+        if (w == null) {
+            w = computeForwardReachability(false, false, Set.of(), null);
+            steadyWitness = w;
+        }
+        return w;
     }
 
     int breederSccOfClass(int classId) {
@@ -521,7 +511,47 @@ public final class BeliefReachabilityIndex {
         return false;
     }
 
+    boolean isBranchBanned(QuotientRecipe qr, int branchIndex, QuotientBranch branch) {
+        if (!qr.outputs().isEmpty()) {
+            int primaryOut = qr.outputs().getFirst().classId();
+            CompiledRecipeKey explicitKey = explicitPinByClass.get(primaryOut);
+            if (explicitKey != null) {
+                if (!explicitKey.equals(branch.key())) {
+                    return true;
+                }
+            } else
+                if (!hardPinnedRecipeKeys.isEmpty()
+                        && hasPinnedProducerClass[primaryOut]
+                        && !hardPinnedRecipeKeys.contains(branch.key())) {
+                            return true;
+                        }
+        }
+        if (belief.bannedRecipes().contains(branch.key())) {
+            return true;
+        }
+        if (belief.bannedResources().isEmpty()) {
+            return false;
+        }
+        int rid = qr.quotientRecipeId();
+        int[] machs = tables.branchMachineClasses[rid][branchIndex];
+        if (machs.length > 0 && allClassesBanned(machs)) {
+            return true;
+        }
+        for (int[] cg : tables.branchChannelGroups[rid][branchIndex]) {
+            if (cg.length > 0 && allClassesBanned(cg)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     boolean isBranchBanned(QuotientRecipe qr, QuotientBranch branch) {
+        List<QuotientBranch> branches = qr.branches();
+        for (int bi = 0; bi < branches.size(); bi++) {
+            if (branches.get(bi) == branch) {
+                return isBranchBanned(qr, bi, branch);
+            }
+        }
         if (!qr.outputs().isEmpty()) {
             int primaryOut = qr.outputs().getFirst().classId();
             CompiledRecipeKey explicitKey = explicitPinByClass.get(primaryOut);
@@ -655,6 +685,15 @@ public final class BeliefReachabilityIndex {
         boolean allowStockOnlySalvage,
         Set<String> extraEnabledWormholes
     ) {
+        return computeForwardReachability(includeOwnedStock, allowStockOnlySalvage, extraEnabledWormholes, null);
+    }
+
+    ReachabilityWitness computeForwardReachability(
+        boolean includeOwnedStock,
+        boolean allowStockOnlySalvage,
+        Set<String> extraEnabledWormholes,
+        @Nullable IntOpenHashSet extraAssumedSeeds
+    ) {
         int classCount = graph.classCount();
         int recipeCount = graph.recipeCount();
         int hubCount = graph.poolHubCount();
@@ -687,16 +726,26 @@ public final class BeliefReachabilityIndex {
                 fastQueue.add(cid);
             }
         }
+        if (extraAssumedSeeds != null && !extraAssumedSeeds.isEmpty()) {
+            var sIt = extraAssumedSeeds.iterator();
+            while (sIt.hasNext()) {
+                int cid = sIt.nextInt();
+                if (!bannedClass[cid] && !hasPinnedProducerClass[cid] && !reachable[cid]) {
+                    reachable[cid] = true;
+                    fastQueue.add(cid);
+                }
+            }
+        }
 
-        // Precompute per-recipe eligibility and unsatisfied input slot counts.
+        // Precompute per-recipe eligibility and unsatisfied input slot counts using cached topology tables.
         boolean[] recEligible = new boolean[recipeCount];
         int[] unsatisfiedSlots = new int[recipeCount];
         int[] recFreeBranchIdx = new int[recipeCount];
         Arrays.fill(recFreeBranchIdx, -1);
         boolean[] recFired = new boolean[recipeCount];
-
-        // Reverse index: facility class -> recipes whose branch can be unlocked by that facility.
-        Map<Integer, IntArrayList> facilityToRecipes = new HashMap<>(512);
+        int[][][] machTable = tables.branchMachineClasses;
+        int[][][][] chanTable = tables.branchChannelGroups;
+        int[][] facToRecs = tables.facilityToRecipes;
 
         for (int rid = 0; rid < recipeCount; rid++) {
             if (!isRecipeEligible(rid, allowStockOnlySalvage, extraEnabledWormholes)) {
@@ -708,14 +757,19 @@ public final class BeliefReachabilityIndex {
 
             int freeBi = -1;
             List<QuotientBranch> branches = qr.branches();
+            int[][] rMachs = machTable[rid];
+            int[][][] rChans = chanTable[rid];
             for (int bi = 0; bi < branches.size(); bi++) {
                 QuotientBranch br = branches.get(bi);
-                if (isBranchBanned(qr, br)) {
+                if (isBranchBanned(qr, bi, br)) {
                     continue;
                 }
-                int[] machs = machineClassesOf(br);
-                List<int[]> cats = channelClassGroupsOf(br);
+                int[] machs = rMachs[bi];
+                int[][] cats = rChans[bi];
                 boolean machReady = machs.length == 0 || branchHasOwnedMachine(machs);
+                if (!machReady) {
+                    continue;
+                }
                 boolean catsReady = true;
                 for (int[] cg : cats) {
                     if (!branchHasOwnedMachine(cg)) {
@@ -723,19 +777,9 @@ public final class BeliefReachabilityIndex {
                         break;
                     }
                 }
-                if (machReady && catsReady) {
+                if (catsReady) {
                     freeBi = bi;
                     break;
-                }
-                if (!machReady) {
-                    for (int mc : machs) {
-                        facilityToRecipes.computeIfAbsent(mc, k -> new IntArrayList(4)).add(rid);
-                    }
-                }
-                for (int[] cg : cats) {
-                    for (int cc : cg) {
-                        facilityToRecipes.computeIfAbsent(cc, k -> new IntArrayList(4)).add(rid);
-                    }
                 }
             }
             recFreeBranchIdx[rid] = freeBi;
@@ -807,10 +851,9 @@ public final class BeliefReachabilityIndex {
                 }
             }
             // 2. Propagate facility unlocks if cid is a machine/catalyst.
-            IntArrayList facRecs = facilityToRecipes.get(cid);
-            if (facRecs != null) {
-                for (int i = 0; i < facRecs.size(); i++) {
-                    int rid = facRecs.getInt(i);
+            int[] facRecs = facToRecs[cid];
+            if (facRecs.length > 0) {
+                for (int rid : facRecs) {
                     if (!recEligible[rid] || recFired[rid] || unsatisfiedSlots[rid] > 0) {
                         continue;
                     }
@@ -838,10 +881,11 @@ public final class BeliefReachabilityIndex {
         IntArrayList slowQueue,
         boolean[] recFired
     ) {
+        int[][] rMachs = tables.branchMachineClasses[rid];
+        int[][][] rChans = tables.branchChannelGroups[rid];
         int freeBi = recFreeBranchIdx[rid];
         if (freeBi >= 0) {
-            QuotientBranch br = qr.branches().get(freeBi);
-            int ownedFac = findOwnedMachine(machineClassesOf(br));
+            int ownedFac = findOwnedMachine(rMachs[freeBi]);
             fireRecipe(
                 rid, qr, freeBi, ownedFac, true,
                 reachable, witnessRecipe, witnessBranch, witnessFacility,
@@ -852,10 +896,10 @@ public final class BeliefReachabilityIndex {
         List<QuotientBranch> branches = qr.branches();
         for (int bi = 0; bi < branches.size(); bi++) {
             QuotientBranch br = branches.get(bi);
-            if (isBranchBanned(qr, br)) {
+            if (isBranchBanned(qr, bi, br)) {
                 continue;
             }
-            int[] machs = machineClassesOf(br);
+            int[] machs = rMachs[bi];
             int chosenFac = -1;
             if (machs.length > 0) {
                 chosenFac = firstReachable(machs, reachable);
@@ -864,7 +908,7 @@ public final class BeliefReachabilityIndex {
                 }
             }
             boolean catsOk = true;
-            for (int[] cg : channelClassGroupsOf(br)) {
+            for (int[] cg : rChans[bi]) {
                 if (firstReachable(cg, reachable) < 0) {
                     catsOk = false;
                     break;
@@ -909,7 +953,19 @@ public final class BeliefReachabilityIndex {
         boolean transientMode,
         boolean allowStockOnlySalvage
     ) {
-        boolean[] baseReach = transientMode ? transientWitness.reachable() : steadyWitness.reachable();
+        return extractMinimalUnreachableSourceSccs(targetClasses, transientMode, allowStockOnlySalvage, null, Set.of());
+    }
+
+    UnreachableBoundary extractMinimalUnreachableSourceSccs(
+        int[] targetClasses,
+        boolean transientMode,
+        boolean allowStockOnlySalvage,
+        boolean @Nullable [] reachOverride,
+        Set<String> extraEnabledWormholes
+    ) {
+        boolean[] baseReach = reachOverride != null
+                ? reachOverride
+                : (transientMode ? transientWitness.reachable() : steadyWitness().reachable());
 
         // 1. Backward walk from unreachable target classes inside the unreachable subgraph U.
         IntOpenHashSet unreachableSet = new IntOpenHashSet(64);
@@ -933,11 +989,13 @@ public final class BeliefReachabilityIndex {
             IntOpenHashSet preds = predsInU.computeIfAbsent(cid, k -> new IntOpenHashSet(4));
             for (int rid : graph.producersOfClass(cid)) {
                 RecipeRegime reg = model.regimeOf(rid);
-                if (reg == RecipeRegime.wormholeInfrastructure && !wormholeEnabledRecipe[rid]) {
+                if (reg == RecipeRegime.wormholeInfrastructure
+                        && !wormholeEnabledRecipe[rid]
+                        && !matchesAnyWormhole(rid, extraEnabledWormholes)) {
                     unblockingWormholes.addAll(wormholeIdsOfRecipe(rid));
                     continue;
                 }
-                if (!isRecipeEligible(rid, allowStockOnlySalvage, Set.of())) {
+                if (!isRecipeEligible(rid, allowStockOnlySalvage, extraEnabledWormholes)) {
                     continue;
                 }
                 QuotientRecipe qr = graph.recipeOf(rid);
@@ -971,11 +1029,15 @@ public final class BeliefReachabilityIndex {
                 }
                 if (allInputsReachable) {
                     // Inputs are all reachable — the recipe must be blocked by an unreachable machine/catalyst!
-                    for (QuotientBranch br : qr.branches()) {
-                        if (isBranchBanned(qr, br)) {
+                    List<QuotientBranch> branches = qr.branches();
+                    int[][] rMachs = tables.branchMachineClasses[rid];
+                    int[][][] rReuse = tables.branchReusableCatalystGroups[rid];
+                    for (int bi = 0; bi < branches.size(); bi++) {
+                        QuotientBranch br = branches.get(bi);
+                        if (isBranchBanned(qr, bi, br)) {
                             continue;
                         }
-                        int[] machs = machineClassesOf(br);
+                        int[] machs = rMachs[bi];
                         if (machs.length > 0 && !anyReachable(machs, baseReach)) {
                             int mc = firstNonBanned(machs);
                             if (mc >= 0) {
@@ -986,7 +1048,7 @@ public final class BeliefReachabilityIndex {
                                 }
                             }
                         }
-                        for (int[] cg : reusableCatalystGroupsOf(br)) {
+                        for (int[] cg : rReuse[bi]) {
                             if (!anyReachable(cg, baseReach)) {
                                 int cc = firstNonBanned(cg);
                                 if (cc >= 0) {
@@ -1085,8 +1147,9 @@ public final class BeliefReachabilityIndex {
 
     private boolean hasNonBannedBranch(int rid) {
         QuotientRecipe qr = graph.recipeOf(rid);
-        for (QuotientBranch br : qr.branches()) {
-            if (!isBranchBanned(qr, br)) {
+        List<QuotientBranch> branches = qr.branches();
+        for (int bi = 0; bi < branches.size(); bi++) {
+            if (!isBranchBanned(qr, bi, branches.get(bi))) {
                 return true;
             }
         }
@@ -1183,56 +1246,6 @@ public final class BeliefReachabilityIndex {
                 targetQueue.add(oc);
             }
         }
-    }
-
-    private static Map<Integer, List<String>> buildWormholeIndex(AnalyzedProductionModel model) {
-        WormholeSystemDetector.Result whRes = model.wormholeAnalysis();
-        if (whRes.detectedWormholes().isEmpty()) {
-            return Map.of();
-        }
-        QuotientGraph qg = model.quotientGraph();
-        RecipeUniverse u = model.universe();
-        Set<String> detectedSystems = new LinkedHashSet<>();
-        Set<String> detectedNamespaces = new LinkedHashSet<>();
-        for (CandidateMetrics cm : whRes.detectedWormholes()) {
-            if (cm.kind() == CandidateKind.recipeSystem) {
-                detectedSystems.add(cm.identifier());
-            } else if (cm.kind() == CandidateKind.modNamespaceCut && cm.identifier().startsWith("ns:")) {
-                detectedNamespaces.add(cm.identifier().substring(3));
-            }
-        }
-        Map<Integer, List<String>> out = new HashMap<>(512);
-        for (int rid = 0; rid < qg.recipeCount(); rid++) {
-            if (!whRes.isWormholeRecipe(rid)) {
-                continue;
-            }
-            QuotientRecipe qr = qg.recipeOf(rid);
-            List<String> ids = new ArrayList<>(2);
-            for (QuotientBranch br : qr.branches()) {
-                String sysStr = br.systemId().toString();
-                if (detectedSystems.contains(sysStr) && !ids.contains(sysStr)) {
-                    ids.add(sysStr);
-                }
-            }
-            if (!qr.inputs().isEmpty()) {
-                QuotientPoolHub h0 = qg.poolHubOf(qr.inputs().getFirst().hubId());
-                if (h0.size() > 0) {
-                    ComponentStackKey k0 = u.resourceOf(qg.classOf(h0.memberClassIdsUnsafe()[0]).canonicalResourceId());
-                    String ns = k0.location() != null ? k0.location().getNamespace() : "";
-                    if (detectedNamespaces.contains(ns)) {
-                        String whId = "ns:" + ns;
-                        if (!ids.contains(whId)) {
-                            ids.add(whId);
-                        }
-                    }
-                }
-            }
-            if (ids.isEmpty()) {
-                ids.add(qr.primarySystemId().toString());
-            }
-            out.put(rid, List.copyOf(ids));
-        }
-        return out;
     }
 
     private static List<int[]> tarjanSccs(int n, IntArrayList[] adj) {

@@ -216,12 +216,20 @@ public final class UnifiedProductionSolver {
         long phaseAMicros = (System.nanoTime() - tPhaseA) / 1_000L;
 
         // 4. Build initial target-directed RMP space under active beliefs + Phase A support.
-        ReachabilityWitness transWitness = phaseAEnabledWormholes.isEmpty() && assumedTransientClasses.isEmpty()
+        ReachabilityWitness transWitness = !query.hasTransient()
                 ? index.transientWitness()
-                : computeReachabilityWithAssumptions(index, true, allowSalvage, phaseAEnabledWormholes, assumedTransientClasses);
-        ReachabilityWitness steadyWitness = phaseAEnabledWormholes.isEmpty() && assumedSteadyClasses.isEmpty()
-                ? index.steadyWitness()
-                : computeReachabilityWithAssumptions(index, false, false, phaseAEnabledWormholes, assumedSteadyClasses);
+                : (phaseAEnabledWormholes.isEmpty() && assumedTransientClasses.isEmpty()
+                        ? index.transientWitness()
+                        : computeReachabilityWithAssumptions(
+                            index, true, allowSalvage, phaseAEnabledWormholes, assumedTransientClasses
+                        ));
+        ReachabilityWitness steadyWitness = !query.hasSteadyState()
+                ? transWitness
+                : (phaseAEnabledWormholes.isEmpty() && assumedSteadyClasses.isEmpty()
+                        ? index.steadyWitness()
+                        : computeReachabilityWithAssumptions(
+                            index, false, false, phaseAEnabledWormholes, assumedSteadyClasses
+                        ));
 
         ActiveRmpSpace rmp = seedActiveRmp(
             index,
@@ -455,7 +463,7 @@ public final class UnifiedProductionSolver {
         // Iteratively collect minimal unreachable source SCCs (up to 3 waves) so deep craft trees
         // like atm_star uncover true leaf blockers rather than falling back to the target itself.
         ReachabilityWitness transWitness = index.transientWitness();
-        ReachabilityWitness steadyWitness = index.steadyWitness();
+        ReachabilityWitness steadyWitness = query.hasSteadyState() ? index.steadyWitness() : transWitness;
         for (int wave = 0; wave < 3; wave++) {
             boolean anyNew = false;
             if (query.hasTransient() && transientTargetClasses.length > 0) {
@@ -466,11 +474,12 @@ public final class UnifiedProductionSolver {
                     }
                 }
                 if (!stillBlocked.isEmpty()) {
-                    BeliefReachabilityIndex curIdx = wave == 0
-                            ? index
-                            : buildAugmentedIndex(index, allowSalvage, candWormholes, candTransAssume);
-                    UnreachableBoundary b = curIdx.extractMinimalUnreachableSourceSccs(
-                        stillBlocked.toIntArray(), true, allowSalvage
+                    UnreachableBoundary b = index.extractMinimalUnreachableSourceSccs(
+                        stillBlocked.toIntArray(),
+                        true,
+                        allowSalvage,
+                        transWitness.reachable(),
+                        candWormholes
                     );
                     for (MinimalUnreachableScc scc : b.minimalSourceSccs()) {
                         for (int mc : scc.memberClasses()) {
@@ -496,11 +505,12 @@ public final class UnifiedProductionSolver {
                     }
                 }
                 if (!stillBlocked.isEmpty()) {
-                    BeliefReachabilityIndex curIdx = wave == 0
-                            ? index
-                            : buildAugmentedIndex(index, false, candWormholes, candSteadyAssume);
-                    UnreachableBoundary b = curIdx.extractMinimalUnreachableSourceSccs(
-                        stillBlocked.toIntArray(), false, false
+                    UnreachableBoundary b = index.extractMinimalUnreachableSourceSccs(
+                        stillBlocked.toIntArray(),
+                        false,
+                        false,
+                        steadyWitness.reachable(),
+                        candWormholes
                     );
                     for (MinimalUnreachableScc scc : b.minimalSourceSccs()) {
                         for (int mc : scc.memberClasses()) {
@@ -521,12 +531,16 @@ public final class UnifiedProductionSolver {
             if (!anyNew) {
                 break;
             }
-            transWitness = computeReachabilityWithAssumptions(
-                index, true, allowSalvage, candWormholes, candTransAssume
-            );
-            steadyWitness = computeReachabilityWithAssumptions(
-                index, false, false, candWormholes, candSteadyAssume
-            );
+            if (query.hasTransient()) {
+                transWitness = computeReachabilityWithAssumptions(
+                    index, true, allowSalvage, candWormholes, candTransAssume
+                );
+            }
+            if (query.hasSteadyState()) {
+                steadyWitness = computeReachabilityWithAssumptions(
+                    index, false, false, candWormholes, candSteadyAssume
+                );
+            }
         }
 
         // In coupled bootstrap + steady mode, any steady-state assumption must also be available to the
@@ -558,12 +572,16 @@ public final class UnifiedProductionSolver {
             }
         }
         if (addedFallback) {
-            transWitness = computeReachabilityWithAssumptions(
-                index, true, allowSalvage, candWormholes, candTransAssume
-            );
-            steadyWitness = computeReachabilityWithAssumptions(
-                index, false, false, candWormholes, candSteadyAssume
-            );
+            if (query.hasTransient()) {
+                transWitness = computeReachabilityWithAssumptions(
+                    index, true, allowSalvage, candWormholes, candTransAssume
+                );
+            }
+            if (query.hasSteadyState()) {
+                steadyWitness = computeReachabilityWithAssumptions(
+                    index, false, false, candWormholes, candSteadyAssume
+                );
+            }
         }
 
         ActiveRmpSpace rmp = seedActiveRmp(
@@ -893,28 +911,6 @@ public final class UnifiedProductionSolver {
         );
     }
 
-    private BeliefReachabilityIndex buildAugmentedIndex(
-        BeliefReachabilityIndex index,
-        boolean allowSalvage,
-        Set<String> extraWormholes,
-        IntOpenHashSet extraAssumedSeeds
-    ) {
-        ProductionBeliefSnapshot.Builder aug = index.belief().toBuilder();
-        QuotientGraph graph = index.graph();
-        RecipeUniverse universe = graph.universe();
-        var it = extraAssumedSeeds.iterator();
-        while (it.hasNext()) {
-            int cid = it.nextInt();
-            if (!index.isClassBanned(cid) && !index.hasPinnedProducer(cid)) {
-                aug.confirmWorldSource(universe.resourceOf(graph.classOf(cid).canonicalResourceId()));
-            }
-        }
-        for (String wh : extraWormholes) {
-            aug.enableWormhole(wh);
-        }
-        return new BeliefReachabilityIndex(index.model(), aug.build(), allowSalvage);
-    }
-
     /**
      * Collects classes produced by 1-2 hop disassembly recipes consuming a target class as a singleton
      * input (e.g. {@code target -> shard -> target}) so Phase A never short-circuits real craft trees
@@ -969,13 +965,12 @@ public final class UnifiedProductionSolver {
         Set<String> extraWormholes,
         IntOpenHashSet extraAssumedSeeds
     ) {
-        if (extraAssumedSeeds.isEmpty()) {
-            return index.computeForwardReachability(includeStock, allowSalvage, extraWormholes);
-        }
-        BeliefReachabilityIndex temp = buildAugmentedIndex(index, allowSalvage, extraWormholes, extraAssumedSeeds);
-        return includeStock
-                ? temp.computeForwardReachability(true, allowSalvage, extraWormholes)
-                : temp.computeForwardReachability(false, false, extraWormholes);
+        return index.computeForwardReachability(
+            includeStock,
+            allowSalvage,
+            extraWormholes,
+            extraAssumedSeeds.isEmpty() ? null : extraAssumedSeeds
+        );
     }
 
     private static final class ActiveRmpSpace {
