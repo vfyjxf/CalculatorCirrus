@@ -5,6 +5,7 @@ import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
 import dev.vfyjxf.cirrus.api.content.render.RenderPass;
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
@@ -80,6 +81,10 @@ public final class DagRenderBatch {
 
     public void addStack(@Nullable ContentStack<?, ?> stack, int x, int y, int size, RenderOptions options) {
         batch.submitStack(stack, x, y, size, size, options);
+    }
+
+    public void addRecipeContent(@Nullable RecipeContent content, int x, int y, int size, RenderOptions options) {
+        batch.submitRecipeContent(content, x, y, size, size, options);
     }
 
     public void addMachine(@Nullable MachineEntry machine, int x, int y, int size) {

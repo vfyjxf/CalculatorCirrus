@@ -2,6 +2,10 @@ package dev.vfyjxf.cirrus.ui.workbench.paint;
 
 import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
 import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentation;
+import dev.vfyjxf.cirrus.api.content.ui.DisplaySurface;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationSide;
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentKind;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
@@ -17,6 +21,7 @@ import dev.vfyjxf.cirrus.internal.integration.jei.JeiPlanBookmarkBridge;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
 import dev.vfyjxf.cirrus.ui.widget.calculator.calc.RecipeContentSlotWidget;
+import dev.vfyjxf.cirrus.ui.widget.common.ContentPresentationRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
@@ -68,23 +73,44 @@ public final class RecipeDisplayRenderer {
         @Nullable SlotOverlayDecorator overlayDecorator
     ) {
         OreUiPaint.slot(canvas, x, y, slotSize, palette);
-        if (slot.isEmpty()) {
-            return;
-        }
         RecipeContent content = slot.content();
-        if (content == null || content.isEmpty()) {
+        if (content == null || content == RecipeContent.empty()) {
             return;
         }
         int iconSize = Math.max(8, slotSize - 2);
         int pad = Math.max(1, (slotSize - iconSize) / 2);
         int visualIndex = slot.currentVisualIndex(nowMs);
-        renderBaseContentAt(canvas, content, visualIndex, x + pad, y + pad, iconSize, iconSize, partialTicks);
+        PresentationSide side = slot.role() == RecipeDisplaySlot.SlotRole.output
+                ? PresentationSide.output
+                : PresentationSide.input;
+        boolean catalyst = slot.role() == RecipeDisplaySlot.SlotRole.catalyst;
+        PresentationContext ctx = PresentationContext.of(
+            DisplaySurface.recipePreview,
+            side,
+            catalyst,
+            slot.amount(),
+            content.chance()
+        );
+        ContentPresentation presentation = ContentPresentationRenderer.renderOnCanvas(
+            canvas,
+            content,
+            visualIndex,
+            x + pad,
+            y + pad,
+            iconSize,
+            iconSize,
+            ctx,
+            false,
+            partialTicks
+        );
 
-        // Single unified Scheme 6 count badge (never double-drawn!)
-        ContentStack<?, ?> activeForAmount = RecipeContentSlotWidget.previewStack(content, visualIndex);
-        boolean isFluidSlot = WorkbenchFormatters.isFluid(activeForAmount);
-        if (slot.amount() > 1L || (isFluidSlot && slot.amount() > 0L)) {
-            OreUiSlotAmount.drawInSlot(canvas, activeForAmount, x, y, slotSize, slot.amount(), palette);
+        // Single unified Scheme 6 count badge (never double-drawn, skipped when overlays manage amount!)
+        if (!presentation.managesAmountOverlay()) {
+            ContentStack<?, ?> activeForAmount = RecipeContentSlotWidget.previewStack(content, visualIndex);
+            boolean isFluidSlot = WorkbenchFormatters.isFluid(activeForAmount);
+            if (slot.amount() > 1L || (isFluidSlot && slot.amount() > 0L)) {
+                OreUiSlotAmount.drawInSlot(canvas, activeForAmount, x, y, slotSize, slot.amount(), palette);
+            }
         }
 
         if (overlayDecorator != null) {

@@ -11,6 +11,7 @@ import dev.vfyjxf.cirrus.api.content.type.TagType;
 import dev.vfyjxf.cirrus.api.content.type.VariantType;
 import dev.vfyjxf.cirrus.api.content.ui.ContentPresentation;
 import dev.vfyjxf.cirrus.api.content.ui.ContentPresentationRegistry;
+import dev.vfyjxf.cirrus.api.content.ui.DisplaySurface;
 import dev.vfyjxf.cirrus.api.content.ui.LayoutSpec;
 import dev.vfyjxf.cirrus.api.content.ui.PlacementZone;
 import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
@@ -40,6 +41,8 @@ import dev.vfyjxf.cirrus.recipe.content.RecipeContentRendererRegistryBuilder;
 import dev.vfyjxf.cirrus.recipe.content.RecipeContentRendererTestBootstrap;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionRecipePreviewLayout;
 import dev.vfyjxf.cirrus.ui.process.ProcessNode.MaterialSlot;
+import dev.vfyjxf.cirrus.ui.widget.calculator.calc.RecipeContentSlotsWidget;
+import dev.vfyjxf.cirrus.ui.widget.common.ContentPresentationRenderer;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.TooltipEntry;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -345,6 +348,34 @@ class RecipeContentPresentationArchitectureTest {
         PresentationContext inCtx = PresentationContext.preview(PresentationSide.input, false, 1L, 0.25d);
         ContentPresentation inPres = registry.resolve(item, inCtx);
         assertFalse(inPres.hasOverlays());
+    }
+
+    @Test
+    void slotsWidgetAndResourceRendererApplyPresentationOverlaysUniformly() {
+        var iron = OfflineContentTypes.item("minecraft:iron_ingot").stack();
+        var copper = OfflineContentTypes.item("minecraft:copper_ingot").stack();
+        var hammer = OfflineContentTypes.item("minecraft:iron_pickaxe").stack();
+
+        InputContent multiInput = InputContent.fromStackList(List.of(iron, copper), 2L, 1.0f);
+        InputContent durability = DurabilityContent.from(InputContent.fromStack(hammer), 4, 1L, 1.0f);
+
+        PresentationContext dagCtx = PresentationContext.of(DisplaySurface.dagCard, PresentationSide.input, false, 2L, 1.0d);
+        ContentPresentation multiPres = ContentPresentationRenderer
+                .resolveForResource(OfflineContentTypes.item("minecraft:iron_ingot"), iron, multiInput, dagCtx)
+                .presentation();
+        assertTrue(multiPres.hasOverlays());
+
+        ContentPresentation durPres = ContentPresentationRenderer
+                .resolveForResource(OfflineContentTypes.item("minecraft:iron_pickaxe"), hammer, durability, dagCtx)
+                .presentation();
+        assertTrue(durPres.hasOverlays());
+        assertTrue(durPres.managesAmountOverlay());
+
+        // RecipeContentSlotsWidget submits presentation overlays into batch with zero ToolUsageContent hardcode.
+        ContentRenderBatch slotsBatch = ContentRenderBatch.create();
+        RecipeContentSlotsWidget.submitContents(slotsBatch, List.of(durability, multiInput), 0, 0, 2, 1, true);
+        assertFalse(slotsBatch.isEmpty());
+        assertTrue(slotsBatch.textCount() >= 2, "batch should contain both durability -4 and multi-candidate badge");
     }
 
     private static void assertTooltipContains(@Nullable Tooltip tooltip, String expected) {

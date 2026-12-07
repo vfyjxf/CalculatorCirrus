@@ -1,5 +1,15 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
+import dev.vfyjxf.cirrus.api.content.ContentApi;
+import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
+import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
+import dev.vfyjxf.cirrus.api.content.type.ContentType;
+import dev.vfyjxf.cirrus.api.content.type.TagType;
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentation;
+import dev.vfyjxf.cirrus.api.content.ui.DisplaySurface;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationGroups;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationSide;
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
@@ -22,12 +32,22 @@ import dev.vfyjxf.cirrus.api.planning.plan.PlanStep;
 import dev.vfyjxf.cirrus.api.planning.plan.ProvisionMachineStep;
 import dev.vfyjxf.cirrus.api.planning.plan.SetupLineStep;
 import dev.vfyjxf.cirrus.api.planning.plan.SlotBinding;
+import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
+import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
+import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
+import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
+import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionSlot;
+import dev.vfyjxf.cirrus.api.recipe.projection.RecipeProjection;
+import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.CirrusThemeIcons;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
+import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
+import dev.vfyjxf.cirrus.ui.widget.common.ContentPresentationRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeButtons;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
@@ -49,6 +69,7 @@ import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
+import net.minecraft.tags.TagKey;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -57,6 +78,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 
 /**
  * Draws the seven plan-step card anatomies at the three semantic zoom levels.
@@ -174,7 +197,23 @@ public final class StepNodeCardRenderer {
         record ContextTag(ProjectionContextEntry entry) implements CardSubRegion {}
     }
 
-    public record InputAmount(ComponentStackKey resource, long amount) {}
+    public record InputAmount(
+        ComponentStackKey resource,
+        long amount,
+        @Nullable RecipeContent sourceContent,
+        boolean catalyst
+    ) {
+        public InputAmount(ComponentStackKey resource, long amount) {
+            this(resource, amount, null, false);
+        }
+
+        public InputAmount(ComponentStackKey resource, long amount, @Nullable RecipeContent sourceContent) {
+            this(resource, amount, sourceContent, false);
+        }
+    }
+
+    private static final int maxProjectionCacheSize = 2048;
+    private static final ConcurrentHashMap<CompiledRecipeKey, Optional<RecipeProjection>> projectionCache = new ConcurrentHashMap<>();
 
     public record ProjectionContextEntry(String label, String value) {}
 
@@ -699,17 +738,28 @@ public final class StepNodeCardRenderer {
                             } else if (!compatibleMachines.isEmpty()) {
                                 machine = compatibleMachines.get(0);
                             }
-                    collectInputs(craft.slotBindings(), recipe.inputs(), batches, inputs, inputAmounts);
+                    RecipeProjection originalProjection = resolveOriginalProjection(craft.recipeKey());
+                    collectInputs(
+                        craft.slotBindings(),
+                        recipe.inputs(),
+                        originalProjection,
+                        batches,
+                        inputs,
+                        inputAmounts
+                    );
                     collectRecipeValues(recipe.recipeValues(), batches, recipeValues);
-                    collectOutputs(recipe.outputs(), batches, outputs, outputAmounts);
+                    collectOutputs(recipe.outputs(), originalProjection, batches, outputs, outputAmounts);
                     if (!recipe.outputs().isEmpty()) {
                         outputAmount = safeMul(recipe.outputs().get(0).amountPerBatch(), Math.max(1L, batches));
                     }
-                    for (CatalystSlot slot : recipe.catalysts()) {
-                        if (!slot.candidates().isEmpty() && !catalysts.contains(slot.candidates().get(0))) {
-                            catalysts.add(slot.candidates().get(0));
-                        }
-                    }
+                    collectCatalysts(
+                        craft.catalystBindings(),
+                        recipe.catalysts(),
+                        originalProjection,
+                        inputs,
+                        inputAmounts,
+                        catalysts
+                    );
                 } else {
                     machine = plannedMachine;
                     if (machine != null) {
@@ -723,9 +773,17 @@ public final class StepNodeCardRenderer {
                 CompiledRecipe recipe = recipeOf(graph, convert.conversionRecipeKey());
                 if (recipe != null) {
                     advisory = recipe.advisory();
-                    collectInputs(convert.slotBindings(), recipe.inputs(), batches, inputs, inputAmounts);
+                    RecipeProjection originalProjection = resolveOriginalProjection(convert.conversionRecipeKey());
+                    collectInputs(
+                        convert.slotBindings(),
+                        recipe.inputs(),
+                        originalProjection,
+                        batches,
+                        inputs,
+                        inputAmounts
+                    );
                     collectRecipeValues(recipe.recipeValues(), batches, recipeValues);
-                    collectOutputs(recipe.outputs(), batches, outputs, outputAmounts);
+                    collectOutputs(recipe.outputs(), originalProjection, batches, outputs, outputAmounts);
                     if (!recipe.outputs().isEmpty()) {
                         outputAmount = safeMul(recipe.outputs().get(0).amountPerBatch(), Math.max(1L, batches));
                     }
@@ -857,24 +915,35 @@ public final class StepNodeCardRenderer {
 
     private static void collectOutputs(
         List<OutputSlot> slots,
+        @Nullable RecipeProjection originalProjection,
         long batches,
         List<ComponentStackKey> outputs,
         List<InputAmount> outputAmounts
     ) {
         long safeBatches = Math.max(1L, batches);
-        for (OutputSlot slot : slots) {
+        for (int i = 0; i < slots.size(); i++) {
+            OutputSlot slot = slots.get(i);
             ComponentStackKey res = slot.resource();
             if (res == null) {
                 continue;
             }
             long total = safeMul(slot.amountPerBatch(), safeBatches);
+            RecipeContent sourceContent = matchOriginalOutput(originalProjection, i, res, total);
             int existing = outputs.indexOf(res);
             if (existing < 0) {
                 outputs.add(res);
-                outputAmounts.add(new InputAmount(res, total));
+                outputAmounts.add(new InputAmount(res, total, sourceContent, false));
             } else {
                 InputAmount prev = outputAmounts.get(existing);
-                outputAmounts.set(existing, new InputAmount(res, safeAdd(prev.amount(), total)));
+                outputAmounts.set(
+                    existing,
+                    new InputAmount(
+                        res,
+                        safeAdd(prev.amount(), total),
+                        prev.sourceContent() != null ? prev.sourceContent() : sourceContent,
+                        false
+                    )
+                );
             }
         }
     }
@@ -882,6 +951,7 @@ public final class StepNodeCardRenderer {
     private static void collectInputs(
         Map<Integer, SlotBinding> bindings,
         List<InputSlot> slots,
+        @Nullable RecipeProjection originalProjection,
         long batches,
         List<ComponentStackKey> inputs,
         List<InputAmount> inputAmounts
@@ -893,14 +963,206 @@ public final class StepNodeCardRenderer {
                 continue;
             }
             long total = safeMul(slot.amountPerBatch(), safeBatches);
+            RecipeContent sourceContent = resolveSlotSourceContent(originalProjection, slot, chosen, total);
             int existing = inputs.indexOf(chosen);
             if (existing < 0) {
                 inputs.add(chosen);
-                inputAmounts.add(new InputAmount(chosen, total));
+                inputAmounts.add(new InputAmount(chosen, total, sourceContent, false));
             } else {
                 InputAmount prev = inputAmounts.get(existing);
-                inputAmounts.set(existing, new InputAmount(chosen, safeAdd(prev.amount(), total)));
+                outputOrMergeInput(inputAmounts, existing, chosen, prev, total, sourceContent);
             }
+        }
+    }
+
+    private static void outputOrMergeInput(
+        List<InputAmount> inputAmounts,
+        int existing,
+        ComponentStackKey chosen,
+        InputAmount prev,
+        long delta,
+        @Nullable RecipeContent sourceContent
+    ) {
+        long mergedAmount = safeAdd(prev.amount(), delta);
+        RecipeContent mergedContent = prev.sourceContent() != null ? prev.sourceContent() : sourceContent;
+        if (mergedContent != null && mergedContent.notEmpty() && mergedAmount > 0L) {
+            mergedContent = mergedContent.copyWithAmount(mergedAmount);
+        }
+        inputAmounts.set(existing, new InputAmount(chosen, mergedAmount, mergedContent, prev.catalyst()));
+    }
+
+    private static void collectCatalysts(
+        Map<Integer, ComponentStackKey> catalystBindings,
+        List<CatalystSlot> catalystSlots,
+        @Nullable RecipeProjection originalProjection,
+        List<ComponentStackKey> inputs,
+        List<InputAmount> inputAmounts,
+        List<ComponentStackKey> catalysts
+    ) {
+        for (CatalystSlot slot : catalystSlots) {
+            ComponentStackKey chosen = catalystBindings.get(slot.slotIndex());
+            if (chosen == null && !slot.candidates().isEmpty()) {
+                chosen = slot.candidates().get(0);
+            }
+            if (chosen == null) {
+                continue;
+            }
+            if (!catalysts.contains(chosen)) {
+                catalysts.add(chosen);
+            }
+            RecipeContent sourceContent = resolveCatalystSourceContent(originalProjection, slot, chosen);
+            if (sourceContent != null && !inputs.contains(chosen)) {
+                inputs.add(chosen);
+                inputAmounts.add(new InputAmount(chosen, 1L, sourceContent, true));
+            }
+        }
+    }
+
+    private static @Nullable RecipeProjection resolveOriginalProjection(@Nullable CompiledRecipeKey key) {
+        if (key == null) {
+            return null;
+        }
+        Optional<RecipeProjection> cached = projectionCache.get(key);
+        if (cached != null) {
+            return cached.orElse(null);
+        }
+        RecipeProjection resolved = null;
+        try {
+            Optional<RecipeEntry<?>> entry = CirrusPlanningRuntime.shared().flatMap(rt -> rt.resolveRecipeEntry(key));
+            if (entry.isPresent()) {
+                resolved = entry.get().resolve();
+            }
+        } catch (RuntimeException | LinkageError ignored) {
+            return null;
+        }
+        if (projectionCache.size() < maxProjectionCacheSize) {
+            projectionCache.putIfAbsent(key, Optional.ofNullable(resolved));
+        }
+        return resolved;
+    }
+
+    private static @Nullable RecipeContent resolveSlotSourceContent(
+        @Nullable RecipeProjection projection,
+        InputSlot slot,
+        ComponentStackKey chosen,
+        long totalAmount
+    ) {
+        ContentStack<?, ?> chosenStack = CoPilotPaint.stackOf(chosen, Math.max(1L, totalAmount));
+        if (projection != null && !projection.inputs().isEmpty()) {
+            var projInputs = projection.inputs();
+            if (slot.slotIndex() >= 0 && slot.slotIndex() < projInputs.size()) {
+                InputContent direct = projInputs.get(slot.slotIndex()).content();
+                if (direct != null
+                        && direct != RecipeContent.empty()
+                        && (chosenStack == null || chosenStack.isEmpty() || direct.satisfy(chosenStack))) {
+                    return direct.copyWithAmount(Math.max(1L, totalAmount));
+                }
+            }
+            if (chosenStack != null && chosenStack.notEmpty()) {
+                for (ProjectionSlot<InputContent> projSlot : projInputs) {
+                    InputContent candidate = projSlot.content();
+                    if (candidate != null && candidate != RecipeContent.empty() && candidate.satisfy(chosenStack)) {
+                        return candidate.copyWithAmount(Math.max(1L, totalAmount));
+                    }
+                }
+            }
+        }
+        if (slot.tagKey().isPresent()) {
+            RecipeContent tagContent = synthesizeTagContent(slot.tagKey().get(), chosen, totalAmount);
+            if (tagContent != null) {
+                return tagContent;
+            }
+        }
+        if (slot.candidates().size() > 1) {
+            List<ContentStack<?, ?>> stacks = new ArrayList<>(slot.candidates().size());
+            for (ComponentStackKey candidate : slot.candidates()) {
+                ContentStack<?, ?> stack = CoPilotPaint.stackOf(candidate, 1L);
+                if (stack != null && stack.notEmpty()) {
+                    stacks.add(stack);
+                }
+            }
+            if (stacks.size() > 1) {
+                return InputContent.fromStackList(stacks, Math.max(1L, totalAmount), RecipeContent.MAX_CHANCE);
+            }
+        }
+        return null;
+    }
+
+    private static @Nullable RecipeContent resolveCatalystSourceContent(
+        @Nullable RecipeProjection projection,
+        CatalystSlot slot,
+        ComponentStackKey chosen
+    ) {
+        ContentStack<?, ?> chosenStack = CoPilotPaint.stackOf(chosen, 1L);
+        if (projection != null && !projection.inputs().isEmpty() && chosenStack != null && chosenStack.notEmpty()) {
+            for (ProjectionSlot<InputContent> projSlot : projection.inputs()) {
+                InputContent candidate = projSlot.content();
+                if (candidate != null && candidate != RecipeContent.empty() && candidate.satisfy(chosenStack)) {
+                    if (candidate.notConsumed() || candidate instanceof DurabilityContent || slot.durabilityCostPerBatch() > 0) {
+                        return candidate;
+                    }
+                }
+            }
+        }
+        if (slot.durabilityCostPerBatch() > 0 && chosenStack != null && chosenStack.notEmpty()) {
+            InputContent base = InputContent.fromStack(chosenStack);
+            InputContent durability = DurabilityContent.from(base, slot.durabilityCostPerBatch(), 1L, RecipeContent.MAX_CHANCE);
+            if (durability != RecipeContent.empty()) {
+                return durability;
+            }
+        }
+        return null;
+    }
+
+    private static @Nullable RecipeContent matchOriginalOutput(
+        @Nullable RecipeProjection projection,
+        int index,
+        ComponentStackKey res,
+        long totalAmount
+    ) {
+        if (projection == null || projection.outputs().isEmpty()) {
+            return null;
+        }
+        ContentStack<?, ?> stack = CoPilotPaint.stackOf(res, Math.max(1L, totalAmount));
+        var projOutputs = projection.outputs();
+        if (index >= 0 && index < projOutputs.size()) {
+            OutputContent direct = projOutputs.get(index).content();
+            if (direct != null
+                    && direct != RecipeContent.empty()
+                    && (stack == null || stack.isEmpty() || direct.satisfy(stack))) {
+                return direct.copyWithAmount(Math.max(1L, totalAmount));
+            }
+        }
+        if (stack != null && stack.notEmpty()) {
+            for (ProjectionSlot<OutputContent> projSlot : projOutputs) {
+                OutputContent candidate = projSlot.content();
+                if (candidate != null && candidate != RecipeContent.empty() && candidate.satisfy(stack)) {
+                    return candidate.copyWithAmount(Math.max(1L, totalAmount));
+                }
+            }
+        }
+        return null;
+    }
+
+    @SuppressWarnings({"rawtypes", "unchecked"})
+    private static @Nullable RecipeContent synthesizeTagContent(
+        TagKey<?> tagKey,
+        ComponentStackKey chosen,
+        long amount
+    ) {
+        try {
+            ContentApi api = ContentApi.instance();
+            if (!api.hasContentType(chosen.contentTypeId())) {
+                return null;
+            }
+            ContentType contentType = api.getContentType(chosen.contentTypeId());
+            if (!api.hasTagType(contentType)) {
+                return null;
+            }
+            TagType tagType = api.getTagType(contentType);
+            return InputContent.fromTag(tagType, (TagKey) tagKey, Math.max(1L, amount));
+        } catch (RuntimeException | LinkageError ignored) {
+            return null;
         }
     }
 
@@ -2649,6 +2911,7 @@ public final class StepNodeCardRenderer {
         drawAdaptiveSlotGrid(
             canvas,
             inList,
+            PresentationSide.input,
             resolver,
             palette,
             innerLeft,
@@ -2663,6 +2926,7 @@ public final class StepNodeCardRenderer {
         drawAdaptiveSlotGrid(
             canvas,
             outList,
+            PresentationSide.output,
             resolver,
             palette,
             rightWellX,
@@ -2790,6 +3054,7 @@ public final class StepNodeCardRenderer {
     private static void drawAdaptiveSlotGrid(
         SceneCanvas canvas,
         List<InputAmount> entries,
+        PresentationSide side,
         @Nullable PlanVisualResolver resolver,
         CirrusPalette palette,
         int x,
@@ -2853,8 +3118,7 @@ public final class StepNodeCardRenderer {
                         ? innerX + Math.max(0, (contentW - cellDim) / 2)
                         : innerX + col * step;
                 InputAmount item = entries.get(i);
-                drawResource(canvas, item.resource(), resolver, palette, sx + 1, sy + 1, cellDim - 2);
-                emitSlotAmount(canvas, sx, sy, cellDim, item.resource(), item.amount(), palette);
+                drawInputAmountSlot(canvas, item, side, resolver, palette, sx, sy, cellDim);
             }
             if (hasStraddling) {
                 activeBatch.withDeferredClip(innerX, innerY, contentW, innerH, () -> {
@@ -2872,8 +3136,7 @@ public final class StepNodeCardRenderer {
                                 ? innerX + Math.max(0, (contentW - cellDim) / 2)
                                 : innerX + col * step;
                         InputAmount item = entries.get(i);
-                        drawResource(canvas, item.resource(), resolver, palette, sx + 1, sy + 1, cellDim - 2);
-                        emitSlotAmount(canvas, sx, sy, cellDim, item.resource(), item.amount(), palette);
+                        drawInputAmountSlot(canvas, item, side, resolver, palette, sx, sy, cellDim);
                     }
                 });
             }
@@ -2909,8 +3172,7 @@ public final class StepNodeCardRenderer {
                     sx = innerX + col * step;
                 }
                 InputAmount item = entries.get(i);
-                drawResource(canvas, item.resource(), resolver, palette, sx + 1, sy + 1, cellDim - 2);
-                emitSlotAmount(canvas, sx, sy, cellDim, item.resource(), item.amount(), palette);
+                drawInputAmountSlot(canvas, item, side, resolver, palette, sx, sy, cellDim);
             }
         };
 
@@ -3226,8 +3488,7 @@ public final class StepNodeCardRenderer {
         for (int index = 0; index < shown; index++) {
             InputAmount entry = inputs.get(index);
             drawSlot(canvas, palette, cursor, slotY, slotDim, fade);
-            drawResource(canvas, entry.resource(), resolver, palette, cursor + 1, slotY + 1, slotDim - 2);
-            emitSlotAmount(canvas, cursor, slotY, slotDim, entry.resource(), entry.amount(), palette);
+            drawInputAmountSlot(canvas, entry, PresentationSide.input, resolver, palette, cursor, slotY, slotDim);
             cursor += step;
         }
         if (overflow) {
@@ -3668,8 +3929,7 @@ public final class StepNodeCardRenderer {
                 int c = i % lay.cols();
                 int sx = lay.startX() + c * lay.step();
                 InputAmount item = entries.get(i);
-                drawResource(canvas, item.resource(), resolver, palette, sx + 1, sy + 1, lay.cell() - 2);
-                emitSlotAmount(canvas, sx, sy, lay.cell(), item.resource(), item.amount(), palette);
+                drawInputAmountSlot(canvas, item, PresentationSide.neutral, resolver, palette, sx, sy, lay.cell());
             }
             if (hasStraddling) {
                 activeBatch.withDeferredClip(lay.innerX(), lay.innerY(), lay.contentW(), lay.innerH(), () -> {
@@ -3685,8 +3945,7 @@ public final class StepNodeCardRenderer {
                         int c = i % lay.cols();
                         int sx = lay.startX() + c * lay.step();
                         InputAmount item = entries.get(i);
-                        drawResource(canvas, item.resource(), resolver, palette, sx + 1, sy + 1, lay.cell() - 2);
-                        emitSlotAmount(canvas, sx, sy, lay.cell(), item.resource(), item.amount(), palette);
+                        drawInputAmountSlot(canvas, item, PresentationSide.neutral, resolver, palette, sx, sy, lay.cell());
                     }
                 });
             }
@@ -3717,8 +3976,7 @@ public final class StepNodeCardRenderer {
                     continue;
                 }
                 InputAmount item = entries.get(i);
-                drawResource(canvas, item.resource(), resolver, palette, sx + 1, sy + 1, lay.cell() - 2);
-                emitSlotAmount(canvas, sx, sy, lay.cell(), item.resource(), item.amount(), palette);
+                drawInputAmountSlot(canvas, item, PresentationSide.neutral, resolver, palette, sx, sy, lay.cell());
             }
         };
 
@@ -4253,6 +4511,34 @@ public final class StepNodeCardRenderer {
         }
     }
 
+    private static void drawInputAmountSlot(
+        SceneCanvas canvas,
+        InputAmount item,
+        PresentationSide side,
+        @Nullable PlanVisualResolver resolver,
+        CirrusPalette palette,
+        int slotX,
+        int slotY,
+        int slotDim
+    ) {
+        ContentPresentation presentation = drawPresentedResource(
+            canvas,
+            item.resource(),
+            item.sourceContent(),
+            item.amount(),
+            side,
+            item.catalyst(),
+            resolver,
+            palette,
+            slotX + 1,
+            slotY + 1,
+            slotDim - 2
+        );
+        if (!presentation.managesAmountOverlay()) {
+            emitSlotAmount(canvas, slotX, slotY, slotDim, item.resource(), item.amount(), palette);
+        }
+    }
+
     private static void drawResource(
         SceneCanvas canvas,
         @Nullable ComponentStackKey resource,
@@ -4262,49 +4548,147 @@ public final class StepNodeCardRenderer {
         int y,
         int size
     ) {
+        drawPresentedResource(
+            canvas,
+            resource,
+            null,
+            1L,
+            PresentationSide.neutral,
+            false,
+            resolver,
+            palette,
+            x,
+            y,
+            size
+        );
+    }
+
+    private static ContentPresentation drawPresentedResource(
+        SceneCanvas canvas,
+        @Nullable ComponentStackKey resource,
+        @Nullable RecipeContent sourceContent,
+        long amount,
+        PresentationSide side,
+        boolean catalyst,
+        @Nullable PlanVisualResolver resolver,
+        CirrusPalette palette,
+        int x,
+        int y,
+        int size
+    ) {
         if (suppressResourceDraws) {
-            return;
+            return ContentPresentation.standardSlot(
+                catalyst ? PresentationGroups.catalyst : PresentationGroups.unknown
+            );
         }
         ContentStack<?, ?> stack = contentStackOf(resource, resolver);
-        if (stack == null || stack.isEmpty()) {
-            if (resource != null) {
-                DagRenderBatch batch = activeBatch;
-                ValueTypeGaugeRenderer.IconSink iconSink = (batch == null || batch.isInsideClip())
-                        ? null
-                        : (tex, ix, iy, sz, tintColor) -> batch.addTexture(tex, ix, iy, sz, sz, tintColor);
-                Runnable fallback = () -> {
-                    if (ValueTypeVisualRegistry.isValueResourceKey(resource)) {
-                        ValueTypeGaugeRenderer.drawMiniEmblem(
-                            canvas,
-                            resource.contentTypeId().toString(),
-                            x,
-                            y,
-                            size,
-                            palette,
-                            OreUiPaint.themeOf(palette),
-                            1.0f,
-                            iconSink
-                        );
-                    } else {
-                        canvas.fill(x, y, size, size, contentTypeColor(resource.contentTypeId(), palette));
-                    }
-                };
-                if (batch != null) {
-                    batch.addClippedChrome(fallback);
-                } else {
-                    fallback.run();
+        double chance = sourceContent != null && sourceContent != RecipeContent.empty()
+                ? sourceContent.chance()
+                : 1.0d;
+        PresentationContext ctx = PresentationContext.of(
+            DisplaySurface.dagCard,
+            side,
+            catalyst,
+            Math.max(1L, amount),
+            chance
+        );
+        ContentPresentationRenderer.ResolvedResource resolved = ContentPresentationRenderer.resolveForResource(
+            resource,
+            stack,
+            sourceContent,
+            ctx
+        );
+        ContentPresentation presentation = resolved.presentation();
+        RecipeContent content = resolved.content();
+
+        ContentPresentation.SurfaceRenderer surfaceRenderer = presentation.surfaceRenderer();
+        if (surfaceRenderer != null) {
+            DagRenderBatch batch = activeBatch;
+            if (batch != null) {
+                batch.addClippedChrome(() -> surfaceRenderer.render(canvas, content, x, y, size, size, ctx, false, 0.0f));
+                if (presentation.hasOverlays() && content != RecipeContent.empty()) {
+                    presentation.submitOverlays(batch.innerBatch(), content, x, y, size, size, ctx, false);
+                }
+            } else {
+                surfaceRenderer.render(canvas, content, x, y, size, size, ctx, false, 0.0f);
+                if (presentation.hasOverlays() && content != RecipeContent.empty()) {
+                    ContentRenderBatch.render(
+                        canvas,
+                        0.0f,
+                        b -> presentation.submitOverlays(b, content, x, y, size, size, ctx, false)
+                    );
                 }
             }
-            return;
+            return presentation;
         }
+
         int drawSize = Math.min(16, size);
         int ox = x + Math.max(0, (size - drawSize) / 2);
         int oy = y + Math.max(0, (size - drawSize) / 2);
-        if (activeBatch != null) {
-            activeBatch.addStack(stack, ox, oy, drawSize);
-        } else {
-            CoPilotPaint.renderStack(canvas, stack, ox, oy, drawSize);
+        boolean submittedBase = false;
+        if (sourceContent != null && ExecutionOverlayContentHelper.hasRenderableVisual(sourceContent)) {
+            if (activeBatch != null) {
+                activeBatch.addRecipeContent(sourceContent, ox, oy, drawSize, RenderOptions.baseOnly);
+            } else {
+                ContentRenderBatch.render(
+                    canvas,
+                    0.0f,
+                    b -> b.submitRecipeContent(sourceContent, ox, oy, drawSize, drawSize, RenderOptions.baseOnly)
+                );
+            }
+            submittedBase = true;
+        } else if (stack != null && !stack.isEmpty()) {
+            if (activeBatch != null) {
+                activeBatch.addStack(stack, ox, oy, drawSize);
+            } else {
+                CoPilotPaint.renderStackBase(canvas, stack, ox, oy, drawSize);
+            }
+            submittedBase = true;
         }
+
+        boolean submittedOverlays = false;
+        if (presentation.hasOverlays() && content != RecipeContent.empty()) {
+            if (activeBatch != null) {
+                presentation.submitOverlays(activeBatch.innerBatch(), content, ox, oy, drawSize, drawSize, ctx, false);
+            } else {
+                ContentRenderBatch.render(
+                    canvas,
+                    0.0f,
+                    b -> presentation.submitOverlays(b, content, ox, oy, drawSize, drawSize, ctx, false)
+                );
+            }
+            submittedOverlays = true;
+        }
+
+        if (!submittedBase && !submittedOverlays && resource != null) {
+            DagRenderBatch batch = activeBatch;
+            ValueTypeGaugeRenderer.IconSink iconSink = (batch == null || batch.isInsideClip())
+                    ? null
+                    : (tex, ix, iy, sz, tintColor) -> batch.addTexture(tex, ix, iy, sz, sz, tintColor);
+            Runnable fallback = () -> {
+                if (ValueTypeVisualRegistry.isValueResourceKey(resource)) {
+                    ValueTypeGaugeRenderer.drawMiniEmblem(
+                        canvas,
+                        resource.contentTypeId().toString(),
+                        x,
+                        y,
+                        size,
+                        palette,
+                        OreUiPaint.themeOf(palette),
+                        1.0f,
+                        iconSink
+                    );
+                } else {
+                    canvas.fill(x, y, size, size, presentation.group().accentColor());
+                }
+            };
+            if (batch != null) {
+                batch.addClippedChrome(fallback);
+            } else {
+                fallback.run();
+            }
+        }
+        return presentation;
     }
 
     public static @Nullable ContentStack<?, ?> contentStackOf(
@@ -4445,19 +4829,6 @@ public final class StepNodeCardRenderer {
             case SetupLineStep setup -> setup.systemId();
             default -> null;
         };
-    }
-
-    private static int contentTypeColor(@Nullable Namespace contentTypeId, CirrusPalette palette) {
-        if (contentTypeId == null) {
-            return palette.hairlineBorder();
-        }
-        if (Namespace.ofMc("fluid").equals(contentTypeId)) {
-            return palette.costP();
-        }
-        if (contentTypeId.path().contains("energy")) {
-            return palette.costH();
-        }
-        return palette.hairlineBorder();
     }
 
     public static String ellipsize(Font font, String text, int maxWidth) {

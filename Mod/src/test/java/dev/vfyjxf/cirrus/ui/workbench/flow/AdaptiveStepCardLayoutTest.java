@@ -1,7 +1,12 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentation;
+import dev.vfyjxf.cirrus.api.content.ui.DisplaySurface;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationSide;
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
+import dev.vfyjxf.cirrus.api.planning.graph.CatalystSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.graph.InputSlot;
@@ -16,9 +21,11 @@ import dev.vfyjxf.cirrus.api.planning.plan.ProductionPlan;
 import dev.vfyjxf.cirrus.api.planning.plan.SlotBinding;
 import dev.vfyjxf.cirrus.api.planning.tag.CanonicalRecipeTag;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
+import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
+import dev.vfyjxf.cirrus.ui.widget.common.ContentPresentationRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.layout.DagNodeBox;
 import dev.vfyjxf.cirrus.ui.workbench.layout.PlanDagLayout;
 import dev.vfyjxf.cirrus.ui.workbench.layout.PlanDagLayoutResult;
@@ -153,6 +160,59 @@ final class AdaptiveStepCardLayoutTest {
             richVis.recipeValues().get(0).typeId().toString(),
             "time ValueType must ALWAYS be sorted first"
         );
+    }
+
+    @Test
+    void craftCardPreservesMultiCandidateAndDurabilityCatalystPresentationsInDag() {
+        ComponentStackKey iron = OfflineContentTypes.item("minecraft:iron_ingot");
+        ComponentStackKey copper = OfflineContentTypes.item("minecraft:copper_ingot");
+        ComponentStackKey hammer = OfflineContentTypes.item("minecraft:iron_pickaxe");
+        ComponentStackKey plate = OfflineContentTypes.item("minecraft:iron_nugget");
+
+        CompiledRecipeKey key = SpatialDagFixtures.key("test:crafting", "plate_with_hammer");
+        CompiledRecipe recipe = new CompiledRecipe(
+            0,
+            key,
+            RecipeRole.standardProduction,
+            List.of(new InputSlot(0, 1L, Optional.empty(), List.of(iron, copper), SlotMatchMode.identity)),
+            List.of(new CatalystSlot(0, List.of(hammer), 4, 250)),
+            List.of(new OutputSlot(plate, 1L)),
+            new MachineRequirement(Optional.empty(), List.of(), false),
+            Map.of()
+        );
+        CompiledRecipeGraph graph = SpatialDagFixtures.graphOf(recipe);
+        CraftStep step = new CraftStep(
+            "step_0",
+            List.of(),
+            key,
+            2L,
+            Optional.empty(),
+            false,
+            Map.of(0, new SlotBinding(iron, List.of())),
+            Map.of(0, hammer),
+            new CostVector(0.0, 0.0, 0.0, 0.0, 0.0)
+        );
+
+        StepNodeCardRenderer.StepVisuals visuals = StepNodeCardRenderer.resolve(step, graph, plate, false);
+        assertEquals(2, visuals.inputAmounts().size(), "DAG card should include both multi-candidate input and durability catalyst");
+
+        StepNodeCardRenderer.InputAmount multiInput = visuals.inputAmounts().get(0);
+        assertNotNull(multiInput.sourceContent(), "multi-candidate DAG slot should carry StackListContent");
+        PresentationContext inCtx = PresentationContext.of(DisplaySurface.dagCard, PresentationSide.input, false, 2L, 1.0d);
+        ContentPresentation multiPres = ContentPresentationRenderer
+                .resolveForResource(multiInput.resource(), null, multiInput.sourceContent(), inCtx)
+                .presentation();
+        assertTrue(multiPres.hasOverlays());
+
+        StepNodeCardRenderer.InputAmount durCatalyst = visuals.inputAmounts().get(1);
+        assertTrue(durCatalyst.catalyst());
+        assertTrue(durCatalyst.sourceContent() instanceof DurabilityContent);
+        PresentationContext catCtx = PresentationContext.of(DisplaySurface.dagCard, PresentationSide.input, true, 1L, 1.0d);
+        ContentPresentation durPres = ContentPresentationRenderer
+                .resolveForResource(durCatalyst.resource(), null, durCatalyst.sourceContent(), catCtx)
+                .presentation();
+        assertTrue(durPres.hasOverlays());
+        assertTrue(durPres.managesAmountOverlay());
     }
 
     @Test

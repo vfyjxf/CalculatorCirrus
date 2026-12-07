@@ -1,14 +1,16 @@
 package dev.vfyjxf.cirrus.ui.widget.calculator.page;
 
 import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
-import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentation;
+import dev.vfyjxf.cirrus.api.content.ui.DisplaySurface;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationSide;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.content.ValueContent;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.EnergyToolContent;
-import dev.vfyjxf.cirrus.api.recipe.content.complex.ToolUsageContent;
 import dev.vfyjxf.cirrus.api.recipe.projection.RecipeProjection;
 import dev.vfyjxf.cirrus.api.recipe.projection.SlotAddress;
 import dev.vfyjxf.cirrus.api.recipe.projection.SlotChannel;
@@ -23,6 +25,7 @@ import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
 import dev.vfyjxf.cirrus.ui.widget.common.CirrusSlotGroupRenderer;
+import dev.vfyjxf.cirrus.ui.widget.common.ContentPresentationRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiRecipeGrid;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiSlotAmount;
@@ -262,35 +265,73 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
         CirrusPalette palette
     ) {
         long nowMs = System.currentTimeMillis();
+        List<Slot> slots = layout.slots();
+        ContentPresentation[] presentations = new ContentPresentation[slots.size()];
+        PresentationContext[] contexts = new PresentationContext[slots.size()];
         ContentRenderBatch.render(canvas, partialTicks, batch -> {
             batch.withClock(nowMs);
-            for (Slot slot : layout.slots()) {
+            for (int i = 0; i < slots.size(); i++) {
+                Slot slot = slots.get(i);
                 RecipeContent content = slot.displayContent();
-                if (ExecutionOverlayContentHelper.hasRenderableVisual(content)) {
-                    batch.submitRecipeContent(
-                        content,
-                        RecipeContentDisplay.synchronizedVisualIndex(RecipeContentDisplay.candidateCount(content), nowMs),
-                        baseX + slot.x() + 1,
-                        baseY + slot.y() + 1,
-                        slotInnerSize,
-                        slotInnerSize,
-                        RenderOptions.baseOnly
-                    );
-                }
+                PresentationSide side = slot.address().channel() == SlotChannel.output
+                        ? PresentationSide.output
+                        : PresentationSide.input;
+                PresentationContext ctx = PresentationContext.of(
+                    DisplaySurface.recipePreview,
+                    side,
+                    false,
+                    content.amount(),
+                    content.chance()
+                );
+                contexts[i] = ctx;
+                int visualIndex = RecipeContentDisplay.synchronizedVisualIndex(
+                    RecipeContentDisplay.candidateCount(content),
+                    nowMs
+                );
+                presentations[i] = ContentPresentationRenderer.submitInBatch(
+                    batch,
+                    content,
+                    visualIndex,
+                    baseX + slot.x() + 1,
+                    baseY + slot.y() + 1,
+                    slotInnerSize,
+                    slotInnerSize,
+                    ctx,
+                    false
+                );
             }
         });
 
         Font font = context().font();
         GuiGraphics graphics = canvas.layeredGraphics();
-        for (Slot slot : layout.slots()) {
+        for (int i = 0; i < slots.size(); i++) {
+            Slot slot = slots.get(i);
             RecipeContent content = slot.displayContent();
-            if (!ExecutionOverlayContentHelper.hasRenderableVisual(content)) {
-                renderFallbackMarker(graphics, baseX + slot.x(), baseY + slot.y());
-            }
+            ContentPresentation presentation = presentations[i];
+            PresentationContext ctx = contexts[i];
+            if (presentation != null && presentation.surfaceRenderer() != null && ctx != null) {
+                int sx = baseX + slot.x() + 1;
+                int sy = baseY + slot.y() + 1;
+                presentation.surfaceRenderer()
+                        .render(canvas, content, sx, sy, slotInnerSize, slotInnerSize, ctx, false, partialTicks);
+                if (presentation.hasOverlays()) {
+                    ContentRenderBatch.render(
+                        canvas,
+                        partialTicks,
+                        b -> presentation.submitOverlays(b, content, sx, sy, slotInnerSize, slotInnerSize, ctx, false)
+                    );
+                }
+            } else
+                if (!ExecutionOverlayContentHelper.hasRenderableVisual(content)
+                        && (presentation == null || !presentation.hasOverlays())) {
+                            renderFallbackMarker(graphics, baseX + slot.x(), baseY + slot.y());
+                        }
             if (slot.status() == SlotDiff.DiffStatus.removed) {
                 renderRemovedScrim(graphics, baseX + slot.x(), baseY + slot.y(), palette);
             }
-            renderAmount(font, graphics, baseX, baseY, slot);
+            if (presentation == null || !presentation.managesAmountOverlay()) {
+                renderAmount(font, graphics, baseX, baseY, slot);
+            }
             if (slot.status().isChanged() && !slot.deltaBadge().isEmpty()) {
                 renderDeltaBadge(font, graphics, baseX + slot.x(), baseY + slot.y(), slot.status(), slot.deltaBadge(), palette);
             }
@@ -346,9 +387,6 @@ final class ProjectionRecipeViewWidget extends Widget implements OreUiTooltipPro
     }
 
     private void renderAmount(Font font, GuiGraphics graphics, int baseX, int baseY, Slot slot) {
-        if (slot.displayContent() instanceof ToolUsageContent) {
-            return;
-        }
         long amount = slot.displayContent().amount();
         String text = OreUiSlotAmount.format(amount);
         if (text.isEmpty()) {

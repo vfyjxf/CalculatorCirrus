@@ -4,6 +4,11 @@ import com.mojang.blaze3d.platform.InputConstants;
 import dev.vfyjxf.cirrus.api.CirrusTypes;
 import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
 import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentation;
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentationRegistry;
+import dev.vfyjxf.cirrus.api.content.ui.DisplaySurface;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationSide;
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.planning.tag.CanonicalRecipeTag;
@@ -110,6 +115,7 @@ import dev.vfyjxf.cirrus.ui.widget.common.CirrusSectionWidget;
 import dev.vfyjxf.cirrus.ui.widget.common.CirrusText;
 import dev.vfyjxf.cirrus.ui.widget.common.CirrusTextInputWidget;
 import dev.vfyjxf.cirrus.ui.widget.common.CirrusWrappedTextWidget;
+import dev.vfyjxf.cirrus.ui.widget.common.ContentPresentationRenderer;
 import dev.vfyjxf.cirrus.ui.widget.toggle.sw.Slide;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchMode;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellContext;
@@ -3655,24 +3661,38 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
             CirrusPalette p = CirrusUiTheme.palette(this);
             OreUiPaint.slot(canvas, 0, 0, slotDim, p);
-            if (content != null && ExecutionOverlayContentHelper.hasRenderableVisual(content)) {
+            boolean rendered = false;
+            if (content != null && content != RecipeContent.empty()) {
                 int inner = Math.max(10, slotDim - 2);
                 int pad = Math.max(1, (slotDim - inner) / 2);
+                PresentationContext ctx = PresentationContext.of(
+                    DisplaySurface.slotList,
+                    PresentationSide.neutral,
+                    false,
+                    content.amount(),
+                    content.chance()
+                );
                 try {
-                    ContentRenderBatch.render(
-                        canvas, partialTicks, batch -> batch.submitRecipeContent(
-                            content,
-                            pad,
-                            pad,
-                            inner,
-                            inner,
-                            RenderOptions.baseOnly
-                        )
+                    ContentPresentation pres = ContentPresentationRenderer.renderOnCanvas(
+                        canvas,
+                        content,
+                        -1,
+                        pad,
+                        pad,
+                        inner,
+                        inner,
+                        ctx,
+                        hovered(),
+                        partialTicks
                     );
+                    rendered = pres.surfaceRenderer() != null
+                            || pres.hasOverlays()
+                            || ExecutionOverlayContentHelper.hasRenderableVisual(content);
                 } catch (RuntimeException ignored) {
                     // Headless test fallback
                 }
-            } else {
+            }
+            if (!rendered) {
                 var fallbackIcon = CirrusThemeIcons.resolve(CirrusTextures.Icon.Projection.scopeRecipe, this);
                 canvas.texture(
                     fallbackIcon,
@@ -3723,18 +3743,27 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             } else {
                 CirrusControlChrome.renderButtonBackground(canvas, this, 0, 0, tileSize, tileSize, false, hovered(), true);
             }
-            if (ExecutionOverlayContentHelper.hasRenderableVisual(content)) {
+            if (content != RecipeContent.empty()) {
                 int yOff = selected ? 3 : 2;
+                PresentationContext ctx = PresentationContext.of(
+                    DisplaySurface.slotList,
+                    PresentationSide.neutral,
+                    false,
+                    content.amount(),
+                    content.chance()
+                );
                 try {
-                    ContentRenderBatch.render(
-                        canvas, partialTicks, batch -> batch.submitRecipeContent(
-                            content,
-                            2,
-                            yOff,
-                            16,
-                            16,
-                            RenderOptions.baseOnly
-                        )
+                    ContentPresentationRenderer.renderOnCanvas(
+                        canvas,
+                        content,
+                        -1,
+                        2,
+                        yOff,
+                        16,
+                        16,
+                        ctx,
+                        hovered(),
+                        partialTicks
                     );
                 } catch (RuntimeException ignored) {
                     // Headless test fallback
@@ -6489,7 +6518,14 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                     int inCount = Math.min(ins.size(), card.formulaInShown());
                     for (int k = 0; k < inCount; k++) {
                         RecipeContent inContent = ins.get(k);
-                        if (inContent instanceof ToolUsageContent) {
+                        PresentationContext inCtx = PresentationContext.of(
+                            DisplaySurface.slotList,
+                            PresentationSide.input,
+                            false,
+                            inContent.amount(),
+                            inContent.chance()
+                        );
+                        if (ContentPresentationRegistry.instance().resolve(inContent, inCtx).managesAmountOverlay()) {
                             continue;
                         }
                         long amt = inContent.amount();
@@ -7990,20 +8026,22 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                 int gap
             ) {
                 ensureSlotVisuals(limit);
+                if (!intersects(clip, y, RecipeContentSlotWidget.slotSize)) {
+                    return;
+                }
+                List<RecipeContent> outList = displayOutputs(this);
                 int visible = RecipeContentSlotsWidget.visibleSlotCount(slotVisualCount, limit);
                 int stride = RecipeContentSlotsWidget.slotSize + Math.max(0, gap);
                 for (int i = 0; i < visible; i++) {
-                    RecipeContentVisual visual = slotVisuals[i];
-                    if (visual != null && visual.notEmpty() && intersects(clip, y, RecipeContentSlotWidget.slotSize)) {
-                        batch.submitVisual(
-                            visual,
-                            x + i * stride + RecipeContentSlotsWidget.slotBorder,
-                            y + RecipeContentSlotsWidget.slotBorder,
-                            RecipeContentSlotsWidget.contentSize,
-                            RecipeContentSlotsWidget.contentSize,
-                            RenderOptions.baseOnly
-                        );
-                    }
+                    RecipeContent content = i < outList.size() ? outList.get(i) : RecipeContent.empty();
+                    submitFormulaEntry(
+                        batch,
+                        content,
+                        slotVisuals[i],
+                        PresentationSide.output,
+                        x + i * stride + RecipeContentSlotsWidget.slotBorder,
+                        y + RecipeContentSlotsWidget.slotBorder
+                    );
                 }
             }
 
@@ -8024,42 +8062,90 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                 List<RecipeContent> inList = inputs();
                 int inVis = Math.min(formulaInCount, Math.max(0, inShown));
                 for (int i = 0; i < inVis; i++) {
-                    if (i < inList.size() && inList.get(i) instanceof ToolUsageContent toolUsage) {
-                        batch.submitRecipeContent(
-                            toolUsage,
-                            inX + i * stride + RecipeContentSlotsWidget.slotBorder,
-                            y + RecipeContentSlotsWidget.slotBorder,
-                            RecipeContentSlotsWidget.contentSize,
-                            RecipeContentSlotsWidget.contentSize,
-                            RenderOptions.baseOnly
-                        );
-                        continue;
-                    }
-                    RecipeContentVisual visual = formulaInVisuals[i];
-                    if (visual != null && visual.notEmpty()) {
-                        batch.submitVisual(
-                            visual,
-                            inX + i * stride + RecipeContentSlotsWidget.slotBorder,
-                            y + RecipeContentSlotsWidget.slotBorder,
-                            RecipeContentSlotsWidget.contentSize,
-                            RecipeContentSlotsWidget.contentSize,
-                            RenderOptions.baseOnly
-                        );
-                    }
+                    RecipeContent content = i < inList.size() ? inList.get(i) : RecipeContent.empty();
+                    submitFormulaEntry(
+                        batch,
+                        content,
+                        formulaInVisuals[i],
+                        PresentationSide.input,
+                        inX + i * stride + RecipeContentSlotsWidget.slotBorder,
+                        y + RecipeContentSlotsWidget.slotBorder
+                    );
                 }
+                List<RecipeContent> outList = displayOutputs(this);
                 int outVis = Math.min(formulaOutCount, Math.max(0, outShown));
                 for (int i = 0; i < outVis; i++) {
-                    RecipeContentVisual visual = formulaOutVisuals[i];
-                    if (visual != null && visual.notEmpty()) {
+                    RecipeContent content = i < outList.size() ? outList.get(i) : RecipeContent.empty();
+                    submitFormulaEntry(
+                        batch,
+                        content,
+                        formulaOutVisuals[i],
+                        PresentationSide.output,
+                        outX + i * stride + RecipeContentSlotsWidget.slotBorder,
+                        y + RecipeContentSlotsWidget.slotBorder
+                    );
+                }
+            }
+
+            private static void submitFormulaEntry(
+                ContentRenderBatch batch,
+                RecipeContent content,
+                @Nullable RecipeContentVisual cachedVisual,
+                PresentationSide side,
+                int innerX,
+                int innerY
+            ) {
+                if (content == RecipeContent.empty()) {
+                    if (cachedVisual != null && cachedVisual.notEmpty()) {
                         batch.submitVisual(
-                            visual,
-                            outX + i * stride + RecipeContentSlotsWidget.slotBorder,
-                            y + RecipeContentSlotsWidget.slotBorder,
+                            cachedVisual,
+                            innerX,
+                            innerY,
                             RecipeContentSlotsWidget.contentSize,
                             RecipeContentSlotsWidget.contentSize,
                             RenderOptions.baseOnly
                         );
                     }
+                    return;
+                }
+                PresentationContext ctx = PresentationContext.of(
+                    DisplaySurface.slotList,
+                    side,
+                    false,
+                    content.amount(),
+                    content.chance()
+                );
+                ContentPresentation presentation = ContentPresentationRegistry.instance().resolve(content, ctx);
+                if (cachedVisual != null && cachedVisual.notEmpty()) {
+                    batch.submitVisual(
+                        cachedVisual,
+                        innerX,
+                        innerY,
+                        RecipeContentSlotsWidget.contentSize,
+                        RecipeContentSlotsWidget.contentSize,
+                        RenderOptions.baseOnly
+                    );
+                } else if (ExecutionOverlayContentHelper.hasRenderableVisual(content)) {
+                    batch.submitRecipeContent(
+                        content,
+                        innerX,
+                        innerY,
+                        RecipeContentSlotsWidget.contentSize,
+                        RecipeContentSlotsWidget.contentSize,
+                        RenderOptions.baseOnly
+                    );
+                }
+                if (presentation.hasOverlays()) {
+                    presentation.submitOverlays(
+                        batch,
+                        content,
+                        innerX,
+                        innerY,
+                        RecipeContentSlotsWidget.contentSize,
+                        RecipeContentSlotsWidget.contentSize,
+                        ctx,
+                        false
+                    );
                 }
             }
 

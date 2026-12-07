@@ -2,14 +2,19 @@ package dev.vfyjxf.cirrus.ui.widget.calculator.calc;
 
 import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
 import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentation;
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentationRegistry;
+import dev.vfyjxf.cirrus.api.content.ui.DisplaySurface;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationSide;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentVisual;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentVisualCache;
-import dev.vfyjxf.cirrus.api.recipe.content.complex.ToolUsageContent;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
+import dev.vfyjxf.cirrus.ui.widget.common.ContentPresentationRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiTooltipProvider;
 import dev.vfyjxf.cirrus.util.NumberUtils;
@@ -17,7 +22,6 @@ import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
-import dev.vfyjxf.cloudlib.api.ui.tooltip.TooltipContext;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
@@ -86,7 +90,56 @@ public class RecipeContentSlotsWidget extends Widget implements OreUiTooltipProv
         renderBatch.begin();
         submitContents(renderBatch, visualCache, contents, 0, 0, limit, gap, decorated);
         renderBatch.flush(canvas, partialTicks);
+        renderCustomSurfaces(canvas, contents, 0, 0, limit, gap, partialTicks);
         renderOverflowIndicator(canvas, contents, 0, 0, limit, gap);
+    }
+
+    private static void renderCustomSurfaces(
+        SceneCanvas canvas,
+        List<? extends RecipeContent> contents,
+        int x,
+        int y,
+        int limit,
+        int gap,
+        float partialTicks
+    ) {
+        int visible = visibleSlotCount(contents.size(), limit);
+        int stride = slotSize + Math.max(0, gap);
+        for (int i = 0; i < visible; i++) {
+            RecipeContent content = contents.get(i);
+            if (content == RecipeContent.empty()) {
+                continue;
+            }
+            PresentationContext ctx = PresentationContext.of(
+                DisplaySurface.slotList,
+                PresentationSide.neutral,
+                false,
+                content.amount(),
+                content.chance()
+            );
+            ContentPresentation presentation = ContentPresentationRegistry.instance().resolve(content, ctx);
+            ContentPresentation.SurfaceRenderer surfaceRenderer = presentation.surfaceRenderer();
+            if (surfaceRenderer != null) {
+                int slotX = x + i * stride;
+                surfaceRenderer.render(canvas, content, slotX, y, slotSize, slotSize, ctx, false, partialTicks);
+                if (presentation.hasOverlays()) {
+                    ContentRenderBatch.render(
+                        canvas,
+                        partialTicks,
+                        b -> presentation.submitOverlays(
+                            b,
+                            content,
+                            slotX + slotBorder,
+                            y + slotBorder,
+                            contentSize,
+                            contentSize,
+                            ctx,
+                            false
+                        )
+                    );
+                }
+            }
+        }
     }
 
     @Override
@@ -211,22 +264,41 @@ public class RecipeContentSlotsWidget extends Widget implements OreUiTooltipProv
     ) {
         int visible = visibleSlotCount(contents.size(), limit);
         int stride = slotSize + Math.max(0, gap);
-        RenderOptions options = decorated ? RenderOptions.decorated : RenderOptions.baseOnly;
         for (int i = 0; i < visible; i++) {
             RecipeContent content = contents.get(i);
-            if (content.isEmpty()) {
+            if (content == RecipeContent.empty()) {
                 continue;
             }
             int slotX = x + i * stride;
-            if (content instanceof ToolUsageContent) {
-                batch.submitRecipeContent(content, slotX + slotBorder, y + slotBorder, contentSize, contentSize, options);
+            int innerX = slotX + slotBorder;
+            int innerY = y + slotBorder;
+            PresentationContext ctx = PresentationContext.of(
+                DisplaySurface.slotList,
+                PresentationSide.neutral,
+                false,
+                content.amount(),
+                content.chance()
+            );
+            ContentPresentation presentation = ContentPresentationRegistry.instance().resolve(content, ctx);
+            if (presentation.surfaceRenderer() != null) {
                 continue;
             }
-            RecipeContentVisual visual = visualCache.visual(content);
-            if (visual.isEmpty()) {
-                continue;
+            RenderOptions baseOpts = (decorated && !presentation.managesAmountOverlay())
+                    ? RenderOptions.countOnly
+                    : RenderOptions.baseOnly;
+            try {
+                RecipeContentVisual visual = content.isEmpty() ? null : visualCache.visual(content);
+                if (visual != null && !visual.isEmpty()) {
+                    batch.submitVisual(visual, innerX, innerY, contentSize, contentSize, baseOpts);
+                } else if (content.notEmpty()) {
+                    batch.submitRecipeContent(content, innerX, innerY, contentSize, contentSize, baseOpts);
+                }
+            } catch (RuntimeException ignored) {
+                // Missing StackRenderer or uninitialized headless renderer must not suppress presentation overlays.
             }
-            batch.submitVisual(visual, slotX + slotBorder, y + slotBorder, contentSize, contentSize, options);
+            if (presentation.hasOverlays()) {
+                presentation.submitOverlays(batch, content, innerX, innerY, contentSize, contentSize, ctx, false);
+            }
         }
     }
 
@@ -374,11 +446,14 @@ public class RecipeContentSlotsWidget extends Widget implements OreUiTooltipProv
     }
 
     private static @Nullable Tooltip contentTooltip(RecipeContent content, int visualIndex) {
-        try {
-            return renderer(content).tooltip(content, Math.max(0, visualIndex), TooltipContext.create());
-        } catch (NullPointerException ignored) {
-            return null;
-        }
+        PresentationContext ctx = PresentationContext.of(
+            DisplaySurface.tooltip,
+            PresentationSide.neutral,
+            false,
+            content.amount(),
+            content.chance()
+        );
+        return ContentPresentationRenderer.resolveTooltip(content, visualIndex, ctx);
     }
 
     private static Tooltip fallbackTooltip(RecipeContent content) {

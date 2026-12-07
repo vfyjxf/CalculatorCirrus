@@ -1,5 +1,10 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentation;
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentationRegistry;
+import dev.vfyjxf.cirrus.api.content.ui.DisplaySurface;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationSide;
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.planning.graph.RecipeAdvisory;
@@ -11,6 +16,7 @@ import dev.vfyjxf.cirrus.api.planning.plan.LinePullStep;
 import dev.vfyjxf.cirrus.api.planning.plan.PlanStep;
 import dev.vfyjxf.cirrus.api.planning.plan.ProvisionMachineStep;
 import dev.vfyjxf.cirrus.api.planning.plan.SetupLineStep;
+import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
@@ -24,6 +30,8 @@ import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cirrus.ui.workbench.value.ValueTypeGaugeRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.value.ValueTypeVisual;
 import dev.vfyjxf.cirrus.ui.workbench.value.ValueTypeVisualRegistry;
+import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
+import dev.vfyjxf.cloudlib.api.ui.tooltip.TooltipEntry;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
@@ -610,7 +618,61 @@ public final class DagRichTooltips {
             Component.literal(res.namespace()),
             OreUiRichTooltip.Tone.secondary
         );
+        appendPresentationMetadata(builder, visuals, slot);
         return builder.build();
+    }
+
+    private static void appendPresentationMetadata(
+        OreUiRichTooltip.Builder builder,
+        StepNodeCardRenderer.StepVisuals visuals,
+        StepNodeCardRenderer.CardSubRegion.ResourceSlot slot
+    ) {
+        StepNodeCardRenderer.InputAmount matched = findSlotEntry(visuals, slot);
+        if (matched == null || matched.sourceContent() == null || matched.sourceContent() == RecipeContent.empty()) {
+            return;
+        }
+        RecipeContent sourceContent = matched.sourceContent();
+        PresentationSide side = slot.role() == StepNodeCardRenderer.SlotRole.output
+                ? PresentationSide.output
+                : PresentationSide.input;
+        PresentationContext ctx = PresentationContext.of(
+            DisplaySurface.dagCard,
+            side,
+            matched.catalyst() || slot.role() == StepNodeCardRenderer.SlotRole.catalyst,
+            slot.amount(),
+            sourceContent.chance()
+        );
+        ContentPresentation presentation = ContentPresentationRegistry.instance().resolve(sourceContent, ctx);
+        Tooltip augmented = presentation.resolveTooltip(sourceContent, ctx, null);
+        if (augmented == null) {
+            return;
+        }
+        for (TooltipEntry entry : augmented.flatEntries()) {
+            if (entry instanceof TooltipEntry.TextEntry(var text)) {
+                builder.text(text, OreUiRichTooltip.Tone.secondary);
+            }
+        }
+    }
+
+    private static StepNodeCardRenderer.@Nullable InputAmount findSlotEntry(
+        StepNodeCardRenderer.StepVisuals visuals,
+        StepNodeCardRenderer.CardSubRegion.ResourceSlot slot
+    ) {
+        List<StepNodeCardRenderer.InputAmount> list = slot.role() == StepNodeCardRenderer.SlotRole.output
+                ? visuals.outputAmounts()
+                : visuals.inputAmounts();
+        if (slot.index() >= 0 && slot.index() < list.size()) {
+            StepNodeCardRenderer.InputAmount candidate = list.get(slot.index());
+            if (candidate.resource().equals(slot.resource())) {
+                return candidate;
+            }
+        }
+        for (StepNodeCardRenderer.InputAmount candidate : list) {
+            if (candidate.resource().equals(slot.resource())) {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     /**

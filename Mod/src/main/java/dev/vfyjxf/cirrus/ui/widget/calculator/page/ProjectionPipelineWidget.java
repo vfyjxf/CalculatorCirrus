@@ -1,9 +1,11 @@
 package dev.vfyjxf.cirrus.ui.widget.calculator.page;
 
 import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
-import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentation;
+import dev.vfyjxf.cirrus.api.content.ui.DisplaySurface;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationSide;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
-import dev.vfyjxf.cirrus.api.recipe.content.complex.ToolUsageContent;
 import dev.vfyjxf.cirrus.api.recipe.projection.ComponentInheritanceSpec;
 import dev.vfyjxf.cirrus.api.recipe.projection.HeuristicCandidate;
 import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionKeys;
@@ -26,7 +28,7 @@ import dev.vfyjxf.cirrus.ui.CirrusThemeIcons;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
-import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
+import dev.vfyjxf.cirrus.ui.widget.common.ContentPresentationRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiMotion;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
@@ -1802,24 +1804,36 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
             return;
         }
         Font font = canvas.font();
+        ContentPresentation[] presentations = new ContentPresentation[pendingSlots.size()];
+        PresentationContext[] contexts = new PresentationContext[pendingSlots.size()];
         try {
             ContentRenderBatch.render(canvas, partialTicks, batch -> {
-                for (MiniSlotDraw slot : pendingSlots) {
+                for (int i = 0; i < pendingSlots.size(); i++) {
+                    MiniSlotDraw slot = pendingSlots.get(i);
                     RecipeContent content = slot.content();
-                    if (!ExecutionOverlayContentHelper.hasRenderableVisual(content)) {
-                        continue;
-                    }
                     int inner = Math.max(12, slot.slotSize() - 2);
                     int padPx = Math.max(1, (slot.slotSize() - inner) / 2);
-                    batch.submitRecipeContent(
+                    PresentationContext ctx = PresentationContext.of(
+                        DisplaySurface.slotList,
+                        PresentationSide.neutral,
+                        false,
+                        content.amount(),
+                        content.chance()
+                    );
+                    contexts[i] = ctx;
+                    ContentPresentation presentation = ContentPresentationRenderer.submitInBatch(
+                        batch,
                         content,
+                        -1,
                         slot.x() + padPx,
                         slot.y() + padPx,
                         inner,
                         inner,
-                        RenderOptions.baseOnly
+                        ctx,
+                        false
                     );
-                    if (!(content instanceof ToolUsageContent)) {
+                    presentations[i] = presentation;
+                    if (presentation.surfaceRenderer() == null && !presentation.managesAmountOverlay()) {
                         submitScaledSlotAmount(
                             batch,
                             font,
@@ -1832,6 +1846,42 @@ final class ProjectionPipelineWidget extends Widget implements OreUiTooltipProvi
                     }
                 }
             });
+            for (int i = 0; i < pendingSlots.size(); i++) {
+                ContentPresentation presentation = presentations[i];
+                PresentationContext ctx = contexts[i];
+                if (presentation != null && presentation.surfaceRenderer() != null && ctx != null) {
+                    MiniSlotDraw slot = pendingSlots.get(i);
+                    int inner = Math.max(12, slot.slotSize() - 2);
+                    int padPx = Math.max(1, (slot.slotSize() - inner) / 2);
+                    presentation.surfaceRenderer().render(
+                        canvas,
+                        slot.content(),
+                        slot.x() + padPx,
+                        slot.y() + padPx,
+                        inner,
+                        inner,
+                        ctx,
+                        false,
+                        partialTicks
+                    );
+                    if (presentation.hasOverlays()) {
+                        ContentRenderBatch.render(
+                            canvas,
+                            partialTicks,
+                            b -> presentation.submitOverlays(
+                                b,
+                                slot.content(),
+                                slot.x() + padPx,
+                                slot.y() + padPx,
+                                inner,
+                                inner,
+                                ctx,
+                                false
+                            )
+                        );
+                    }
+                }
+            }
         } catch (RuntimeException ignored) {
             // Skip slot rendering when client renderer is unavailable in headless tests.
         }

@@ -24,7 +24,7 @@ public final class BuiltinValuePresentations {
             ValueTypeGaugeRenderer.ValueEntry entry = toValueEntry(content, context);
             ContentPresentation.TooltipProvider tooltipProvider = (rawContent, ctx) -> ValueTypeGaugeRenderer
                     .tooltipFor(entry);
-            if (context.surface() == DisplaySurface.slotList) {
+            if (context.surface() == DisplaySurface.slotList || context.surface() == DisplaySurface.dagCard) {
                 ContentPresentation.SurfaceRenderer miniRenderer = (
                     canvas,
                     rawContent,
