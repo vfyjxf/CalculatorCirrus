@@ -168,16 +168,65 @@ public final class PurifiedRecipeGraph {
         int canonicalBaseResourceId,
         int[] memberResourceIds,
         Map<Integer, VariantStarEdge> starEdgesByTarget,
+        List<VariantStarEdge> allStarEdges,
+        List<VariantStarEdge> baseTargetEdges,
         List<RawRecipe> originalRecipes
     ) {
+        public VariantFamily(
+            int familyId,
+            Namespace systemId,
+            int canonicalBaseResourceId,
+            int[] memberResourceIds,
+            Map<Integer, VariantStarEdge> starEdgesByTarget,
+            List<RawRecipe> originalRecipes
+        ) {
+            this(
+                familyId,
+                systemId,
+                canonicalBaseResourceId,
+                memberResourceIds,
+                starEdgesByTarget,
+                List.copyOf(starEdgesByTarget.values()),
+                List.of(),
+                originalRecipes
+            );
+        }
+
         @SuppressWarnings("PMD.ArrayIsStoredDirectly")
         public VariantFamily {
             Objects.requireNonNull(systemId, "systemId");
             Objects.requireNonNull(memberResourceIds, "memberResourceIds");
             Objects.requireNonNull(starEdgesByTarget, "starEdgesByTarget");
+            Objects.requireNonNull(allStarEdges, "allStarEdges");
+            Objects.requireNonNull(baseTargetEdges, "baseTargetEdges");
             Objects.requireNonNull(originalRecipes, "originalRecipes");
             starEdgesByTarget = Map.copyOf(starEdgesByTarget);
+            allStarEdges = List.copyOf(allStarEdges);
+            baseTargetEdges = List.copyOf(baseTargetEdges);
             originalRecipes = List.copyOf(originalRecipes);
+        }
+
+        public List<VariantStarEdge> starEdgesOf(int targetResId) {
+            if (targetResId == canonicalBaseResourceId) {
+                return List.of();
+            }
+            List<VariantStarEdge> matched = null;
+            for (VariantStarEdge edge : allStarEdges) {
+                if (edge.targetResourceId() == targetResId) {
+                    if (matched == null) {
+                        matched = new ArrayList<>(2);
+                    }
+                    matched.add(edge);
+                }
+            }
+            return matched != null ? List.copyOf(matched) : List.of();
+        }
+
+        public List<VariantStarEdge> stockConversionEdgesOf(int targetResId) {
+            if (targetResId == canonicalBaseResourceId) {
+                return baseTargetEdges;
+            }
+            return starEdgesOf(targetResId);
         }
     }
 

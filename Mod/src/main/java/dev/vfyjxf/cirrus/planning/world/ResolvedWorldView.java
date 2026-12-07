@@ -5,12 +5,14 @@ import dev.vfyjxf.cirrus.api.planning.context.WorldKnowledgeSnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.WorldKnowledgeSnapshot.WorldResourceHint;
 import dev.vfyjxf.cirrus.api.planning.context.WorldSourceProvenance;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
+import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.machine.WorldInteractionMachineEntry;
 import dev.vfyjxf.cirrus.planning.bridge.PlanningExtensionRegistry;
 import dev.vfyjxf.cirrus.planning.graph.purify.PurifiedRecipeGraph;
 import dev.vfyjxf.cirrus.planning.graph.purify.PurifiedRecipeGraph.LogicalRecipe;
 import dev.vfyjxf.cirrus.planning.graph.purify.PurifiedRecipeGraph.PackingEdge;
+import dev.vfyjxf.cirrus.planning.graph.purify.PurifiedRecipeGraph.PackingFamily;
 import dev.vfyjxf.cirrus.planning.graph.purify.PurifiedRecipeGraph.QuarantinedEntry;
 import dev.vfyjxf.cirrus.planning.graph.purify.PurifiedRecipeGraph.RecipeBranch;
 import dev.vfyjxf.cirrus.planning.graph.purify.PurifiedRecipeGraph.VariantFamily;
@@ -29,6 +31,7 @@ import dev.vfyjxf.cirrus.planning.world.ReusableChannel.ChannelDemandSpec;
 import dev.vfyjxf.cirrus.planning.world.ReusableChannel.ChannelKey;
 import dev.vfyjxf.cirrus.planning.world.ReusableChannel.ContainerChannel;
 import dev.vfyjxf.cirrus.planning.world.ReusableChannel.MachineChannel;
+import dev.vfyjxf.cirrus.planning.world.ReusableChannel.PlanningMode;
 import dev.vfyjxf.cirrus.planning.world.ReusableChannel.SeedChannel;
 import it.unimi.dsi.fastutil.ints.Int2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.ints.IntArrayList;
@@ -38,6 +41,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -128,6 +132,24 @@ public final class ResolvedWorldView {
         List<RecipeBranch> branches
     ) {}
 
+    /**
+     * Exact physical machine / item matched when a channel is classified as {@link Owned}, along with
+     * the physical inventory quantity locked away from consumable stock (0 when declared in profile).
+     */
+    public record OwnedChannelBinding(
+        Optional<MachineEntry> matchedMachine,
+        Optional<ComponentStackKey> matchedItem,
+        long lockedInventoryCount
+    ) {
+        public OwnedChannelBinding {
+            Objects.requireNonNull(matchedMachine, "matchedMachine");
+            Objects.requireNonNull(matchedItem, "matchedItem");
+            if (lockedInventoryCount < 0L) {
+                throw new IllegalArgumentException("lockedInventoryCount must be >= 0");
+            }
+        }
+    }
+
     private final PurifiedRecipeGraph graph;
     private final WorldPlanningProfile profile;
     private final PlanningInventoryView inventory;
@@ -136,15 +158,23 @@ public final class ResolvedWorldView {
     private final ResourceStatus[] resourceStatuses;
     private final Map<ChannelKey, ReusableChannel> channelsByKey;
     private final Map<ChannelKey, ChannelStatus> channelStatuses;
+    private final Map<ChannelKey, OwnedChannelBinding> ownedChannelBindings;
+    private final Map<ComponentStackKey, Long> lockedOwnedInventoryByKey;
+    private final Map<ChannelKey, Provisionable> provisionableSpecsByChannel;
     private final List<List<ResolvedBranch>> resolvedMainBranches;
     private final List<PackingEdge> activeStockUnpackEdges;
     private final Int2ObjectOpenHashMap<List<PackingEdge>> activeStockUnpackByOutput;
+    private final List<PackingEdge> activeExternalUnpackEdges;
+    private final Int2ObjectOpenHashMap<List<PackingEdge>> activeExternalUnpackByOutput;
+    private final Set<CompiledRecipeKey> outwardPackingRecipeKeys;
     private final List<RawRecipe> activeStockWakeupRecipes;
     private final Int2ObjectOpenHashMap<List<RawRecipe>> activeStockWakeupByOutput;
     private final List<RawRecipe> activeOptInExoticRecipes;
     private final Int2ObjectOpenHashMap<List<RawRecipe>> activeOptInExoticByOutput;
     private final @Nullable CompiledRecipeKey[] acyclicWitnessRecipeKeys;
     private final int[][] acyclicWitnessInputs;
+    private final int[][] resourcePrereqChannelIds;
+    private final List<ChannelKey> channelKeysById;
 
     @SuppressWarnings("PMD.ArrayIsStoredDirectly")
     private ResolvedWorldView(
@@ -156,15 +186,23 @@ public final class ResolvedWorldView {
         ResourceStatus[] resourceStatuses,
         Map<ChannelKey, ReusableChannel> channelsByKey,
         Map<ChannelKey, ChannelStatus> channelStatuses,
+        Map<ChannelKey, OwnedChannelBinding> ownedChannelBindings,
+        Map<ComponentStackKey, Long> lockedOwnedInventoryByKey,
+        Map<ChannelKey, Provisionable> provisionableSpecsByChannel,
         List<List<ResolvedBranch>> resolvedMainBranches,
         List<PackingEdge> activeStockUnpackEdges,
         Int2ObjectOpenHashMap<List<PackingEdge>> activeStockUnpackByOutput,
+        List<PackingEdge> activeExternalUnpackEdges,
+        Int2ObjectOpenHashMap<List<PackingEdge>> activeExternalUnpackByOutput,
+        Set<CompiledRecipeKey> outwardPackingRecipeKeys,
         List<RawRecipe> activeStockWakeupRecipes,
         Int2ObjectOpenHashMap<List<RawRecipe>> activeStockWakeupByOutput,
         List<RawRecipe> activeOptInExoticRecipes,
         Int2ObjectOpenHashMap<List<RawRecipe>> activeOptInExoticByOutput,
         @Nullable CompiledRecipeKey[] acyclicWitnessRecipeKeys,
-        int[][] acyclicWitnessInputs
+        int[][] acyclicWitnessInputs,
+        int[][] resourcePrereqChannelIds,
+        List<ChannelKey> channelKeysById
     ) {
         this.graph = graph;
         this.profile = profile;
@@ -174,15 +212,23 @@ public final class ResolvedWorldView {
         this.resourceStatuses = resourceStatuses;
         this.channelsByKey = Collections.unmodifiableMap(channelsByKey);
         this.channelStatuses = Collections.unmodifiableMap(channelStatuses);
+        this.ownedChannelBindings = Collections.unmodifiableMap(ownedChannelBindings);
+        this.lockedOwnedInventoryByKey = Collections.unmodifiableMap(lockedOwnedInventoryByKey);
+        this.provisionableSpecsByChannel = Collections.unmodifiableMap(provisionableSpecsByChannel);
         this.resolvedMainBranches = Collections.unmodifiableList(resolvedMainBranches);
         this.activeStockUnpackEdges = Collections.unmodifiableList(activeStockUnpackEdges);
         this.activeStockUnpackByOutput = activeStockUnpackByOutput;
+        this.activeExternalUnpackEdges = Collections.unmodifiableList(activeExternalUnpackEdges);
+        this.activeExternalUnpackByOutput = activeExternalUnpackByOutput;
+        this.outwardPackingRecipeKeys = Collections.unmodifiableSet(outwardPackingRecipeKeys);
         this.activeStockWakeupRecipes = Collections.unmodifiableList(activeStockWakeupRecipes);
         this.activeStockWakeupByOutput = activeStockWakeupByOutput;
         this.activeOptInExoticRecipes = Collections.unmodifiableList(activeOptInExoticRecipes);
         this.activeOptInExoticByOutput = activeOptInExoticByOutput;
         this.acyclicWitnessRecipeKeys = acyclicWitnessRecipeKeys;
         this.acyclicWitnessInputs = acyclicWitnessInputs;
+        this.resourcePrereqChannelIds = resourcePrereqChannelIds;
+        this.channelKeysById = List.copyOf(channelKeysById);
     }
 
     public static ResolvedWorldView resolve(
@@ -244,7 +290,7 @@ public final class ResolvedWorldView {
         // Pre-extract variant star edges and their channel IDs once (avoiding inner-loop extraction).
         List<VariantStarMeta> variantStarMetas = new ArrayList<>();
         for (VariantFamily vf : graph.variantFamilies()) {
-            for (VariantStarEdge edge : vf.starEdgesByTarget().values()) {
+            for (VariantStarEdge edge : vf.allStarEdges()) {
                 List<int[]> branchChIds = new ArrayList<>(edge.branches().size());
                 for (RecipeBranch br : edge.branches()) {
                     if (!isBranchBanned(br, profile)) {
@@ -257,20 +303,91 @@ public final class ResolvedWorldView {
             }
         }
 
-        // 2. Activate stock-anchored overlays (R4 inward packing unpack + R5/P7 stock wakeup + R7 opt-in exotic).
+        // Pre-collect packing family metadata: outward recipe keys (kept in MAIN) vs non-banned inward unpack edges
+        // (kept in packingStockOverlay so MAIN stays strictly acyclic while supporting BOTH stock & external-craft unpack).
+        Set<CompiledRecipeKey> outwardPackingRecipeKeys = new LinkedHashSet<>();
+        List<PackingEdge> allInwardPackingEdges = new ArrayList<>();
+        List<int[]> allInwardPackingChannelIds = new ArrayList<>();
+        for (PackingFamily pf : graph.packingFamilies()) {
+            for (PackingEdge outEdge : pf.outwardMainEdges()) {
+                outwardPackingRecipeKeys.add(outEdge.recipe().key());
+            }
+            for (PackingEdge inEdge : pf.inwardStockEdges()) {
+                if (!isRecipeBanned(inEdge.recipe(), profile)) {
+                    allInwardPackingEdges.add(inEdge);
+                    allInwardPackingChannelIds.add(extractLayer0ChannelIds(graph, inEdge.recipe(), channelInterner));
+                }
+            }
+        }
+
+        List<RawRecipe> activeExotic = new ArrayList<>();
+        List<int[]> activeExoticChannelIds = new ArrayList<>();
+        Int2ObjectOpenHashMap<List<RawRecipe>> activeExoticByOut = new Int2ObjectOpenHashMap<>();
+        for (QuarantinedEntry qe : graph.quarantined(QuarantineBucket.exoticOptIn)) {
+            RawRecipe rec = qe.recipe();
+            if (isRecipeBanned(rec, profile)) {
+                continue;
+            }
+            if (strategy.allowExoticTransmutation()
+                    || profile.optInExoticSystems().contains(rec.systemId())
+                    || profile.pinnedRecipes().contains(rec.key())) {
+                activeExotic.add(rec);
+                for (OutputSlot out : rec.outputs()) {
+                    if (!out.carrierReturnByproduct()) {
+                        activeExoticByOut.computeIfAbsent(out.resourceId(), k -> new ArrayList<>(2)).add(rec);
+                    }
+                }
+                activeExoticChannelIds.add(extractLayer0ChannelIds(graph, rec, channelInterner));
+            }
+        }
+
+        // 1b. Unified physical asset ledger: classify inventory/profile Owned channels FIRST and explicitly
+        //     deduct inventory-locked owned quantities from consumable stockByRes so the same physical item
+        //     can NEVER be double-counted as both an Owned channel and consumable ingredient/provision stock!
+        int preWakeupChannelCount = channelInterner.size();
+        Map<ComponentStackKey, Long> lockedOwnedInventoryByKey = new LinkedHashMap<>();
+        Map<ChannelKey, OwnedChannelBinding> ownedChannelBindings = new LinkedHashMap<>();
+        Map<Integer, Owned> initialOwnedByCid = new HashMap<>(preWakeupChannelCount * 2);
+        for (int cid = 0; cid < preWakeupChannelCount; cid++) {
+            OwnedMatch match = checkChannelOwned(
+                channelInterner.channelOf(cid),
+                profile,
+                inventory,
+                strategy.planningMode()
+            );
+            if (match != null) {
+                initialOwnedByCid.put(cid, match.status);
+                ownedChannelBindings.put(
+                    channelInterner.keyOf(cid),
+                    new OwnedChannelBinding(
+                        Optional.ofNullable(match.matchedMachine),
+                        Optional.ofNullable(match.matchedItem),
+                        match.lockedInventoryCount
+                    )
+                );
+                if (match.lockedInventoryKey != null && match.lockedInventoryCount > 0L) {
+                    lockedOwnedInventoryByKey.merge(match.lockedInventoryKey, match.lockedInventoryCount, Math::max);
+                }
+            }
+        }
+
+        // 2. Compute post-lock consumable stockByRes and activate stock-anchored overlays (R4 inward packing unpack + R5/P7 stock wakeup).
         List<PackingEdge> activeUnpackEdges = new ArrayList<>();
         Int2ObjectOpenHashMap<List<PackingEdge>> activeUnpackByOut = new Int2ObjectOpenHashMap<>();
         IntOpenHashSet stockedResIds = new IntOpenHashSet();
         long[] stockByRes = new long[resCount];
         for (int rid = 0; rid < resCount; rid++) {
-            long amt = inventory.exactAmount(graph.resourceOf(rid));
+            ComponentStackKey key = graph.resourceOf(rid);
+            long rawAmt = inventory.exactAmount(key);
+            long lockedAmt = lockedOwnedInventoryByKey.getOrDefault(key, 0L);
+            long amt = Math.max(0L, rawAmt - lockedAmt);
             stockByRes[rid] = amt;
             if (amt > 0L) {
                 stockedResIds.add(rid);
             }
         }
 
-        // Multi-hop stock-anchored unpacking from stocked items (e.g. 3x cobble -> 2x -> 1x -> cobble).
+        // Multi-hop stock-anchored unpacking from post-lock stocked items (e.g. 3x cobble -> 2x -> 1x -> cobble).
         IntOpenHashSet stockUnpackVisited = new IntOpenHashSet(stockedResIds);
         ArrayDeque<Integer> unpackQueue = new ArrayDeque<>();
         var stockIt = stockedResIds.iterator();
@@ -314,28 +431,37 @@ public final class ResolvedWorldView {
             }
         }
 
-        List<RawRecipe> activeExotic = new ArrayList<>();
-        List<int[]> activeExoticChannelIds = new ArrayList<>();
-        Int2ObjectOpenHashMap<List<RawRecipe>> activeExoticByOut = new Int2ObjectOpenHashMap<>();
-        for (QuarantinedEntry qe : graph.quarantined(QuarantineBucket.exoticOptIn)) {
-            RawRecipe rec = qe.recipe();
-            if (isRecipeBanned(rec, profile)) {
-                continue;
-            }
-            if (strategy.allowExoticTransmutation()
-                    || profile.optInExoticSystems().contains(rec.systemId())
-                    || profile.pinnedRecipes().contains(rec.key())) {
-                activeExotic.add(rec);
-                for (OutputSlot out : rec.outputs()) {
-                    if (!out.carrierReturnByproduct()) {
-                        activeExoticByOut.computeIfAbsent(out.resourceId(), k -> new ArrayList<>(2)).add(rec);
+        int channelCount = channelInterner.size();
+        for (int cid = preWakeupChannelCount; cid < channelCount; cid++) {
+            OwnedMatch match = checkChannelOwned(
+                channelInterner.channelOf(cid),
+                profile,
+                inventory,
+                strategy.planningMode()
+            );
+            if (match != null) {
+                initialOwnedByCid.put(cid, match.status);
+                ownedChannelBindings.put(
+                    channelInterner.keyOf(cid),
+                    new OwnedChannelBinding(
+                        Optional.ofNullable(match.matchedMachine),
+                        Optional.ofNullable(match.matchedItem),
+                        match.lockedInventoryCount
+                    )
+                );
+                if (match.lockedInventoryKey != null && match.lockedInventoryCount > 0L) {
+                    long prevLocked = lockedOwnedInventoryByKey.getOrDefault(match.lockedInventoryKey, 0L);
+                    long newLocked = Math.max(prevLocked, match.lockedInventoryCount);
+                    if (newLocked > prevLocked) {
+                        lockedOwnedInventoryByKey.put(match.lockedInventoryKey, newLocked);
+                        int lockedRid = graph.resourceIdOf(match.lockedInventoryKey);
+                        if (lockedRid >= 0) {
+                            stockByRes[lockedRid] = Math.max(0L, inventory.exactAmount(match.lockedInventoryKey) - newLocked);
+                        }
                     }
                 }
-                activeExoticChannelIds.add(extractLayer0ChannelIds(graph, rec, channelInterner));
             }
         }
-
-        int channelCount = channelInterner.size();
 
         // 3. Determine base sources: promoted in profile, container->fluid equivalents, OR natural 0-producer leaves.
         WorldResourceHint[] hintByRes = new WorldResourceHint[resCount];
@@ -389,13 +515,15 @@ public final class ResolvedWorldView {
             if (profile.demotedBaseSources().contains(key)) {
                 continue;
             }
-            boolean hasMainProd = hasActiveMainProducer(rid, graph, mainBranchChannels);
-            boolean hasVariantStarProd = hasVariantStarProducer(rid, graph);
-            boolean hasTerminalProd = !graph.terminalUpgradesForTarget(rid).isEmpty();
+            // Decouple static graph base-source identity from profile recipe/system bans:
+            // banning a recipe or system makes its outputs unreachable (or stock-only), NEVER a baseSource!
+            boolean hasStaticMainProd = graph.mainPrimaryProducersOf(rid).length > 0;
+            boolean hasStaticVariantStarProd = hasVariantStarProducer(rid, graph);
+            boolean hasStaticTerminalProd = !graph.terminalUpgradesForTarget(rid).isEmpty();
             boolean hasExoticProd = activeExoticByOut.containsKey(rid);
-            if (!hasMainProd
-                    && !hasVariantStarProd
-                    && !hasTerminalProd
+            if (!hasStaticMainProd
+                    && !hasStaticVariantStarProd
+                    && !hasStaticTerminalProd
                     && !hasExoticProd
                     && !unsatisfiedPredicateProd[rid]) {
                 baseSource[rid] = true;
@@ -446,7 +574,7 @@ public final class ResolvedWorldView {
         Arrays.fill(channelPrereqIds, emptyIntArray);
 
         for (int cid = 0; cid < channelCount; cid++) {
-            Owned owned = checkChannelOwned(channelInterner.channelOf(cid), profile, inventory);
+            Owned owned = initialOwnedByCid.get(cid);
             if (owned != null) {
                 channelUnlocked[cid] = true;
                 channelOwned[cid] = true;
@@ -465,12 +593,19 @@ public final class ResolvedWorldView {
         );
 
         // 6. Forward Stratified Channel Unlock Frontier with incremental channel-wave triggers.
+        //    estCost[rid] stores PURE marginal per-unit crafting/material cost (NEVER multiplied setup cost);
+        //    resTotalRank[rid] = estCost[rid] + deduplicatedPrereqSetupCost(resPrereqIds[rid]) is used for
+        //    non-multiplying heuristic comparison so one-time facility setup is counted ONCE via set union.
         boolean[] reachable = new boolean[resCount];
         boolean[] craftable = new boolean[resCount];
         double[] estCost = new double[resCount];
         double[] notifiedCost = new double[resCount];
+        double[] resTotalRank = new double[resCount];
+        double[] notifiedRank = new double[resCount];
         Arrays.fill(estCost, Double.POSITIVE_INFINITY);
         Arrays.fill(notifiedCost, Double.POSITIVE_INFINITY);
+        Arrays.fill(resTotalRank, Double.POSITIVE_INFINITY);
+        Arrays.fill(notifiedRank, Double.POSITIVE_INFINITY);
         int[][] resPrereqIds = new int[resCount][];
         Arrays.fill(resPrereqIds, emptyIntArray);
         @Nullable
@@ -498,6 +633,7 @@ public final class ResolvedWorldView {
                 } else {
                     estCost[rid] = calibratedUnpromotedLeafCost(graph.resourceOf(rid), hintByRes[rid], strategy);
                 }
+                resTotalRank[rid] = estCost[rid];
                 resPrereqIds[rid] = emptyIntArray;
                 inQueue[rid] = true;
                 matQueue[qTail++] = rid;
@@ -513,6 +649,7 @@ public final class ResolvedWorldView {
                 reachable[to] = true;
                 craftable[to] = true;
                 estCost[to] = 0.5;
+                resTotalRank[to] = 0.5;
                 resPrereqIds[to] = emptyIntArray;
                 witnessRecipeKeys[to] = pe.recipe().key();
                 witnessInputs[to] = new int[]{pe.fromResourceId()};
@@ -577,20 +714,35 @@ public final class ResolvedWorldView {
             }
         }
 
+        boolean[] externallyCraftableForPacking = new boolean[resCount];
+        for (int rid = 0; rid < resCount; rid++) {
+            if (baseSource[rid]) {
+                externallyCraftableForPacking[rid] = true;
+            }
+        }
+        List<PackingEdge> activeExternalUnpackEdges = new ArrayList<>();
+        Int2ObjectOpenHashMap<List<PackingEdge>> activeExternalUnpackByOut = new Int2ObjectOpenHashMap<>();
+        boolean[] addedExternalUnpackEdge = new boolean[allInwardPackingEdges.size()];
+
         PropagatorState propState = new PropagatorState(
             mainRecipes,
             mainBranchChannels,
             variantStarMetas,
             propIndex,
             channelUnlocked,
+            channelSetupCost,
             bestBranchIdx,
             bestBranchSetup,
             bestBranchPrereqs,
             variantEdgeUnlocked,
             reachable,
             craftable,
+            externallyCraftableForPacking,
+            outwardPackingRecipeKeys,
             estCost,
             notifiedCost,
+            resTotalRank,
+            notifiedRank,
             resPrereqIds,
             witnessRecipeKeys,
             witnessInputs,
@@ -616,16 +768,16 @@ public final class ResolvedWorldView {
                 }
                 LogicalRecipe lr = mainRecipes.get(lid);
                 CompiledRecipeKey witnessKey = mainBranchChannels.get(lid).get(bIdx).branch.recipeKey();
-                double branchCost = 1.0 + bestBranchSetup[lid];
                 int[] branchPrereqs = bestBranchPrereqs[lid];
+                double setupRank = deduplicatedPrereqSetupCost(branchPrereqs, channelSetupCost);
                 for (OutputSlot out : lr.outputs()) {
                     if (out.carrierReturnByproduct()) {
                         continue;
                     }
                     int rid = out.resourceId();
                     craftable[rid] = true;
-                    double unitCost = branchCost / Math.max(1.0, out.amount() * (double) out.chance());
-                    propState.relaxResource(rid, unitCost, branchPrereqs, witnessKey, emptyIntArray);
+                    double unitMarginal = 1.0 / Math.max(1.0, out.amount() * (double) out.chance());
+                    propState.relaxResource(rid, unitMarginal, unitMarginal + setupRank, branchPrereqs, witnessKey, emptyIntArray);
                 }
             }
 
@@ -638,7 +790,8 @@ public final class ResolvedWorldView {
                 channelOwned,
                 channelSetupCost,
                 channelPrereqIds,
-                propState
+                propState,
+                false
             );
             evaluateOverlayRecipesFast(
                 activeExotic,
@@ -647,9 +800,26 @@ public final class ResolvedWorldView {
                 channelOwned,
                 channelSetupCost,
                 channelPrereqIds,
-                propState
+                propState,
+                true
             );
             propState.drainQueue();
+            if (!allInwardPackingEdges.isEmpty()) {
+                evaluateExternalPackingUnpacksFast(
+                    allInwardPackingEdges,
+                    allInwardPackingChannelIds,
+                    channelUnlocked,
+                    channelOwned,
+                    channelSetupCost,
+                    channelPrereqIds,
+                    externallyCraftableForPacking,
+                    addedExternalUnpackEdge,
+                    activeExternalUnpackEdges,
+                    activeExternalUnpackByOut,
+                    propState
+                );
+                propState.drainQueue();
+            }
 
             if (!strategy.allowBuildNewChannels() || lockedChannels.isEmpty()) {
                 if (!knowledgeApplied && strategy.allowWorldObtainableFallbacks()) {
@@ -685,12 +855,17 @@ public final class ResolvedWorldView {
                 boolean isMachineChannel = ch instanceof MachineChannel;
 
                 ComponentStackKey bestItem = null;
-                double bestCost = Double.POSITIVE_INFINITY;
+                double bestRank = Double.POSITIVE_INFINITY;
+                double bestOwnMarginal = Double.POSITIVE_INFINITY;
                 int[] bestPrereqs = emptyIntArray;
 
                 for (int k = 0; k < candItems.size(); k++) {
+                    ComponentStackKey candKey = candItems.get(k);
                     int rid = exactIds[k];
                     if (rid < 0 || !reachable[rid]) {
+                        if (requiresExactComponents(ch, candKey)) {
+                            continue;
+                        }
                         rid = bareIds[k];
                         if (rid < 0 || !reachable[rid]) {
                             continue;
@@ -700,15 +875,16 @@ public final class ResolvedWorldView {
                     if (isMachineChannel && !craftable[rid] && stockByRes[rid] <= 0L && !explicitlyPromotedBase[rid]) {
                         continue;
                     }
-                    if (estCost[rid] < bestCost) {
-                        bestCost = estCost[rid];
-                        bestItem = candItems.get(k);
+                    if (resTotalRank[rid] < bestRank) {
+                        bestRank = resTotalRank[rid];
+                        bestOwnMarginal = estCost[rid];
+                        bestItem = candKey;
                         bestPrereqs = resPrereqIds[rid];
                     }
                 }
                 if (bestItem != null) {
                     channelTier[cid] = nextTier;
-                    channelSetupCost[cid] = bestCost;
+                    channelSetupCost[cid] = bestOwnMarginal;
                     channelBestItem[cid] = bestItem;
                     channelPrereqIds[cid] = bestPrereqs;
                     newlyUnlocked.add(cid);
@@ -849,18 +1025,23 @@ public final class ResolvedWorldView {
                     boolean isMachineChannel = ch instanceof MachineChannel;
 
                     ComponentStackKey bestItem = null;
-                    double bestCost = channelSetupCost[cid];
+                    double bestRank = channelSetupCost[cid] + deduplicatedPrereqSetupCost(channelPrereqIds[cid], channelSetupCost);
+                    double bestOwnMarginal = channelSetupCost[cid];
                     int[] bestPrereqs = channelPrereqIds[cid];
 
                     for (int k = 0; k < candItems.size(); k++) {
+                        ComponentStackKey candKey = candItems.get(k);
                         int rid = exactIds[k];
                         if (rid < 0 || !reachable[rid]) {
+                            if (requiresExactComponents(ch, candKey)) {
+                                continue;
+                            }
                             rid = bareIds[k];
                             if (rid < 0 || !reachable[rid]) {
                                 continue;
                             }
                         }
-                        if (estCost[rid] + 1e-6 >= bestCost) {
+                        if (resTotalRank[rid] + 1e-6 >= bestRank) {
                             continue;
                         }
                         if (isMachineChannel && !craftable[rid] && stockByRes[rid] <= 0L && !explicitlyPromotedBase[rid]) {
@@ -871,12 +1052,13 @@ public final class ResolvedWorldView {
                         if (wouldCreateChannelCycleFast(cid, candPrereqs, channelPrereqIds, channelOwned, cycleVisitStamp, cycleStamp, cycleQueue)) {
                             continue;
                         }
-                        bestCost = estCost[rid];
-                        bestItem = candItems.get(k);
+                        bestRank = resTotalRank[rid];
+                        bestOwnMarginal = estCost[rid];
+                        bestItem = candKey;
                         bestPrereqs = candPrereqs;
                     }
                     if (bestItem != null) {
-                        channelSetupCost[cid] = bestCost;
+                        channelSetupCost[cid] = bestOwnMarginal;
                         channelBestItem[cid] = bestItem;
                         channelPrereqIds[cid] = bestPrereqs;
                         improved = true;
@@ -892,26 +1074,79 @@ public final class ResolvedWorldView {
             recomputeTopologicalTiers(channelCount, channelUnlocked, channelOwned, channelPrereqIds, channelTier);
         }
 
-        // 7. Materialize ChannelStatus map (Owned, Provisionable, and Unbootstrappable diagnostics).
+        // 7. Materialize ChannelStatus map (Owned, Provisionable, and Unbootstrappable diagnostics),
+        //    plus buildable Provisionable specs for Owned channels (needed when durability/throughput requires
+        //    more units than currently owned).
         Map<ChannelKey, ReusableChannel> channelsByKey = channelInterner.asMap();
         Map<ChannelKey, ChannelStatus> channelStatuses = new LinkedHashMap<>(channelCount * 2);
+        Map<ChannelKey, Provisionable> provisionableSpecsByChannel = new LinkedHashMap<>(channelCount * 2);
 
         for (int cid = 0; cid < channelCount; cid++) {
             ChannelKey ck = channelInterner.keyOf(cid);
             if (channelOwned[cid]) {
                 channelStatuses.put(ck, ownedByChannelId[cid]);
+                if (strategy.allowBuildNewChannels()) {
+                    ReusableChannel ch = channelInterner.channelOf(cid);
+                    List<ComponentStackKey> candItems = ch.candidateItems();
+                    int[] exactIds = channelCandExactIds[cid];
+                    int[] bareIds = channelCandBareIds[cid];
+                    boolean isMachineChannel = ch instanceof MachineChannel;
+                    ComponentStackKey bestItem = null;
+                    double bestRank = Double.POSITIVE_INFINITY;
+                    double bestOwnMarginal = Double.POSITIVE_INFINITY;
+                    int[] bestPrereqs = emptyIntArray;
+                    for (int k = 0; k < candItems.size(); k++) {
+                        ComponentStackKey candKey = candItems.get(k);
+                        int rid = exactIds[k];
+                        if (rid < 0 || !reachable[rid]) {
+                            if (requiresExactComponents(ch, candKey)) {
+                                continue;
+                            }
+                            rid = bareIds[k];
+                            if (rid < 0 || !reachable[rid]) {
+                                continue;
+                            }
+                        }
+                        if (isMachineChannel && !craftable[rid] && stockByRes[rid] <= 0L && !explicitlyPromotedBase[rid]) {
+                            continue;
+                        }
+                        if (resTotalRank[rid] < bestRank) {
+                            bestRank = resTotalRank[rid];
+                            bestOwnMarginal = estCost[rid];
+                            bestItem = candKey;
+                            bestPrereqs = resPrereqIds[rid];
+                        }
+                    }
+                    if (bestItem != null) {
+                        int maxPrereqTier = 0;
+                        for (int pid : bestPrereqs) {
+                            if (channelUnlocked[pid] && !channelOwned[pid]) {
+                                maxPrereqTier = Math.max(maxPrereqTier, channelTier[pid]);
+                            }
+                        }
+                        provisionableSpecsByChannel.put(
+                            ck,
+                            new Provisionable(
+                                maxPrereqTier + 1,
+                                toChannelKeySet(bestPrereqs, channelInterner),
+                                bestOwnMarginal,
+                                bestItem,
+                                false
+                            )
+                        );
+                    }
+                }
             } else if (channelUnlocked[cid]) {
                 Set<ChannelKey> prereqKeys = toChannelKeySet(channelPrereqIds[cid], channelInterner);
-                channelStatuses.put(
-                    ck,
-                    new Provisionable(
-                        channelTier[cid],
-                        prereqKeys,
-                        channelSetupCost[cid],
-                        channelBestItem[cid],
-                        channelWorldConstructible[cid]
-                    )
+                Provisionable prov = new Provisionable(
+                    channelTier[cid],
+                    prereqKeys,
+                    channelSetupCost[cid],
+                    channelBestItem[cid],
+                    channelWorldConstructible[cid]
                 );
+                channelStatuses.put(ck, prov);
+                provisionableSpecsByChannel.put(ck, prov);
             } else if (!strategy.allowBuildNewChannels()) {
                 channelStatuses.put(ck, new Unbootstrappable(UnbootstrappableReason.buildingDisallowed, Set.of()));
             } else {
@@ -1019,15 +1254,23 @@ public final class ResolvedWorldView {
             statuses,
             channelsByKey,
             channelStatuses,
+            ownedChannelBindings,
+            lockedOwnedInventoryByKey,
+            provisionableSpecsByChannel,
             resolvedMain,
             activeUnpackEdges,
             activeUnpackByOut,
+            activeExternalUnpackEdges,
+            activeExternalUnpackByOut,
+            outwardPackingRecipeKeys,
             activeWakeup,
             activeWakeupByOut,
             activeExotic,
             activeExoticByOut,
             witnessRecipeKeys,
-            witnessInputs
+            witnessInputs,
+            resPrereqIds,
+            channelInterner.keysList()
         );
     }
 
@@ -1074,6 +1317,125 @@ public final class ResolvedWorldView {
         return Optional.ofNullable(channelStatuses.get(key));
     }
 
+    /**
+     * Returns the {@link Provisionable} build specification for a channel if it can be crafted/built
+     * (including {@link Owned} channels when extra copies are needed for durability or throughput).
+     */
+    public Optional<Provisionable> provisionableSpecOf(ChannelKey key) {
+        return Optional.ofNullable(provisionableSpecsByChannel.get(key));
+    }
+
+    /**
+     * Returns the deduplicated set of unowned prerequisite channels along the Layer 2 witness path
+     * for {@code resourceId}.
+     */
+    public Set<ChannelKey> estimatedPrereqChannelsOf(int resourceId) {
+        if (resourceId < 0 || resourceId >= resourcePrereqChannelIds.length) {
+            return Set.of();
+        }
+        int[] ids = resourcePrereqChannelIds[resourceId];
+        if (ids.length == 0) {
+            return Set.of();
+        }
+        Set<ChannelKey> out = new LinkedHashSet<>(ids.length * 2);
+        for (int cid : ids) {
+            out.add(channelKeysById.get(cid));
+        }
+        return out;
+    }
+
+    /**
+     * Computes the exact, deduplicated one-time setup cost for a set of channels {@code channels}
+     * by expanding their transitive prerequisite closure ONCE, deduplicating shared prerequisites
+     * and (in {@code SingleCraft} mode) co-mapped physical items, and scaling by
+     * {@code strategy.newChannelSetupWeight()}.
+     */
+    public double computeDeduplicatedChannelSetBuildCost(Collection<ChannelKey> channels) {
+        if (channels.isEmpty()) {
+            return 0.0;
+        }
+        Map<ChannelKey, Long> counts = new LinkedHashMap<>(channels.size() * 2);
+        ReusableChannel.PlanningMode mode = strategy.planningMode();
+        for (ChannelKey ck : channels) {
+            ReusableChannel ch = channelsByKey.get(ck);
+            long req = ch != null ? ch.requiredCount(mode) : 1L;
+            counts.merge(ck, req, Math::max);
+        }
+        return computeDeduplicatedChannelCountsBuildCost(counts);
+    }
+
+    public double computeDeduplicatedChannelCountsBuildCost(Map<ChannelKey, Long> channelCounts) {
+        if (channelCounts.isEmpty()) {
+            return 0.0;
+        }
+        Map<ChannelKey, Long> closureCounts = new LinkedHashMap<>(channelCounts.size() * 2);
+        ArrayDeque<ChannelKey> q = new ArrayDeque<>(channelCounts.size());
+        for (Map.Entry<ChannelKey, Long> e : channelCounts.entrySet()) {
+            ChannelKey ck = e.getKey();
+            long req = Math.max(1L, e.getValue());
+            ChannelStatus st = channelStatuses.get(ck);
+            if (st instanceof Owned owned) {
+                long deficit = req - owned.ownedCount();
+                if (deficit <= 0L) {
+                    continue;
+                }
+                req = deficit;
+            } else if (!(st instanceof Provisionable)) {
+                continue;
+            }
+            if (closureCounts.putIfAbsent(ck, req) == null) {
+                q.add(ck);
+            } else {
+                closureCounts.merge(ck, req, Math::max);
+            }
+        }
+        while (!q.isEmpty()) {
+            ChannelKey cur = q.poll();
+            Provisionable spec = provisionableSpecsByChannel.get(cur);
+            if (spec == null) {
+                continue;
+            }
+            for (ChannelKey prereq : spec.prerequisiteChannels()) {
+                ChannelStatus pst = channelStatuses.get(prereq);
+                if (pst instanceof Provisionable) {
+                    if (closureCounts.putIfAbsent(prereq, 1L) == null) {
+                        q.add(prereq);
+                    }
+                }
+            }
+        }
+
+        boolean throughputMode = strategy.planningMode() instanceof ReusableChannel.PlanningMode.TargetThroughputRate;
+        double sum = 0.0;
+        if (!throughputMode) {
+            // Single-craft mode: deduplicate co-mapped capabilities sharing the same physical item.
+            Map<ComponentStackKey, Double> costByItem = new LinkedHashMap<>(closureCounts.size() * 2);
+            Map<ComponentStackKey, Long> countByItem = new LinkedHashMap<>(closureCounts.size() * 2);
+            for (Map.Entry<ChannelKey, Long> e : closureCounts.entrySet()) {
+                Provisionable spec = provisionableSpecsByChannel.get(e.getKey());
+                if (spec == null) {
+                    continue;
+                }
+                ComponentStackKey item = spec.cheapestItem();
+                double ownCost = Math.max(1.0, spec.estimatedSetupCost());
+                costByItem.merge(item, ownCost, Math::min);
+                countByItem.merge(item, e.getValue(), Math::max);
+            }
+            for (Map.Entry<ComponentStackKey, Double> e : costByItem.entrySet()) {
+                sum += e.getValue() * countByItem.getOrDefault(e.getKey(), 1L);
+            }
+        } else {
+            for (Map.Entry<ChannelKey, Long> e : closureCounts.entrySet()) {
+                Provisionable spec = provisionableSpecsByChannel.get(e.getKey());
+                if (spec == null) {
+                    continue;
+                }
+                sum += Math.max(1.0, spec.estimatedSetupCost()) * e.getValue();
+            }
+        }
+        return sum * strategy.newChannelSetupWeight();
+    }
+
     public List<ResolvedBranch> resolvedBranchesOf(int logicalRecipeId) {
         return resolvedMainBranches.get(logicalRecipeId);
     }
@@ -1085,6 +1447,31 @@ public final class ResolvedWorldView {
     public List<PackingEdge> activeStockUnpackProducersOf(int outputResId) {
         List<PackingEdge> list = activeStockUnpackByOutput.get(outputResId);
         return list != null ? list : List.of();
+    }
+
+    public List<PackingEdge> activeExternalUnpackEdges() {
+        return activeExternalUnpackEdges;
+    }
+
+    public List<PackingEdge> activeExternalUnpackProducersOf(int outputResId) {
+        List<PackingEdge> list = activeExternalUnpackByOutput.get(outputResId);
+        return list != null ? list : List.of();
+    }
+
+    public boolean isOutwardPackingRecipe(CompiledRecipeKey key) {
+        return outwardPackingRecipeKeys.contains(key);
+    }
+
+    public Optional<OwnedChannelBinding> ownedChannelBinding(ChannelKey key) {
+        return Optional.ofNullable(ownedChannelBindings.get(key));
+    }
+
+    public long totalInventoryAmount(ComponentStackKey key) {
+        return inventory.exactAmount(key);
+    }
+
+    public long lockedOwnedInventoryAmount(ComponentStackKey key) {
+        return lockedOwnedInventoryByKey.getOrDefault(key, 0L);
     }
 
     public List<RawRecipe> activeStockWakeupRecipes() {
@@ -1155,10 +1542,7 @@ public final class ResolvedWorldView {
         }
         List<VariantStarEdge> out = new ArrayList<>(families.size());
         for (VariantFamily vf : families) {
-            VariantStarEdge edge = vf.starEdgesByTarget().get(targetResId);
-            if (edge != null) {
-                out.add(edge);
-            }
+            out.addAll(vf.starEdgesOf(targetResId));
         }
         return List.copyOf(out);
     }
@@ -1174,24 +1558,26 @@ public final class ResolvedWorldView {
         }
         List<StockAnchoredVariantEdge> out = new ArrayList<>();
         for (VariantFamily vf : families) {
-            VariantStarEdge template = vf.starEdgesByTarget().get(targetResId);
-            if (template == null) {
+            List<VariantStarEdge> templates = vf.stockConversionEdgesOf(targetResId);
+            if (templates.isEmpty()) {
                 continue;
             }
-            for (int member : vf.memberResourceIds()) {
-                if (member == targetResId) {
-                    continue;
-                }
-                if (resourceStatuses[member].stockAmount() > 0L) {
-                    out.add(
-                        new StockAnchoredVariantEdge(
-                            member,
-                            targetResId,
-                            template.baseAmount(),
-                            template.modifierInputs(),
-                            template.branches()
-                        )
-                    );
+            for (VariantStarEdge template : templates) {
+                for (int member : vf.memberResourceIds()) {
+                    if (member == targetResId) {
+                        continue;
+                    }
+                    if (resourceStatuses[member].stockAmount() > 0L) {
+                        out.add(
+                            new StockAnchoredVariantEdge(
+                                member,
+                                targetResId,
+                                template.baseAmount(),
+                                template.modifierInputs(),
+                                template.branches()
+                            )
+                        );
+                    }
                 }
             }
         }
@@ -1296,7 +1682,7 @@ public final class ResolvedWorldView {
             baseSource[rid] = true;
             provenanceByRes[rid] = hint.provenance();
             double unitCost = calibratedUnpromotedLeafCost(key, hint, strategy);
-            propState.relaxResource(rid, unitCost, emptyIntArray, null, emptyIntArray);
+            propState.relaxResource(rid, unitCost, unitCost, emptyIntArray, null, emptyIntArray);
             unlockedAny = true;
         }
         return unlockedAny;
@@ -1343,6 +1729,10 @@ public final class ResolvedWorldView {
 
         ReusableChannel channelOf(int id) {
             return idToObj.get(id);
+        }
+
+        List<ChannelKey> keysList() {
+            return idToKey;
         }
 
         Map<ChannelKey, ReusableChannel> asMap() {
@@ -1566,14 +1956,19 @@ public final class ResolvedWorldView {
         private final List<VariantStarMeta> variantStarMetas;
         private final PropagationIndex index;
         private final boolean[] channelUnlocked;
+        private final double[] channelSetupCost;
         private final int[] bestBranchIdx;
         private final double[] bestBranchSetup;
         private final int[][] bestBranchPrereqs;
         private final boolean[] variantEdgeUnlocked;
         private final boolean[] reachable;
         private final boolean[] craftable;
+        private final boolean[] externallyCraftableForPacking;
+        private final Set<CompiledRecipeKey> outwardPackingRecipeKeys;
         private final double[] estCost;
         private final double[] notifiedCost;
+        private final double[] resTotalRank;
+        private final double[] notifiedRank;
         private final int[][] resPrereqIds;
         private final @Nullable CompiledRecipeKey[] witnessRecipeKeys;
         private final int[][] witnessInputs;
@@ -1583,8 +1978,11 @@ public final class ResolvedWorldView {
         private int qTail;
         private final boolean[] poolReachable;
         private final int[] poolBestCand;
-        private final double[] poolBestCost;
-        private final double[] poolNotifiedCost;
+        private final double[] poolBestRank;
+        private final double[] poolNotifiedRank;
+        private final int[] cycleCheckStamp;
+        private int nextCycleStamp;
+        private final int[] cycleCheckStack;
 
         @SuppressWarnings("PMD.ArrayIsStoredDirectly")
         PropagatorState(
@@ -1593,14 +1991,19 @@ public final class ResolvedWorldView {
             List<VariantStarMeta> variantStarMetas,
             PropagationIndex index,
             boolean[] channelUnlocked,
+            double[] channelSetupCost,
             int[] bestBranchIdx,
             double[] bestBranchSetup,
             int[][] bestBranchPrereqs,
             boolean[] variantEdgeUnlocked,
             boolean[] reachable,
             boolean[] craftable,
+            boolean[] externallyCraftableForPacking,
+            Set<CompiledRecipeKey> outwardPackingRecipeKeys,
             double[] estCost,
             double[] notifiedCost,
+            double[] resTotalRank,
+            double[] notifiedRank,
             int[][] resPrereqIds,
             @Nullable CompiledRecipeKey[] witnessRecipeKeys,
             int[][] witnessInputs,
@@ -1614,14 +2017,19 @@ public final class ResolvedWorldView {
             this.variantStarMetas = variantStarMetas;
             this.index = index;
             this.channelUnlocked = channelUnlocked;
+            this.channelSetupCost = channelSetupCost;
             this.bestBranchIdx = bestBranchIdx;
             this.bestBranchSetup = bestBranchSetup;
             this.bestBranchPrereqs = bestBranchPrereqs;
             this.variantEdgeUnlocked = variantEdgeUnlocked;
             this.reachable = reachable;
             this.craftable = craftable;
+            this.externallyCraftableForPacking = externallyCraftableForPacking;
+            this.outwardPackingRecipeKeys = outwardPackingRecipeKeys;
             this.estCost = estCost;
             this.notifiedCost = notifiedCost;
+            this.resTotalRank = resTotalRank;
+            this.notifiedRank = notifiedRank;
             this.resPrereqIds = resPrereqIds;
             this.witnessRecipeKeys = witnessRecipeKeys;
             this.witnessInputs = witnessInputs;
@@ -1631,36 +2039,95 @@ public final class ResolvedWorldView {
             this.qTail = qTail;
             this.poolReachable = new boolean[index.poolCount];
             this.poolBestCand = new int[index.poolCount];
-            this.poolBestCost = new double[index.poolCount];
-            this.poolNotifiedCost = new double[index.poolCount];
+            this.poolBestRank = new double[index.poolCount];
+            this.poolNotifiedRank = new double[index.poolCount];
             Arrays.fill(this.poolBestCand, -1);
-            Arrays.fill(this.poolBestCost, Double.POSITIVE_INFINITY);
-            Arrays.fill(this.poolNotifiedCost, Double.POSITIVE_INFINITY);
+            Arrays.fill(this.poolBestRank, Double.POSITIVE_INFINITY);
+            Arrays.fill(this.poolNotifiedRank, Double.POSITIVE_INFINITY);
+            this.cycleCheckStamp = new int[reachable.length];
+            this.cycleCheckStack = new int[Math.max(16, Math.min(256, reachable.length))];
+        }
+
+        private boolean wouldCreateWitnessCycle(int targetRid, int[] candInputs) {
+            if (candInputs.length == 0) {
+                return false;
+            }
+            for (int in : candInputs) {
+                if (in == targetRid) {
+                    return true;
+                }
+            }
+            int stamp = ++nextCycleStamp;
+            if (stamp == Integer.MAX_VALUE) {
+                Arrays.fill(cycleCheckStamp, 0);
+                nextCycleStamp = 1;
+                stamp = 1;
+            }
+            int[] stack = cycleCheckStack;
+            int top = 0;
+            for (int in : candInputs) {
+                if (in >= 0 && in < cycleCheckStamp.length && cycleCheckStamp[in] != stamp) {
+                    cycleCheckStamp[in] = stamp;
+                    if (top < stack.length) {
+                        stack[top++] = in;
+                    }
+                }
+            }
+            while (top > 0) {
+                int cur = stack[--top];
+                int[] parents = witnessInputs[cur];
+                for (int p : parents) {
+                    if (p == targetRid) {
+                        return true;
+                    }
+                    if (p >= 0 && p < cycleCheckStamp.length && cycleCheckStamp[p] != stamp) {
+                        cycleCheckStamp[p] = stamp;
+                        if (top < stack.length) {
+                            stack[top++] = p;
+                        }
+                    }
+                }
+            }
+            return false;
         }
 
         void relaxResource(
             int rid,
-            double unitCost,
+            double unitMarginalCost,
+            double totalRank,
             int[] prereqs,
             @Nullable CompiledRecipeKey witnessKey,
             int[] chosenInputCands
         ) {
             if (!reachable[rid]) {
                 reachable[rid] = true;
-                estCost[rid] = unitCost;
+                estCost[rid] = unitMarginalCost;
+                resTotalRank[rid] = totalRank;
                 resPrereqIds[rid] = prereqs;
                 if (witnessKey != null) {
                     witnessRecipeKeys[rid] = witnessKey;
                     witnessInputs[rid] = chosenInputCands;
                 }
                 enqueue(rid);
-            } else if (unitCost + 1e-6 < estCost[rid]) {
-                estCost[rid] = unitCost;
-                resPrereqIds[rid] = prereqs;
-                if (unitCost < notifiedCost[rid] * costPropagationRatio) {
-                    enqueue(rid);
-                }
-            }
+            } else
+                if (totalRank + 1e-6 < resTotalRank[rid]
+                        || (Math.abs(totalRank - resTotalRank[rid]) <= 1e-6 && unitMarginalCost + 1e-6 < estCost[rid])) {
+                            // Prevent amplifying/cyclic recipes from creating a witness cycle or polluting resPrereqIds.
+                            if (wouldCreateWitnessCycle(rid, chosenInputCands)) {
+                                return;
+                            }
+                            estCost[rid] = unitMarginalCost;
+                            resTotalRank[rid] = totalRank;
+                            resPrereqIds[rid] = prereqs;
+                            if (witnessKey != null) {
+                                witnessRecipeKeys[rid] = witnessKey;
+                                witnessInputs[rid] = chosenInputCands;
+                            }
+                            if (totalRank < notifiedRank[rid] * costPropagationRatio
+                                    || unitMarginalCost < notifiedCost[rid] * costPropagationRatio) {
+                                enqueue(rid);
+                            }
+                        }
         }
 
         private void enqueue(int rid) {
@@ -1681,7 +2148,9 @@ public final class ResolvedWorldView {
                 }
                 inQueue[rid] = false;
                 double curCost = estCost[rid];
+                double curRank = resTotalRank[rid];
                 notifiedCost[rid] = curCost;
+                notifiedRank[rid] = curRank;
 
                 // 1. Direct single-candidate main recipe consumers.
                 IntArrayList directConsumers = index.singleConsumersByRes[rid];
@@ -1691,7 +2160,7 @@ public final class ResolvedWorldView {
                     }
                 }
 
-                // 2. Interned multi-candidate slot pools: only wake pool consumers if pool's minimum cost improved!
+                // 2. Interned multi-candidate slot pools: wake pool consumers if pool's best rank improved!
                 IntArrayList pools = index.poolsByRes[rid];
                 if (pools != null) {
                     for (int i = 0; i < pools.size(); i++) {
@@ -1701,15 +2170,15 @@ public final class ResolvedWorldView {
                         if (!wasReachable) {
                             poolReachable[p] = true;
                             poolBestCand[p] = rid;
-                            poolBestCost[p] = curCost;
+                            poolBestRank[p] = curRank;
                             improved = true;
-                        } else if (curCost < poolBestCost[p]) {
+                        } else if (curRank < poolBestRank[p]) {
                             poolBestCand[p] = rid;
-                            poolBestCost[p] = curCost;
-                            improved = curCost < poolNotifiedCost[p] * costPropagationRatio;
+                            poolBestRank[p] = curRank;
+                            improved = curRank < poolNotifiedRank[p] * costPropagationRatio;
                         }
                         if (improved) {
-                            poolNotifiedCost[p] = poolBestCost[p];
+                            poolNotifiedRank[p] = poolBestRank[p];
                             IntArrayList pConsumers = index.poolConsumersByPool[p];
                             for (int j = 0; j < pConsumers.size(); j++) {
                                 evaluateMainRecipe(pConsumers.getInt(j));
@@ -1735,34 +2204,18 @@ public final class ResolvedWorldView {
             }
             int[] refs = index.recipeSlotRefs[lid];
             long[] amts = index.recipeSlotAmounts[lid];
-            double sumInputCost = 0.0;
+            double sumInputMarginal = 0.0;
             int[] combinedPrereqs = bestBranchPrereqs[lid];
-            int[] chosenCands = null;
-
-            // Check whether any non-carrier output is still unreachable (only allocate witness array when needed!).
-            List<OutputSlot> outputs = mainRecipes.get(lid).outputs();
-            boolean anyNewOutput = false;
-            for (int oi = 0; oi < outputs.size(); oi++) {
-                OutputSlot out = outputs.get(oi);
-                if (!out.carrierReturnByproduct() && !reachable[out.resourceId()]) {
-                    anyNewOutput = true;
-                    break;
-                }
-            }
-            if (anyNewOutput && refs.length > 0) {
-                chosenCands = new int[refs.length];
-            }
+            int[] chosenCands = refs.length > 0 ? new int[refs.length] : emptyIntArray;
 
             for (int si = 0; si < refs.length; si++) {
                 int ref = refs[si];
                 int bestCand;
-                double candCost;
                 if (ref >= 0) {
                     if (!reachable[ref]) {
                         return;
                     }
                     bestCand = ref;
-                    candCost = estCost[ref];
                 } else if (ref == Integer.MIN_VALUE) {
                     return;
                 } else {
@@ -1771,23 +2224,22 @@ public final class ResolvedWorldView {
                         return;
                     }
                     bestCand = poolBestCand[p];
-                    candCost = poolBestCost[p];
                 }
-                if (chosenCands != null) {
-                    chosenCands[si] = bestCand;
-                }
-                sumInputCost += candCost * amts[si];
+                chosenCands[si] = bestCand;
+                // Only pure marginal unit cost scales linearly with recipe stoichiometry;
+                // one-time prerequisite channel setup costs are combined via set union (never multiplied!).
+                sumInputMarginal += estCost[bestCand] * amts[si];
                 int[] cp = resPrereqIds[bestCand];
                 if (cp.length > 0) {
                     combinedPrereqs = mergeSortedInts(combinedPrereqs, cp);
                 }
             }
 
-            double totalCost = 1.0 + sumInputCost + bestBranchSetup[lid];
-            CompiledRecipeKey witnessKey = anyNewOutput
-                    ? mainBranchChannels.get(lid).get(bIdx).branch.recipeKey()
-                    : null;
-            int[] finalInputs = chosenCands != null ? chosenCands : emptyIntArray;
+            List<OutputSlot> outputs = mainRecipes.get(lid).outputs();
+            double totalMarginal = 1.0 + sumInputMarginal;
+            double setupOnce = deduplicatedPrereqSetupCost(combinedPrereqs, channelSetupCost);
+            CompiledRecipeKey witnessKey = mainBranchChannels.get(lid).get(bIdx).branch.recipeKey();
+            boolean externalProducer = !outwardPackingRecipeKeys.contains(witnessKey);
             for (int oi = 0; oi < outputs.size(); oi++) {
                 OutputSlot out = outputs.get(oi);
                 if (out.carrierReturnByproduct()) {
@@ -1795,8 +2247,11 @@ public final class ResolvedWorldView {
                 }
                 int outId = out.resourceId();
                 craftable[outId] = true;
-                double unitCost = totalCost / Math.max(1.0, out.amount() * (double) out.chance());
-                relaxResource(outId, unitCost, combinedPrereqs, witnessKey, finalInputs);
+                if (externalProducer) {
+                    externallyCraftableForPacking[outId] = true;
+                }
+                double unitMarginal = totalMarginal / Math.max(1.0, out.amount() * (double) out.chance());
+                relaxResource(outId, unitMarginal, unitMarginal + setupOnce, combinedPrereqs, witnessKey, chosenCands);
             }
         }
 
@@ -1811,55 +2266,61 @@ public final class ResolvedWorldView {
                 return;
             }
             int targetId = edge.targetResourceId();
-            boolean isNewOutput = !reachable[targetId];
-            int[] chosenCands = isNewOutput ? new int[1 + edge.modifierInputs().size()] : null;
-            if (chosenCands != null) {
-                chosenCands[0] = baseId;
-            }
+            int[] chosenCands = new int[1 + edge.modifierInputs().size()];
+            chosenCands[0] = baseId;
             double modCost = 0.0;
             int[] prereqs = resPrereqIds[baseId];
             int mi = 1;
             for (ConsumedInputSlot slot : edge.modifierInputs()) {
                 int bestCand = -1;
-                double bestCandCost = Double.POSITIVE_INFINITY;
+                double bestCandRank = Double.POSITIVE_INFINITY;
                 for (int cid : slot.candidateResourceIds()) {
-                    if (reachable[cid] && estCost[cid] < bestCandCost) {
-                        bestCandCost = estCost[cid];
+                    if (reachable[cid] && resTotalRank[cid] < bestCandRank) {
+                        bestCandRank = resTotalRank[cid];
                         bestCand = cid;
                     }
                 }
                 if (bestCand < 0) {
                     return;
                 }
-                if (chosenCands != null) {
-                    chosenCands[mi++] = bestCand;
-                }
-                modCost += bestCandCost * slot.amount();
+                chosenCands[mi++] = bestCand;
+                modCost += estCost[bestCand] * slot.amount();
                 if (resPrereqIds[bestCand].length > 0) {
                     prereqs = mergeSortedInts(prereqs, resPrereqIds[bestCand]);
                 }
             }
             CompiledRecipeKey witnessKey = null;
-            if (isNewOutput) {
-                for (int bi = 0; bi < meta.branchChannelIds.length && bi < edge.branches().size(); bi++) {
-                    boolean ok = true;
-                    for (int cid : meta.branchChannelIds[bi]) {
-                        if (!channelUnlocked[cid]) {
-                            ok = false;
-                            break;
-                        }
-                    }
-                    if (ok) {
-                        witnessKey = edge.branches().get(bi).recipeKey();
+            for (int bi = 0; bi < meta.branchChannelIds.length && bi < edge.branches().size(); bi++) {
+                boolean ok = true;
+                for (int cid : meta.branchChannelIds[bi]) {
+                    if (!channelUnlocked[cid]) {
+                        ok = false;
                         break;
                     }
                 }
+                if (ok) {
+                    witnessKey = edge.branches().get(bi).recipeKey();
+                    break;
+                }
             }
             craftable[targetId] = true;
-            double unitCost = (1.0 + estCost[baseId] * edge.baseAmount() + modCost)
+            externallyCraftableForPacking[targetId] = true;
+            double unitMarginal = (1.0 + estCost[baseId] * edge.baseAmount() + modCost)
                     / Math.max(1.0, edge.outputAmount());
-            relaxResource(targetId, unitCost, prereqs, witnessKey, chosenCands != null ? chosenCands : emptyIntArray);
+            double setupOnce = deduplicatedPrereqSetupCost(prereqs, channelSetupCost);
+            relaxResource(targetId, unitMarginal, unitMarginal + setupOnce, prereqs, witnessKey, chosenCands);
         }
+    }
+
+    private static double deduplicatedPrereqSetupCost(int[] prereqIds, double[] channelOwnSetupCost) {
+        if (prereqIds.length == 0) {
+            return 0.0;
+        }
+        double sum = 0.0;
+        for (int cid : prereqIds) {
+            sum += channelOwnSetupCost[cid];
+        }
+        return sum;
     }
 
     private static void evaluateOverlayRecipesFast(
@@ -1869,36 +2330,33 @@ public final class ResolvedWorldView {
         boolean[] channelOwned,
         double[] channelSetupCost,
         int[][] channelPrereqIds,
-        PropagatorState state
+        PropagatorState state,
+        boolean marksExternalPackingSource
     ) {
         for (int i = 0; i < overlayRecipes.size(); i++) {
             int[] chIds = overlayChannelIds.get(i);
             boolean ok = true;
-            double setup = 0.0;
             for (int cid : chIds) {
                 if (!channelUnlocked[cid]) {
                     ok = false;
                     break;
-                }
-                if (!channelOwned[cid]) {
-                    setup += channelSetupCost[cid];
                 }
             }
             if (!ok) {
                 continue;
             }
             RawRecipe rec = overlayRecipes.get(i);
-            double inputCost = 0.0;
+            double inputMarginal = 0.0;
             int[] combined = nonOwnedChannelIdsOf(chIds, channelOwned, channelPrereqIds);
             boolean inputsOk = true;
             int[] chosenCands = new int[rec.consumedInputs().size()];
             int si = 0;
             for (ConsumedInputSlot slot : rec.consumedInputs()) {
                 int bestCand = -1;
-                double bestCandCost = Double.POSITIVE_INFINITY;
+                double bestCandRank = Double.POSITIVE_INFINITY;
                 for (int cid : slot.candidateResourceIds()) {
-                    if (state.reachable[cid] && state.estCost[cid] < bestCandCost) {
-                        bestCandCost = state.estCost[cid];
+                    if (state.reachable[cid] && state.resTotalRank[cid] < bestCandRank) {
+                        bestCandRank = state.resTotalRank[cid];
                         bestCand = cid;
                     }
                 }
@@ -1907,7 +2365,7 @@ public final class ResolvedWorldView {
                     break;
                 }
                 chosenCands[si++] = bestCand;
-                inputCost += bestCandCost * slot.amount();
+                inputMarginal += state.estCost[bestCand] * slot.amount();
                 if (state.resPrereqIds[bestCand].length > 0) {
                     combined = mergeSortedInts(combined, state.resPrereqIds[bestCand]);
                 }
@@ -1915,15 +2373,75 @@ public final class ResolvedWorldView {
             if (!inputsOk) {
                 continue;
             }
-            double totalCost = 2.0 + inputCost + setup;
+            double totalMarginal = 2.0 + inputMarginal;
+            double setupOnce = deduplicatedPrereqSetupCost(combined, channelSetupCost);
             for (OutputSlot out : rec.outputs()) {
                 if (out.carrierReturnByproduct()) {
                     continue;
                 }
                 int outId = out.resourceId();
                 state.craftable[outId] = true;
-                double unitCost = totalCost / Math.max(1.0, out.amount() * (double) out.chance());
-                state.relaxResource(outId, unitCost, combined, rec.key(), chosenCands);
+                if (marksExternalPackingSource) {
+                    state.externallyCraftableForPacking[outId] = true;
+                }
+                double unitMarginal = totalMarginal / Math.max(1.0, out.amount() * (double) out.chance());
+                state.relaxResource(outId, unitMarginal, unitMarginal + setupOnce, combined, rec.key(), chosenCands);
+            }
+        }
+    }
+
+    private static void evaluateExternalPackingUnpacksFast(
+        List<PackingEdge> allInwardEdges,
+        List<int[]> allInwardChannelIds,
+        boolean[] channelUnlocked,
+        boolean[] channelOwned,
+        double[] channelSetupCost,
+        int[][] channelPrereqIds,
+        boolean[] externallyCraftableForPacking,
+        boolean[] addedExternalUnpackEdge,
+        List<PackingEdge> activeExternalUnpackEdges,
+        Int2ObjectOpenHashMap<List<PackingEdge>> activeExternalUnpackByOut,
+        PropagatorState state
+    ) {
+        boolean progress = true;
+        while (progress) {
+            progress = false;
+            for (int i = 0; i < allInwardEdges.size(); i++) {
+                PackingEdge pe = allInwardEdges.get(i);
+                int from = pe.fromResourceId();
+                if (!externallyCraftableForPacking[from] || !state.reachable[from]) {
+                    continue;
+                }
+                int[] chIds = allInwardChannelIds.get(i);
+                boolean chOk = true;
+                for (int cid : chIds) {
+                    if (!channelUnlocked[cid]) {
+                        chOk = false;
+                        break;
+                    }
+                }
+                if (!chOk) {
+                    continue;
+                }
+                int to = pe.toResourceId();
+                if (!addedExternalUnpackEdge[i]) {
+                    addedExternalUnpackEdge[i] = true;
+                    activeExternalUnpackEdges.add(pe);
+                    activeExternalUnpackByOut.computeIfAbsent(to, k -> new ArrayList<>(2)).add(pe);
+                }
+                if (!externallyCraftableForPacking[to]) {
+                    externallyCraftableForPacking[to] = true;
+                    progress = true;
+                }
+                int[] combined = nonOwnedChannelIdsOf(chIds, channelOwned, channelPrereqIds);
+                if (state.resPrereqIds[from].length > 0) {
+                    combined = mergeSortedInts(combined, state.resPrereqIds[from]);
+                }
+                double totalMarginal = 1.0 + state.estCost[from] * pe.fromAmount();
+                double unitMarginal = totalMarginal / Math.max(1.0, (double) pe.toAmount());
+                double setupOnce = deduplicatedPrereqSetupCost(combined, channelSetupCost);
+                state.craftable[to] = true;
+                state.relaxResource(to, unitMarginal, unitMarginal + setupOnce, combined, pe.recipe().key(), new int[]{from});
             }
         }
     }
@@ -1941,22 +2459,25 @@ public final class ResolvedWorldView {
     ) {
         int bestIdx = -1;
         double bestCost = Double.POSITIVE_INFINITY;
+        int[] bestPrereqs = emptyIntArray;
         for (int bi = 0; bi < branches.size(); bi++) {
             int[] chIds = branches.get(bi).channelIds;
             boolean allOk = true;
-            double setup = 0.0;
             for (int cid : chIds) {
                 if (!channelUnlocked[cid]) {
                     allOk = false;
                     break;
                 }
-                if (!channelOwned[cid]) {
-                    setup += channelSetupCost[cid];
-                }
             }
-            if (allOk && setup < bestCost) {
+            if (!allOk) {
+                continue;
+            }
+            int[] prereqs = nonOwnedChannelIdsOf(chIds, channelOwned, channelPrereqIds);
+            double setup = deduplicatedPrereqSetupCost(prereqs, channelSetupCost);
+            if (setup < bestCost) {
                 bestCost = setup;
                 bestIdx = bi;
+                bestPrereqs = prereqs;
             }
         }
         if (bestIdx < 0) {
@@ -1967,11 +2488,7 @@ public final class ResolvedWorldView {
         if (prevIdx < 0 || bestCost + 1e-6 < prevSetup) {
             bestBranchIdx[lid] = bestIdx;
             bestBranchSetup[lid] = bestCost;
-            bestBranchPrereqs[lid] = nonOwnedChannelIdsOf(
-                branches.get(bestIdx).channelIds,
-                channelOwned,
-                channelPrereqIds
-            );
+            bestBranchPrereqs[lid] = bestPrereqs;
             return true;
         }
         return false;
@@ -2255,39 +2772,127 @@ public final class ResolvedWorldView {
                 cands,
                 slot.durabilityCostPerBatch(),
                 slot.maxDurability(),
-                demand
+                demand,
+                slot.matchMode()
             );
-            case container -> new ContainerChannel(cands.get(0), demand);
+            case container -> new ContainerChannel(cands.get(0), demand, slot.matchMode());
             case seed -> new SeedChannel(cands.get(0), slot.requiredCount(), demand);
         };
     }
 
-    private static @Nullable Owned checkChannelOwned(
+    private static boolean requiresExactComponents(ReusableChannel channel, ComponentStackKey candidateKey) {
+        if (candidateKey.hasComponents()) {
+            return true;
+        }
+        return switch (channel) {
+            case MachineChannel ignored -> false;
+            case CatalystChannel cc -> cc.matchMode() == SlotMatchMode.identityAndComponent;
+            case ContainerChannel container -> container.matchMode() == SlotMatchMode.identityAndComponent;
+            case SeedChannel ignored -> true;
+        };
+    }
+
+    private record InvMatch(ComponentStackKey exactKey, long amount) {}
+
+    private record OwnedMatch(
+        Owned status,
+        @Nullable MachineEntry matchedMachine,
+        @Nullable ComponentStackKey matchedItem,
+        @Nullable ComponentStackKey lockedInventoryKey,
+        long lockedInventoryCount
+    ) {}
+
+    private static @Nullable InvMatch findInventoryMatch(
+        PlanningInventoryView inventory,
+        ComponentStackKey candidate,
+        boolean exactOnly
+    ) {
+        long exactAmt = inventory.exactAmount(candidate);
+        if (exactAmt > 0L) {
+            return new InvMatch(candidate, exactAmt);
+        }
+        if (exactOnly || candidate.hasComponents() || inventory.bareAmount(candidate) <= 0L) {
+            return null;
+        }
+        ComponentStackKey bestKey = null;
+        long bestAmt = 0L;
+        for (Map.Entry<ComponentStackKey, Long> e : inventory.exactEntries().entrySet()) {
+            long amt = e.getValue();
+            if (amt <= 0L) {
+                continue;
+            }
+            ComponentStackKey k = e.getKey();
+            ComponentStackKey bare = k.hasComponents() ? k.withoutComponents() : k;
+            if (bare.equals(candidate)) {
+                if (bestKey == null
+                        || amt > bestAmt
+                        || (amt == bestAmt && k.canonicalKey().compareTo(bestKey.canonicalKey()) < 0)) {
+                    bestKey = k;
+                    bestAmt = amt;
+                }
+            }
+        }
+        return bestKey != null ? new InvMatch(bestKey, bestAmt) : null;
+    }
+
+    private static @Nullable OwnedMatch checkChannelOwned(
         ReusableChannel channel,
         WorldPlanningProfile profile,
-        PlanningInventoryView inventory
+        PlanningInventoryView inventory,
+        PlanningMode planningMode
     ) {
+        boolean isThroughputMode = planningMode instanceof PlanningMode.TargetThroughputRate;
         return switch (channel) {
             case MachineChannel mc -> {
                 Integer capCount = profile.ownedMachineCapabilities().get(mc.capability());
                 if (capCount != null && capCount > 0) {
-                    yield new Owned(capCount, false);
+                    MachineEntry preferred = null;
+                    for (MachineEntry reqMachine : mc.compatibleMachines()) {
+                        for (Map.Entry<MachineEntry, Integer> oe : profile.ownedMachines().entrySet()) {
+                            if (oe.getValue() > 0 && oe.getKey().matches(reqMachine)) {
+                                preferred = oe.getKey();
+                                break;
+                            }
+                        }
+                        if (preferred != null) {
+                            break;
+                        }
+                    }
+                    if (preferred == null && !mc.compatibleMachines().isEmpty()) {
+                        preferred = mc.compatibleMachines().get(0);
+                    }
+                    ComponentStackKey item = preferred != null ? preferred.contentKey().orElse(null) : null;
+                    yield new OwnedMatch(new Owned(capCount, false), preferred, item, null, 0L);
                 }
                 for (MachineEntry reqMachine : mc.compatibleMachines()) {
                     if (reqMachine instanceof WorldInteractionMachineEntry wi && !wi.requiresProvisioning()) {
-                        yield new Owned(1, false);
+                        yield new OwnedMatch(new Owned(1, false), reqMachine, reqMachine.contentKey().orElse(null), null, 0L);
                     }
                     for (Map.Entry<MachineEntry, Integer> ownedEntry : profile.ownedMachines().entrySet()) {
                         if (ownedEntry.getValue() > 0 && ownedEntry.getKey().matches(reqMachine)) {
-                            yield new Owned(ownedEntry.getValue(), false);
+                            MachineEntry exactOwned = ownedEntry.getKey();
+                            yield new OwnedMatch(
+                                new Owned(ownedEntry.getValue(), false),
+                                exactOwned,
+                                exactOwned.contentKey().orElse(null),
+                                null,
+                                0L
+                            );
                         }
                     }
                     Optional<ComponentStackKey> keyOpt = reqMachine.contentKey();
                     if (keyOpt.isPresent()) {
                         ComponentStackKey key = keyOpt.get();
-                        long invCount = Math.max(inventory.exactAmount(key), inventory.bareAmount(key));
-                        if (invCount > 0L) {
-                            yield new Owned((int) Math.min(Integer.MAX_VALUE, invCount), true);
+                        InvMatch inv = findInventoryMatch(inventory, key, key.hasComponents());
+                        if (inv != null && inv.amount > 0L) {
+                            long lockCount = isThroughputMode ? inv.amount : 1L;
+                            yield new OwnedMatch(
+                                new Owned((int) Math.min(Integer.MAX_VALUE, lockCount), true),
+                                reqMachine,
+                                inv.exactKey,
+                                inv.exactKey,
+                                lockCount
+                            );
                         }
                     }
                 }
@@ -2297,28 +2902,64 @@ public final class ResolvedWorldView {
                 long need = cc.demandSpec().requiredUnitsPerCraft();
                 for (ComponentStackKey cand : cc.candidates()) {
                     Long declared = profile.ownedCatalysts().get(cand);
+                    boolean exactOnly = requiresExactComponents(cc, cand);
+                    InvMatch inv = findInventoryMatch(inventory, cand, exactOnly);
                     if (declared != null && declared >= need) {
-                        yield new Owned((int) Math.min(Integer.MAX_VALUE, declared), false);
+                        if (cc.consumesDurability() && inv != null && inv.amount > 0L) {
+                            long totalOwned = Math.min(Integer.MAX_VALUE, declared + inv.amount);
+                            yield new OwnedMatch(
+                                new Owned((int) totalOwned, false),
+                                null,
+                                inv.exactKey,
+                                inv.exactKey,
+                                inv.amount
+                            );
+                        }
+                        yield new OwnedMatch(
+                            new Owned((int) Math.min(Integer.MAX_VALUE, declared), false),
+                            null,
+                            cand,
+                            null,
+                            0L
+                        );
                     }
-                    if (inventory.hasExactOrBare(cand, need)) {
-                        long inv = Math.max(inventory.exactAmount(cand), inventory.bareAmount(cand));
-                        yield new Owned((int) Math.min(Integer.MAX_VALUE, inv), true);
+                    if (inv != null && inv.amount >= need) {
+                        long lockCount = (cc.consumesDurability() || isThroughputMode) ? inv.amount : need;
+                        yield new OwnedMatch(
+                            new Owned((int) Math.min(Integer.MAX_VALUE, lockCount), true),
+                            null,
+                            inv.exactKey,
+                            inv.exactKey,
+                            lockCount
+                        );
                     }
                 }
                 yield null;
             }
             case ContainerChannel container -> {
                 long need = container.demandSpec().requiredUnitsPerCraft();
-                Long declared = profile.ownedCatalysts().get(container.container());
+                ComponentStackKey key = container.container();
+                Long declared = profile.ownedCatalysts().get(key);
                 if (declared != null && declared >= need) {
-                    yield new Owned((int) Math.min(Integer.MAX_VALUE, declared), false);
-                }
-                if (inventory.hasExactOrBare(container.container(), need)) {
-                    long inv = Math.max(
-                        inventory.exactAmount(container.container()),
-                        inventory.bareAmount(container.container())
+                    yield new OwnedMatch(
+                        new Owned((int) Math.min(Integer.MAX_VALUE, declared), false),
+                        null,
+                        key,
+                        null,
+                        0L
                     );
-                    yield new Owned((int) Math.min(Integer.MAX_VALUE, inv), true);
+                }
+                boolean exactOnly = requiresExactComponents(container, key);
+                InvMatch inv = findInventoryMatch(inventory, key, exactOnly);
+                if (inv != null && inv.amount >= need) {
+                    long lockCount = isThroughputMode ? inv.amount : need;
+                    yield new OwnedMatch(
+                        new Owned((int) Math.min(Integer.MAX_VALUE, lockCount), true),
+                        null,
+                        inv.exactKey,
+                        inv.exactKey,
+                        lockCount
+                    );
                 }
                 yield null;
             }
@@ -2326,27 +2967,28 @@ public final class ResolvedWorldView {
                 long need = seed.minSeedCount();
                 Long declared = profile.ownedCatalysts().get(seed.seed());
                 if (declared != null && declared >= need) {
-                    yield new Owned((int) Math.min(Integer.MAX_VALUE, declared), false);
+                    yield new OwnedMatch(
+                        new Owned((int) Math.min(Integer.MAX_VALUE, declared), false),
+                        null,
+                        seed.seed(),
+                        null,
+                        0L
+                    );
                 }
-                if (inventory.hasExact(seed.seed(), need)) {
-                    yield new Owned((int) Math.min(Integer.MAX_VALUE, inventory.exactAmount(seed.seed())), true);
+                long inv = inventory.exactAmount(seed.seed());
+                if (inv >= need) {
+                    long lockCount = isThroughputMode ? inv : need;
+                    yield new OwnedMatch(
+                        new Owned((int) Math.min(Integer.MAX_VALUE, lockCount), true),
+                        null,
+                        seed.seed(),
+                        seed.seed(),
+                        lockCount
+                    );
                 }
                 yield null;
             }
         };
-    }
-
-    private static boolean hasActiveMainProducer(
-        int resId,
-        PurifiedRecipeGraph graph,
-        List<List<BranchChannels>> mainBranchChannels
-    ) {
-        for (int lid : graph.mainPrimaryProducersOf(resId)) {
-            if (!mainBranchChannels.get(lid).isEmpty()) {
-                return true;
-            }
-        }
-        return false;
     }
 
     private static boolean[] computeUnsatisfiedPredicateProducers(PurifiedRecipeGraph graph) {
@@ -2357,6 +2999,14 @@ public final class ResolvedWorldView {
                 if (in.candidateResourceIds().length == 0 && in.predicate().isPresent()) {
                     hasEmptyPredicateSlot = true;
                     break;
+                }
+            }
+            if (!hasEmptyPredicateSlot) {
+                for (ChannelSlot cs : rec.channelSlots()) {
+                    if (cs.candidateResourceIds().length == 0 && cs.predicate().isPresent()) {
+                        hasEmptyPredicateSlot = true;
+                        break;
+                    }
                 }
             }
             if (!hasEmptyPredicateSlot) {
@@ -2374,7 +3024,7 @@ public final class ResolvedWorldView {
 
     private static boolean hasVariantStarProducer(int resId, PurifiedRecipeGraph graph) {
         for (VariantFamily vf : graph.variantFamiliesOf(resId)) {
-            if (vf.starEdgesByTarget().containsKey(resId)) {
+            if (!vf.starEdgesOf(resId).isEmpty()) {
                 return true;
             }
         }

@@ -245,7 +245,8 @@ public final class ConservedSelfLoopFallbackPass implements GraphPurificationPas
                                     singleInTotals.get(cid),
                                     0,
                                     0,
-                                    in.predicate()
+                                    in.predicate(),
+                                    in.matchMode()
                                 )
                             );
                         }
@@ -261,7 +262,8 @@ public final class ConservedSelfLoopFallbackPass implements GraphPurificationPas
                                     singleInTotals.get(cid),
                                     0,
                                     0,
-                                    in.predicate()
+                                    in.predicate(),
+                                    in.matchMode()
                                 )
                             );
                         }

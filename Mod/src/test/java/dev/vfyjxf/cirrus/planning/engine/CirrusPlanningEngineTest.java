@@ -194,6 +194,29 @@ class CirrusPlanningEngineTest {
                 for (Map.Entry<ComponentStackKey, Long> e : cb.carrierReturnByproducts().entrySet()) {
                     livePool.merge(e.getKey(), e.getValue(), Long::sum);
                 }
+            } else if (step instanceof ExecutionGraph.SteadyCycleLoopStep loop) {
+                for (Map.Entry<ComponentStackKey, Long> se : loop.workingSeedAmounts().entrySet()) {
+                    long have = livePool.getOrDefault(se.getKey(), 0L);
+                    assertTrue(
+                        have >= se.getValue(),
+                        "Live pool underflow on working seed " + se.getKey() + ": have=" + have + " need=" + se.getValue()
+                    );
+                }
+                for (Map.Entry<ComponentStackKey, Long> e : loop.externalConsumedInputsPerIteration().entrySet()) {
+                    long need = e.getValue() * loop.iterations();
+                    long have = livePool.getOrDefault(e.getKey(), 0L);
+                    assertTrue(
+                        have >= need,
+                        "Live pool underflow before steady cycle loop on " + e.getKey() + ": have=" + have + " need=" + need
+                    );
+                    livePool.put(e.getKey(), have - need);
+                }
+                for (Map.Entry<ComponentStackKey, Long> e : loop.externalProducedOutputsPerIteration().entrySet()) {
+                    livePool.merge(e.getKey(), e.getValue() * loop.iterations(), Long::sum);
+                }
+                for (Map.Entry<ComponentStackKey, Long> e : loop.carrierReturnByproductsPerIteration().entrySet()) {
+                    livePool.merge(e.getKey(), e.getValue() * loop.iterations(), Long::sum);
+                }
             } else if (step instanceof ProvisionChannelStep prov) {
                 long have = livePool.getOrDefault(prov.itemConsumed(), 0L);
                 assertTrue(

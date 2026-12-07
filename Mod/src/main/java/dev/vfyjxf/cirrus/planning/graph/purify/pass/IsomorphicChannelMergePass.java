@@ -147,19 +147,17 @@ public final class IsomorphicChannelMergePass implements GraphPurificationPass {
     }
 
     private static String buildStoichiometrySignature(WorkingRecipe r) {
-        // Canonicalize consumed inputs (coalesce identical candidate pools & matchMode across slots).
-        Map<String, Long> coalescedInputs = new LinkedHashMap<>();
-        for (ConsumedInputSlot in : r.consumedInputs()) {
+        // Preserve exact per-slot structure (slot order, candidate pool, tag, amount, matchMode, predicate)
+        // so isomorphic merging never discards slot split shapes or tag metadata.
+        List<ConsumedInputSlot> inputs = r.consumedInputs();
+        String[] inParts = new String[inputs.size()];
+        for (int i = 0; i < inputs.size(); i++) {
+            ConsumedInputSlot in = inputs.get(i);
+            String tagSig = in.tag().map(t -> t.location().toString()).orElse("");
             String predSig = in.predicate().map(p -> p.semanticSignature()).orElse("");
-            String key = Arrays.toString(in.candidateResourceIds()) + "|" + in.matchMode().ordinal() + "|" + predSig;
-            coalescedInputs.merge(key, in.amount(), Long::sum);
+            inParts[i] = tagSig + "|" + Arrays.toString(in.candidateResourceIds()) + "|"
+                    + in.amount() + "|" + in.matchMode().ordinal() + "|" + predSig;
         }
-        String[] inParts = new String[coalescedInputs.size()];
-        int idx = 0;
-        for (Map.Entry<String, Long> e : coalescedInputs.entrySet()) {
-            inParts[idx++] = e.getKey() + "*" + e.getValue();
-        }
-        Arrays.sort(inParts);
 
         List<OutputSlot> outputs = r.outputs();
         String[] outParts = new String[outputs.size()];
@@ -198,8 +196,11 @@ public final class IsomorphicChannelMergePass implements GraphPurificationPass {
             String[] chParts = new String[channels.size()];
             for (int i = 0; i < channels.size(); i++) {
                 ChannelSlot ch = channels.get(i);
-                chParts[i] = ch.kind().ordinal() + ":" + Arrays.toString(ch.candidateResourceIds()) + "*"
-                        + ch.requiredCount() + ":" + ch.durabilityCostPerBatch() + "/" + ch.maxDurability();
+                String tagSig = ch.tag().map(t -> t.location().toString()).orElse("");
+                String predSig = ch.predicate().map(p -> p.semanticSignature()).orElse("");
+                chParts[i] = ch.kind().ordinal() + ":" + tagSig + ":" + Arrays.toString(ch.candidateResourceIds()) + "*"
+                        + ch.requiredCount() + ":" + ch.durabilityCostPerBatch() + "/" + ch.maxDurability()
+                        + ":" + ch.matchMode().ordinal() + ":" + predSig;
             }
             Arrays.sort(chParts);
             for (String p : chParts) {

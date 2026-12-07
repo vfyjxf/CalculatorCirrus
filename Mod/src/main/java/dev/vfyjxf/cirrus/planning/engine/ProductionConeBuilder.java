@@ -73,6 +73,7 @@ public final class ProductionConeBuilder {
         variantStar,
         stockVariantConvert,
         packingStockUnpack,
+        externalPackingUnpack,
         stockWakeup,
         terminalUpgrade,
         optInExotic
@@ -164,6 +165,26 @@ public final class ProductionConeBuilder {
             );
         }
 
+        public static ConePolicy forFlowSolveWithStockOverride(
+            boolean allowUnownedChannels,
+            Set<CompiledRecipeKey> maskedRecipes,
+            Set<ChannelKey> maskedChannels,
+            Int2LongOpenHashMap stockOverride
+        ) {
+            return new ConePolicy(
+                allowUnownedChannels,
+                Set.of(),
+                maskedRecipes,
+                maskedChannels,
+                new IntOpenHashSet(),
+                stockOverride,
+                true,
+                false,
+                defaultMaxConeResources,
+                defaultMaxConeActions
+            );
+        }
+
         public static ConePolicy forFacilityTier(
             Set<ChannelKey> alreadyUnlockedChannels,
             IntOpenHashSet forbiddenTargetGlobalResIds,
@@ -233,11 +254,13 @@ public final class ProductionConeBuilder {
         ArrayDeque<Integer> expandQueue = new ArrayDeque<>();
         IntOpenHashSet expandedGlobal = new IntOpenHashSet();
         IntOpenHashSet targetGlobalSet = new IntOpenHashSet();
+        IntOpenHashSet demandedExternally = new IntOpenHashSet();
 
         for (Map.Entry<Integer, Long> e : targetDemandsByGlobalRes.entrySet()) {
             int gid = e.getKey();
             if (gid >= 0 && gid < graph.resourceCount() && e.getValue() > 0L) {
                 targetGlobalSet.add(gid);
+                demandedExternally.add(gid);
                 internLocal(gid, globalResList, globalToLocal, expandQueue, expandedGlobal);
             }
         }
@@ -271,6 +294,7 @@ public final class ProductionConeBuilder {
             List<PendingAction> resourceProducers = new ArrayList<>(8);
 
             // 1. Main graph logical recipes producing globalRes.
+            boolean onlyForExternalUnpack = !demandedExternally.contains(globalRes);
             for (int lid : graph.mainPrimaryProducersOf(globalRes)) {
                 LogicalRecipe lr = graph.mainRecipe(lid);
                 if (hasForbiddenInput(lr.consumedInputs(), policy.forbiddenInputGlobalResIds())) {
@@ -279,6 +303,9 @@ public final class ProductionConeBuilder {
                 List<ResolvedBranch> branches = world.resolvedBranchesOf(lid);
                 for (ResolvedBranch rb : branches) {
                     if (policy.maskedRecipes().contains(rb.branch().recipeKey())) {
+                        continue;
+                    }
+                    if (onlyForExternalUnpack && world.isOutwardPackingRecipe(rb.branch().recipeKey())) {
                         continue;
                     }
                     ChannelEval eval = evaluateBranchChannels(
@@ -447,6 +474,50 @@ public final class ProductionConeBuilder {
                 }
             }
 
+            // 4b. R4 External-crafted inward packing unpack edges (non-stockOnly, strictly DAG-safe:
+            //     only non-outward external producers supply the packed input so MAIN & cone stay acyclic).
+            for (PackingEdge pe : world.activeExternalUnpackProducersOf(globalRes)) {
+                RawRecipe rec = pe.recipe();
+                if (policy.maskedRecipes().contains(rec.key())
+                        || policy.forbiddenInputGlobalResIds().contains(pe.fromResourceId())) {
+                    continue;
+                }
+                List<ReusableChannel> reqs = extractChannelsFromRawRecipe(graph, rec);
+                ChannelEval eval = evaluateBranchChannels(reqs, world, policy, selfBootstrapBlockedChannels);
+                if (!eval.admissible) {
+                    continue;
+                }
+                List<ConsumedInputSlot> inSlots = List.of(
+                    new ConsumedInputSlot(
+                        Optional.empty(),
+                        new int[]{pe.fromResourceId()},
+                        pe.fromAmount(),
+                        SlotMatchMode.identity,
+                        Optional.empty()
+                    )
+                );
+                List<OutputSlot> outSlots = List.of(new OutputSlot(pe.toResourceId(), pe.toAmount(), 1.0f));
+                resourceProducers.add(
+                    new PendingAction(
+                        ActionKind.externalPackingUnpack,
+                        rec.key(),
+                        rec.systemId(),
+                        rec.evidenceTier(),
+                        inSlots,
+                        outSlots,
+                        reqs,
+                        eval.unowned,
+                        world.profile().pinnedRecipes().contains(rec.key()),
+                        world.profile().preferredSystems().contains(rec.systemId()),
+                        rec.durationTicks(),
+                        rec.energyFe(),
+                        false,
+                        List.of(),
+                        estimateActionRank(inSlots, eval.unowned, world.profile().pinnedRecipes().contains(rec.key()), world)
+                    )
+                );
+            }
+
             // 5. R5/P7 Stock-Wakeup overlays (strictly stock-only!).
             for (RawRecipe rec : world.activeStockWakeupProducersOf(globalRes)) {
                 if (policy.maskedRecipes().contains(rec.key())
@@ -585,6 +656,14 @@ public final class ProductionConeBuilder {
                         int requiredWitnessCand = (isWitness && si < witnessInputs.length) ? witnessInputs[si] : -1;
                         int[] chosenCands = selectReachableCandidates(in, world, policy, requiredWitnessCand);
                         for (int cid : chosenCands) {
+                            if (pa.kind != ActionKind.externalPackingUnpack) {
+                                boolean newlyNormal = demandedExternally.add(cid);
+                                // If cid was previously expanded ONLY for externalPackingUnpack (skipping outward packing),
+                                // re-queue once so normal callers can also see outward packing routes for cid!
+                                if (newlyNormal && expandedGlobal.contains(cid)) {
+                                    expandQueue.add(cid);
+                                }
+                            }
                             internLocal(cid, globalResList, globalToLocal, expandQueue, expandedGlobal);
                         }
                     }
@@ -710,24 +789,10 @@ public final class ProductionConeBuilder {
 
     /**
      * Computes the honest 100% full one-time setup cost of a {@link Provisionable} channel
-     * (including its transitive prerequisite channels) scaled by {@code newChannelSetupWeight}.
+     * (including its deduplicated transitive prerequisite closure) scaled by {@code newChannelSetupWeight}.
      */
     public static double computeHonestChannelBuildCost(ResolvedWorldView world, ReusableChannel channel) {
-        ChannelStatus st = world.channelStatus(channel.key()).orElse(null);
-        if (!(st instanceof Provisionable prov)) {
-            return 0.0;
-        }
-        double weight = world.strategy().newChannelSetupWeight();
-        long reqCount = channel.requiredCount(world.strategy().planningMode());
-        double ownCost = Math.max(1.0, prov.estimatedSetupCost()) * reqCount;
-        double prereqCost = 0.0;
-        for (ChannelKey prereqKey : prov.prerequisiteChannels()) {
-            ChannelStatus pst = world.channelStatus(prereqKey).orElse(null);
-            if (pst instanceof Provisionable pp) {
-                prereqCost += Math.max(1.0, pp.estimatedSetupCost());
-            }
-        }
-        return (ownCost + prereqCost) * weight;
+        return world.computeDeduplicatedChannelSetBuildCost(Set.of(channel.key()));
     }
 
     private record ChannelEval(boolean admissible, List<ReusableChannel> unowned) {}
@@ -743,29 +808,206 @@ public final class ProductionConeBuilder {
             return Set.of();
         }
         PurifiedRecipeGraph graph = world.graph();
-        Set<ChannelKey> blocked = null;
+        IntOpenHashSet unstockedTargets = new IntOpenHashSet(targetGlobalSet.size() * 2);
+        var tIt = targetGlobalSet.iterator();
+        while (tIt.hasNext()) {
+            int t = tIt.nextInt();
+            if (!world.resourceStatus(t).baseSource() && stockOf(t, world, policy) <= 0L) {
+                unstockedTargets.add(t);
+            }
+        }
+        if (unstockedTargets.isEmpty()) {
+            return Set.of();
+        }
+
+        Set<ChannelKey> blocked = new LinkedHashSet<>(4);
+        Map<ChannelKey, Provisionable> candidateProvs = new LinkedHashMap<>();
         for (Map.Entry<ChannelKey, ChannelStatus> e : world.channelStatuses().entrySet()) {
-            if (!(e.getValue() instanceof Provisionable prov)) {
+            if (!(e.getValue() instanceof Provisionable prov) || policy.extraAllowedChannels().contains(e.getKey())) {
                 continue;
             }
-            if (policy.extraAllowedChannels().contains(e.getKey())) {
-                continue;
-            }
-            int itemGid = graph.resourceIdOf(prov.cheapestItem());
-            if (itemGid < 0 && prov.cheapestItem().hasComponents()) {
-                itemGid = graph.resourceIdOf(prov.cheapestItem().withoutComponents());
-            }
-            if (itemGid >= 0
-                    && targetGlobalSet.contains(itemGid)
-                    && !world.resourceStatus(itemGid).baseSource()
-                    && stockOf(itemGid, world, policy) <= 0L) {
-                if (blocked == null) {
-                    blocked = new LinkedHashSet<>(4);
-                }
+            candidateProvs.put(e.getKey(), prov);
+            int itemGid = resolveGlobalItemId(graph, prov.cheapestItem());
+            if (itemGid >= 0 && unstockedTargets.contains(itemGid)) {
                 blocked.add(e.getKey());
             }
         }
-        return blocked != null ? blocked : Set.of();
+
+        // Multi-hop check A: inevitable resource-dependency check (returns true ONLY when every active
+        // producer of itemGid transitively depends on an unstocked primary target, so valid alternate
+        // build paths are never falsely blocked).
+        Map<Integer, Boolean> inevitableCache = new LinkedHashMap<>();
+        IntOpenHashSet activeStack = new IntOpenHashSet();
+        for (Map.Entry<ChannelKey, Provisionable> e : candidateProvs.entrySet()) {
+            if (blocked.contains(e.getKey())) {
+                continue;
+            }
+            Provisionable prov = e.getValue();
+            if (prov.worldConstructible()) {
+                continue;
+            }
+            int itemGid = resolveGlobalItemId(graph, prov.cheapestItem());
+            if (itemGid >= 0
+                    && dependsInevitablyOnUnstockedTarget(
+                        itemGid,
+                        unstockedTargets,
+                        world,
+                        policy,
+                        6,
+                        inevitableCache,
+                        activeStack
+                    )) {
+                blocked.add(e.getKey());
+            }
+        }
+
+        // Multi-hop check B: transitive closure over prerequisiteChannels.
+        boolean changed = true;
+        while (changed) {
+            changed = false;
+            for (Map.Entry<ChannelKey, Provisionable> e : candidateProvs.entrySet()) {
+                if (blocked.contains(e.getKey())) {
+                    continue;
+                }
+                for (ChannelKey prereq : e.getValue().prerequisiteChannels()) {
+                    if (blocked.contains(prereq)) {
+                        blocked.add(e.getKey());
+                        changed = true;
+                        break;
+                    }
+                }
+            }
+        }
+        return blocked;
+    }
+
+    private static int resolveGlobalItemId(PurifiedRecipeGraph graph, ComponentStackKey item) {
+        int gid = graph.resourceIdOf(item);
+        if (gid < 0 && item.hasComponents()) {
+            gid = graph.resourceIdOf(item.withoutComponents());
+        }
+        return gid;
+    }
+
+    private static boolean dependsInevitablyOnUnstockedTarget(
+        int gid,
+        IntOpenHashSet unstockedTargets,
+        ResolvedWorldView world,
+        ConePolicy policy,
+        int remainingDepth,
+        Map<Integer, Boolean> cache,
+        IntOpenHashSet visiting
+    ) {
+        if (unstockedTargets.contains(gid)) {
+            return true;
+        }
+        if (world.resourceStatus(gid).baseSource() || stockOf(gid, world, policy) > 0L) {
+            return false;
+        }
+        Boolean cached = cache.get(gid);
+        if (cached != null) {
+            return cached;
+        }
+        if (remainingDepth <= 0 || !visiting.add(gid)) {
+            return false;
+        }
+        PurifiedRecipeGraph graph = world.graph();
+        boolean sawAnyProducer = false;
+        boolean allDepend = true;
+
+        for (int lid : graph.mainPrimaryProducersOf(gid)) {
+            List<ResolvedBranch> branches = world.resolvedBranchesOf(lid);
+            boolean anyUsableBranch = false;
+            for (ResolvedBranch rb : branches) {
+                if (rb.allChannelsUsable() && !policy.maskedRecipes().contains(rb.branch().recipeKey())) {
+                    anyUsableBranch = true;
+                    break;
+                }
+            }
+            if (!anyUsableBranch) {
+                continue;
+            }
+            sawAnyProducer = true;
+            LogicalRecipe lr = graph.mainRecipe(lid);
+            boolean recipeDepends = false;
+            for (ConsumedInputSlot slot : lr.consumedInputs()) {
+                boolean slotAllDepend = slot.candidateResourceIds().length > 0;
+                for (int cid : slot.candidateResourceIds()) {
+                    if (!dependsInevitablyOnUnstockedTarget(
+                        cid,
+                        unstockedTargets,
+                        world,
+                        policy,
+                        remainingDepth - 1,
+                        cache,
+                        visiting
+                    )) {
+                        slotAllDepend = false;
+                        break;
+                    }
+                }
+                if (slotAllDepend) {
+                    recipeDepends = true;
+                    break;
+                }
+            }
+            if (!recipeDepends) {
+                allDepend = false;
+                break;
+            }
+        }
+        if (allDepend && !world.variantStarProducersOf(gid).isEmpty()) {
+            for (VariantStarEdge edge : world.variantStarProducersOf(gid)) {
+                sawAnyProducer = true;
+                boolean edgeDepends = dependsInevitablyOnUnstockedTarget(
+                    edge.canonicalBaseResourceId(),
+                    unstockedTargets,
+                    world,
+                    policy,
+                    remainingDepth - 1,
+                    cache,
+                    visiting
+                );
+                if (!edgeDepends) {
+                    for (ConsumedInputSlot slot : edge.modifierInputs()) {
+                        boolean slotAllDepend = slot.candidateResourceIds().length > 0;
+                        for (int cid : slot.candidateResourceIds()) {
+                            if (!dependsInevitablyOnUnstockedTarget(
+                                cid,
+                                unstockedTargets,
+                                world,
+                                policy,
+                                remainingDepth - 1,
+                                cache,
+                                visiting
+                            )) {
+                                slotAllDepend = false;
+                                break;
+                            }
+                        }
+                        if (slotAllDepend) {
+                            edgeDepends = true;
+                            break;
+                        }
+                    }
+                }
+                if (!edgeDepends) {
+                    allDepend = false;
+                    break;
+                }
+            }
+        }
+        if (allDepend
+                && (!world.activeStockUnpackProducersOf(gid).isEmpty()
+                        || !world.activeExternalUnpackProducersOf(gid).isEmpty()
+                        || !world.activeOptInExoticProducersOf(gid).isEmpty())) {
+            allDepend = false;
+        }
+
+        visiting.remove(gid);
+        boolean result = sawAnyProducer && allDepend;
+        cache.put(gid, result);
+        return result;
     }
 
     private static ChannelEval evaluateBranchChannels(
@@ -1072,6 +1314,40 @@ public final class ProductionConeBuilder {
                         true,
                         path.edges,
                         0.05
+                    );
+                }
+            }
+        }
+        for (PackingEdge pe : world.activeExternalUnpackProducersOf(globalRes)) {
+            RawRecipe rec = pe.recipe();
+            if (witnessKey.equals(rec.key()) && !policy.forbiddenInputGlobalResIds().contains(pe.fromResourceId())) {
+                List<ReusableChannel> reqs = extractChannelsFromRawRecipe(graph, rec);
+                ChannelEval eval = evaluateBranchChannels(reqs, world, policy, selfBootstrapBlockedChannels);
+                if (eval.admissible) {
+                    return new PendingAction(
+                        ActionKind.externalPackingUnpack,
+                        rec.key(),
+                        rec.systemId(),
+                        rec.evidenceTier(),
+                        List.of(
+                            new ConsumedInputSlot(
+                                Optional.empty(),
+                                new int[]{pe.fromResourceId()},
+                                pe.fromAmount(),
+                                SlotMatchMode.identity,
+                                Optional.empty()
+                            )
+                        ),
+                        List.of(new OutputSlot(pe.toResourceId(), pe.toAmount(), 1.0f)),
+                        reqs,
+                        eval.unowned,
+                        world.profile().pinnedRecipes().contains(rec.key()),
+                        world.profile().preferredSystems().contains(rec.systemId()),
+                        rec.durationTicks(),
+                        rec.energyFe(),
+                        false,
+                        List.of(),
+                        0.0
                     );
                 }
             }
@@ -1455,22 +1731,43 @@ public final class ProductionConeBuilder {
         ResolvedWorldView world
     ) {
         double score = pinned ? -1000.0 : 0.0;
+        Set<ChannelKey> combinedPrereqs = null;
         for (ConsumedInputSlot in : inputs) {
             double best = Double.POSITIVE_INFINITY;
+            int bestCid = -1;
             for (int cid : in.candidateResourceIds()) {
                 double c = world.resourceStatus(cid).estimatedUnitCost();
                 if (c < best) {
                     best = c;
+                    bestCid = cid;
                 }
             }
             if (Double.isFinite(best)) {
                 score += best * in.amount();
+                if (bestCid >= 0) {
+                    Set<ChannelKey> inPrereqs = world.estimatedPrereqChannelsOf(bestCid);
+                    if (!inPrereqs.isEmpty()) {
+                        if (combinedPrereqs == null) {
+                            combinedPrereqs = new LinkedHashSet<>(inPrereqs);
+                        } else {
+                            combinedPrereqs.addAll(inPrereqs);
+                        }
+                    }
+                }
             } else {
                 score += 100.0;
             }
         }
-        for (ReusableChannel ch : unowned) {
-            score += computeHonestChannelBuildCost(world, ch);
+        if (!unowned.isEmpty()) {
+            if (combinedPrereqs == null) {
+                combinedPrereqs = new LinkedHashSet<>(unowned.size() * 2);
+            }
+            for (ReusableChannel ch : unowned) {
+                combinedPrereqs.add(ch.key());
+            }
+        }
+        if (combinedPrereqs != null && !combinedPrereqs.isEmpty()) {
+            score += world.computeDeduplicatedChannelSetBuildCost(combinedPrereqs);
         }
         return score;
     }
@@ -1531,9 +1828,10 @@ public final class ProductionConeBuilder {
                 cands,
                 slot.durabilityCostPerBatch(),
                 slot.maxDurability(),
-                spec
+                spec,
+                slot.matchMode()
             );
-            case container -> new ContainerChannel(cands.get(0), spec);
+            case container -> new ContainerChannel(cands.get(0), spec, slot.matchMode());
             case seed -> new SeedChannel(cands.get(0), slot.requiredCount(), spec);
         };
     }

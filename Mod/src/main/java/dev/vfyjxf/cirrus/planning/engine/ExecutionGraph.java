@@ -2,6 +2,7 @@ package dev.vfyjxf.cirrus.planning.engine;
 
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
+import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.planning.world.ReusableChannel;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 
@@ -10,6 +11,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * Deterministic, fully verified execution DAG emitted by Stage 3.
@@ -75,7 +77,7 @@ public record ExecutionGraph(
     }
 
     public sealed interface ScheduledStep
-            permits AcquireBaseStep, ConsumeStockStep, StockOverlayStep, CraftBatchStep, ProvisionChannelStep {
+            permits AcquireBaseStep, ConsumeStockStep, StockOverlayStep, CraftBatchStep, SteadyCycleLoopStep, ProvisionChannelStep {
 
         int stepIndex();
 
@@ -118,6 +120,25 @@ public record ExecutionGraph(
         stockVariantConvert
     }
 
+    public record SlotBindingSpec(
+        int slotIndex,
+        ComponentStackKey chosenResource,
+        long amountPerBatch,
+        List<ComponentStackKey> candidates
+    ) {
+        public SlotBindingSpec {
+            Objects.requireNonNull(chosenResource, "chosenResource");
+            Objects.requireNonNull(candidates, "candidates");
+            if (slotIndex < 0) {
+                throw new IllegalArgumentException("slotIndex must be >= 0");
+            }
+            if (amountPerBatch <= 0L) {
+                throw new IllegalArgumentException("amountPerBatch must be > 0");
+            }
+            candidates = List.copyOf(candidates);
+        }
+    }
+
     public record StockOverlayStep(
         int stepIndex,
         ExecutionPhase phase,
@@ -126,8 +147,22 @@ public record ExecutionGraph(
         Namespace systemId,
         long batches,
         Map<ComponentStackKey, Long> consumedInputs,
-        Map<ComponentStackKey, Long> producedOutputs
+        Map<ComponentStackKey, Long> producedOutputs,
+        List<SlotBindingSpec> slotBindings
     ) implements ScheduledStep {
+        public StockOverlayStep(
+            int stepIndex,
+            ExecutionPhase phase,
+            StockOverlayKind overlayKind,
+            CompiledRecipeKey recipeKey,
+            Namespace systemId,
+            long batches,
+            Map<ComponentStackKey, Long> consumedInputs,
+            Map<ComponentStackKey, Long> producedOutputs
+        ) {
+            this(stepIndex, phase, overlayKind, recipeKey, systemId, batches, consumedInputs, producedOutputs, List.of());
+        }
+
         public StockOverlayStep {
             Objects.requireNonNull(phase, "phase");
             Objects.requireNonNull(overlayKind, "overlayKind");
@@ -135,11 +170,29 @@ public record ExecutionGraph(
             Objects.requireNonNull(systemId, "systemId");
             Objects.requireNonNull(consumedInputs, "consumedInputs");
             Objects.requireNonNull(producedOutputs, "producedOutputs");
+            Objects.requireNonNull(slotBindings, "slotBindings");
             if (batches <= 0L) {
                 throw new IllegalArgumentException("StockOverlayStep batches must be > 0");
             }
             consumedInputs = Collections.unmodifiableMap(new LinkedHashMap<>(consumedInputs));
             producedOutputs = Collections.unmodifiableMap(new LinkedHashMap<>(producedOutputs));
+            slotBindings = List.copyOf(slotBindings);
+        }
+    }
+
+    /**
+     * Exact concrete machine / item selected by Stage 2/3 for a required {@link ReusableChannel},
+     * eliminating blind {@code .get(0)} guessing in the service projection layer.
+     */
+    public record ResolvedChannelBinding(
+        ReusableChannel channel,
+        Optional<MachineEntry> boundMachine,
+        Optional<ComponentStackKey> boundItem
+    ) {
+        public ResolvedChannelBinding {
+            Objects.requireNonNull(channel, "channel");
+            Objects.requireNonNull(boundMachine, "boundMachine");
+            Objects.requireNonNull(boundItem, "boundItem");
         }
     }
 
@@ -154,8 +207,71 @@ public record ExecutionGraph(
         Map<ComponentStackKey, Long> carrierReturnByproducts,
         List<ReusableChannel> requiredChannels,
         long durationTicksPerBatch,
-        long energyFePerBatch
+        long energyFePerBatch,
+        List<SlotBindingSpec> slotBindings,
+        List<ResolvedChannelBinding> channelBindings
     ) implements ScheduledStep {
+        public CraftBatchStep(
+            int stepIndex,
+            ExecutionPhase phase,
+            CompiledRecipeKey recipeKey,
+            Namespace systemId,
+            long batches,
+            Map<ComponentStackKey, Long> consumedInputs,
+            Map<ComponentStackKey, Long> producedOutputs,
+            Map<ComponentStackKey, Long> carrierReturnByproducts,
+            List<ReusableChannel> requiredChannels,
+            long durationTicksPerBatch,
+            long energyFePerBatch
+        ) {
+            this(
+                stepIndex,
+                phase,
+                recipeKey,
+                systemId,
+                batches,
+                consumedInputs,
+                producedOutputs,
+                carrierReturnByproducts,
+                requiredChannels,
+                durationTicksPerBatch,
+                energyFePerBatch,
+                List.of(),
+                List.of()
+            );
+        }
+
+        public CraftBatchStep(
+            int stepIndex,
+            ExecutionPhase phase,
+            CompiledRecipeKey recipeKey,
+            Namespace systemId,
+            long batches,
+            Map<ComponentStackKey, Long> consumedInputs,
+            Map<ComponentStackKey, Long> producedOutputs,
+            Map<ComponentStackKey, Long> carrierReturnByproducts,
+            List<ReusableChannel> requiredChannels,
+            long durationTicksPerBatch,
+            long energyFePerBatch,
+            List<SlotBindingSpec> slotBindings
+        ) {
+            this(
+                stepIndex,
+                phase,
+                recipeKey,
+                systemId,
+                batches,
+                consumedInputs,
+                producedOutputs,
+                carrierReturnByproducts,
+                requiredChannels,
+                durationTicksPerBatch,
+                energyFePerBatch,
+                slotBindings,
+                List.of()
+            );
+        }
+
         public CraftBatchStep {
             Objects.requireNonNull(phase, "phase");
             Objects.requireNonNull(recipeKey, "recipeKey");
@@ -164,6 +280,8 @@ public record ExecutionGraph(
             Objects.requireNonNull(producedOutputs, "producedOutputs");
             Objects.requireNonNull(carrierReturnByproducts, "carrierReturnByproducts");
             Objects.requireNonNull(requiredChannels, "requiredChannels");
+            Objects.requireNonNull(slotBindings, "slotBindings");
+            Objects.requireNonNull(channelBindings, "channelBindings");
             if (batches <= 0L) {
                 throw new IllegalArgumentException("CraftBatchStep batches must be > 0");
             }
@@ -171,6 +289,50 @@ public record ExecutionGraph(
             producedOutputs = Collections.unmodifiableMap(new LinkedHashMap<>(producedOutputs));
             carrierReturnByproducts = Collections.unmodifiableMap(new LinkedHashMap<>(carrierReturnByproducts));
             requiredChannels = List.copyOf(requiredChannels);
+            slotBindings = List.copyOf(slotBindings);
+            channelBindings = List.copyOf(channelBindings);
+        }
+    }
+
+    /**
+     * Compact, inductively verifiable steady-state / amplifying cyclic execution block replacing
+     * {@code O(batches)} unrolled steps with a single closed-loop iteration template executed
+     * {@code iterations} times on top of {@code workingSeedAmounts}.
+     */
+    public record SteadyCycleLoopStep(
+        int stepIndex,
+        ExecutionPhase phase,
+        long iterations,
+        Map<ComponentStackKey, Long> workingSeedAmounts,
+        List<CraftBatchStep> singleIterationTemplate,
+        Map<ComponentStackKey, Long> externalConsumedInputsPerIteration,
+        Map<ComponentStackKey, Long> externalProducedOutputsPerIteration,
+        Map<ComponentStackKey, Long> carrierReturnByproductsPerIteration
+    ) implements ScheduledStep {
+        public SteadyCycleLoopStep {
+            Objects.requireNonNull(phase, "phase");
+            Objects.requireNonNull(workingSeedAmounts, "workingSeedAmounts");
+            Objects.requireNonNull(singleIterationTemplate, "singleIterationTemplate");
+            Objects.requireNonNull(externalConsumedInputsPerIteration, "externalConsumedInputsPerIteration");
+            Objects.requireNonNull(externalProducedOutputsPerIteration, "externalProducedOutputsPerIteration");
+            Objects.requireNonNull(carrierReturnByproductsPerIteration, "carrierReturnByproductsPerIteration");
+            if (iterations <= 0L) {
+                throw new IllegalArgumentException("SteadyCycleLoopStep iterations must be > 0");
+            }
+            if (singleIterationTemplate.isEmpty()) {
+                throw new IllegalArgumentException("SteadyCycleLoopStep singleIterationTemplate must not be empty");
+            }
+            workingSeedAmounts = Collections.unmodifiableMap(new LinkedHashMap<>(workingSeedAmounts));
+            singleIterationTemplate = List.copyOf(singleIterationTemplate);
+            externalConsumedInputsPerIteration = Collections.unmodifiableMap(
+                new LinkedHashMap<>(externalConsumedInputsPerIteration)
+            );
+            externalProducedOutputsPerIteration = Collections.unmodifiableMap(
+                new LinkedHashMap<>(externalProducedOutputsPerIteration)
+            );
+            carrierReturnByproductsPerIteration = Collections.unmodifiableMap(
+                new LinkedHashMap<>(carrierReturnByproductsPerIteration)
+            );
         }
     }
 

@@ -36,6 +36,7 @@ import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
 import dev.vfyjxf.cirrus.api.planning.human.SystemRule;
 import dev.vfyjxf.cirrus.api.planning.human.TagDefaultRule;
 import dev.vfyjxf.cirrus.api.planning.human.VoIEstimate;
+import dev.vfyjxf.cirrus.api.planning.model.CompiledCycleMacroKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.model.StockLedger;
@@ -44,6 +45,7 @@ import dev.vfyjxf.cirrus.api.planning.plan.AcquireStep;
 import dev.vfyjxf.cirrus.api.planning.plan.ByproductEntry;
 import dev.vfyjxf.cirrus.api.planning.plan.ConvertStep;
 import dev.vfyjxf.cirrus.api.planning.plan.CraftStep;
+import dev.vfyjxf.cirrus.api.planning.plan.CycleLoopStep;
 import dev.vfyjxf.cirrus.api.planning.plan.PlanStep;
 import dev.vfyjxf.cirrus.api.planning.plan.PreparationSummary;
 import dev.vfyjxf.cirrus.api.planning.plan.ProductionPlan;
@@ -65,7 +67,10 @@ import dev.vfyjxf.cirrus.planning.engine.ExecutionGraph.AcquireBaseStep;
 import dev.vfyjxf.cirrus.planning.engine.ExecutionGraph.ConsumeStockStep;
 import dev.vfyjxf.cirrus.planning.engine.ExecutionGraph.CraftBatchStep;
 import dev.vfyjxf.cirrus.planning.engine.ExecutionGraph.ProvisionChannelStep;
+import dev.vfyjxf.cirrus.planning.engine.ExecutionGraph.ResolvedChannelBinding;
 import dev.vfyjxf.cirrus.planning.engine.ExecutionGraph.ScheduledStep;
+import dev.vfyjxf.cirrus.planning.engine.ExecutionGraph.SlotBindingSpec;
+import dev.vfyjxf.cirrus.planning.engine.ExecutionGraph.SteadyCycleLoopStep;
 import dev.vfyjxf.cirrus.planning.engine.ExecutionGraph.StockOverlayStep;
 import dev.vfyjxf.cirrus.planning.engine.PlanOutcome.ChannelCycleConflict;
 import dev.vfyjxf.cirrus.planning.engine.PlanOutcome.Infeasible;
@@ -113,16 +118,6 @@ import java.util.function.Consumer;
  * {@link CirrusPlanningEngine}.
  */
 public final class CirrusPlanningService implements PlanningService {
-
-    private static final VerificationCertificate certifiedValid = new VerificationCertificate(
-        true,
-        true,
-        true,
-        true,
-        true,
-        true,
-        List.of()
-    );
 
     private final PurifiedRecipeGraph purifiedGraph;
     private final CompiledRecipeGraph compiledView;
@@ -244,6 +239,7 @@ public final class CirrusPlanningService implements PlanningService {
         Map<String, Map<String, DecisionWriteback>> writebacksByPrompt = new LinkedHashMap<>();
         PlanningResult projected = projectOutcome(
             outcome,
+            world,
             request,
             effectiveStrategy,
             forksByPrompt,
@@ -358,8 +354,9 @@ public final class CirrusPlanningService implements PlanningService {
         return b.build();
     }
 
-    private PlanningResult projectOutcome(
+    PlanningResult projectOutcome(
         PlanOutcome outcome,
+        ResolvedWorldView world,
         PlanningRequest request,
         StrategyConfig strategy,
         Map<String, DecisionFork> forksByPrompt,
@@ -368,15 +365,24 @@ public final class CirrusPlanningService implements PlanningService {
     ) {
         PlanMetrics m = outcome.metrics();
         long elapsedMs = Math.max(0L, m.totalMicros() / 1_000L);
+        Map<ComponentStackKey, Long> requestedTargets = new LinkedHashMap<>(request.targets().size() * 2);
+        for (TargetDemand td : request.targets()) {
+            requestedTargets.merge(td.resource(), td.amount(), Long::sum);
+        }
 
         if (outcome instanceof Solved solved) {
             ProductionPlan plan = projectExecutionGraph(
+                world,
                 solved.plan(),
+                requestedTargets,
                 m,
                 request.profile().profileId(),
                 false,
                 List.of()
             );
+            if (!plan.certificate().valid()) {
+                return buildVerificationFailedResult(plan.certificate(), request, elapsedMs, m);
+            }
             List<DecisionPrompt> prompts = projectForks(
                 solved.highlightedForks(),
                 forksByPrompt,
@@ -412,13 +418,18 @@ public final class CirrusPlanningService implements PlanningService {
                 Solved preview = needs.bestSoFarPreview().get();
                 boolean executableFallback = prompts.isEmpty();
                 ProductionPlan projected = projectExecutionGraph(
+                    world,
                     preview.plan(),
+                    requestedTargets,
                     preview.metrics(),
                     request.profile().profileId(),
                     !executableFallback,
                     List.of("cirrus.planning.pause." + needs.reason().name())
                 );
                 if (executableFallback) {
+                    if (!projected.certificate().valid()) {
+                        return buildVerificationFailedResult(projected.certificate(), request, elapsedMs, m);
+                    }
                     PlanningDiagnostics diag = new PlanningDiagnostics(
                         elapsedMs,
                         m.coneResources(),
@@ -430,7 +441,9 @@ public final class CirrusPlanningService implements PlanningService {
                     );
                     return new PlanningResult(PlanningStatus.feasible, List.of(projected), List.of(), diag);
                 }
-                previews.add(projected);
+                if (projected.certificate().valid()) {
+                    previews.add(projected);
+                }
             }
             PlanningDiagnostics diag = new PlanningDiagnostics(
                 elapsedMs,
@@ -494,6 +507,42 @@ public final class CirrusPlanningService implements PlanningService {
         return new PlanningResult(status, List.of(), List.of(), diag);
     }
 
+    private static PlanningResult buildVerificationFailedResult(
+        VerificationCertificate cert,
+        PlanningRequest request,
+        long elapsedMs,
+        PlanMetrics m
+    ) {
+        ComponentStackKey blocked = request.targets().get(0).resource();
+        List<String> ids = new ArrayList<>(Math.max(1, cert.violations().size()));
+        for (String v : cert.violations()) {
+            ids.add("verification:" + v);
+        }
+        if (ids.isEmpty()) {
+            ids.add("verification:certificate_invalid");
+        }
+        Map<ComponentStackKey, String> unmet = new LinkedHashMap<>();
+        for (TargetDemand td : request.targets()) {
+            unmet.put(td.resource(), "verificationFailed");
+        }
+        ConflictDiagnosis conflict = new ConflictDiagnosis(
+            blocked,
+            ids,
+            "cirrus.planning.conflict.verification_failed"
+        );
+        PlanningDiagnostics diag = new PlanningDiagnostics(
+            elapsedMs,
+            m.coneResources(),
+            m.coneBranches(),
+            0,
+            0,
+            false,
+            Optional.of(conflict),
+            unmet
+        );
+        return new PlanningResult(PlanningStatus.provenInfeasible, List.of(), List.of(), diag);
+    }
+
     private static Optional<ConflictDiagnosis> buildConflictDiagnosis(Infeasible inf, PlanningRequest request) {
         ComponentStackKey blocked = !inf.unmetTargets().isEmpty()
                 ? inf.unmetTargets().iterator().next()
@@ -505,17 +554,24 @@ public final class CirrusPlanningService implements PlanningService {
         for (ChannelKey mk : inf.missingUnbuildableChannels()) {
             ids.add("channel:" + mk);
         }
+        for (String violation : inf.verificationViolations()) {
+            ids.add("verification:" + violation);
+        }
         if (ids.isEmpty()) {
             return Optional.empty();
         }
         String suggestion = inf.reason() == InfeasibleReason.buildingDisallowed
                 ? "cirrus.planning.conflict.allow_build_channels"
-                : "cirrus.planning.conflict.channel_bootstrap_cycle";
+                : (!inf.verificationViolations().isEmpty()
+                        ? "cirrus.planning.conflict.verification_failed"
+                        : "cirrus.planning.conflict.channel_bootstrap_cycle");
         return Optional.of(new ConflictDiagnosis(blocked, ids, suggestion));
     }
 
-    private ProductionPlan projectExecutionGraph(
+    ProductionPlan projectExecutionGraph(
+        ResolvedWorldView world,
         ExecutionGraph exec,
+        Map<ComponentStackKey, Long> requestedTargets,
         PlanMetrics metrics,
         String strategyLabelKey,
         boolean conditionalDraft,
@@ -546,7 +602,7 @@ public final class CirrusPlanningService implements PlanningService {
                 producerStepByRes.put(cs.resource(), stepId);
             } else if (step instanceof StockOverlayStep ov) {
                 List<String> deps = collectResourceDeps(ov.consumedInputs().keySet(), producerStepByRes);
-                Map<Integer, SlotBinding> bindings = buildSlotBindings(ov.recipeKey(), ov.consumedInputs());
+                Map<Integer, SlotBinding> bindings = projectSlotBindings(ov.slotBindings(), ov.consumedInputs());
                 CostVector cv = new CostVector(0.25, 0.0, 0.0, 0.0, 0.0, 0.5);
                 totalSteps += 0.5;
                 planSteps.add(new ConvertStep(stepId, deps, ov.recipeKey(), ov.batches(), bindings, cv));
@@ -555,58 +611,110 @@ public final class CirrusPlanningService implements PlanningService {
                 }
             } else if (step instanceof CraftBatchStep cb) {
                 List<String> deps = new ArrayList<>(collectResourceDeps(cb.consumedInputs().keySet(), producerStepByRes));
-                Optional<MachineEntry> chosenMachine = Optional.empty();
-                Map<Integer, ComponentStackKey> catalystBindings = new LinkedHashMap<>();
-                int catIdx = 0;
-                for (ReusableChannel ch : cb.requiredChannels()) {
-                    String provDep = provisionStepByChannel.get(ch.key());
-                    if (provDep != null && !deps.contains(provDep)) {
-                        deps.add(provDep);
-                    }
-                    if (ch instanceof MachineChannel mc && chosenMachine.isEmpty() && !mc.compatibleMachines().isEmpty()) {
-                        chosenMachine = Optional.of(mc.compatibleMachines().get(0));
-                    } else if (ch instanceof CatalystChannel cc && !cc.candidates().isEmpty()) {
-                        ComponentStackKey cat = cc.candidates().get(0);
-                        catalystBindings.put(catIdx++, cat);
-                        catalystsRequired.add(cat);
-                    } else if (ch instanceof ContainerChannel cont) {
-                        catalystBindings.put(catIdx++, cont.container());
-                        catalystsRequired.add(cont.container());
-                    } else if (ch instanceof SeedChannel seed) {
-                        catalystBindings.put(catIdx++, seed.seed());
-                        catalystsRequired.add(seed.seed());
-                    }
-                }
-                Map<Integer, SlotBinding> bindings = buildSlotBindings(cb.recipeKey(), cb.consumedInputs());
-                double waitSec = cb.durationTicksPerBatch() > 0L
-                        ? (cb.durationTicksPerBatch() * (double) cb.batches()) / 20.0
-                        : 0.0;
-                totalWaitSec += waitSec;
-                totalSteps += 1.0;
-                CostVector cv = new CostVector(0.5, 0.0, waitSec, 0.0, 0.0, 1.0);
-                planSteps.add(
-                    new CraftStep(
-                        stepId,
-                        deps,
-                        cb.recipeKey(),
-                        cb.batches(),
-                        chosenMachine,
-                        false,
-                        bindings,
-                        catalystBindings,
-                        cv
-                    )
+                CraftStep projectedCraft = projectCraftBatchStep(
+                    world,
+                    stepId,
+                    deps,
+                    cb,
+                    provisionStepByChannel,
+                    catalystsRequired
                 );
+                totalWaitSec += projectedCraft.stepCost().passiveWaitSeconds();
+                totalSteps += 1.0;
+                planSteps.add(projectedCraft);
                 for (ComponentStackKey out : cb.producedOutputs().keySet()) {
                     producerStepByRes.put(out, stepId);
                 }
                 for (ComponentStackKey carrier : cb.carrierReturnByproducts().keySet()) {
                     producerStepByRes.put(carrier, stepId);
                 }
+            } else if (step instanceof SteadyCycleLoopStep loop) {
+                List<String> deps = new ArrayList<>();
+                for (String dep : collectResourceDeps(loop.workingSeedAmounts().keySet(), producerStepByRes)) {
+                    if (!deps.contains(dep)) {
+                        deps.add(dep);
+                    }
+                }
+                for (String dep : collectResourceDeps(loop.externalConsumedInputsPerIteration().keySet(), producerStepByRes)) {
+                    if (!deps.contains(dep)) {
+                        deps.add(dep);
+                    }
+                }
+                List<CraftStep> templateSteps = new ArrayList<>(loop.singleIterationTemplate().size());
+                double iterWaitSec = 0.0;
+                for (int ti = 0; ti < loop.singleIterationTemplate().size(); ti++) {
+                    CraftBatchStep ts = loop.singleIterationTemplate().get(ti);
+                    for (ReusableChannel ch : ts.requiredChannels()) {
+                        String provDep = provisionStepByChannel.get(ch.key());
+                        if (provDep != null && !deps.contains(provDep)) {
+                            deps.add(provDep);
+                        }
+                    }
+                    CraftStep tmpl = projectCraftBatchStep(
+                        world,
+                        stepId + "_t" + ti,
+                        List.of(),
+                        ts,
+                        provisionStepByChannel,
+                        catalystsRequired
+                    );
+                    iterWaitSec += tmpl.stepCost().passiveWaitSeconds();
+                    templateSteps.add(tmpl);
+                }
+                Map<ComponentStackKey, Long> netDelta = new LinkedHashMap<>();
+                for (Map.Entry<ComponentStackKey, Long> e : loop.externalConsumedInputsPerIteration().entrySet()) {
+                    netDelta.merge(e.getKey(), -e.getValue(), Long::sum);
+                }
+                for (Map.Entry<ComponentStackKey, Long> e : loop.externalProducedOutputsPerIteration().entrySet()) {
+                    netDelta.merge(e.getKey(), e.getValue(), Long::sum);
+                }
+                for (Map.Entry<ComponentStackKey, Long> e : loop.carrierReturnByproductsPerIteration().entrySet()) {
+                    netDelta.merge(e.getKey(), e.getValue(), Long::sum);
+                }
+                String macroId = "cirrus_cycle:"
+                        + loop.singleIterationTemplate().get(0).recipeKey()
+                        + ":" + loop.singleIterationTemplate().size();
+                double loopWait = iterWaitSec * (double) loop.iterations();
+                totalWaitSec += loopWait;
+                totalSteps += 1.0;
+                CostVector cv = new CostVector(0.5, 0.0, loopWait, 0.0, 0.0, 1.0);
+                planSteps.add(
+                    new CycleLoopStep(
+                        stepId,
+                        deps,
+                        new CompiledCycleMacroKey(macroId),
+                        loop.iterations(),
+                        loop.workingSeedAmounts(),
+                        templateSteps,
+                        netDelta,
+                        cv
+                    )
+                );
+                for (ComponentStackKey out : loop.externalProducedOutputsPerIteration().keySet()) {
+                    producerStepByRes.put(out, stepId);
+                }
+                for (ComponentStackKey carrier : loop.carrierReturnByproductsPerIteration().keySet()) {
+                    producerStepByRes.put(carrier, stepId);
+                }
             } else if (step instanceof ProvisionChannelStep prov) {
                 List<String> deps = collectResourceDeps(Set.of(prov.itemConsumed()), producerStepByRes);
-                if (prov.channel() instanceof MachineChannel mc) {
-                    MachineEntry machine = resolveMachineEntry(mc, prov.itemConsumed());
+                List<ReusableChannel> allUnlocked = new ArrayList<>(1 + prov.additionalUnlockedChannels().size());
+                allUnlocked.add(prov.channel());
+                allUnlocked.addAll(prov.additionalUnlockedChannels());
+
+                List<MachineChannel> machineChannels = new ArrayList<>(2);
+                boolean hasNonMachineChannel = false;
+                for (ReusableChannel ch : allUnlocked) {
+                    if (ch instanceof MachineChannel mc) {
+                        machineChannels.add(mc);
+                    } else {
+                        hasNonMachineChannel = true;
+                    }
+                }
+
+                if (!machineChannels.isEmpty()) {
+                    MachineChannel primaryMc = machineChannels.get(0);
+                    MachineEntry machine = resolveMachineEntry(primaryMc, prov.itemConsumed());
                     int count = (int) Math.min(Integer.MAX_VALUE, prov.count());
                     machinesToProvision.merge(machine, count, Integer::sum);
                     double cap = 10.0 * count;
@@ -617,21 +725,25 @@ public final class CirrusPlanningService implements PlanningService {
                             stepId,
                             deps,
                             machine,
-                            Optional.of(mc.capability()),
+                            Optional.of(primaryMc.capability()),
                             count,
                             !deps.isEmpty(),
                             cv
                         )
                     );
-                    provisionStepByChannel.put(prov.channel().key(), stepId);
-                    for (ReusableChannel extra : prov.additionalUnlockedChannels()) {
-                        provisionStepByChannel.put(extra.key(), stepId);
+                    for (ReusableChannel ch : allUnlocked) {
+                        provisionStepByChannel.put(ch.key(), stepId);
+                    }
+                    if (hasNonMachineChannel) {
+                        catalystsRequired.add(prov.itemConsumed());
                     }
                 } else {
                     catalystsRequired.add(prov.itemConsumed());
                     String itemDep = producerStepByRes.get(prov.itemConsumed());
                     if (itemDep != null) {
-                        provisionStepByChannel.put(prov.channel().key(), itemDep);
+                        for (ReusableChannel ch : allUnlocked) {
+                            provisionStepByChannel.put(ch.key(), itemDep);
+                        }
                     }
                 }
             }
@@ -662,6 +774,12 @@ public final class CirrusPlanningService implements PlanningService {
             totalSteps
         );
         String planId = deterministicPlanId(strategyLabelKey, conditionalDraft, exec.steps());
+        VerificationCertificate certificate = PlanVerifier.verifyProjectedPlan(
+            world,
+            exec,
+            planSteps,
+            requestedTargets
+        );
         return new ProductionPlan(
             planId,
             strategyLabelKey,
@@ -669,7 +787,7 @@ public final class CirrusPlanningService implements PlanningService {
             prep,
             byproducts,
             totalCost,
-            certifiedValid,
+            certificate,
             ScoreBreakdown.empty,
             RegimeSignature.baseline,
             conditionalDraft,
@@ -697,6 +815,12 @@ public final class CirrusPlanningService implements PlanningService {
             } else if (s instanceof CraftBatchStep cb) {
                 hash = fnvMix(hash, cb.recipeKey().toString());
                 hash = fnvMix(hash, Long.toString(cb.batches()));
+            } else if (s instanceof SteadyCycleLoopStep loop) {
+                hash = fnvMix(hash, Long.toString(loop.iterations()));
+                for (CraftBatchStep ts : loop.singleIterationTemplate()) {
+                    hash = fnvMix(hash, ts.recipeKey().toString());
+                    hash = fnvMix(hash, Long.toString(ts.batches()));
+                }
             } else if (s instanceof StockOverlayStep ov) {
                 hash = fnvMix(hash, ov.recipeKey().toString());
                 hash = fnvMix(hash, Long.toString(ov.batches()));
@@ -719,32 +843,16 @@ public final class CirrusPlanningService implements PlanningService {
         return h * 0x100000001b3L;
     }
 
-    private Map<Integer, SlotBinding> buildSlotBindings(
-        CompiledRecipeKey recipeKey,
+    private static Map<Integer, SlotBinding> projectSlotBindings(
+        List<SlotBindingSpec> scheduledBindings,
         Map<ComponentStackKey, Long> consumedInputs
     ) {
         Map<Integer, SlotBinding> out = new LinkedHashMap<>();
-        Optional<CompiledRecipe> compiledOpt = compiledView.recipeByKey(recipeKey);
-        if (compiledOpt.isPresent()) {
-            List<InputSlot> slots = compiledOpt.get().inputs();
-            for (InputSlot slot : slots) {
-                ComponentStackKey matched = null;
-                for (ComponentStackKey cand : slot.candidates()) {
-                    if (consumedInputs.containsKey(cand)) {
-                        matched = cand;
-                        break;
-                    }
-                }
-                if (matched == null && !slot.candidates().isEmpty()) {
-                    matched = slot.candidates().get(0);
-                }
-                if (matched != null) {
-                    out.put(slot.slotIndex(), new SlotBinding(matched, slot.candidates()));
-                }
+        if (!scheduledBindings.isEmpty()) {
+            for (SlotBindingSpec spec : scheduledBindings) {
+                out.put(spec.slotIndex(), new SlotBinding(spec.chosenResource(), spec.candidates()));
             }
-            if (!out.isEmpty()) {
-                return out;
-            }
+            return out;
         }
         int idx = 0;
         for (ComponentStackKey key : consumedInputs.keySet()) {
@@ -767,10 +875,100 @@ public final class CirrusPlanningService implements PlanningService {
         return deps;
     }
 
+    private static CraftStep projectCraftBatchStep(
+        ResolvedWorldView world,
+        String stepId,
+        List<String> deps,
+        CraftBatchStep cb,
+        Map<ChannelKey, String> provisionStepByChannel,
+        Set<ComponentStackKey> catalystsRequired
+    ) {
+        List<String> stepDeps = new ArrayList<>(deps);
+        Optional<MachineEntry> chosenMachine = Optional.empty();
+        Map<Integer, ComponentStackKey> catalystBindings = new LinkedHashMap<>();
+        int catIdx = 0;
+
+        if (!cb.channelBindings().isEmpty()) {
+            for (ResolvedChannelBinding binding : cb.channelBindings()) {
+                ReusableChannel ch = binding.channel();
+                String provDep = provisionStepByChannel.get(ch.key());
+                if (provDep != null && !stepDeps.contains(provDep)) {
+                    stepDeps.add(provDep);
+                }
+                if (ch instanceof MachineChannel) {
+                    if (chosenMachine.isEmpty() && binding.boundMachine().isPresent()) {
+                        chosenMachine = binding.boundMachine();
+                    }
+                } else if (binding.boundItem().isPresent()) {
+                    ComponentStackKey bound = binding.boundItem().get();
+                    catalystBindings.put(catIdx++, bound);
+                    catalystsRequired.add(bound);
+                }
+            }
+        } else {
+            for (ReusableChannel ch : cb.requiredChannels()) {
+                String provDep = provisionStepByChannel.get(ch.key());
+                if (provDep != null && !stepDeps.contains(provDep)) {
+                    stepDeps.add(provDep);
+                }
+                Optional<ResolvedWorldView.OwnedChannelBinding> ownedOpt = world.ownedChannelBinding(ch.key());
+                if (ch instanceof MachineChannel mc && chosenMachine.isEmpty()) {
+                    if (ownedOpt.isPresent() && ownedOpt.get().matchedMachine().isPresent()) {
+                        chosenMachine = ownedOpt.get().matchedMachine();
+                    } else if (!mc.compatibleMachines().isEmpty()) {
+                        chosenMachine = Optional.of(mc.compatibleMachines().get(0));
+                    }
+                } else if (ch instanceof CatalystChannel cc) {
+                    ComponentStackKey cat = ownedOpt.flatMap(ResolvedWorldView.OwnedChannelBinding::matchedItem)
+                            .orElse(!cc.candidates().isEmpty() ? cc.candidates().get(0) : null);
+                    if (cat != null) {
+                        catalystBindings.put(catIdx++, cat);
+                        catalystsRequired.add(cat);
+                    }
+                } else if (ch instanceof ContainerChannel cont) {
+                    ComponentStackKey cItem = ownedOpt.flatMap(ResolvedWorldView.OwnedChannelBinding::matchedItem)
+                            .orElse(cont.container());
+                    catalystBindings.put(catIdx++, cItem);
+                    catalystsRequired.add(cItem);
+                } else if (ch instanceof SeedChannel seed) {
+                    ComponentStackKey sItem = ownedOpt.flatMap(ResolvedWorldView.OwnedChannelBinding::matchedItem)
+                            .orElse(seed.seed());
+                    catalystBindings.put(catIdx++, sItem);
+                    catalystsRequired.add(sItem);
+                }
+            }
+        }
+
+        Map<Integer, SlotBinding> bindings = projectSlotBindings(cb.slotBindings(), cb.consumedInputs());
+        double waitSec = cb.durationTicksPerBatch() > 0L
+                ? (cb.durationTicksPerBatch() * (double) cb.batches()) / 20.0
+                : 0.0;
+        CostVector cv = new CostVector(0.5, 0.0, waitSec, 0.0, 0.0, 1.0);
+        return new CraftStep(
+            stepId,
+            stepDeps,
+            cb.recipeKey(),
+            cb.batches(),
+            chosenMachine,
+            false,
+            bindings,
+            catalystBindings,
+            cv
+        );
+    }
+
     private static MachineEntry resolveMachineEntry(MachineChannel mc, ComponentStackKey itemBuilt) {
         for (MachineEntry m : mc.compatibleMachines()) {
             if (m.contentKey().map(itemBuilt::equals).orElse(false)) {
                 return m;
+            }
+        }
+        if (itemBuilt.hasComponents()) {
+            ComponentStackKey bare = itemBuilt.withoutComponents();
+            for (MachineEntry m : mc.compatibleMachines()) {
+                if (m.contentKey().map(bare::equals).orElse(false)) {
+                    return m;
+                }
             }
         }
         return mc.compatibleMachines().isEmpty()
@@ -1020,6 +1218,14 @@ public final class CirrusPlanningService implements PlanningService {
                     break;
                 }
             }
+            if (!hasPredicateSlot) {
+                for (ChannelSlot cs : rec.channelSlots()) {
+                    if (cs.predicate().isPresent()) {
+                        hasPredicateSlot = true;
+                        break;
+                    }
+                }
+            }
             if (hasPredicateSlot) {
                 break;
             }
@@ -1068,21 +1274,51 @@ public final class CirrusPlanningService implements PlanningService {
             }
             List<ChannelSlot> newChannels = new ArrayList<>(rec.channelSlots().size());
             for (ChannelSlot cs : rec.channelSlots()) {
-                int[] mapped = new int[cs.candidateResourceIds().length];
-                for (int i = 0; i < mapped.length; i++) {
-                    mapped[i] = b.internResource(base.resourceOf(cs.candidateResourceIds()[i]));
+                if (cs.predicate().isPresent()) {
+                    var pred = cs.predicate().get();
+                    Set<ComponentStackKey> matched = new LinkedHashSet<>();
+                    for (int cid : cs.candidateResourceIds()) {
+                        matched.add(base.resourceOf(cid));
+                    }
+                    for (ComponentStackKey cand : universe) {
+                        if (pred.matches(cand)) {
+                            matched.add(cand);
+                        }
+                    }
+                    int[] newCands = b.internCandidates(List.copyOf(matched));
+                    if (newCands.length != cs.candidateResourceIds().length) {
+                        changed = true;
+                    }
+                    newChannels.add(
+                        new ChannelSlot(
+                            cs.kind(),
+                            cs.tag(),
+                            newCands,
+                            cs.requiredCount(),
+                            cs.durabilityCostPerBatch(),
+                            cs.maxDurability(),
+                            cs.predicate(),
+                            cs.matchMode()
+                        )
+                    );
+                } else {
+                    int[] mapped = new int[cs.candidateResourceIds().length];
+                    for (int i = 0; i < mapped.length; i++) {
+                        mapped[i] = b.internResource(base.resourceOf(cs.candidateResourceIds()[i]));
+                    }
+                    newChannels.add(
+                        new ChannelSlot(
+                            cs.kind(),
+                            cs.tag(),
+                            mapped,
+                            cs.requiredCount(),
+                            cs.durabilityCostPerBatch(),
+                            cs.maxDurability(),
+                            cs.predicate(),
+                            cs.matchMode()
+                        )
+                    );
                 }
-                newChannels.add(
-                    new ChannelSlot(
-                        cs.kind(),
-                        cs.tag(),
-                        mapped,
-                        cs.requiredCount(),
-                        cs.durabilityCostPerBatch(),
-                        cs.maxDurability(),
-                        cs.predicate()
-                    )
-                );
             }
             List<RawRecipeGraph.OutputSlot> newOutputs = new ArrayList<>(rec.outputs().size());
             for (RawRecipeGraph.OutputSlot out : rec.outputs()) {

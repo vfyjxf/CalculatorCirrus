@@ -24,10 +24,12 @@ import dev.vfyjxf.cirrus.planning.graph.purify.QuarantineBucket;
 import dev.vfyjxf.cirrus.planning.graph.purify.RawRecipeGraph.OutputSlot;
 import dev.vfyjxf.cirrus.planning.graph.purify.RawRecipeGraph.RawRecipe;
 import dev.vfyjxf.cirrus.planning.world.ChannelStatus;
-import dev.vfyjxf.cirrus.planning.world.ChannelStatus.Provisionable;
+import dev.vfyjxf.cirrus.planning.world.ChannelStatus.Owned;
 import dev.vfyjxf.cirrus.planning.world.ResolvedWorldView;
 import dev.vfyjxf.cirrus.planning.world.ReusableChannel;
+import dev.vfyjxf.cirrus.planning.world.ReusableChannel.CatalystChannel;
 import dev.vfyjxf.cirrus.planning.world.ReusableChannel.ChannelKey;
+import dev.vfyjxf.cirrus.planning.world.ReusableChannel.PlanningMode;
 import dev.vfyjxf.cirrus.planning.world.ReusableChannel.PlanningMode.TargetThroughputRate;
 import dev.vfyjxf.cirrus.planning.world.StrategyConfig;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -48,6 +50,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.PriorityQueue;
 import java.util.Set;
 
 /**
@@ -77,7 +80,8 @@ public final class ConsumableFlowSolver {
     private static final double baseStepUnitCost = 0.25;
     private static final double preferredSystemDiscount = 0.85;
     private static final double pinnedStepCostFloor = 1e-4;
-    private static final int maxHonestRefinementRounds = 3;
+    private static final int maxFixedChargeBranchNodes = 16;
+    private static final int maxFractionalRefinementRounds = 2;
 
     private ConsumableFlowSolver() {}
 
@@ -113,8 +117,18 @@ public final class ConsumableFlowSolver {
         int poolIndex,
         int rowIndex,
         Optional<TagKey<?>> tag,
-        int[] localCandidates
+        int[] localCandidates,
+        boolean stockOnly
     ) {
+        public TagPoolDef(
+            int poolIndex,
+            int rowIndex,
+            Optional<TagKey<?>> tag,
+            int[] localCandidates
+        ) {
+            this(poolIndex, rowIndex, tag, localCandidates, false);
+        }
+
         @SuppressWarnings("PMD.ArrayIsStoredDirectly")
         public TagPoolDef {
             Objects.requireNonNull(tag, "tag");
@@ -149,6 +163,22 @@ public final class ConsumableFlowSolver {
         Set<CompiledRecipeKey> sessionBannedRecipes,
         boolean allowInteractivePause
     ) {
+        return solveConsumableFlow(
+            world,
+            targetDemandsByGlobalRes,
+            sessionBannedRecipes,
+            Set.of(),
+            allowInteractivePause
+        );
+    }
+
+    public static FlowSolveOutcome solveConsumableFlow(
+        ResolvedWorldView world,
+        Map<Integer, Long> targetDemandsByGlobalRes,
+        Set<CompiledRecipeKey> sessionBannedRecipes,
+        Set<ChannelKey> extraMaskedChannels,
+        boolean allowInteractivePause
+    ) {
         StrategyConfig strategy = world.strategy();
         long startNanos = System.nanoTime();
         long softLimitNanos = strategy.softTimeLimitMs() * 1_000_000L;
@@ -160,7 +190,7 @@ public final class ConsumableFlowSolver {
         ConePolicy primaryPolicy = ConePolicy.forFlowSolve(
             strategy.allowBuildNewChannels(),
             sessionBannedRecipes,
-            Set.of()
+            extraMaskedChannels
         );
         ActiveCone primaryCone = ProductionConeBuilder.build(world, targetDemandsByGlobalRes, primaryPolicy);
         SingleSolveOutcome primaryOut = solveConeWithCutsAndHonestRefinement(
@@ -180,7 +210,7 @@ public final class ConsumableFlowSolver {
             ConePolicy widePolicy = ConePolicy.forFlowSolve(
                 strategy.allowBuildNewChannels(),
                 sessionBannedRecipes,
-                Set.of(),
+                extraMaskedChannels,
                 false
             );
             ActiveCone wideCone = ProductionConeBuilder.build(world, targetDemandsByGlobalRes, widePolicy);
@@ -246,7 +276,7 @@ public final class ConsumableFlowSolver {
         //    Ensures 100% honest comparison against zero-setup routes!
         FlowSolution primarySol = primaryOut.solution;
         if (!primarySol.unownedChannelsUsed().isEmpty() && !isSoftTimeExceeded(startNanos, softLimitNanos)) {
-            ConePolicy ownedOnlyPolicy = ConePolicy.forFlowSolve(false, sessionBannedRecipes, Set.of());
+            ConePolicy ownedOnlyPolicy = ConePolicy.forFlowSolve(false, sessionBannedRecipes, extraMaskedChannels);
             ActiveCone ownedCone = ProductionConeBuilder.build(world, targetDemandsByGlobalRes, ownedOnlyPolicy);
             SingleSolveOutcome ownedOut = solveConeWithCutsAndHonestRefinement(
                 ownedCone,
@@ -269,10 +299,12 @@ public final class ConsumableFlowSolver {
             if (exclusion != null) {
                 Set<CompiledRecipeKey> probeMaskedRecs = new LinkedHashSet<>(sessionBannedRecipes);
                 probeMaskedRecs.addAll(exclusion.maskedRecipes);
+                Set<ChannelKey> probeMaskedChs = new LinkedHashSet<>(extraMaskedChannels);
+                probeMaskedChs.addAll(exclusion.maskedChannels);
                 ConePolicy altPolicy = ConePolicy.forFlowSolve(
                     strategy.allowBuildNewChannels(),
                     probeMaskedRecs,
-                    exclusion.maskedChannels
+                    probeMaskedChs
                 );
                 ActiveCone altCone = ProductionConeBuilder.build(world, targetDemandsByGlobalRes, altPolicy);
                 SingleSolveOutcome altOut = solveConeWithCutsAndHonestRefinement(
@@ -521,13 +553,27 @@ public final class ConsumableFlowSolver {
 
             bestHonest = pickBetterHonest(bestHonest, sol);
 
-            // Honest fixed-charge & fractional-batch overhang refinement (2-3 warm-started rounds):
-            // 1) Divides each unowned channel's 100% full setup cost by observed runs -> exact 1.0 * K_c.
-            // 2) Penalizes tiny-fractional (<0.5 batch) actions whose integer batch rounding inflates real cost.
-            if (performHonestRefinement && (!sol.unownedChannelsUsed().isEmpty() || hasSignificantFractionalOverhang(sol))) {
+            // Principled Fixed-Charge Branch-and-Bound over unowned channel subsets (replaces brittle IRLS),
+            // warm-started from the current Simplex basis, followed by fractional-batch overhang refinement if needed.
+            if (performHonestRefinement && !cone.unownedChannelBuildCosts().isEmpty() && !isSoftTimeExceeded(startNanos, softLimitNanos)) {
+                FixedChargeResult fcRes = solveFixedChargeBranchAndBound(
+                    cone,
+                    lp,
+                    strategy,
+                    budget,
+                    res.basis(),
+                    startNanos,
+                    softLimitNanos,
+                    bestHonest
+                );
+                totalPivots += fcRes.pivots;
+                bestHonest = pickBetterHonest(bestHonest, fcRes.bestSolution);
+            }
+
+            if (performHonestRefinement && bestHonest != null && hasSignificantFractionalOverhang(bestHonest)) {
                 WarmStartBasis warm = res.basis();
-                FlowSolution prev = sol;
-                for (int round = 1; round < maxHonestRefinementRounds; round++) {
+                FlowSolution prev = bestHonest;
+                for (int round = 0; round < maxFractionalRefinementRounds; round++) {
                     if (isSoftTimeExceeded(startNanos, softLimitNanos)) {
                         break;
                     }
@@ -555,8 +601,7 @@ public final class ConsumableFlowSolver {
                     }
                     bestHonest = pickBetterHonest(bestHonest, nextSol);
                     warm = nextRes.basis();
-                    if (nextSol.unownedChannelsUsed().equals(prev.unownedChannelsUsed())
-                            && nextSol.actionFlows().keySet().equals(prev.actionFlows().keySet())
+                    if (nextSol.actionFlows().keySet().equals(prev.actionFlows().keySet())
                             && Math.abs(nextSol.honestTotalCost() - prev.honestTotalCost()) <= 1e-4) {
                         break;
                     }
@@ -568,14 +613,242 @@ public final class ConsumableFlowSolver {
         }
     }
 
+    private record FixedChargeResult(FlowSolution bestSolution, int pivots) {}
+
+    private record FixedChargeNode(
+        Set<ChannelKey> committed,
+        Set<ChannelKey> forbidden,
+        double lowerBound,
+        double relaxationVarCost,
+        FlowSolution relaxationSol,
+        @Nullable WarmStartBasis basis
+    ) {}
+
+    /**
+     * Exact best-first Fixed-Charge Branch-and-Bound over unowned channel subsets using valid LP
+     * relaxation lower bounds ({@code varCost_opt(F) + deduplicatedSetup(C)}).
+     *
+     * <p>Because the relaxation LP sets undecided channel marginal charges to {@code 0.0}:
+     * <ul>
+     *     <li>The {@code Commit(c*)} child inherits the parent's LP optimum in {@code O(1)} without
+     *         re-solving, tightening {@code lb = varCost + deduplicatedSetup(C ∪ {c*})}.</li>
+     *     <li>The {@code Exclude(c*)} child zeroes upper bounds of actions requiring {@code c*} on the
+     *         existing sparse matrix (zero matrix rebuild) and warm-starts from the parent basis.</li>
+     *     <li>When {@code pq.peek().lowerBound >= incumbent.honestTotalCost()}, global fixed-charge
+     *         optimality is mathematically proven and search terminates immediately.</li>
+     * </ul>
+     */
+    private static FixedChargeResult solveFixedChargeBranchAndBound(
+        ActiveCone cone,
+        BuiltLp lp,
+        StrategyConfig strategy,
+        WorkBudget budget,
+        @Nullable WarmStartBasis initialWarmBasis,
+        long startNanos,
+        long softLimitNanos,
+        FlowSolution initialIncumbent
+    ) {
+        int pivots = 0;
+        FlowSolution incumbent = initialIncumbent;
+        double[] zeroChannelCosts = computeVariableOnlyColumnCosts(cone, lp, strategy);
+
+        // Root relaxation: pure variable cost (zero fixed charge on undecided channels) -> exact global lower bound!
+        SparseLpProblem rootRelaxProblem = new SparseLpProblem(
+            lp.problem.numRows(),
+            lp.problem.numCols(),
+            lp.problem.colStart(),
+            lp.problem.rowIdx(),
+            lp.problem.values(),
+            lp.problem.rhs(),
+            zeroChannelCosts,
+            lp.problem.upperBound()
+        );
+        SolveResult rootRes = RevisedSimplexSolver.solve(rootRelaxProblem, initialWarmBasis, budget);
+        pivots += rootRes.pivots();
+        if (rootRes.status() != Status.optimal) {
+            return new FixedChargeResult(incumbent, pivots);
+        }
+        FlowSolution rootSol = decodeSolution(cone, lp, rootRes.primal(), rootRes.pivots(), strategy);
+        if (!hasZeroExternalInputCycle(rootSol)) {
+            incumbent = pickBetterHonest(incumbent, rootSol);
+        }
+        double rootVarCost = computePureVariableObjective(zeroChannelCosts, rootRes.primal());
+        if (rootVarCost >= incumbent.honestTotalCost() - 1e-6 || rootSol.unownedChannelsUsed().isEmpty()) {
+            return new FixedChargeResult(incumbent, pivots);
+        }
+
+        PriorityQueue<FixedChargeNode> pq = new PriorityQueue<>(
+            Comparator.comparingDouble(FixedChargeNode::lowerBound)
+        );
+        pq.add(new FixedChargeNode(Set.of(), Set.of(), rootVarCost, rootVarCost, rootSol, rootRes.basis()));
+
+        int maxNodes = lp.problem.numCols() > 2_000 ? 6 : maxFixedChargeBranchNodes;
+        int nodesExpanded = 0;
+        while (!pq.isEmpty()
+                && nodesExpanded < maxNodes
+                && !isSoftTimeExceeded(startNanos, softLimitNanos)) {
+            FixedChargeNode node = pq.poll();
+            if (node.lowerBound >= incumbent.honestTotalCost() - 1e-6) {
+                // Min-heap property: all remaining nodes have lowerBound >= incumbent -> proven optimal!
+                break;
+            }
+            nodesExpanded++;
+
+            // Choose undecided unowned channel in node.relaxationSol with highest incremental fixed charge.
+            ChannelKey branchCh = null;
+            double bestDeltaSetup = -1.0;
+            double committedSetup = cone.world().computeDeduplicatedChannelSetBuildCost(node.committed);
+            for (ChannelKey ck : node.relaxationSol.unownedChannelsUsed()) {
+                if (node.committed.contains(ck) || node.forbidden.contains(ck)) {
+                    continue;
+                }
+                Set<ChannelKey> withCk = new LinkedHashSet<>(node.committed.size() + 1);
+                withCk.addAll(node.committed);
+                withCk.add(ck);
+                double delta = cone.world().computeDeduplicatedChannelSetBuildCost(withCk) - committedSetup;
+                if (branchCh == null
+                        || delta > bestDeltaSetup + 1e-9
+                        || (Math.abs(delta - bestDeltaSetup) <= 1e-9 && ck.compareTo(branchCh) < 0)) {
+                    branchCh = ck;
+                    bestDeltaSetup = delta;
+                }
+            }
+            if (branchCh == null) {
+                continue;
+            }
+
+            // Child 1: Commit branchCh (O(1) reuse of parent relaxation LP!).
+            Set<ChannelKey> nextCommitted = new LinkedHashSet<>(node.committed.size() + 1);
+            nextCommitted.addAll(node.committed);
+            nextCommitted.add(branchCh);
+            double commitLb = node.relaxationVarCost + cone.world().computeDeduplicatedChannelSetBuildCost(nextCommitted);
+            if (commitLb < incumbent.honestTotalCost() - 1e-6) {
+                pq.add(
+                    new FixedChargeNode(
+                        Set.copyOf(nextCommitted),
+                        node.forbidden,
+                        commitLb,
+                        node.relaxationVarCost,
+                        node.relaxationSol,
+                        node.basis
+                    )
+                );
+            }
+
+            // Child 2: Exclude branchCh (zero out upper bounds of actions using any forbidden channel).
+            Set<ChannelKey> nextForbidden = new LinkedHashSet<>(node.forbidden.size() + 1);
+            nextForbidden.addAll(node.forbidden);
+            nextForbidden.add(branchCh);
+            double[] childBounds = lp.problem.upperBound().clone();
+            boolean anyDisabled = false;
+            for (int j = 0; j < lp.cols.length; j++) {
+                if (lp.cols[j].kind != ColKind.action || childBounds[j] <= 0.0) {
+                    continue;
+                }
+                ConeAction a = cone.actions().get(lp.cols[j].primaryId);
+                for (ReusableChannel ch : a.unownedChannels()) {
+                    if (nextForbidden.contains(ch.key())) {
+                        childBounds[j] = 0.0;
+                        anyDisabled = true;
+                        break;
+                    }
+                }
+            }
+            if (!anyDisabled) {
+                continue;
+            }
+            SparseLpProblem childProblem = new SparseLpProblem(
+                lp.problem.numRows(),
+                lp.problem.numCols(),
+                lp.problem.colStart(),
+                lp.problem.rowIdx(),
+                lp.problem.values(),
+                lp.problem.rhs(),
+                zeroChannelCosts,
+                childBounds
+            );
+            SolveResult childRes = RevisedSimplexSolver.solve(childProblem, node.basis, budget);
+            pivots += childRes.pivots();
+            if (childRes.status() != Status.optimal) {
+                continue;
+            }
+            FlowSolution childSol = decodeSolution(cone, lp, childRes.primal(), childRes.pivots(), strategy);
+            if (hasZeroExternalInputCycle(childSol)) {
+                continue;
+            }
+            incumbent = pickBetterHonest(incumbent, childSol);
+            double childVarCost = computePureVariableObjective(zeroChannelCosts, childRes.primal());
+            double childLb = childVarCost + committedSetup;
+            if (childLb < incumbent.honestTotalCost() - 1e-6 && !childSol.unownedChannelsUsed().isEmpty()) {
+                pq.add(
+                    new FixedChargeNode(
+                        node.committed,
+                        Set.copyOf(nextForbidden),
+                        childLb,
+                        childVarCost,
+                        childSol,
+                        childRes.basis()
+                    )
+                );
+            }
+        }
+        return new FixedChargeResult(incumbent, pivots);
+    }
+
+    private static double[] computeVariableOnlyColumnCosts(
+        ActiveCone cone,
+        BuiltLp lp,
+        StrategyConfig strategy
+    ) {
+        int numCols = lp.cols.length;
+        double[] costs = new double[numCols];
+        Map<TagKey<?>, ComponentStackKey> tagPrefs = cone.world().profile().preferredTagMembers();
+        for (int j = 0; j < numCols; j++) {
+            ColMeta meta = lp.cols[j];
+            costs[j] = switch (meta.kind) {
+                case stockUse -> stockUseCost;
+                case stockUnusedSlack, seedExcessSlack, durabilityUnusedSlack -> 0.0;
+                case baseAcquire -> baseResourceAcquisitionCost(cone, meta.primaryId, strategy);
+                case surplus -> surplusPenalty;
+                case tagRoute -> {
+                    TagPoolDef pool = lp.tagPools.get(meta.primaryId);
+                    boolean preferred = pool.tag().isPresent()
+                            && cone.keyOf(meta.secondaryId).equals(tagPrefs.get(pool.tag().get()));
+                    yield preferred ? tagRoutePreferredCost : tagRouteNormalCost;
+                }
+                case stockTagRoute -> {
+                    TagPoolDef pool = lp.tagPools.get(meta.primaryId);
+                    boolean preferred = pool.tag().isPresent()
+                            && cone.keyOf(meta.secondaryId).equals(tagPrefs.get(pool.tag().get()));
+                    yield stockUseCost + (preferred ? tagRoutePreferredCost : tagRouteNormalCost);
+                }
+                case action -> actionStepOperatingCost(cone, cone.actions().get(meta.primaryId), strategy);
+            };
+        }
+        return costs;
+    }
+
+    private static double computePureVariableObjective(double[] costs, double[] primal) {
+        double sum = 0.0;
+        int n = Math.min(costs.length, primal.length);
+        for (int j = 0; j < n; j++) {
+            if (primal[j] > decodePrimalEps) {
+                sum += costs[j] * primal[j];
+            }
+        }
+        return sum;
+    }
+
     private enum ColKind {
         action,
         stockUse,
         stockUnusedSlack,
         baseAcquire,
         tagRoute,
+        stockTagRoute,
         surplus,
-        seedExcessSlack
+        seedExcessSlack,
+        durabilityUnusedSlack
     }
 
     private record ExternalSeedConstraint(
@@ -625,7 +898,7 @@ public final class ConsumableFlowSolver {
             }
         }
 
-        // Create virtual Tag-Pool rows for distinct multi-candidate non-stock-only input pools.
+        // Create virtual Tag-Pool rows for ALL distinct multi-candidate input pools (both normal AND stockOnly!).
         List<TagPoolDef> tagPools = new ArrayList<>();
         Map<PoolKey, Integer> poolByKey = new LinkedHashMap<>();
         Map<Integer, Integer> actionSlotToPool = new LinkedHashMap<>();
@@ -637,17 +910,46 @@ public final class ConsumableFlowSolver {
             List<ConeInputSlot> inputs = a.consumedInputs();
             for (int si = 0; si < inputs.size(); si++) {
                 ConeInputSlot slot = inputs.get(si);
-                if (slot.stockOnly() || slot.isSingle()) {
+                if (slot.isSingle()) {
                     continue;
                 }
-                PoolKey pk = new PoolKey(slot.tag(), Arrays.hashCode(slot.localCandidates()), slot.localCandidates());
+                PoolKey pk = new PoolKey(
+                    slot.tag(),
+                    Arrays.hashCode(slot.localCandidates()),
+                    slot.localCandidates(),
+                    slot.stockOnly()
+                );
                 Integer poolIdx = poolByKey.get(pk);
                 if (poolIdx == null) {
                     poolIdx = tagPools.size();
-                    tagPools.add(new TagPoolDef(poolIdx, nextRow++, slot.tag(), slot.localCandidates()));
+                    tagPools.add(new TagPoolDef(poolIdx, nextRow++, slot.tag(), slot.localCandidates(), slot.stockOnly()));
                     poolByKey.put(pk, poolIdx);
                 }
                 actionSlotToPool.put(slotKey(a.actionId(), si), poolIdx);
+            }
+        }
+
+        // Durability budget rows for unbuildable Owned durability-consuming CatalystChannels so LP cannot
+        // exceed finite tool durability when replacement tools cannot be crafted!
+        Map<ChannelKey, Integer> durabilityCapRowByChannel = new LinkedHashMap<>();
+        Map<ChannelKey, Double> durabilityCapRhsByChannel = new LinkedHashMap<>();
+        for (ConeAction a : actions) {
+            if (cutActions.contains(a.actionId())) {
+                continue;
+            }
+            for (ReusableChannel ch : a.requiredChannels()) {
+                if (ch instanceof CatalystChannel cc && cc.consumesDurability()) {
+                    ChannelKey ck = cc.key();
+                    if (!durabilityCapRowByChannel.containsKey(ck)) {
+                        ChannelStatus st = cone.world().channelStatus(ck).orElse(null);
+                        boolean buildable = strategy.allowBuildNewChannels()
+                                && cone.world().provisionableSpecOf(ck).isPresent();
+                        if (st instanceof Owned owned && !buildable) {
+                            durabilityCapRowByChannel.put(ck, nextRow++);
+                            durabilityCapRhsByChannel.put(ck, (double) owned.ownedCount() * (double) cc.maxDurability());
+                        }
+                    }
+                }
             }
         }
 
@@ -663,6 +965,9 @@ public final class ConsumableFlowSolver {
         while (sbIt.hasNext()) {
             var e = sbIt.next();
             rhs[e.getIntValue()] = (double) cone.availableStock()[e.getIntKey()];
+        }
+        for (Map.Entry<ChannelKey, Integer> de : durabilityCapRowByChannel.entrySet()) {
+            rhs[de.getValue()] = durabilityCapRhsByChannel.getOrDefault(de.getKey(), 0.0);
         }
         for (int ei = 0; ei < externalSeeds.size(); ei++) {
             rhs[externalSeedRowStart + ei] = externalSeeds.get(ei).minExternalSupply();
@@ -704,23 +1009,40 @@ public final class ConsumableFlowSolver {
                         feasibleAction = false;
                         break;
                     }
-                    int bestCand = in.localCandidates()[0];
-                    long bestStock = cone.availableStock()[bestCand];
-                    for (int ci = 1; ci < in.localCandidates().length; ci++) {
-                        int cand = in.localCandidates()[ci];
-                        if (cone.availableStock()[cand] > bestStock) {
-                            bestStock = cone.availableStock()[cand];
-                            bestCand = cand;
+                    if (in.isSingle()) {
+                        int cand = in.localCandidates()[0];
+                        long avail = cone.availableStock()[cand];
+                        int sRow = stockBudgetRowByLocalRes.getOrDefault(cand, -1);
+                        if (sRow < 0 || avail < in.amount()) {
+                            feasibleAction = false;
+                            break;
                         }
+                        targetRow = sRow;
+                        delta = (double) in.amount();
+                        upperBound = Math.min(upperBound, Math.floor((double) avail / (double) in.amount()));
+                    } else {
+                        // Multi-candidate stock-only slot: route through dedicated Stock-Only Tag-Pool
+                        // so multiple stocked candidates can combine across batches without single-candidate truncation!
+                        Integer poolIdx = actionSlotToPool.get(slotKey(a.actionId(), si));
+                        if (poolIdx == null) {
+                            feasibleAction = false;
+                            break;
+                        }
+                        long totalBatchCap = 0L;
+                        for (int cand : in.localCandidates()) {
+                            long avail = cone.availableStock()[cand];
+                            if (avail >= in.amount()) {
+                                totalBatchCap += avail / in.amount();
+                            }
+                        }
+                        if (totalBatchCap <= 0L) {
+                            feasibleAction = false;
+                            break;
+                        }
+                        targetRow = tagPools.get(poolIdx).rowIndex();
+                        delta = -(double) in.amount();
+                        upperBound = Math.min(upperBound, (double) totalBatchCap);
                     }
-                    int sRow = stockBudgetRowByLocalRes.getOrDefault(bestCand, -1);
-                    if (sRow < 0 || bestStock < in.amount()) {
-                        feasibleAction = false;
-                        break;
-                    }
-                    targetRow = sRow;
-                    delta = (double) in.amount();
-                    upperBound = Math.min(upperBound, Math.floor((double) bestStock / (double) in.amount()));
                 } else if (in.isSingle()) {
                     targetRow = in.localCandidates()[0];
                     delta = -(double) in.amount();
@@ -745,6 +1067,26 @@ public final class ConsumableFlowSolver {
             }
             if (!feasibleAction || upperBound <= 0.0) {
                 continue;
+            }
+
+            // Record durability consumption on unbuildable owned durability-capped channels.
+            for (ReusableChannel ch : a.requiredChannels()) {
+                if (ch instanceof CatalystChannel cc && cc.consumesDurability()) {
+                    Integer dRow = durabilityCapRowByChannel.get(cc.key());
+                    if (dRow != null) {
+                        double durPerBatch = (double) cc.durabilityCostPerBatch();
+                        int dIdx = findOrAppendRow(colRowBuf, colValBuf, entryCount, dRow, durPerBatch);
+                        if (dIdx >= entryCount) {
+                            if (entryCount == colRowBuf.length) {
+                                colRowBuf = Arrays.copyOf(colRowBuf, colRowBuf.length * 2);
+                                colValBuf = Arrays.copyOf(colValBuf, colValBuf.length * 2);
+                            }
+                            colRowBuf[entryCount] = dRow;
+                            colValBuf[entryCount] = durPerBatch;
+                            entryCount++;
+                        }
+                    }
+                }
             }
 
             for (ConeOutputSlot out : a.outputs()) {
@@ -876,16 +1218,50 @@ public final class ConsumableFlowSolver {
             upperBoundsList.add(Double.POSITIVE_INFINITY);
         }
 
-        // 4. Tag-route columns (candidate c -> virtual Tag-Pool row P).
+        // 3c. Unused durability slack columns for unbuildable owned durability-capped channels.
+        for (Map.Entry<ChannelKey, Integer> de : durabilityCapRowByChannel.entrySet()) {
+            colStarts.add(rowIndices.size());
+            rowIndices.add(de.getValue());
+            valuesList.add(1.0);
+            colMetas.add(new ColMeta(ColKind.durabilityUnusedSlack, de.getValue(), -1));
+            upperBoundsList.add(durabilityCapRhsByChannel.getOrDefault(de.getKey(), 0.0));
+        }
+
+        // 4. Tag-route columns (candidate c -> virtual Tag-Pool row P; stock-only pools draw from stockBudgetRow[c]).
         for (TagPoolDef pool : tagPools) {
-            for (int candLocal : pool.localCandidates()) {
-                colStarts.add(rowIndices.size());
-                rowIndices.add(candLocal);
-                valuesList.add(-1.0);
-                rowIndices.add(pool.rowIndex());
-                valuesList.add(1.0);
-                colMetas.add(new ColMeta(ColKind.tagRoute, pool.poolIndex(), candLocal));
-                upperBoundsList.add(Double.POSITIVE_INFINITY);
+            if (pool.stockOnly()) {
+                for (int candLocal : pool.localCandidates()) {
+                    int sRow = stockBudgetRowByLocalRes.getOrDefault(candLocal, -1);
+                    long stock = cone.availableStock()[candLocal];
+                    if (sRow < 0 || stock <= 0L) {
+                        continue;
+                    }
+                    colStarts.add(rowIndices.size());
+                    // Maintain ascending row index order for CSC invariant!
+                    if (sRow < pool.rowIndex()) {
+                        rowIndices.add(sRow);
+                        valuesList.add(1.0);
+                        rowIndices.add(pool.rowIndex());
+                        valuesList.add(1.0);
+                    } else {
+                        rowIndices.add(pool.rowIndex());
+                        valuesList.add(1.0);
+                        rowIndices.add(sRow);
+                        valuesList.add(1.0);
+                    }
+                    colMetas.add(new ColMeta(ColKind.stockTagRoute, pool.poolIndex(), candLocal));
+                    upperBoundsList.add((double) stock);
+                }
+            } else {
+                for (int candLocal : pool.localCandidates()) {
+                    colStarts.add(rowIndices.size());
+                    rowIndices.add(candLocal);
+                    valuesList.add(-1.0);
+                    rowIndices.add(pool.rowIndex());
+                    valuesList.add(1.0);
+                    colMetas.add(new ColMeta(ColKind.tagRoute, pool.poolIndex(), candLocal));
+                    upperBoundsList.add(Double.POSITIVE_INFINITY);
+                }
             }
         }
 
@@ -972,7 +1348,7 @@ public final class ConsumableFlowSolver {
             ColMeta meta = lp.cols[j];
             costs[j] = switch (meta.kind) {
                 case stockUse -> stockUseCost;
-                case stockUnusedSlack, seedExcessSlack -> 0.0;
+                case stockUnusedSlack, seedExcessSlack, durabilityUnusedSlack -> 0.0;
                 case baseAcquire -> baseResourceAcquisitionCost(cone, meta.primaryId, strategy);
                 case surplus -> surplusPenalty;
                 case tagRoute -> {
@@ -981,9 +1357,15 @@ public final class ConsumableFlowSolver {
                             && cone.keyOf(meta.secondaryId).equals(tagPrefs.get(pool.tag().get()));
                     yield preferred ? tagRoutePreferredCost : tagRouteNormalCost;
                 }
+                case stockTagRoute -> {
+                    TagPoolDef pool = lp.tagPools.get(meta.primaryId);
+                    boolean preferred = pool.tag().isPresent()
+                            && cone.keyOf(meta.secondaryId).equals(tagPrefs.get(pool.tag().get()));
+                    yield stockUseCost + (preferred ? tagRoutePreferredCost : tagRouteNormalCost);
+                }
                 case action -> {
                     ConeAction a = cone.actions().get(meta.primaryId);
-                    double step = actionStepOperatingCost(a, strategy);
+                    double step = actionStepOperatingCost(cone, a, strategy);
                     double channelCharge = 0.0;
                     if (!a.unownedChannels().isEmpty()) {
                         double primaryOutAmt = primaryExpectedOutputAmount(a);
@@ -1021,7 +1403,7 @@ public final class ConsumableFlowSolver {
                 : baseUnit;
     }
 
-    private static double actionStepOperatingCost(ConeAction a, StrategyConfig strategy) {
+    private static double actionStepOperatingCost(ActiveCone cone, ConeAction a, StrategyConfig strategy) {
         double base = baseStepUnitCost * strategy.stepWeight();
         if (a.pinned()) {
             return pinnedStepCostFloor;
@@ -1036,7 +1418,30 @@ public final class ConsumableFlowSolver {
         if (a.evidenceTier() == RecipeEvidenceTier.tierC) {
             base += 0.02;
         }
+        // Explicit marginal durability wear cost for durability-consuming CatalystChannels.
+        double matW = Math.max(1e-3, strategy.materialWeight());
+        for (ReusableChannel ch : a.requiredChannels()) {
+            if (ch instanceof CatalystChannel cc && cc.consumesDurability()) {
+                double wearRate = cc.durabilityDepletionPerBatch();
+                double toolCost = cheapestCatalystMarginalCost(cone.world(), cc);
+                base += wearRate * toolCost * matW;
+            }
+        }
         return Math.max(pinnedStepCostFloor, base);
+    }
+
+    private static double cheapestCatalystMarginalCost(ResolvedWorldView world, CatalystChannel cc) {
+        double best = Double.POSITIVE_INFINITY;
+        for (ComponentStackKey cand : cc.candidates()) {
+            int gid = world.graph().resourceIdOf(cand);
+            if (gid >= 0) {
+                double est = world.resourceStatus(gid).estimatedUnitCost();
+                if (Double.isFinite(est) && est < best) {
+                    best = est;
+                }
+            }
+        }
+        return Double.isFinite(best) ? Math.max(1.0, best) : 5.0;
     }
 
     private static double primaryExpectedOutputAmount(ConeAction a) {
@@ -1061,6 +1466,11 @@ public final class ConsumableFlowSolver {
         Map<Integer, Double> baseAcquired = new LinkedHashMap<>();
         Map<Integer, Map<Integer, Double>> tagRoutes = new LinkedHashMap<>();
         Set<ChannelKey> unownedUsed = new LinkedHashSet<>();
+        Map<ChannelKey, Long> requiredChannelCounts = new LinkedHashMap<>();
+        Map<ChannelKey, Double> durabilityConsumedByChannel = new LinkedHashMap<>();
+        Map<ChannelKey, CatalystChannel> durabilityCatalysts = new LinkedHashMap<>();
+        PlanningMode planningMode = strategy.planningMode();
+        boolean throughputMode = planningMode instanceof TargetThroughputRate;
 
         double matAndStepCost = 0.0;
         for (int j = 0; j < lp.cols.length; j++) {
@@ -1073,16 +1483,26 @@ public final class ConsumableFlowSolver {
                 case action -> {
                     ConeAction a = cone.actions().get(meta.primaryId);
                     actionFlows.put(a.actionId(), val);
-                    matAndStepCost += actionStepOperatingCost(a, strategy) * val;
+                    matAndStepCost += actionStepOperatingCost(cone, a, strategy) * val;
                     for (ReusableChannel ch : a.unownedChannels()) {
                         unownedUsed.add(ch.key());
                     }
+                    for (ReusableChannel ch : a.requiredChannels()) {
+                        ChannelKey ck = ch.key();
+                        long need = ch.requiredCount(planningMode);
+                        if (throughputMode) {
+                            requiredChannelCounts.merge(ck, need, Long::sum);
+                        } else {
+                            requiredChannelCounts.merge(ck, need, Math::max);
+                        }
+                        if (ch instanceof CatalystChannel cc && cc.consumesDurability()) {
+                            durabilityCatalysts.putIfAbsent(ck, cc);
+                            durabilityConsumedByChannel.merge(ck, Math.ceil(val - 1e-6) * cc.durabilityCostPerBatch(), Double::sum);
+                        }
+                    }
                     for (ConeInputSlot in : a.consumedInputs()) {
-                        if (in.stockOnly()) {
-                            int chosen = bestStockedLocalCandidate(cone, in);
-                            if (chosen >= 0) {
-                                stockConsumed.merge(chosen, val * in.amount(), Double::sum);
-                            }
+                        if (in.stockOnly() && in.isSingle()) {
+                            stockConsumed.merge(in.localCandidates()[0], val * in.amount(), Double::sum);
                         }
                     }
                 }
@@ -1094,30 +1514,35 @@ public final class ConsumableFlowSolver {
                 case tagRoute ->
                     tagRoutes.computeIfAbsent(meta.primaryId, k -> new LinkedHashMap<>())
                             .merge(meta.secondaryId, val, Double::sum);
-                case stockUnusedSlack, surplus, seedExcessSlack -> {}
+                case stockTagRoute -> {
+                    tagRoutes.computeIfAbsent(meta.primaryId, k -> new LinkedHashMap<>())
+                            .merge(meta.secondaryId, val, Double::sum);
+                    stockConsumed.merge(meta.secondaryId, val, Double::sum);
+                }
+                case stockUnusedSlack, surplus, seedExcessSlack, durabilityUnusedSlack -> {}
             }
         }
 
-        // Integer-batch rounding honesty: if any active action runs at a fractional batch (0 < f < 1),
-        // reflect its actual integer-rounded step & base-material overhang in honestTotalCost so tiny
-        // fractional chains (e.g. 1/81 raw_lead_block -> red_dye) cannot beat clean 1:1 recipes!
+        // Factor exact integer durability tool counts into requiredChannelCounts & unownedUsed.
+        for (Map.Entry<ChannelKey, Double> de : durabilityConsumedByChannel.entrySet()) {
+            CatalystChannel cc = durabilityCatalysts.get(de.getKey());
+            if (cc != null && cc.consumesDurability() && de.getValue() > 0.0) {
+                long toolsNeeded = (long) Math.ceil(de.getValue() / (double) cc.maxDurability() - 1e-9);
+                requiredChannelCounts.merge(de.getKey(), toolsNeeded, Math::max);
+                ChannelStatus st = cone.world().channelStatus(de.getKey()).orElse(null);
+                if (st instanceof Owned owned && toolsNeeded > owned.ownedCount()) {
+                    unownedUsed.add(de.getKey());
+                }
+            }
+        }
+
+        // Integer-batch rounding honesty across ALL non-integer positive batch flows (no f < 1 or f < 0.5 blind spot).
         double integerOverhang = estimateIntegerBatchOverhang(cone, actionFlows, strategy);
         double effectiveMatAndStepCost = matAndStepCost + integerOverhang;
 
-        // Exact 100% honest full setup cost paid ONCE per distinct physical channel item in single-craft mode.
-        double honestChannelSetup = 0.0;
-        boolean throughputMode = strategy.planningMode() instanceof TargetThroughputRate;
-        Set<ComponentStackKey> chargedPhysicalItems = new LinkedHashSet<>();
-        for (ChannelKey ck : unownedUsed) {
-            double cost = cone.unownedChannelBuildCosts().getOrDefault(ck, 0.0);
-            if (!throughputMode) {
-                ChannelStatus st = cone.world().channelStatus(ck).orElse(null);
-                if (st instanceof Provisionable prov && !chargedPhysicalItems.add(prov.cheapestItem())) {
-                    continue;
-                }
-            }
-            honestChannelSetup += cost;
-        }
+        // Exact deduplicated one-time setup cost over the transitive prerequisite closure of all deficit channels
+        // (zero double/triple counting of shared prerequisites or co-mapped physical machines!).
+        double honestChannelSetup = cone.world().computeDeduplicatedChannelCountsBuildCost(requiredChannelCounts);
         double honestTotal = effectiveMatAndStepCost + honestChannelSetup;
 
         return new FlowSolution(
@@ -1144,7 +1569,7 @@ public final class ConsumableFlowSolver {
         double overhang = 0.0;
         for (Map.Entry<Integer, Double> e : actionFlows.entrySet()) {
             double f = e.getValue();
-            if (f <= decodePrimalEps || f >= 1.0 - 1e-4) {
+            if (f <= decodePrimalEps) {
                 continue;
             }
             ConeAction a = cone.actions().get(e.getKey());
@@ -1155,12 +1580,9 @@ public final class ConsumableFlowSolver {
             if (extraFraction <= 1e-4) {
                 continue;
             }
-            // Add integer step overhang + estimated wasted input material cost for tiny fractional runs (< 0.5).
-            overhang += actionStepOperatingCost(a, strategy) * extraFraction;
-            if (f < 0.5) {
-                double batchInputCost = estimateActionBatchInputCost(cone, a, strategy);
-                overhang += batchInputCost * extraFraction;
-            }
+            // Account uniformly for integer rounding overhang (step + input material cost) across ALL non-integer batches.
+            double batchCost = actionStepOperatingCost(cone, a, strategy) + estimateActionBatchInputCost(cone, a, strategy);
+            overhang += batchCost * extraFraction;
         }
         return overhang;
     }
@@ -1189,7 +1611,11 @@ public final class ConsumableFlowSolver {
     private static boolean hasSignificantFractionalOverhang(FlowSolution sol) {
         for (Map.Entry<Integer, Double> e : sol.actionFlows().entrySet()) {
             double f = e.getValue();
-            if (f > decodePrimalEps && f < 0.35) {
+            if (f <= decodePrimalEps) {
+                continue;
+            }
+            double extraFraction = Math.ceil(f - 1e-6) - f;
+            if (extraFraction > 1e-3) {
                 ConeAction a = sol.cone().actions().get(e.getKey());
                 if (!a.pinned() && !a.stockOnlyOverlay()) {
                     return true;
@@ -1207,7 +1633,7 @@ public final class ConsumableFlowSolver {
         ActiveCone cone = sol.cone();
         for (Map.Entry<Integer, Double> e : sol.actionFlows().entrySet()) {
             double f = e.getValue();
-            if (f <= decodePrimalEps || f >= 0.5) {
+            if (f <= decodePrimalEps) {
                 continue;
             }
             ConeAction a = cone.actions().get(e.getKey());
@@ -1215,8 +1641,11 @@ public final class ConsumableFlowSolver {
                 continue;
             }
             double extraFraction = Math.ceil(f - 1e-6) - f;
-            double unitBatchCost = actionStepOperatingCost(a, strategy) + estimateActionBatchInputCost(cone, a, strategy);
-            double amortizedSurcharge = Math.min(unitBatchCost * 50.0, (unitBatchCost * extraFraction) / Math.max(f, 0.02));
+            if (extraFraction <= 1e-3) {
+                continue;
+            }
+            double unitBatchCost = actionStepOperatingCost(cone, a, strategy) + estimateActionBatchInputCost(cone, a, strategy);
+            double amortizedSurcharge = Math.min(1e9, (unitBatchCost * extraFraction) / Math.max(f, 1e-9));
             if (amortizedSurcharge > 1e-4) {
                 surcharges.put(a.actionId(), amortizedSurcharge);
             }
@@ -1296,11 +1725,9 @@ public final class ConsumableFlowSolver {
         IntOpenHashSet suppliedRes = new IntOpenHashSet();
         IntOpenHashSet firedActions = new IntOpenHashSet();
         computeFiredActions(sol, suppliedRes, firedActions);
-        if (firedActions.size() == sol.actionFlows().size()) {
-            return false;
-        }
-        IntOpenHashSet cyclicCore = peelCyclicCore(sol, suppliedRes, firedActions);
-        return !cyclicCore.isEmpty();
+        // Any active action not causally grounded from stock/base (either a zero-external-input cycle
+        // OR an ungrounded Simplex numerical-tolerance ghost chain!) invalidates the solution.
+        return firedActions.size() < sol.actionFlows().size();
     }
 
     /**
@@ -1334,7 +1761,29 @@ public final class ConsumableFlowSolver {
 
         IntOpenHashSet cyclicCore = peelCyclicCore(sol, suppliedRes, firedActions);
         if (cyclicCore.isEmpty()) {
-            return CycleResolution.none;
+            // No cycle, yet some active actions did NOT fire from stock/base: this happens when
+            // Simplex's numerical feasibility tolerance (1e-7) allows a tiny flow on a high-ratio
+            // decompression/fanout chain with ZERO actual producer for its root input! Cut ALL
+            // provably safe unfired actions in the ghost chain in one round to avoid burning cut rounds.
+            IntArrayList ghostVictims = new IntArrayList(8);
+            IntOpenHashSet cumulativeCuts = new IntOpenHashSet(existingCuts);
+            List<Integer> unfiredSorted = new ArrayList<>();
+            for (Integer aidObj : sol.actionFlows().keySet()) {
+                int aid = aidObj.intValue();
+                if (!firedActions.contains(aid)) {
+                    unfiredSorted.add(aid);
+                }
+            }
+            unfiredSorted.sort(Comparator.comparingDouble(id -> sol.actionFlows().getOrDefault(id, 0.0)));
+            for (int aid : unfiredSorted) {
+                if (remainsAcyclicallyReachableWithout(cone, cumulativeCuts, aid)) {
+                    ghostVictims.add(aid);
+                    cumulativeCuts.add(aid);
+                }
+            }
+            return ghostVictims.isEmpty()
+                    ? CycleResolution.ungroundedCycle
+                    : new CycleResolution(ghostVictims, List.of(), false);
         }
 
         // Partition cyclicCore into disjoint cyclic action SCCs.
@@ -1348,13 +1797,75 @@ public final class ConsumableFlowSolver {
 
         for (int[] sccActions : actionSccs) {
             IntOpenHashSet sccActionSet = new IntOpenHashSet(sccActions.length * 2);
-            IntOpenHashSet sccInternalRes = new IntOpenHashSet(sccActions.length * 2);
+            IntOpenHashSet sccProducedRes = new IntOpenHashSet(sccActions.length * 2);
+            IntOpenHashSet sccConsumedRes = new IntOpenHashSet(sccActions.length * 2);
             for (int aid : sccActions) {
                 sccActionSet.add(aid);
-                for (ConeOutputSlot out : cone.actions().get(aid).outputs()) {
+                ConeAction act = cone.actions().get(aid);
+                for (ConeOutputSlot out : act.outputs()) {
                     if (!out.carrierReturnByproduct() && !suppliedRes.contains(out.localResourceId())) {
-                        sccInternalRes.add(out.localResourceId());
+                        sccProducedRes.add(out.localResourceId());
                     }
+                }
+                for (ConeInputSlot in : act.consumedInputs()) {
+                    if (in.stockOnly()) {
+                        continue;
+                    }
+                    for (int c : in.localCandidates()) {
+                        if (!suppliedRes.contains(c)) {
+                            sccConsumedRes.add(c);
+                        }
+                    }
+                }
+            }
+            IntOpenHashSet sccInternalRes = new IntOpenHashSet(sccProducedRes.size() * 2);
+            var prodIt = sccProducedRes.iterator();
+            while (prodIt.hasNext()) {
+                int r = prodIt.nextInt();
+                if (sccConsumedRes.contains(r)) {
+                    sccInternalRes.add(r);
+                }
+            }
+
+            // Distinguish pure perpetual-motion / zero-external-input exploit loops (which MUST be cut)
+            // from legitimate external-input working-capital regeneration loops (which consume at least
+            // one non-SCC external input and are grounded cleanly via ExternalSeedConstraint!).
+            boolean sccConsumesExternalInput = false;
+            for (int aid : sccActions) {
+                ConeAction a = cone.actions().get(aid);
+                for (ConeInputSlot in : a.consumedInputs()) {
+                    if (in.stockOnly()) {
+                        continue;
+                    }
+                    boolean slotOutsideScc = true;
+                    for (int c : in.localCandidates()) {
+                        if (sccInternalRes.contains(c)) {
+                            slotOutsideScc = false;
+                            break;
+                        }
+                    }
+                    if (slotOutsideScc) {
+                        sccConsumesExternalInput = true;
+                    }
+                }
+            }
+
+            // If this SCC strictly consumes at least one external non-SCC input, it is a legitimate
+            // working-capital (catalyst regeneration or fuel-driven amplifying) loop rather than a
+            // zero-external-input perpetual-motion exploit: ground it with an ExternalSeedConstraint
+            // (once per SCC) before falling back to cutting!
+            if (sccConsumesExternalInput) {
+                ExternalSeedConstraint seedConstraint = buildExternalSeedForScc(
+                    cone,
+                    cumulativeCuts,
+                    sccActions,
+                    sccActionSet,
+                    sccInternalRes,
+                    existingSeeds
+                );
+                if (seedConstraint != null) {
+                    extraSeeds.add(seedConstraint);
+                    continue;
                 }
             }
 
@@ -1388,52 +1899,19 @@ public final class ConsumableFlowSolver {
             } else {
                 // Mandatory working-capital / seed-bootstrapped loop: find cheapest externally-reachable
                 // internal resource in this SCC and require its bootstrap seed from OUTSIDE the SCC.
-                int bestSeedRes = -1;
-                double bestSeedCost = Double.POSITIVE_INFINITY;
-                double bestSeedAmount = 1.0;
-                boolean[] reachOutside = computeForwardReachableExcluding(cone, cumulativeCuts, sccActionSet);
-                var rIt = sccInternalRes.iterator();
-                while (rIt.hasNext()) {
-                    int localRes = rIt.nextInt();
-                    if (!reachOutside[localRes]) {
-                        continue;
-                    }
-                    double est = cone.world().resourceStatus(cone.globalResIds()[localRes]).estimatedUnitCost();
-                    if (!Double.isFinite(est)) {
-                        est = 1_000.0;
-                    }
-                    long maxBatchConsume = 1L;
-                    for (int aid : sccActions) {
-                        for (ConeInputSlot in : cone.actions().get(aid).consumedInputs()) {
-                            if (!in.stockOnly() && Arrays.binarySearch(in.localCandidates(), localRes) >= 0) {
-                                maxBatchConsume = Math.max(maxBatchConsume, in.amount());
-                            }
-                        }
-                    }
-                    double score = est * maxBatchConsume;
-                    if (bestSeedRes < 0 || score < bestSeedCost) {
-                        bestSeedRes = localRes;
-                        bestSeedCost = score;
-                        bestSeedAmount = (double) maxBatchConsume;
-                    }
-                }
-                if (bestSeedRes < 0) {
+                ExternalSeedConstraint seedConstraint = buildExternalSeedForScc(
+                    cone,
+                    cumulativeCuts,
+                    sccActions,
+                    sccActionSet,
+                    sccInternalRes,
+                    existingSeeds
+                );
+                if (seedConstraint == null) {
                     // Completely ungrounded phantom cycle (no safe cut AND no external entry into SCC).
                     return CycleResolution.ungroundedCycle;
                 }
-                boolean alreadyConstrained = false;
-                for (ExternalSeedConstraint esc : existingSeeds) {
-                    if (esc.seedLocalRes() == bestSeedRes
-                            && esc.excludedSccActions().equals(sccActionSet)
-                            && esc.minExternalSupply() >= bestSeedAmount - 1e-6) {
-                        alreadyConstrained = true;
-                        break;
-                    }
-                }
-                if (alreadyConstrained) {
-                    return CycleResolution.ungroundedCycle;
-                }
-                extraSeeds.add(new ExternalSeedConstraint(bestSeedRes, sccActionSet, bestSeedAmount));
+                extraSeeds.add(seedConstraint);
             }
         }
 
@@ -1443,14 +1921,115 @@ public final class ConsumableFlowSolver {
         return new CycleResolution(victims, extraSeeds, false);
     }
 
+    private static @Nullable ExternalSeedConstraint buildExternalSeedForScc(
+        ActiveCone cone,
+        IntOpenHashSet cumulativeCuts,
+        int[] sccActions,
+        IntOpenHashSet sccActionSet,
+        IntOpenHashSet sccInternalRes,
+        List<ExternalSeedConstraint> existingSeeds
+    ) {
+        int bestSeedRes = -1;
+        double bestSeedCost = Double.POSITIVE_INFINITY;
+        double bestSeedAmount = 1.0;
+        boolean[] reachOutside = computeForwardReachableExcluding(cone, cumulativeCuts, sccActionSet);
+        var rIt = sccInternalRes.iterator();
+        while (rIt.hasNext()) {
+            int localRes = rIt.nextInt();
+            if (!reachOutside[localRes]) {
+                continue;
+            }
+            long maxBatchConsume = 1L;
+            for (int aid : sccActions) {
+                for (ConeInputSlot in : cone.actions().get(aid).consumedInputs()) {
+                    if (!in.stockOnly() && Arrays.binarySearch(in.localCandidates(), localRes) >= 0) {
+                        maxBatchConsume = Math.max(maxBatchConsume, in.amount());
+                    }
+                }
+            }
+            // Verify localRes can actually supply at least maxBatchConsume units from outside this SCC:
+            // sub-batch stock alone (e.g. stock=1 when 1 batch requires 3) with no outside producer or
+            // baseSource cannot satisfy ExternalSeedConstraint(minExternalSupply = maxBatchConsume)!
+            if (!cone.baseSource()[localRes]
+                    && cone.availableStock()[localRes] < maxBatchConsume
+                    && !hasReachableProducerOutside(cone, localRes, cumulativeCuts, sccActionSet, reachOutside)) {
+                continue;
+            }
+            double est = cone.world().resourceStatus(cone.globalResIds()[localRes]).estimatedUnitCost();
+            if (!Double.isFinite(est)) {
+                est = 1_000.0;
+            }
+            double score = est * maxBatchConsume;
+            if (bestSeedRes < 0 || score < bestSeedCost) {
+                bestSeedRes = localRes;
+                bestSeedCost = score;
+                bestSeedAmount = (double) maxBatchConsume;
+            }
+        }
+        if (bestSeedRes < 0) {
+            return null;
+        }
+        for (ExternalSeedConstraint esc : existingSeeds) {
+            if (esc.seedLocalRes() == bestSeedRes
+                    && esc.excludedSccActions().equals(sccActionSet)
+                    && esc.minExternalSupply() >= bestSeedAmount - 1e-6) {
+                return null;
+            }
+        }
+        return new ExternalSeedConstraint(bestSeedRes, sccActionSet, bestSeedAmount);
+    }
+
+    private static boolean hasReachableProducerOutside(
+        ActiveCone cone,
+        int targetLocalRes,
+        IntOpenHashSet cuts,
+        IntOpenHashSet excludedActions,
+        boolean[] reachOutside
+    ) {
+        for (ConeAction a : cone.actions()) {
+            if (cuts.contains(a.actionId()) || excludedActions.contains(a.actionId())) {
+                continue;
+            }
+            boolean producesTarget = false;
+            for (ConeOutputSlot out : a.outputs()) {
+                if (!out.carrierReturnByproduct() && out.localResourceId() == targetLocalRes) {
+                    producesTarget = true;
+                    break;
+                }
+            }
+            if (!producesTarget) {
+                continue;
+            }
+            boolean inputsReady = true;
+            for (ConeInputSlot in : a.consumedInputs()) {
+                boolean slotOk = false;
+                for (int c : in.localCandidates()) {
+                    if (in.stockOnly() ? cone.availableStock()[c] >= in.amount() : reachOutside[c]) {
+                        slotOk = true;
+                        break;
+                    }
+                }
+                if (!slotOk) {
+                    inputsReady = false;
+                    break;
+                }
+            }
+            if (inputsReady) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static void computeFiredActions(
         FlowSolution sol,
         IntOpenHashSet suppliedRes,
         IntOpenHashSet firedActions
     ) {
         ActiveCone cone = sol.cone();
+        IntOpenHashSet stockOnlyRes = new IntOpenHashSet();
         for (Integer r : sol.stockConsumed().keySet()) {
-            suppliedRes.add(r.intValue());
+            stockOnlyRes.add(r.intValue());
         }
         for (Integer r : sol.baseAcquired().keySet()) {
             suppliedRes.add(r.intValue());
@@ -1464,14 +2043,20 @@ public final class ConsumableFlowSolver {
                     continue;
                 }
                 ConeAction a = cone.actions().get(aid);
+                double flow = sol.actionFlows().getOrDefault(aid, 0.0);
                 boolean ready = true;
                 for (ConeInputSlot in : a.consumedInputs()) {
                     if (in.stockOnly()) {
                         continue;
                     }
+                    double minNeededFromStock = Math.min((double) in.amount(), flow * (double) in.amount());
                     boolean anySupplied = false;
                     for (int c : in.localCandidates()) {
-                        if (suppliedRes.contains(c)) {
+                        // A stock-only supply fires an action only if physical stock covers at least
+                        // min(1 full batch, LP flow demand); sub-batch stock (e.g. stock=1 when flow=3 & amt=3)
+                        // cannot falsely ground a cyclic SCC!
+                        if (suppliedRes.contains(c)
+                                || (stockOnlyRes.contains(c) && cone.availableStock()[c] + 1e-6 >= minNeededFromStock)) {
                             anySupplied = true;
                             break;
                         }
@@ -2602,6 +3187,11 @@ public final class ConsumableFlowSolver {
         if (a == null) {
             return b;
         }
+        int pa = pinnedActionCount(a);
+        int pb = pinnedActionCount(b);
+        if (pb != pa) {
+            return pb > pa ? b : a;
+        }
         return b.honestTotalCost() + 1e-6 < a.honestTotalCost() ? b : a;
     }
 
@@ -2625,12 +3215,14 @@ public final class ConsumableFlowSolver {
         final Optional<TagKey<?>> tag;
         final int hash;
         final int[] localCandidates;
+        final boolean stockOnly;
 
         @SuppressWarnings("PMD.ArrayIsStoredDirectly")
-        PoolKey(Optional<TagKey<?>> tag, int hash, int[] localCandidates) {
+        PoolKey(Optional<TagKey<?>> tag, int hash, int[] localCandidates, boolean stockOnly) {
             this.tag = tag;
             this.hash = hash;
             this.localCandidates = localCandidates;
+            this.stockOnly = stockOnly;
         }
 
         @Override
@@ -2638,13 +3230,14 @@ public final class ConsumableFlowSolver {
             if (this == o) return true;
             if (!(o instanceof PoolKey that)) return false;
             return hash == that.hash
+                    && stockOnly == that.stockOnly
                     && tag.equals(that.tag)
                     && Arrays.equals(localCandidates, that.localCandidates);
         }
 
         @Override
         public int hashCode() {
-            return 31 * tag.hashCode() + hash;
+            return 31 * (31 * tag.hashCode() + hash) + (stockOnly ? 1 : 0);
         }
     }
 

@@ -170,7 +170,7 @@ public final class PurifiedCompiledGraphView implements CompiledRecipeGraph {
 
         // 3. R4 reversible variant star edges.
         for (VariantFamily vf : purified.variantFamilies()) {
-            for (VariantStarEdge edge : vf.starEdgesByTarget().values()) {
+            for (VariantStarEdge edge : vf.allStarEdges()) {
                 List<ConsumedInputSlot> inputs = new ArrayList<>(1 + edge.modifierInputs().size());
                 inputs.add(
                     new ConsumedInputSlot(

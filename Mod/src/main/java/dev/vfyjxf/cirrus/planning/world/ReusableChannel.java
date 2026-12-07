@@ -2,6 +2,7 @@ package dev.vfyjxf.cirrus.planning.world;
 
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
+import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import net.minecraft.tags.TagKey;
 
@@ -177,6 +178,10 @@ public sealed interface ReusableChannel
         return demandSpec().requiredCount(mode);
     }
 
+    default long requiredCountForBatches(PlanningMode mode, long batches) {
+        return requiredCount(mode);
+    }
+
     record MachineChannel(
         MachineCapabilityId capability,
         List<MachineEntry> compatibleMachines,
@@ -209,15 +214,43 @@ public sealed interface ReusableChannel
         List<ComponentStackKey> candidates,
         int durabilityCostPerBatch,
         int maxDurability,
-        ChannelDemandSpec demandSpec
+        ChannelDemandSpec demandSpec,
+        SlotMatchMode matchMode
     ) implements ReusableChannel {
+        public CatalystChannel(
+            Optional<TagKey<?>> tag,
+            List<ComponentStackKey> candidates,
+            int durabilityCostPerBatch,
+            int maxDurability,
+            ChannelDemandSpec demandSpec
+        ) {
+            this(
+                tag,
+                candidates,
+                durabilityCostPerBatch,
+                maxDurability,
+                demandSpec,
+                inferMatchMode(candidates)
+            );
+        }
+
         public CatalystChannel {
             Objects.requireNonNull(tag, "tag");
             Objects.requireNonNull(candidates, "candidates");
             Objects.requireNonNull(demandSpec, "demandSpec");
+            Objects.requireNonNull(matchMode, "matchMode");
             candidates = List.copyOf(candidates);
             durabilityCostPerBatch = Math.max(0, durabilityCostPerBatch);
             maxDurability = Math.max(0, maxDurability);
+        }
+
+        private static SlotMatchMode inferMatchMode(List<ComponentStackKey> candidates) {
+            for (ComponentStackKey c : candidates) {
+                if (c.hasComponents()) {
+                    return SlotMatchMode.identityAndComponent;
+                }
+            }
+            return SlotMatchMode.identity;
         }
 
         @Override
@@ -233,15 +266,42 @@ public sealed interface ReusableChannel
         public boolean consumesDurability() {
             return durabilityCostPerBatch > 0 && maxDurability > 0;
         }
+
+        public double durabilityDepletionPerBatch() {
+            return consumesDurability() ? (double) durabilityCostPerBatch / (double) maxDurability : 0.0;
+        }
+
+        @Override
+        public long requiredCountForBatches(PlanningMode mode, long batches) {
+            long base = requiredCount(mode);
+            if (!consumesDurability() || batches <= 0L) {
+                return base;
+            }
+            long totalDurability = batches > Long.MAX_VALUE / durabilityCostPerBatch
+                    ? Long.MAX_VALUE
+                    : batches * (long) durabilityCostPerBatch;
+            long toolsForDurability = (totalDurability + maxDurability - 1L) / maxDurability;
+            return Math.max(base, toolsForDurability);
+        }
     }
 
     record ContainerChannel(
         ComponentStackKey container,
-        ChannelDemandSpec demandSpec
+        ChannelDemandSpec demandSpec,
+        SlotMatchMode matchMode
     ) implements ReusableChannel {
+        public ContainerChannel(ComponentStackKey container, ChannelDemandSpec demandSpec) {
+            this(
+                container,
+                demandSpec,
+                container.hasComponents() ? SlotMatchMode.identityAndComponent : SlotMatchMode.identity
+            );
+        }
+
         public ContainerChannel {
             Objects.requireNonNull(container, "container");
             Objects.requireNonNull(demandSpec, "demandSpec");
+            Objects.requireNonNull(matchMode, "matchMode");
         }
 
         @Override

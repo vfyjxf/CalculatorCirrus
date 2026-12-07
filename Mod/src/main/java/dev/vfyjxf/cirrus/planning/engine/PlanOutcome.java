@@ -106,17 +106,30 @@ public sealed interface PlanOutcome
         Set<ComponentStackKey> unmetTargets,
         List<ChannelCycleConflict> cycleConflicts,
         List<ChannelKey> missingUnbuildableChannels,
-        PlanMetrics metrics
+        PlanMetrics metrics,
+        List<String> verificationViolations
     ) implements PlanOutcome {
+        public Infeasible(
+            InfeasibleReason reason,
+            Set<ComponentStackKey> unmetTargets,
+            List<ChannelCycleConflict> cycleConflicts,
+            List<ChannelKey> missingUnbuildableChannels,
+            PlanMetrics metrics
+        ) {
+            this(reason, unmetTargets, cycleConflicts, missingUnbuildableChannels, metrics, List.of());
+        }
+
         public Infeasible {
             Objects.requireNonNull(reason, "reason");
             Objects.requireNonNull(unmetTargets, "unmetTargets");
             Objects.requireNonNull(cycleConflicts, "cycleConflicts");
             Objects.requireNonNull(missingUnbuildableChannels, "missingUnbuildableChannels");
             Objects.requireNonNull(metrics, "metrics");
+            Objects.requireNonNull(verificationViolations, "verificationViolations");
             unmetTargets = Set.copyOf(unmetTargets);
             cycleConflicts = List.copyOf(cycleConflicts);
             missingUnbuildableChannels = List.copyOf(missingUnbuildableChannels);
+            verificationViolations = List.copyOf(verificationViolations);
         }
     }
 }

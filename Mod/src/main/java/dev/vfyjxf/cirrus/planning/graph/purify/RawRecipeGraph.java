@@ -87,14 +87,37 @@ public final class RawRecipeGraph {
         long requiredCount,
         int durabilityCostPerBatch,
         int maxDurability,
-        Optional<SlotResourcePredicate> predicate
+        Optional<SlotResourcePredicate> predicate,
+        SlotMatchMode matchMode
     ) {
+        public ChannelSlot(
+            ChannelSlotKind kind,
+            Optional<TagKey<?>> tag,
+            int[] candidateResourceIds,
+            long requiredCount,
+            int durabilityCostPerBatch,
+            int maxDurability,
+            Optional<SlotResourcePredicate> predicate
+        ) {
+            this(
+                kind,
+                tag,
+                candidateResourceIds,
+                requiredCount,
+                durabilityCostPerBatch,
+                maxDurability,
+                predicate,
+                SlotMatchMode.identity
+            );
+        }
+
         @SuppressWarnings("PMD.ArrayIsStoredDirectly")
         public ChannelSlot {
             Objects.requireNonNull(kind, "kind");
             Objects.requireNonNull(tag, "tag");
             Objects.requireNonNull(candidateResourceIds, "candidateResourceIds");
             Objects.requireNonNull(predicate, "predicate");
+            Objects.requireNonNull(matchMode, "matchMode");
             if (requiredCount <= 0L) {
                 throw new IllegalArgumentException("ChannelSlot requiredCount must be > 0, got " + requiredCount);
             }
@@ -303,7 +326,8 @@ public final class RawRecipeGraph {
                             requiredCount,
                             in.durabilityCostPerBatch(),
                             in.maxDurability(),
-                            in.predicate()
+                            in.predicate(),
+                            in.matchMode()
                         )
                     );
                 } else {
@@ -575,6 +599,7 @@ public final class RawRecipeGraph {
     }
 
     public static ChannelSlot catalystInput(Builder builder, ComponentStackKey resource, long requiredCount) {
+        SlotMatchMode mode = resource.hasComponents() ? SlotMatchMode.identityAndComponent : SlotMatchMode.identity;
         return new ChannelSlot(
             ChannelSlotKind.catalyst,
             Optional.empty(),
@@ -582,7 +607,8 @@ public final class RawRecipeGraph {
             requiredCount,
             0,
             0,
-            Optional.empty()
+            Optional.empty(),
+            mode
         );
     }
 

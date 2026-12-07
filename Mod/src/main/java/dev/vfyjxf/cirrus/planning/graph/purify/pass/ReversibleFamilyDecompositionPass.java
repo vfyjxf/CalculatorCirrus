@@ -150,47 +150,61 @@ public final class ReversibleFamilyDecompositionPass implements GraphPurificatio
             int[] members = entry.getKey().poolIds.clone();
             int canonicalBase = chooseCanonicalBase(graph, members, internalProdCounts);
 
-            Map<Integer, VariantStarEdge> starEdges = new LinkedHashMap<>();
+            Map<Integer, VariantStarEdge> primaryStarEdges = new LinkedHashMap<>();
+            List<VariantStarEdge> allStarEdges = new ArrayList<>(list.size());
+            List<VariantStarEdge> baseTargetEdges = new ArrayList<>(2);
             List<RawRecipe> originalSnaps = new ArrayList<>(list.size());
             for (TagVariantCandidate cand : list) {
                 WorkingRecipe r = cand.recipe;
                 originalSnaps.add(r.toCurrentSnapshot());
-                if (cand.targetRes != canonicalBase) {
-                    List<ConsumedInputSlot> modifiers = new ArrayList<>(Math.max(0, r.consumedInputs().size() - 1));
-                    for (int i = 0; i < r.consumedInputs().size(); i++) {
-                        if (i != cand.poolSlotIdx) {
-                            modifiers.add(r.consumedInputs().get(i));
-                        }
+                List<ConsumedInputSlot> modifiers = new ArrayList<>(Math.max(0, r.consumedInputs().size() - 1));
+                for (int i = 0; i < r.consumedInputs().size(); i++) {
+                    if (i != cand.poolSlotIdx) {
+                        modifiers.add(r.consumedInputs().get(i));
                     }
-                    RecipeBranch branch = RecipeBranch.fromWorking(r);
-                    VariantStarEdge existing = starEdges.get(cand.targetRes);
-                    if (existing == null) {
-                        starEdges.put(
-                            cand.targetRes,
-                            new VariantStarEdge(
-                                cand.targetRes,
-                                canonicalBase,
-                                cand.amount,
-                                cand.amount,
-                                modifiers,
-                                List.of(branch)
-                            )
-                        );
-                    } else if (existing.modifierInputs().equals(modifiers) && existing.baseAmount() == cand.amount) {
-                        List<RecipeBranch> merged = new ArrayList<>(existing.branches().size() + 1);
-                        merged.addAll(existing.branches());
-                        merged.add(branch);
-                        starEdges.put(
-                            cand.targetRes,
-                            new VariantStarEdge(
-                                existing.targetResourceId(),
-                                existing.canonicalBaseResourceId(),
-                                existing.baseAmount(),
-                                existing.outputAmount(),
-                                existing.modifierInputs(),
-                                merged
-                            )
-                        );
+                }
+                RecipeBranch branch = RecipeBranch.fromWorking(r);
+                List<VariantStarEdge> targetBucket = cand.targetRes == canonicalBase ? baseTargetEdges : allStarEdges;
+                int matchIdx = -1;
+                for (int ei = 0; ei < targetBucket.size(); ei++) {
+                    VariantStarEdge existing = targetBucket.get(ei);
+                    if (existing.targetResourceId() == cand.targetRes
+                            && existing.baseAmount() == cand.amount
+                            && existing.outputAmount() == cand.amount
+                            && modifiersEqual(existing.modifierInputs(), modifiers)) {
+                        matchIdx = ei;
+                        break;
+                    }
+                }
+                if (matchIdx >= 0) {
+                    VariantStarEdge existing = targetBucket.get(matchIdx);
+                    List<RecipeBranch> merged = new ArrayList<>(existing.branches().size() + 1);
+                    merged.addAll(existing.branches());
+                    merged.add(branch);
+                    VariantStarEdge updated = new VariantStarEdge(
+                        existing.targetResourceId(),
+                        existing.canonicalBaseResourceId(),
+                        existing.baseAmount(),
+                        existing.outputAmount(),
+                        existing.modifierInputs(),
+                        merged
+                    );
+                    targetBucket.set(matchIdx, updated);
+                    if (cand.targetRes != canonicalBase && primaryStarEdges.get(cand.targetRes) == existing) {
+                        primaryStarEdges.put(cand.targetRes, updated);
+                    }
+                } else {
+                    VariantStarEdge created = new VariantStarEdge(
+                        cand.targetRes,
+                        canonicalBase,
+                        cand.amount,
+                        cand.amount,
+                        modifiers,
+                        List.of(branch)
+                    );
+                    targetBucket.add(created);
+                    if (cand.targetRes != canonicalBase) {
+                        primaryStarEdges.putIfAbsent(cand.targetRes, created);
                     }
                 }
                 graph.moveToPlacement(r, RecipePlacement.variantFamily, reasonVariantTagFamily);
@@ -204,7 +218,9 @@ public final class ReversibleFamilyDecompositionPass implements GraphPurificatio
                     entry.getKey().systemId,
                     canonicalBase,
                     members,
-                    starEdges,
+                    primaryStarEdges,
+                    allStarEdges,
+                    baseTargetEdges,
                     originalSnaps
                 )
             );
@@ -352,18 +368,34 @@ public final class ReversibleFamilyDecompositionPass implements GraphPurificatio
             if (comp.size() < minClique) {
                 continue;
             }
-            // Verify clique-like density: average symmetric degree >= 2 (excludes long 1:1 chains).
-            int degreeSum = 0;
+            // Verify true bidirectional clique K_n: EVERY member must have direct symmetric 1:1 edges to
+            // EVERY other member in compSet, so star decomposition never fabricates nonexistent 1-hop edges.
             IntOpenHashSet compSet = new IntOpenHashSet(comp.size() * 2);
             for (int i = 0; i < comp.size(); i++) {
+                compSet.add(comp.getInt(i));
+            }
+            boolean isTrueClique = true;
+            int requiredNbrs = comp.size() - 1;
+            for (int i = 0; i < comp.size(); i++) {
                 int node = comp.getInt(i);
-                compSet.add(node);
                 IntOpenHashSet nbrs = oneToOneAdj.get(node);
-                if (nbrs != null) {
-                    degreeSum += nbrs.size();
+                if (nbrs == null || nbrs.size() < requiredNbrs) {
+                    isTrueClique = false;
+                    break;
+                }
+                int inCompNbrs = 0;
+                var nit = nbrs.iterator();
+                while (nit.hasNext()) {
+                    if (compSet.contains(nit.nextInt())) {
+                        inCompNbrs++;
+                    }
+                }
+                if (inCompNbrs < requiredNbrs) {
+                    isTrueClique = false;
+                    break;
                 }
             }
-            if ((double) degreeSum / (double) comp.size() < 2.0) {
+            if (!isTrueClique) {
                 continue;
             }
 
@@ -388,42 +420,59 @@ public final class ReversibleFamilyDecompositionPass implements GraphPurificatio
             int canonicalBase = chooseCanonicalBase(graph, members, internalProdCounts);
             Namespace primarySystem = internalEdges.get(0).recipe.systemId();
 
-            // Build O(K) star edges from canonicalBase -> target (preferring direct edge from base, falling back to any template branch).
-            Map<Integer, List<RecipeBranch>> directFromBase = new HashMap<>();
-            Map<Integer, Long> amtByTarget = new HashMap<>();
-            RecipeBranch fallbackBranch = RecipeBranch.fromWorking(internalEdges.get(0).recipe);
-            List<RawRecipe> originalSnaps = new ArrayList<>(internalEdges.size());
+            // Verify every non-base member has at least one genuine direct edge from canonicalBase,
+            // and never fabricate a fallback branch.
+            Map<Integer, Map<Long, List<RecipeBranch>>> directFromBaseByTargetAndAmt = new LinkedHashMap<>();
+            for (DirectEdge e : internalEdges) {
+                if (e.from == canonicalBase && e.to != canonicalBase) {
+                    directFromBaseByTargetAndAmt
+                            .computeIfAbsent(e.to, k -> new LinkedHashMap<>(2))
+                            .computeIfAbsent(e.fromAmt, k -> new ArrayList<>(2))
+                            .add(RecipeBranch.fromWorking(e.recipe));
+                }
+            }
+            boolean allMembersDirectlyCovered = true;
+            for (int member : members) {
+                if (member != canonicalBase && !directFromBaseByTargetAndAmt.containsKey(member)) {
+                    allMembersDirectlyCovered = false;
+                    break;
+                }
+            }
+            if (!allMembersDirectlyCovered) {
+                continue;
+            }
 
+            List<RawRecipe> originalSnaps = new ArrayList<>(internalEdges.size());
             for (DirectEdge e : internalEdges) {
                 originalSnaps.add(e.recipe.toCurrentSnapshot());
-                if (e.from == canonicalBase && e.to != canonicalBase) {
-                    directFromBase.computeIfAbsent(e.to, k -> new ArrayList<>(2))
-                            .add(RecipeBranch.fromWorking(e.recipe));
-                    amtByTarget.putIfAbsent(e.to, e.fromAmt);
-                }
                 graph.moveToPlacement(e.recipe, RecipePlacement.variantFamily, reasonVariantClique);
                 variantMoved++;
                 MutableRecipeGraph.addBoundedSample(samples, e.recipe.key(), sampleLimit);
             }
 
-            Map<Integer, VariantStarEdge> starEdges = new LinkedHashMap<>();
+            Map<Integer, VariantStarEdge> primaryStarEdges = new LinkedHashMap<>();
+            List<VariantStarEdge> allStarEdges = new ArrayList<>(members.length);
             for (int member : members) {
                 if (member == canonicalBase) {
                     continue;
                 }
-                List<RecipeBranch> branches = directFromBase.get(member);
-                long amt = amtByTarget.getOrDefault(member, 1L);
-                starEdges.put(
-                    member,
-                    new VariantStarEdge(
+                Map<Long, List<RecipeBranch>> byAmt = directFromBaseByTargetAndAmt.get(member);
+                if (byAmt == null) {
+                    continue;
+                }
+                for (Map.Entry<Long, List<RecipeBranch>> ae : byAmt.entrySet()) {
+                    long amt = ae.getKey();
+                    VariantStarEdge edge = new VariantStarEdge(
                         member,
                         canonicalBase,
                         amt,
                         amt,
                         List.of(),
-                        branches != null ? branches : List.of(fallbackBranch)
-                    )
-                );
+                        ae.getValue()
+                    );
+                    allStarEdges.add(edge);
+                    primaryStarEdges.putIfAbsent(member, edge);
+                }
                 claimedByClique.add(member);
             }
             claimedByClique.add(canonicalBase);
@@ -434,7 +483,9 @@ public final class ReversibleFamilyDecompositionPass implements GraphPurificatio
                     primarySystem,
                     canonicalBase,
                     members,
-                    starEdges,
+                    primaryStarEdges,
+                    allStarEdges,
+                    List.of(),
                     originalSnaps
                 )
             );
@@ -609,10 +660,10 @@ public final class ReversibleFamilyDecompositionPass implements GraphPurificatio
         Set<Namespace> sampleSystems,
         int sampleLimit
     ) {
-        boolean isOutward = fromDepth >= 0 && toDepth > fromDepth;
+        boolean keepInMain = fromDepth >= 0 && toDepth > fromDepth;
         for (DirectEdge e : edges) {
             PackingEdge pe = new PackingEdge(e.from, e.fromAmt, e.to, e.toAmt, e.recipe.toCurrentSnapshot());
-            if (isOutward) {
+            if (keepInMain) {
                 outwardSink.add(pe);
             } else if (!outwardRecipeIds.contains(e.recipe.id())) {
                 if (e.recipe.isInMain()) {
@@ -623,6 +674,24 @@ public final class ReversibleFamilyDecompositionPass implements GraphPurificatio
                 inwardSink.add(pe);
             }
         }
+    }
+
+    private static boolean modifiersEqual(List<ConsumedInputSlot> a, List<ConsumedInputSlot> b) {
+        if (a.size() != b.size()) {
+            return false;
+        }
+        for (int i = 0; i < a.size(); i++) {
+            ConsumedInputSlot sa = a.get(i);
+            ConsumedInputSlot sb = b.get(i);
+            if (sa.amount() != sb.amount()
+                    || sa.matchMode() != sb.matchMode()
+                    || !sa.tag().equals(sb.tag())
+                    || !sa.predicate().equals(sb.predicate())
+                    || !Arrays.equals(sa.candidateResourceIds(), sb.candidateResourceIds())) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static int chooseCanonicalBase(
