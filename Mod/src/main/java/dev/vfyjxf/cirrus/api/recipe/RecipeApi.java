@@ -3,7 +3,6 @@ package dev.vfyjxf.cirrus.api.recipe;
 import dev.vfyjxf.cirrus.api.recipe.content.constraint.RecipeConstraint;
 import dev.vfyjxf.cirrus.api.recipe.content.resolver.IngredientResolver;
 import dev.vfyjxf.cirrus.api.recipe.content.resolver.IngredientResolverType;
-import dev.vfyjxf.cirrus.api.recipe.filter.RecipeFilter;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionPlugin;
 import dev.vfyjxf.cirrus.api.recipe.projection.context.ProjectionContextOption;
@@ -230,20 +229,6 @@ public interface RecipeApi {
      * @return the ingredient resolver if found, null otherwise
      */
     <T> @Nullable IngredientResolver<T> findIngredientResolver(IngredientResolverType<T> type, T ingredient);
-
-    //endregion
-
-    //region filter
-
-    /**
-     * Get all recipe filters for the given id and system
-     *
-     * @param id     the id of the filter
-     * @param system the recipe system
-     * @param <R>    the type of the recipe
-     * @return an unmodifiable view of all recipe filters for the given id and system
-     */
-    <R> RichIterable<? extends RecipeFilter<R>> getFilter(Namespace id, RecipeSystem<R> system);
 
     //endregion
 

@@ -4,6 +4,10 @@ import dev.vfyjxf.cirrus.api.CirrusTypes;
 import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
 import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
 import dev.vfyjxf.cirrus.api.content.render.StackRenderer;
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentationRegistry;
+import dev.vfyjxf.cirrus.api.content.ui.DisplaySurface;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationSide;
 import dev.vfyjxf.cirrus.api.content.value.ContentKind;
 import dev.vfyjxf.cirrus.api.content.value.ContentResource;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
@@ -17,8 +21,6 @@ import dev.vfyjxf.cirrus.api.recipe.content.StackContent;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.ToolUsageContent;
 import dev.vfyjxf.cirrus.api.recipe.execution.InputBinding;
 import dev.vfyjxf.cirrus.api.recipe.execution.OutputBinding;
-import dev.vfyjxf.cirrus.ui.process.MaterialCategories;
-import dev.vfyjxf.cirrus.ui.process.MaterialCategory;
 import dev.vfyjxf.cirrus.ui.process.ProcessNode;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
@@ -42,15 +44,36 @@ public final class ExecutionOverlayContentHelper {
     private ExecutionOverlayContentHelper() {}
 
     public static boolean hasRenderableVisual(@Nullable RecipeContent content) {
-        return content != null && content.notEmpty() && renderer(content).visualCount(content) > 0;
+        if (content == null || content.isEmpty()) {
+            return false;
+        }
+        try {
+            return renderer(content).visualCount(content) > 0;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
     }
 
     public static boolean hasMultipleVisuals(@Nullable RecipeContent content) {
-        return content != null && content.notEmpty() && renderer(content).visualCount(content) > 1;
+        if (content == null || content.isEmpty()) {
+            return false;
+        }
+        try {
+            return renderer(content).visualCount(content) > 1;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
     }
 
     public static boolean hasSingleVisual(@Nullable RecipeContent content) {
-        return content != null && content.notEmpty() && renderer(content).visualCount(content) == 1;
+        if (content == null || content.isEmpty()) {
+            return false;
+        }
+        try {
+            return renderer(content).visualCount(content) == 1;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
     }
 
     public static int currentVisualIndex(@Nullable RecipeContent content) {
@@ -82,17 +105,38 @@ public final class ExecutionOverlayContentHelper {
     }
 
     public static @Nullable Tooltip tooltip(@Nullable RecipeContent content) {
-        if (content == null || content.isEmpty()) {
+        if (content == null || content == RecipeContent.empty()) {
             return null;
         }
-        return renderer(content).tooltip(content, currentVisualIndex(content), TooltipContext.create());
+        return tooltip(content, currentVisualIndex(content));
     }
 
     public static @Nullable Tooltip tooltip(@Nullable RecipeContent content, int visualIndex) {
-        if (content == null || content.isEmpty()) {
+        if (content == null || content == RecipeContent.empty()) {
             return null;
         }
-        return renderer(content).tooltip(content, Math.max(0, visualIndex), TooltipContext.create());
+        int safeIndex = Math.max(0, visualIndex);
+        PresentationContext ctx = PresentationContext.of(
+            DisplaySurface.tooltip,
+            PresentationSide.neutral,
+            false,
+            content.amount(),
+            content.chance()
+        );
+        return ContentPresentationRegistry.instance().resolve(content, ctx).resolveTooltip(
+            content,
+            ctx,
+            () -> {
+                if (content.isEmpty()) {
+                    return null;
+                }
+                try {
+                    return renderer(content).tooltip(content, safeIndex, TooltipContext.create());
+                } catch (RuntimeException ignored) {
+                    return null;
+                }
+            }
+        );
     }
 
     public static @Nullable TooltipStack<?> tooltipStack(@Nullable RecipeContent content) {
@@ -272,14 +316,22 @@ public final class ExecutionOverlayContentHelper {
 
     private static ProcessNode.MaterialSlot materialSlot(InputContent input, int amount, boolean catalyst) {
         InputContent content = input.copyWithAmount(Math.max(1, amount));
+        ContentStack<?, ?> visual = visualStack(content);
+        PresentationContext ctx = PresentationContext.of(
+            DisplaySurface.recipePreview,
+            PresentationSide.input,
+            catalyst,
+            amount,
+            1.0d
+        );
         return new ProcessNode.MaterialSlot(
             label(content),
             amount,
-            catalyst ? MaterialCategories.catalyst : materialCategory(content),
+            ContentPresentationRegistry.instance().resolve(content, ctx).group(),
             1.0,
             catalyst,
             content,
-            visualStack(content)
+            visual
         );
     }
 
@@ -293,29 +345,23 @@ public final class ExecutionOverlayContentHelper {
 
     private static ProcessNode.MaterialSlot materialSlot(ContentResource resource, int amount, double chance) {
         RecipeContent content = recipeContentFromResource(resource, amount, chance);
+        ContentStack<?, ?> visual = visualStack(content);
+        PresentationContext ctx = PresentationContext.of(
+            DisplaySurface.recipePreview,
+            PresentationSide.output,
+            false,
+            amount,
+            chance
+        );
         return new ProcessNode.MaterialSlot(
             label(content),
             amount,
-            materialCategory(content),
+            ContentPresentationRegistry.instance().resolve(content, ctx).group(),
             chance,
             false,
             content,
-            visualStack(content)
+            visual
         );
-    }
-
-    private static MaterialCategory materialCategory(@Nullable RecipeContent content) {
-        if (content == null || content.isEmpty()) {
-            return MaterialCategories.unknown;
-        }
-        if (content instanceof StackContent<?, ?> stackContent) {
-            ContentStack<?, ?> stack = stackContent.content();
-            if (stack.notEmpty() && stack.isFluid()) {
-                return MaterialCategories.fluid;
-            }
-            return MaterialCategories.item;
-        }
-        return MaterialCategories.value;
     }
 
     public static boolean supportsItemMatching(@Nullable RecipeContent content) {

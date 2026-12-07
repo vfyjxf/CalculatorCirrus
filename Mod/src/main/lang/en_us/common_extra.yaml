@@ -1,6 +1,7 @@
 cirrus.ui.content.cat_catalyst: Catalyst
 cirrus.ui.content.cat_fluid: Fluid
 cirrus.ui.content.cat_item: Item
+cirrus.ui.content.cat_mixed: Mixed
 cirrus.ui.content.cat_tag: Tag
 cirrus.ui.content.cat_unknown: Unknown
 cirrus.ui.content.cat_value: Value

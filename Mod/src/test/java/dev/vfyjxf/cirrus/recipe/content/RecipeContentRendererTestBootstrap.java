@@ -1,6 +1,7 @@
 package dev.vfyjxf.cirrus.recipe.content;
 
 import dev.vfyjxf.cirrus.api.recipe.RecipeContentType;
+import dev.vfyjxf.cirrus.recipe.content.complex.BuiltinComplexContentRenderers;
 
 public final class RecipeContentRendererTestBootstrap {
 
@@ -31,5 +32,6 @@ public final class RecipeContentRendererTestBootstrap {
         builder.registerRenderer(RecipeContentType.STACK_LIST, StackListRecipeContentRenderer.instance);
         builder.registerRenderer(RecipeContentType.TYPED_STACK_LIST, TypedStackListRecipeContentRenderer.instance);
         builder.registerRenderer(RecipeContentType.COMPLEX, ComplexRecipeContentRenderer.instance);
+        BuiltinComplexContentRenderers.registerAll(builder);
     }
 }

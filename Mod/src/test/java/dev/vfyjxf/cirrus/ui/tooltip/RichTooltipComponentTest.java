@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.tooltip;
 
-import dev.vfyjxf.cirrus.ui.process.MaterialCategories;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationGroups;
 import dev.vfyjxf.cirrus.ui.process.ProcessNode.MaterialSlot;
 import org.junit.jupiter.api.Test;
 
@@ -30,29 +30,29 @@ public class RichTooltipComponentTest {
     @Test
     void recipeCardCatalystsWrapIncreaseHeight() {
         var oneCatalyst = new RichTooltipComponent.Entry.RecipeCard(
-            List.of(new MaterialSlot("cat", 1, MaterialCategories.catalyst)),
+            List.of(new MaterialSlot("cat", 1, PresentationGroups.catalyst)),
             List.of(),
-            List.of(new MaterialSlot("cat", 1, MaterialCategories.catalyst)),
+            List.of(new MaterialSlot("cat", 1, PresentationGroups.catalyst)),
             null
         );
         var manyCatalysts = new RichTooltipComponent.Entry.RecipeCard(
-            List.of(new MaterialSlot("cat", 1, MaterialCategories.catalyst)),
+            List.of(new MaterialSlot("cat", 1, PresentationGroups.catalyst)),
             List.of(),
             List.of(
-                new MaterialSlot("c1", 1, MaterialCategories.catalyst),
-                new MaterialSlot("c2", 1, MaterialCategories.catalyst),
-                new MaterialSlot("c3", 1, MaterialCategories.catalyst),
-                new MaterialSlot("c4", 1, MaterialCategories.catalyst),
-                new MaterialSlot("c5", 1, MaterialCategories.catalyst),
-                new MaterialSlot("c6", 1, MaterialCategories.catalyst),
-                new MaterialSlot("c7", 1, MaterialCategories.catalyst),
-                new MaterialSlot("c8", 1, MaterialCategories.catalyst),
-                new MaterialSlot("c9", 1, MaterialCategories.catalyst),
-                new MaterialSlot("c10", 1, MaterialCategories.catalyst),
-                new MaterialSlot("c11", 1, MaterialCategories.catalyst),
-                new MaterialSlot("c12", 1, MaterialCategories.catalyst),
-                new MaterialSlot("c13", 1, MaterialCategories.catalyst),
-                new MaterialSlot("c14", 1, MaterialCategories.catalyst)
+                new MaterialSlot("c1", 1, PresentationGroups.catalyst),
+                new MaterialSlot("c2", 1, PresentationGroups.catalyst),
+                new MaterialSlot("c3", 1, PresentationGroups.catalyst),
+                new MaterialSlot("c4", 1, PresentationGroups.catalyst),
+                new MaterialSlot("c5", 1, PresentationGroups.catalyst),
+                new MaterialSlot("c6", 1, PresentationGroups.catalyst),
+                new MaterialSlot("c7", 1, PresentationGroups.catalyst),
+                new MaterialSlot("c8", 1, PresentationGroups.catalyst),
+                new MaterialSlot("c9", 1, PresentationGroups.catalyst),
+                new MaterialSlot("c10", 1, PresentationGroups.catalyst),
+                new MaterialSlot("c11", 1, PresentationGroups.catalyst),
+                new MaterialSlot("c12", 1, PresentationGroups.catalyst),
+                new MaterialSlot("c13", 1, PresentationGroups.catalyst),
+                new MaterialSlot("c14", 1, PresentationGroups.catalyst)
             ),
             null
         );
@@ -79,17 +79,17 @@ public class RichTooltipComponentTest {
     @Test
     void recipeCardCatalystsAlignWithLayoutColumns() {
         var card = new RichTooltipComponent.Entry.RecipeCard(
-            List.of(new MaterialSlot("in", 1, MaterialCategories.item)),
-            List.of(new MaterialSlot("out", 1, MaterialCategories.item)),
+            List.of(new MaterialSlot("in", 1, PresentationGroups.item)),
+            List.of(new MaterialSlot("out", 1, PresentationGroups.item)),
             List.of(
-                new MaterialSlot("c1", 1, MaterialCategories.catalyst),
-                new MaterialSlot("c2", 1, MaterialCategories.catalyst),
-                new MaterialSlot("c3", 1, MaterialCategories.catalyst),
-                new MaterialSlot("c4", 1, MaterialCategories.catalyst),
-                new MaterialSlot("c5", 1, MaterialCategories.catalyst),
-                new MaterialSlot("c6", 1, MaterialCategories.catalyst),
-                new MaterialSlot("c7", 1, MaterialCategories.catalyst),
-                new MaterialSlot("c8", 1, MaterialCategories.catalyst)
+                new MaterialSlot("c1", 1, PresentationGroups.catalyst),
+                new MaterialSlot("c2", 1, PresentationGroups.catalyst),
+                new MaterialSlot("c3", 1, PresentationGroups.catalyst),
+                new MaterialSlot("c4", 1, PresentationGroups.catalyst),
+                new MaterialSlot("c5", 1, PresentationGroups.catalyst),
+                new MaterialSlot("c6", 1, PresentationGroups.catalyst),
+                new MaterialSlot("c7", 1, PresentationGroups.catalyst),
+                new MaterialSlot("c8", 1, PresentationGroups.catalyst)
             ),
             null
         );

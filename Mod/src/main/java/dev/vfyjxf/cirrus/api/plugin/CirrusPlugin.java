@@ -56,8 +56,6 @@ public interface CirrusPlugin extends ModPlugin {
 
     default void registerProjectionContextOption(ProjectionContextOptionRegister register) {}
 
-    default void registerRecipeFilter(RecipeFilterRegister register) {}
-
     default void registerRecipeSystemTag(RecipeSystemTagRegister register) {}
 
     default void registerRecipeContentRenderer(RecipeContentRendererRegister register) {}

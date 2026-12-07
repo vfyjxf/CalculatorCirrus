@@ -1,5 +1,6 @@
 package dev.vfyjxf.cirrus.api.plugin;
 
+import dev.vfyjxf.cirrus.api.register.ContentPresentationRegister;
 import dev.vfyjxf.cirrus.api.register.ContentRendererRegister;
 import dev.vfyjxf.cirrus.api.register.ExecutionDriverRegister;
 import dev.vfyjxf.cirrus.api.register.MachineEntryRendererRegister;
@@ -32,6 +33,8 @@ public interface ClientCirrusPlugin extends ModPlugin {
     //region client content registryKey
 
     default void registerContentRenderer(ContentRendererRegister register) {}
+
+    default void registerContentPresentation(ContentPresentationRegister register) {}
 
     //endregion
 

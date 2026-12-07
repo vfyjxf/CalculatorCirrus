@@ -20,16 +20,18 @@ import net.minecraft.world.level.material.Fluid;
 import net.neoforged.neoforge.fluids.FluidStack;
 import org.eclipse.collections.api.list.ImmutableList;
 import org.eclipse.collections.impl.factory.Lists;
+import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
 import java.util.LinkedHashSet;
 import java.util.Objects;
 
-final class RecipeContentRenderSupport {
+@ApiStatus.Internal
+public final class RecipeContentRenderSupport {
 
     private RecipeContentRenderSupport() {}
 
-    static void submitContentStack(
+    public static void submitContentStack(
         ContentRenderBatch batch,
         RecipeContent content,
         ContentStack<?, ?> rawStack,
@@ -49,7 +51,7 @@ final class RecipeContentRenderSupport {
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
-    static @Nullable Tooltip tooltipForStack(ContentStack<?, ?> stack, TooltipContext context) {
+    public static @Nullable Tooltip tooltipForStack(ContentStack<?, ?> stack, TooltipContext context) {
         if (stack == null || stack.isEmpty()) {
             return null;
         }
@@ -62,7 +64,7 @@ final class RecipeContentRenderSupport {
         return tooltip;
     }
 
-    static @Nullable TooltipStack<?> tooltipStackForStack(ContentStack<?, ?> stack) {
+    public static @Nullable TooltipStack<?> tooltipStackForStack(ContentStack<?, ?> stack) {
         if (stack == null || stack.isEmpty()) {
             return null;
         }
@@ -75,7 +77,7 @@ final class RecipeContentRenderSupport {
         return TooltipStack.of(stack, ignored -> ItemStack.EMPTY);
     }
 
-    static ImmutableList<ContentStack<?, ?>> enumeratedVisuals(InputContent input) {
+    public static ImmutableList<ContentStack<?, ?>> enumeratedVisuals(InputContent input) {
         if (input == null || !input.isEnumerable()) {
             return Lists.immutable.empty();
         }
@@ -95,7 +97,7 @@ final class RecipeContentRenderSupport {
         return out.toImmutable();
     }
 
-    static ContentStack<?, ?> visualAt(ImmutableList<? extends ContentStack<?, ?>> stacks, int visualIndex) {
+    public static ContentStack<?, ?> visualAt(ImmutableList<? extends ContentStack<?, ?>> stacks, int visualIndex) {
         if (stacks == null || stacks.isEmpty()) {
             return ContentStack.empty();
         }
@@ -104,21 +106,21 @@ final class RecipeContentRenderSupport {
         return stack == null ? ContentStack.empty() : stack.normalize();
     }
 
-    static ContentStack<?, ?> visualStack(ContentStack<?, ?> stack) {
+    public static ContentStack<?, ?> visualStack(ContentStack<?, ?> stack) {
         if (stack == null || stack.isEmpty()) {
             return ContentStack.empty();
         }
         return stack.normalize();
     }
 
-    static ContentStack<?, ?> stackForTooltipDisplay(RecipeContent content, ContentStack<?, ?> stack) {
+    public static ContentStack<?, ?> stackForTooltipDisplay(RecipeContent content, ContentStack<?, ?> stack) {
         if (stack == null || stack.isEmpty() || content == null || content.isEmpty()) {
             return ContentStack.empty();
         }
         return stack.normalize().copyWithAmount(Math.max(1L, content.amount()));
     }
 
-    static ContentStack<?, ?> stackFromKind(ContentKind<?> kind) {
+    public static ContentStack<?, ?> stackFromKind(ContentKind<?> kind) {
         if (kind.type() == CirrusTypes.Contents.item) {
             return ContentStack.fromContent(kind.<Item>cast().value());
         }
@@ -128,7 +130,7 @@ final class RecipeContentRenderSupport {
         return ContentStack.empty();
     }
 
-    static String labelForEnumeratedInput(InputContent input) {
+    public static String labelForEnumeratedInput(InputContent input) {
         LinkedHashSet<String> labels = new LinkedHashSet<>();
         for (ContentVariant variant : input.enumerate()) {
             switch (variant) {
@@ -148,7 +150,7 @@ final class RecipeContentRenderSupport {
         return joinedLabels(labels);
     }
 
-    static String labelForStacks(Iterable<? extends ContentStack<?, ?>> stacks) {
+    public static String labelForStacks(Iterable<? extends ContentStack<?, ?>> stacks) {
         LinkedHashSet<String> labels = new LinkedHashSet<>();
         for (ContentStack<?, ?> stack : stacks) {
             if (stack == null || stack.isEmpty()) {
@@ -159,7 +161,7 @@ final class RecipeContentRenderSupport {
         return joinedLabels(labels);
     }
 
-    static String stackLabel(ContentStack<?, ?> stack) {
+    public static String stackLabel(ContentStack<?, ?> stack) {
         if (stack.isItem()) {
             ItemStack itemStack = stack.<Item, ItemStack>cast().value().copy();
             if (!itemStack.isEmpty()) {
@@ -177,7 +179,7 @@ final class RecipeContentRenderSupport {
         return describeStack(stack);
     }
 
-    static String describeValue(ContentValue<?> value) {
+    public static String describeValue(ContentValue<?> value) {
         return value.type().typeId() + "=" + value.value();
     }
 

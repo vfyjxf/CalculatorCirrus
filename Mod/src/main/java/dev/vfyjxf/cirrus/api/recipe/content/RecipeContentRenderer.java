@@ -2,6 +2,9 @@ package dev.vfyjxf.cirrus.api.recipe.content;
 
 import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
 import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentation;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationGroups;
 import dev.vfyjxf.cirrus.api.recipe.RecipeContentType;
 import dev.vfyjxf.cirrus.recipe.content.RecipeContentRendererApi;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
@@ -76,6 +79,12 @@ public interface RecipeContentRenderer<C extends RecipeContent> {
 
     default @Nullable TooltipStack<?> tooltipStack(C content) {
         return tooltipStack(content, 0);
+    }
+
+    default ContentPresentation resolvePresentation(C content, PresentationContext context) {
+        return ContentPresentation.standardSlot(
+            context.catalyst() ? PresentationGroups.catalyst : PresentationGroups.unknown
+        );
     }
 
     Component getName(C content);

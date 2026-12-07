@@ -2,7 +2,6 @@ package dev.vfyjxf.cirrus.recipe;
 
 import dev.vfyjxf.cirrus.api.recipe.content.resolver.IngredientResolver;
 import dev.vfyjxf.cirrus.api.recipe.content.resolver.IngredientResolverType;
-import dev.vfyjxf.cirrus.api.recipe.filter.RecipeFilter;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionPlugin;
 import dev.vfyjxf.cirrus.api.recipe.projection.context.ProjectionContextOption;
@@ -16,7 +15,6 @@ import dev.vfyjxf.cirrus.api.register.MachineEntryRegister;
 import dev.vfyjxf.cirrus.api.register.ProjectionContextOptionRegister;
 import dev.vfyjxf.cirrus.api.register.ProjectionEffectRegister;
 import dev.vfyjxf.cirrus.api.register.ProjectionPluginRegister;
-import dev.vfyjxf.cirrus.api.register.RecipeFilterRegister;
 import dev.vfyjxf.cirrus.api.register.RecipeSystemRegister;
 import dev.vfyjxf.cirrus.api.register.RecipeSystemTagRegister;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -37,7 +35,6 @@ public class RecipeApiRegistryBuilder
             IngredientResolverRegister,
             JeiRecipeTypeBridgeRegister,
             RecipeSystemTagRegister,
-            RecipeFilterRegister,
             ProjectionPluginRegister,
             ProjectionContextOptionRegister {
 
@@ -46,7 +43,6 @@ public class RecipeApiRegistryBuilder
     final ConcurrentHashMap<Namespace, Set<MachineEntry>> handlerEntries = new ConcurrentHashMap<>();
     final ConcurrentHashMap<Namespace, Set<RecipeType<?>>> jeiRecipeTypes = new ConcurrentHashMap<>();
     final ConcurrentHashMap<IngredientResolverType<?>, Set<IngredientResolver<?>>> ingredientResolvers = new ConcurrentHashMap<>();
-    final ConcurrentHashMap<FilterEntryType, Set<RecipeFilter<?>>> recipeFilters = new ConcurrentHashMap<>();
     final ConcurrentHashMap<Namespace, Set<Namespace>> recipeSystemTags = new ConcurrentHashMap<>();
     final ConcurrentHashMap<Namespace, ProjectionPlugin> projectionPlugins = new ConcurrentHashMap<>();
     final ConcurrentHashMap<Namespace, ProjectionContextOption<?>> projectionContextOptions = new ConcurrentHashMap<>();
@@ -181,21 +177,11 @@ public class RecipeApiRegistryBuilder
     }
 
     @Override
-    public <R> void registerFilter(Namespace filterId, Namespace systemId, RecipeFilter<R> filter) {
-        Checks.checkNotNull(filterId, "filterId");
-        Checks.checkNotNull(systemId, "systemId");
-        recipeFilters.computeIfAbsent(new FilterEntryType(filterId, systemId), k -> ConcurrentHashMap.newKeySet())
-                .add(filter);
-    }
-
-    @Override
     public void registerSystemTagEntry(Namespace tag, Namespace system) {
         Checks.checkNotNull(tag, "tag");
         Checks.checkNotNull(system, "system");
         recipeSystemTags.computeIfAbsent(tag, k -> ConcurrentHashMap.newKeySet()).add(system);
     }
-
-    record FilterEntryType(Namespace filterId, Namespace systemId) {}
 
     enum TargetKind {
         requiredSystem,

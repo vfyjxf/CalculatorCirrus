@@ -1,5 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.value;
 
+import dev.vfyjxf.cirrus.api.content.ui.PresentationGroups;
 import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledCycleMacro;
@@ -26,7 +27,6 @@ import dev.vfyjxf.cirrus.content.type.BasicValueType;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionRecipePreviewLayout;
-import dev.vfyjxf.cirrus.ui.process.MaterialCategories;
 import dev.vfyjxf.cirrus.ui.process.ProcessNode.MaterialSlot;
 import dev.vfyjxf.cirrus.ui.workbench.flow.StepNodeCardRenderer;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -112,22 +112,22 @@ class ValueTypePresentationTest {
         };
 
         List<MaterialSlot> inputs = List.of(
-            new MaterialSlot("Iron", 1, MaterialCategories.item),
+            new MaterialSlot("Iron", 1, PresentationGroups.item),
             new MaterialSlot(
                 "Energy",
                 128,
-                MaterialCategories.item,
+                PresentationGroups.value,
                 1.0,
                 false,
                 InputContent.fromValue(EnergyContentType.instance, EnergyValue.from(128L))
             )
         );
         List<MaterialSlot> outputs = List.of(
-            new MaterialSlot("Plate", 1, MaterialCategories.item),
+            new MaterialSlot("Plate", 1, PresentationGroups.item),
             new MaterialSlot(
                 "Time",
                 20,
-                MaterialCategories.item,
+                PresentationGroups.value,
                 1.0,
                 false,
                 OutputContent.fromValue(TimeValueType.instance, TimeValue.fromTick(20))
@@ -135,7 +135,7 @@ class ValueTypePresentationTest {
             new MaterialSlot(
                 "Heat",
                 400,
-                MaterialCategories.item,
+                PresentationGroups.value,
                 1.0,
                 false,
                 OutputContent.fromValue(customHeat, 400L)
@@ -145,12 +145,12 @@ class ValueTypePresentationTest {
         ExecutionRecipePreviewLayout.Layout layout = ExecutionRecipePreviewLayout.build(inputs, outputs);
         assertEquals(1, layout.inputs().size());
         assertEquals(1, layout.outputs().size());
-        assertEquals(3, layout.valueCount());
+        assertEquals(3, layout.auxiliaryCount());
         assertEquals(2, layout.inputSlotCount());
         assertEquals(3, layout.outputSlotCount());
-        assertTrue(layout.valueDividerY() > 0);
-        for (ExecutionRecipePreviewLayout.ValueEntryBox box : layout.valueEntries()) {
-            assertTrue(box.y() > layout.valueDividerY());
+        assertTrue(layout.auxiliaryDividerY() > 0);
+        for (ExecutionRecipePreviewLayout.AuxiliaryBox box : layout.auxiliaryEntries()) {
+            assertTrue(box.y() > layout.auxiliaryDividerY());
             assertTrue(box.width() >= ValueTypeGaugeRenderer.databaseMeterMinWidth);
             assertEquals(ValueTypeGaugeRenderer.databaseMeterHeight, box.height());
         }

@@ -1,27 +1,41 @@
 package dev.vfyjxf.cirrus.ui.execution.support;
 
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentation;
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentationRegistry;
+import dev.vfyjxf.cirrus.api.content.ui.LayoutSpec;
+import dev.vfyjxf.cirrus.api.content.ui.PlacementZone;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationGroup;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationGroups;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationSide;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
-import dev.vfyjxf.cirrus.api.recipe.content.ValueContent;
 import dev.vfyjxf.cirrus.api.recipe.projection.GridSpec;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
-import dev.vfyjxf.cirrus.ui.process.MaterialCategories;
-import dev.vfyjxf.cirrus.ui.process.MaterialCategory;
 import dev.vfyjxf.cirrus.ui.process.ProcessNode.MaterialSlot;
 import dev.vfyjxf.cirrus.ui.widget.common.CirrusSlotGroupRenderer;
-import dev.vfyjxf.cirrus.ui.workbench.value.ValueTypeGaugeRenderer;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+/**
+ * Presentation-driven recipe preview layout engine.
+ *
+ * <p>Every slot resolves its {@link ContentPresentation} via {@link ContentPresentationRegistry},
+ * allowing each content type or renderer to declare its own {@link PresentationGroup},
+ * {@link PlacementZone}, cell dimensions, and optional custom {@link ContentPresentation.SurfaceRenderer}
+ * without any hardcoded type dispatch in this layout class.
+ */
 public final class ExecutionRecipePreviewLayout {
-    public static final int slotSize = 18;
-    public static final int slotInnerSize = 16;
-    public static final int slotStep = 18;
+    public static final int slotSize = LayoutSpec.defaultSlotSize;
+    public static final int slotInnerSize = LayoutSpec.defaultSlotSize - LayoutSpec.defaultSlotInnerPadding * 2;
+    public static final int slotStep = LayoutSpec.defaultSlotSize;
     private static final int sectionGap = 4;
-    private static final int valueSectionGap = 6;
+    private static final int auxiliarySectionGap = 6;
+    private static final int auxiliaryItemGap = 4;
     private static final int arrowGapLeft = 7;
     private static final int arrowGapRight = 12;
 
@@ -40,36 +54,38 @@ public final class ExecutionRecipePreviewLayout {
         List<@Nullable MaterialSlot> rawInputs = inputs == null ? List.of() : inputs;
         List<MaterialSlot> rawOutputs = outputs == null ? List.of() : outputs;
 
-        ArrayList<ValueTypeGaugeRenderer.ValueEntry> valueEntries = new ArrayList<>();
-        ArrayList<@Nullable MaterialSlot> slotInputs = new ArrayList<>(rawInputs.size());
-        int inputValues = 0;
+        ArrayList<ResolvedSlot> primaryInputs = new ArrayList<>(rawInputs.size());
+        ArrayList<ResolvedSlot> auxiliaryEntries = new ArrayList<>();
+        int inputAuxiliaryCount = 0;
         for (@Nullable
         MaterialSlot slot : rawInputs) {
-            if (slot != null && slot.content() instanceof ValueContent<?> value && value.notEmpty()) {
-                valueEntries.add(
-                    ValueTypeGaugeRenderer.ValueEntry.fromContent(value, ValueTypeGaugeRenderer.Direction.input)
-                );
-                inputValues++;
+            ResolvedSlot resolved = resolveSlot(Side.input, slot);
+            if (resolved.slot() != null && resolved.presentation().layout().zone() != PlacementZone.primaryGrid) {
+                auxiliaryEntries.add(resolved);
+                inputAuxiliaryCount++;
             } else {
-                slotInputs.add(slot);
+                primaryInputs.add(resolved);
             }
         }
 
-        ArrayList<MaterialSlot> slotOutputs = new ArrayList<>(rawOutputs.size());
-        int outputValues = 0;
-        for (MaterialSlot slot : rawOutputs) {
-            if (slot != null && slot.content() instanceof ValueContent<?> value && value.notEmpty()) {
-                valueEntries.add(
-                    ValueTypeGaugeRenderer.ValueEntry.fromContent(value, ValueTypeGaugeRenderer.Direction.output)
-                );
-                outputValues++;
-            } else if (slot != null) {
-                slotOutputs.add(slot);
+        ArrayList<ResolvedSlot> primaryOutputs = new ArrayList<>(rawOutputs.size());
+        int outputAuxiliaryCount = 0;
+        for (@Nullable
+        MaterialSlot slot : rawOutputs) {
+            if (slot == null) {
+                continue;
+            }
+            ResolvedSlot resolved = resolveSlot(Side.output, slot);
+            if (resolved.presentation().layout().zone() != PlacementZone.primaryGrid) {
+                auxiliaryEntries.add(resolved);
+                outputAuxiliaryCount++;
+            } else {
+                primaryOutputs.add(resolved);
             }
         }
 
-        SideLayout inputLayout = sideLayout(inputSections(slotInputs, inputGridSpec));
-        SideLayout outputLayout = sideLayout(outputSections(slotOutputs, outputGridSpec));
+        SideLayout inputLayout = sideLayout(inputSections(primaryInputs, inputGridSpec));
+        SideLayout outputLayout = sideLayout(outputSections(primaryOutputs, outputGridSpec));
         boolean hasSlots = inputLayout.hasSlots() || outputLayout.hasSlots();
         boolean showArrow = inputLayout.hasSlots() && outputLayout.hasSlots();
         int arrowWidth = showArrow ? CirrusTextures.Icon.Middle.arrowRight.width() : 0;
@@ -78,12 +94,15 @@ public final class ExecutionRecipePreviewLayout {
         int slotRowWidth = inputLayout.width() + middleWidth + outputLayout.width();
         int slotRowHeight = hasSlots ? Math.max(Math.max(inputLayout.height(), outputLayout.height()), arrowHeight) : 0;
 
-        int meterCols = valueEntries.size() <= 1 ? 1 : 2;
-        int minValueStripW = valueEntries.isEmpty()
+        int auxCols = auxiliaryEntries.size() <= 1 ? 1 : 2;
+        int maxAuxMinWidth = 0;
+        for (ResolvedSlot aux : auxiliaryEntries) {
+            maxAuxMinWidth = Math.max(maxAuxMinWidth, aux.presentation().layout().minWidth());
+        }
+        int minAuxStripWidth = auxiliaryEntries.isEmpty()
                 ? 0
-                : meterCols * ValueTypeGaugeRenderer.databaseMeterMinWidth
-                        + (meterCols - 1) * ValueTypeGaugeRenderer.databaseMeterGap;
-        int totalWidth = Math.max(slotRowWidth, minValueStripW);
+                : auxCols * maxAuxMinWidth + (auxCols - 1) * auxiliaryItemGap;
+        int totalWidth = Math.max(slotRowWidth, minAuxStripWidth);
         int slotOffsetX = Math.max(0, (totalWidth - slotRowWidth) / 2);
 
         SideLayout shiftedInputs = inputLayout.offset(slotOffsetX, centeredOffset(slotRowHeight, inputLayout.height()));
@@ -91,39 +110,63 @@ public final class ExecutionRecipePreviewLayout {
         SideLayout shiftedOutputs = outputLayout
                 .offset(outputBaseX, centeredOffset(slotRowHeight, outputLayout.height()));
 
-        ArrayList<ValueEntryBox> valueBoxes = new ArrayList<>(valueEntries.size());
-        int valueDividerY = -1;
+        ArrayList<AuxiliaryBox> auxiliaryBoxes = new ArrayList<>(auxiliaryEntries.size());
+        int auxiliaryDividerY = -1;
         int totalHeight = slotRowHeight;
-        if (!valueEntries.isEmpty()) {
-            int meterTop = hasSlots ? slotRowHeight + valueSectionGap : 0;
+        if (!auxiliaryEntries.isEmpty()) {
+            int stripTop = hasSlots ? slotRowHeight + auxiliarySectionGap : 0;
             if (hasSlots) {
-                valueDividerY = slotRowHeight + valueSectionGap / 2;
+                auxiliaryDividerY = slotRowHeight + auxiliarySectionGap / 2;
             }
-            int gap = ValueTypeGaugeRenderer.databaseMeterGap;
-            int meterH = ValueTypeGaugeRenderer.databaseMeterHeight;
-            int cellW = meterCols == 1
+            int cellWidth = auxCols == 1
                     ? totalWidth
-                    : Math.max(ValueTypeGaugeRenderer.databaseMeterMinWidth, (totalWidth - gap) / 2);
-            for (int i = 0; i < valueEntries.size(); i++) {
-                int col = i % meterCols;
-                int row = i / meterCols;
-                boolean lastOdd = meterCols == 2 && i == valueEntries.size() - 1 && col == 0;
-                int w = lastOdd ? totalWidth : cellW;
-                int x = col * (cellW + gap);
-                int y = meterTop + row * (meterH + gap);
-                valueBoxes.add(new ValueEntryBox(valueEntries.get(i), x, y, w, meterH));
+                    : Math.max(maxAuxMinWidth, (totalWidth - auxiliaryItemGap) / 2);
+            int curY = stripTop;
+            int index = 0;
+            while (index < auxiliaryEntries.size()) {
+                int rowCount = Math.min(auxCols, auxiliaryEntries.size() - index);
+                int rowHeight = 0;
+                for (int c = 0; c < rowCount; c++) {
+                    rowHeight = Math.max(
+                        rowHeight,
+                        auxiliaryEntries.get(index + c).presentation().layout().preferredHeight()
+                    );
+                }
+                for (int c = 0; c < rowCount; c++) {
+                    ResolvedSlot aux = auxiliaryEntries.get(index + c);
+                    MaterialSlot auxSlot = aux.slot();
+                    if (auxSlot == null) {
+                        continue;
+                    }
+                    boolean spanFullRow = auxCols == 2 && rowCount == 1;
+                    int boxW = spanFullRow ? totalWidth : cellWidth;
+                    int boxX = c * (cellWidth + auxiliaryItemGap);
+                    auxiliaryBoxes.add(
+                        new AuxiliaryBox(
+                            auxSlot,
+                            aux.content(),
+                            aux.presentation(),
+                            aux.context(),
+                            boxX,
+                            curY,
+                            boxW,
+                            rowHeight
+                        )
+                    );
+                }
+                curY += rowHeight + auxiliaryItemGap;
+                index += rowCount;
             }
-            int rows = (int) Math.ceil(valueEntries.size() / (double) meterCols);
-            totalHeight = meterTop + rows * meterH + Math.max(0, rows - 1) * gap;
+            totalHeight = Math.max(slotRowHeight, curY - auxiliaryItemGap);
         }
 
         return new Layout(
             shiftedInputs.sections(),
             shiftedOutputs.sections(),
-            List.copyOf(valueBoxes),
-            inputValues,
-            outputValues,
-            valueDividerY,
+            List.copyOf(auxiliaryBoxes),
+            inputAuxiliaryCount,
+            outputAuxiliaryCount,
+            auxiliaryDividerY,
             showArrow,
             slotOffsetX + inputLayout.width() + arrowGapLeft,
             centeredOffset(slotRowHeight, arrowHeight),
@@ -137,26 +180,45 @@ public final class ExecutionRecipePreviewLayout {
             return RecipeContent.empty();
         }
         RecipeContent content = slot.content();
-        if (content != null && content.notEmpty()) {
+        if (content != null && content != RecipeContent.empty()) {
             return content;
         }
         return RecipeContent.empty();
     }
 
-    private static List<Section> inputSections(List<@Nullable MaterialSlot> slots, @Nullable GridSpec gridSpec) {
+    private static ResolvedSlot resolveSlot(Side side, @Nullable MaterialSlot slot) {
+        PresentationSide presentationSide = side == Side.input ? PresentationSide.input : PresentationSide.output;
+        boolean catalyst = side == Side.input && slot != null && slot.isCatalyst();
+        long amount = slot == null ? 0L : slot.amount();
+        double chance = slot == null ? 1.0d : slot.chance();
+        PresentationContext context = PresentationContext.preview(presentationSide, catalyst, amount, chance);
+        RecipeContent content = slotContent(slot);
+        ContentPresentation presentation;
+        if (content != RecipeContent.empty()) {
+            presentation = ContentPresentationRegistry.instance().resolve(content, context);
+        } else if (slot != null) {
+            PresentationGroup group = catalyst ? PresentationGroups.catalyst : slot.group();
+            presentation = ContentPresentation.standardSlot(group);
+        } else {
+            presentation = ContentPresentation.standardSlot(PresentationGroups.unknown);
+        }
+        return new ResolvedSlot(slot, content, presentation, context);
+    }
+
+    private static List<Section> inputSections(List<ResolvedSlot> slots, @Nullable GridSpec gridSpec) {
         if (slots.isEmpty()) {
             return List.of();
         }
         if (gridSpec != null && gridSpec.width() > 0 && gridSpec.height() > 0) {
             return List.of(fixedGridSection(Side.input, slots, gridSpec.width(), gridSpec.height()));
         }
-        if (slots.size() == 9) {
+        if (slots.size() == 9 && allUniformStandardGrid(slots)) {
             return List.of(fixedGridSection(Side.input, slots, 3, 3));
         }
         return groupedSections(Side.input, slots);
     }
 
-    private static List<Section> outputSections(List<MaterialSlot> slots, @Nullable GridSpec gridSpec) {
+    private static List<Section> outputSections(List<ResolvedSlot> slots, @Nullable GridSpec gridSpec) {
         if (slots.isEmpty()) {
             return List.of();
         }
@@ -166,9 +228,19 @@ public final class ExecutionRecipePreviewLayout {
         return groupedSections(Side.output, slots);
     }
 
+    private static boolean allUniformStandardGrid(List<ResolvedSlot> slots) {
+        for (ResolvedSlot resolved : slots) {
+            LayoutSpec spec = resolved.presentation().layout();
+            if (spec.preferredWidth() != slotSize || spec.preferredHeight() != slotSize || !spec.allowGridMerge()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private static Section fixedGridSection(
         Side side,
-        List<? extends @Nullable MaterialSlot> slots,
+        List<ResolvedSlot> slots,
         int gridCols,
         int gridRows
     ) {
@@ -176,46 +248,83 @@ public final class ExecutionRecipePreviewLayout {
         int rows = Math.max(1, gridRows);
         int capacity = Math.max(cols * rows, slots.size());
         int actualRows = Math.max(rows, (capacity + cols - 1) / cols);
+
+        int cellWidth = slotSize;
+        int cellHeight = slotSize;
+        int innerPadding = LayoutSpec.defaultSlotInnerPadding;
+        PresentationGroup sectionGroup = PresentationGroups.item;
+        boolean foundGroup = false;
+        for (ResolvedSlot resolved : slots) {
+            LayoutSpec spec = resolved.presentation().layout();
+            cellWidth = Math.max(cellWidth, spec.preferredWidth());
+            cellHeight = Math.max(cellHeight, spec.preferredHeight());
+            if (!foundGroup && resolved.slot() != null) {
+                sectionGroup = resolved.presentation().group();
+                innerPadding = spec.innerPadding();
+                foundGroup = true;
+            }
+        }
+
         ArrayList<SlotEntry> entries = new ArrayList<>(slots.size());
         for (int index = 0; index < slots.size(); index++) {
-            entries.add(new SlotEntry(slots.get(index), (index % cols) * slotStep, (index / cols) * slotStep));
+            ResolvedSlot resolved = slots.get(index);
+            entries.add(
+                new SlotEntry(
+                    resolved.slot(),
+                    resolved.presentation(),
+                    resolved.context(),
+                    (index % cols) * cellWidth,
+                    (index / cols) * cellHeight,
+                    cellWidth,
+                    cellHeight
+                )
+            );
         }
         return new Section(
             side,
-            MaterialCategories.item,
+            sectionGroup,
             false,
             0,
             0,
-            cols * slotStep,
-            actualRows * slotStep,
+            cols * cellWidth,
+            actualRows * cellHeight,
+            cellWidth,
+            cellHeight,
+            innerPadding,
             CirrusSlotGroupRenderer.rectCells(cols, actualRows),
             List.copyOf(entries)
         );
     }
 
-    private static List<Section> groupedSections(Side side, List<? extends @Nullable MaterialSlot> slots) {
-        LinkedHashMap<SectionKey, ArrayList<MaterialSlot>> grouped = new LinkedHashMap<>();
-        for (@Nullable
-        MaterialSlot slot : slots) {
-            if (slot == null) {
+    private static List<Section> groupedSections(Side side, List<ResolvedSlot> slots) {
+        LinkedHashMap<SectionKey, ArrayList<ResolvedSlot>> grouped = new LinkedHashMap<>();
+        int standaloneCounter = 0;
+        for (ResolvedSlot resolved : slots) {
+            if (resolved.slot() == null) {
                 continue;
             }
-            SectionKey key = SectionKey.of(side, slot);
-            grouped.computeIfAbsent(key, ignored -> new ArrayList<>()).add(slot);
+            LayoutSpec spec = resolved.presentation().layout();
+            int standaloneId = spec.allowGridMerge() ? -1 : standaloneCounter++;
+            SectionKey key = SectionKey.of(side, resolved, standaloneId);
+            grouped.computeIfAbsent(key, ignored -> new ArrayList<>()).add(resolved);
         }
         ArrayList<Section> sections = new ArrayList<>(grouped.size());
-        for (Map.Entry<SectionKey, ArrayList<MaterialSlot>> entry : grouped.entrySet()) {
+        for (Map.Entry<SectionKey, ArrayList<ResolvedSlot>> entry : grouped.entrySet()) {
             SectionKey key = entry.getKey();
             sections.add(
                 gridSection(
                     key.side(),
-                    key.category(),
+                    key.group(),
                     key.catalyst(),
+                    key.cellWidth(),
+                    key.cellHeight(),
+                    key.innerPadding(),
                     entry.getValue(),
                     columnsFor(key.side(), entry.getValue().size())
                 )
             );
         }
+        sections.sort(Comparator.comparingInt(section -> section.group().sortOrder()));
         return List.copyOf(sections);
     }
 
@@ -238,28 +347,43 @@ public final class ExecutionRecipePreviewLayout {
 
     private static Section gridSection(
         Side side,
-        MaterialCategory category,
+        PresentationGroup group,
         boolean catalyst,
-        List<MaterialSlot> slots,
+        int cellWidth,
+        int cellHeight,
+        int innerPadding,
+        List<ResolvedSlot> slots,
         int columns
     ) {
         int safeColumns = Math.max(1, columns);
         ArrayList<SlotEntry> entries = new ArrayList<>(slots.size());
         for (int index = 0; index < slots.size(); index++) {
+            ResolvedSlot resolved = slots.get(index);
             entries.add(
-                new SlotEntry(slots.get(index), (index % safeColumns) * slotStep, (index / safeColumns) * slotStep)
+                new SlotEntry(
+                    resolved.slot(),
+                    resolved.presentation(),
+                    resolved.context(),
+                    (index % safeColumns) * cellWidth,
+                    (index / safeColumns) * cellHeight,
+                    cellWidth,
+                    cellHeight
+                )
             );
         }
         int rows = (int) Math.ceil((double) slots.size() / (double) safeColumns);
         return new Section(
             side,
-            category,
+            group,
             catalyst,
             0,
             0,
-            safeColumns * slotStep,
-            rows * slotStep,
-            cellsForSlots(entries),
+            safeColumns * cellWidth,
+            rows * cellHeight,
+            cellWidth,
+            cellHeight,
+            innerPadding,
+            cellsForSlots(entries, cellWidth, cellHeight),
             List.copyOf(entries)
         );
     }
@@ -267,6 +391,13 @@ public final class ExecutionRecipePreviewLayout {
     private static int centeredOffset(int container, int content) {
         return Math.max(0, (container - content) / 2);
     }
+
+    private record ResolvedSlot(
+        @Nullable MaterialSlot slot,
+        RecipeContent content,
+        ContentPresentation presentation,
+        PresentationContext context
+    ) {}
 
     private record SideLayout(List<Section> sections, int width, int height) {
         private boolean hasSlots() {
@@ -306,21 +437,42 @@ public final class ExecutionRecipePreviewLayout {
         input, output
     }
 
-    private record SectionKey(Side side, MaterialCategory category, boolean catalyst) {
-        private static SectionKey of(Side side, MaterialSlot slot) {
-            boolean catalyst = side == Side.input && slot.isCatalyst();
-            return new SectionKey(side, catalyst ? MaterialCategories.catalyst : slot.category(), catalyst);
+    private record SectionKey(
+        Side side,
+        PresentationGroup group,
+        boolean catalyst,
+        int cellWidth,
+        int cellHeight,
+        int innerPadding,
+        int standaloneId
+    ) {
+        private static SectionKey of(Side side, ResolvedSlot resolved, int standaloneId) {
+            boolean catalyst = side == Side.input && resolved.slot() != null && resolved.slot().isCatalyst();
+            PresentationGroup group = catalyst ? PresentationGroups.catalyst : resolved.presentation().group();
+            LayoutSpec spec = resolved.presentation().layout();
+            return new SectionKey(
+                side,
+                group,
+                catalyst,
+                spec.preferredWidth(),
+                spec.preferredHeight(),
+                spec.innerPadding(),
+                standaloneId
+            );
         }
     }
 
     public record Section(
         Side side,
-        MaterialCategory category,
+        PresentationGroup group,
         boolean catalyst,
         int x,
         int y,
         int width,
         int height,
+        int cellWidth,
+        int cellHeight,
+        int innerPadding,
         List<CirrusSlotGroupRenderer.Cell> cells,
         List<SlotEntry> entries
     ) {
@@ -335,33 +487,63 @@ public final class ExecutionRecipePreviewLayout {
             }
             ArrayList<SlotEntry> out = new ArrayList<>(entries.size());
             for (SlotEntry entry : entries) {
-                out.add(new SlotEntry(entry.slot(), entry.x() + x, entry.y() + y));
+                out.add(
+                    new SlotEntry(
+                        entry.slot(),
+                        entry.presentation(),
+                        entry.context(),
+                        entry.x() + x,
+                        entry.y() + y,
+                        entry.width(),
+                        entry.height()
+                    )
+                );
             }
             return new Section(
                 side,
-                category,
+                group,
                 catalyst,
                 this.x + x,
                 this.y + y,
                 width,
                 height,
+                cellWidth,
+                cellHeight,
+                innerPadding,
                 cells,
                 List.copyOf(out)
             );
         }
     }
 
-    public record SlotEntry(@Nullable MaterialSlot slot, int x, int y) {}
+    public record SlotEntry(
+        @Nullable MaterialSlot slot,
+        ContentPresentation presentation,
+        PresentationContext context,
+        int x,
+        int y,
+        int width,
+        int height
+    ) {}
 
-    public record ValueEntryBox(ValueTypeGaugeRenderer.ValueEntry entry, int x, int y, int width, int height) {}
+    public record AuxiliaryBox(
+        MaterialSlot slot,
+        RecipeContent content,
+        ContentPresentation presentation,
+        PresentationContext context,
+        int x,
+        int y,
+        int width,
+        int height
+    ) {}
 
     public record Layout(
         List<Section> inputSections,
         List<Section> outputSections,
-        List<ValueEntryBox> valueEntries,
-        int inputValueCount,
-        int outputValueCount,
-        int valueDividerY,
+        List<AuxiliaryBox> auxiliaryEntries,
+        int inputAuxiliaryCount,
+        int outputAuxiliaryCount,
+        int auxiliaryDividerY,
         boolean showArrow,
         int arrowX,
         int arrowY,
@@ -369,7 +551,7 @@ public final class ExecutionRecipePreviewLayout {
         int height
     ) {
         public Layout {
-            valueEntries = valueEntries == null ? List.of() : List.copyOf(valueEntries);
+            auxiliaryEntries = auxiliaryEntries == null ? List.of() : List.copyOf(auxiliaryEntries);
         }
 
         public List<SlotEntry> inputs() {
@@ -381,15 +563,15 @@ public final class ExecutionRecipePreviewLayout {
         }
 
         public int inputSlotCount() {
-            return inputSections.stream().mapToInt(section -> section.entries().size()).sum() + inputValueCount;
+            return inputSections.stream().mapToInt(section -> section.entries().size()).sum() + inputAuxiliaryCount;
         }
 
         public int outputSlotCount() {
-            return outputSections.stream().mapToInt(section -> section.entries().size()).sum() + outputValueCount;
+            return outputSections.stream().mapToInt(section -> section.entries().size()).sum() + outputAuxiliaryCount;
         }
 
-        public int valueCount() {
-            return valueEntries.size();
+        public int auxiliaryCount() {
+            return auxiliaryEntries.size();
         }
 
         public int sectionCount() {
@@ -399,17 +581,41 @@ public final class ExecutionRecipePreviewLayout {
         public boolean hasTypedSections() {
             return sectionCount() > 2
                     || inputSections.stream().anyMatch(Section::catalyst)
-                    || outputSections.stream().map(Section::category).distinct().count() > 1;
+                    || outputSections.stream().map(Section::group).distinct().count() > 1;
         }
 
         public boolean hasSlots() {
-            return inputSlotCount() > 0 || outputSlotCount() > 0 || !valueEntries.isEmpty();
+            return inputSlotCount() > 0 || outputSlotCount() > 0 || !auxiliaryEntries.isEmpty();
         }
 
-        public @Nullable ValueEntryBox valueAt(double x, double y) {
-            for (ValueEntryBox box : valueEntries) {
+        public @Nullable AuxiliaryBox auxiliaryAt(double x, double y) {
+            for (AuxiliaryBox box : auxiliaryEntries) {
                 if (x >= box.x() && x < box.x() + box.width() && y >= box.y() && y < box.y() + box.height()) {
                     return box;
+                }
+            }
+            return null;
+        }
+
+        public @Nullable SlotEntry slotAt(double x, double y) {
+            for (Section section : inputSections) {
+                for (SlotEntry entry : section.entries()) {
+                    if (x >= entry.x()
+                            && x < entry.x() + entry.width()
+                            && y >= entry.y()
+                            && y < entry.y() + entry.height()) {
+                        return entry;
+                    }
+                }
+            }
+            for (Section section : outputSections) {
+                for (SlotEntry entry : section.entries()) {
+                    if (x >= entry.x()
+                            && x < entry.x() + entry.width()
+                            && y >= entry.y()
+                            && y < entry.y() + entry.height()) {
+                        return entry;
+                    }
                 }
             }
             return null;
@@ -425,14 +631,22 @@ public final class ExecutionRecipePreviewLayout {
     }
 
     public static List<CirrusSlotGroupRenderer.Cell> cellsForSlots(List<SlotEntry> entries) {
+        return cellsForSlots(entries, slotStep, slotStep);
+    }
+
+    public static List<CirrusSlotGroupRenderer.Cell> cellsForSlots(
+        List<SlotEntry> entries,
+        int cellWidth,
+        int cellHeight
+    ) {
         if (entries == null || entries.isEmpty()) {
             return List.of();
         }
+        int safeW = Math.max(1, cellWidth);
+        int safeH = Math.max(1, cellHeight);
         ArrayList<CirrusSlotGroupRenderer.Cell> cells = new ArrayList<>(entries.size());
         for (SlotEntry entry : entries) {
-            cells.add(
-                new CirrusSlotGroupRenderer.Cell(Math.max(0, entry.x() / slotStep), Math.max(0, entry.y() / slotStep))
-            );
+            cells.add(new CirrusSlotGroupRenderer.Cell(Math.max(0, entry.x() / safeW), Math.max(0, entry.y() / safeH)));
         }
         return List.copyOf(cells);
     }

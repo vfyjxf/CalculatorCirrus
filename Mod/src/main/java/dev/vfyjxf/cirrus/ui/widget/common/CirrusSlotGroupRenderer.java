@@ -112,7 +112,18 @@ public final class CirrusSlotGroupRenderer {
     }
 
     public static void renderCells(SceneCanvas canvas, int x, int y, int slotSize, Collection<Cell> cells) {
-        renderCells(canvas, x, y, slotSize, cells, defaultBorderColor);
+        renderCells(canvas, x, y, slotSize, slotSize, cells, defaultBorderColor);
+    }
+
+    public static void renderCells(
+        SceneCanvas canvas,
+        int x,
+        int y,
+        int cellWidth,
+        int cellHeight,
+        Collection<Cell> cells
+    ) {
+        renderCells(canvas, x, y, cellWidth, cellHeight, cells, defaultBorderColor);
     }
 
     public static void renderCells(
@@ -123,7 +134,28 @@ public final class CirrusSlotGroupRenderer {
         int slotSize,
         Collection<Cell> cells
     ) {
-        renderCells(canvas, CirrusUiTheme.textures(widget).slotBase(), x, y, slotSize, cells, borderColorFor(widget));
+        renderCells(canvas, widget, x, y, slotSize, slotSize, cells);
+    }
+
+    public static void renderCells(
+        SceneCanvas canvas,
+        @Nullable Widget widget,
+        int x,
+        int y,
+        int cellWidth,
+        int cellHeight,
+        Collection<Cell> cells
+    ) {
+        renderCells(
+            canvas,
+            CirrusUiTheme.textures(widget).slotBase(),
+            x,
+            y,
+            cellWidth,
+            cellHeight,
+            cells,
+            borderColorFor(widget)
+        );
     }
 
     public static void renderRowMajorCells(SceneCanvas canvas, int x, int y, int slotSize, int count, int columns) {
@@ -230,7 +262,19 @@ public final class CirrusSlotGroupRenderer {
         Collection<Cell> cells,
         int borderColor
     ) {
-        renderCells(canvas, CirrusTextures.Background.Slot.base, x, y, slotSize, cells, borderColor);
+        renderCells(canvas, x, y, slotSize, slotSize, cells, borderColor);
+    }
+
+    public static void renderCells(
+        SceneCanvas canvas,
+        int x,
+        int y,
+        int cellWidth,
+        int cellHeight,
+        Collection<Cell> cells,
+        int borderColor
+    ) {
+        renderCells(canvas, CirrusTextures.Background.Slot.base, x, y, cellWidth, cellHeight, cells, borderColor);
     }
 
     private static void renderCells(
@@ -238,33 +282,41 @@ public final class CirrusSlotGroupRenderer {
         VisualTexture slotTexture,
         int x,
         int y,
-        int slotSize,
+        int cellWidth,
+        int cellHeight,
         Collection<Cell> cells,
         int borderColor
     ) {
-        if (slotSize <= 0 || cells.isEmpty()) {
+        if (cellWidth <= 0 || cellHeight <= 0 || cells.isEmpty()) {
             return;
         }
         Set<Cell> uniqueCells = new LinkedHashSet<>(cells);
         for (Cell cell : uniqueCells) {
-            canvas.texture(slotTexture, x + cell.column() * slotSize, y + cell.row() * slotSize, slotSize, slotSize);
+            canvas.texture(
+                slotTexture,
+                x + cell.column() * cellWidth,
+                y + cell.row() * cellHeight,
+                cellWidth,
+                cellHeight
+            );
         }
-        renderInsetOuterBorders(canvas, x, y, slotSize, uniqueCells, borderColor);
+        renderInsetOuterBorders(canvas, x, y, cellWidth, cellHeight, uniqueCells, borderColor);
     }
 
     private static void renderInsetOuterBorders(
         SceneCanvas canvas,
         int originX,
         int originY,
-        int slotSize,
+        int cellWidth,
+        int cellHeight,
         Set<Cell> uniqueCells,
         int borderColor
     ) {
         for (Cell cell : uniqueCells) {
             int col = cell.column();
             int row = cell.row();
-            int cx = originX + col * slotSize;
-            int cy = originY + row * slotSize;
+            int cx = originX + col * cellWidth;
+            int cy = originY + row * cellHeight;
             boolean north = !uniqueCells.contains(new Cell(col, row - 1));
             boolean east = !uniqueCells.contains(new Cell(col + 1, row));
             boolean south = !uniqueCells.contains(new Cell(col, row + 1));
@@ -273,22 +325,22 @@ public final class CirrusSlotGroupRenderer {
                 canvas.fill(
                     cx - (west ? borderWidth : 0),
                     cy - borderWidth,
-                    slotSize + (west ? borderWidth : 0),
+                    cellWidth + (west ? borderWidth : 0),
                     borderWidth,
                     borderColor
                 );
             }
             if (west) {
-                canvas.fill(cx - borderWidth, cy, borderWidth, slotSize, borderColor);
+                canvas.fill(cx - borderWidth, cy, borderWidth, cellHeight, borderColor);
             }
             if (east) {
-                canvas.fill(cx + slotSize - borderWidth, cy, borderWidth, slotSize, borderColor);
+                canvas.fill(cx + cellWidth - borderWidth, cy, borderWidth, cellHeight, borderColor);
             }
             if (south) {
                 canvas.fill(
                     cx - (west ? borderWidth : 0),
-                    cy + slotSize - borderWidth,
-                    slotSize + (west ? borderWidth : 0),
+                    cy + cellHeight - borderWidth,
+                    cellWidth + (west ? borderWidth : 0),
                     borderWidth,
                     borderColor
                 );
@@ -348,11 +400,19 @@ public final class CirrusSlotGroupRenderer {
     }
 
     public static List<BorderSegment> borderSegments(Collection<Cell> cells, int slotSize) {
-        return outerBorderSegments(cells, slotSize);
+        return outerBorderSegments(cells, slotSize, slotSize);
+    }
+
+    public static List<BorderSegment> borderSegments(Collection<Cell> cells, int cellWidth, int cellHeight) {
+        return outerBorderSegments(cells, cellWidth, cellHeight);
     }
 
     public static List<BorderSegment> outerBorderSegments(Collection<Cell> cells, int slotSize) {
-        if (slotSize <= 0 || cells.isEmpty()) {
+        return outerBorderSegments(cells, slotSize, slotSize);
+    }
+
+    public static List<BorderSegment> outerBorderSegments(Collection<Cell> cells, int cellWidth, int cellHeight) {
+        if (cellWidth <= 0 || cellHeight <= 0 || cells.isEmpty()) {
             return List.of();
         }
         Set<Cell> uniqueCells = new LinkedHashSet<>(cells);
@@ -360,22 +420,22 @@ public final class CirrusSlotGroupRenderer {
         for (Cell cell : uniqueCells) {
             int column = cell.column();
             int row = cell.row();
-            int x = column * slotSize;
-            int y = row * slotSize;
+            int x = column * cellWidth;
+            int y = row * cellHeight;
             if (!uniqueCells.contains(new Cell(column, row - 1))) {
-                segments.add(new BorderSegment(x, y - borderWidth, slotSize, borderWidth));
+                segments.add(new BorderSegment(x, y - borderWidth, cellWidth, borderWidth));
             }
             if (!uniqueCells.contains(new Cell(column + 1, row))) {
-                segments.add(new BorderSegment(x + slotSize, y, borderWidth, slotSize));
+                segments.add(new BorderSegment(x + cellWidth, y, borderWidth, cellHeight));
             }
             if (!uniqueCells.contains(new Cell(column, row + 1))) {
-                segments.add(new BorderSegment(x, y + slotSize, slotSize, borderWidth));
+                segments.add(new BorderSegment(x, y + cellHeight, cellWidth, borderWidth));
             }
             if (!uniqueCells.contains(new Cell(column - 1, row))) {
-                segments.add(new BorderSegment(x - borderWidth, y, borderWidth, slotSize));
+                segments.add(new BorderSegment(x - borderWidth, y, borderWidth, cellHeight));
             }
         }
-        addCornerSegments(segments, uniqueCells, slotSize);
+        addCornerSegments(segments, uniqueCells, cellWidth, cellHeight);
         return mergeBorderSegments(segments);
     }
 
@@ -410,12 +470,17 @@ public final class CirrusSlotGroupRenderer {
         canvas.fill(x + width - borderWidth, y, borderWidth, height, borderColor);
     }
 
-    private static void addCornerSegments(List<BorderSegment> segments, Set<Cell> uniqueCells, int slotSize) {
+    private static void addCornerSegments(
+        List<BorderSegment> segments,
+        Set<Cell> uniqueCells,
+        int cellWidth,
+        int cellHeight
+    ) {
         for (Cell cell : uniqueCells) {
             int column = cell.column();
             int row = cell.row();
-            int x = column * slotSize;
-            int y = row * slotSize;
+            int x = column * cellWidth;
+            int y = row * cellHeight;
             boolean north = !uniqueCells.contains(new Cell(column, row - 1));
             boolean east = !uniqueCells.contains(new Cell(column + 1, row));
             boolean south = !uniqueCells.contains(new Cell(column, row + 1));
@@ -424,13 +489,13 @@ public final class CirrusSlotGroupRenderer {
                 segments.add(new BorderSegment(x - borderWidth, y - borderWidth, borderWidth, borderWidth));
             }
             if (north && east) {
-                segments.add(new BorderSegment(x + slotSize, y - borderWidth, borderWidth, borderWidth));
+                segments.add(new BorderSegment(x + cellWidth, y - borderWidth, borderWidth, borderWidth));
             }
             if (south && west) {
-                segments.add(new BorderSegment(x - borderWidth, y + slotSize, borderWidth, borderWidth));
+                segments.add(new BorderSegment(x - borderWidth, y + cellHeight, borderWidth, borderWidth));
             }
             if (south && east) {
-                segments.add(new BorderSegment(x + slotSize, y + slotSize, borderWidth, borderWidth));
+                segments.add(new BorderSegment(x + cellWidth, y + cellHeight, borderWidth, borderWidth));
             }
         }
     }

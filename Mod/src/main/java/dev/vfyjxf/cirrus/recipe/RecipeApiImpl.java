@@ -4,7 +4,6 @@ import dev.vfyjxf.cirrus.api.recipe.RecipeApi;
 import dev.vfyjxf.cirrus.api.recipe.content.constraint.RecipeConstraint;
 import dev.vfyjxf.cirrus.api.recipe.content.resolver.IngredientResolver;
 import dev.vfyjxf.cirrus.api.recipe.content.resolver.IngredientResolverType;
-import dev.vfyjxf.cirrus.api.recipe.filter.RecipeFilter;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionPlugin;
 import dev.vfyjxf.cirrus.api.recipe.projection.context.ProjectionContextOption;
@@ -177,7 +176,6 @@ public class RecipeApiImpl implements RecipeApi {
     private final ImmutableMap<Namespace, ImmutableSet<MachineEntry>> handlerEntries;
     private final ImmutableMap<Namespace, ImmutableSet<RecipeType<?>>> jeiRecipeTypes;
     private final ImmutableMap<IngredientResolverType<?>, ImmutableSet<IngredientResolver<?>>> ingredientResolvers;
-    private final ImmutableMap<RecipeApiRegistryBuilder.FilterEntryType, ImmutableSet<RecipeFilter<?>>> recipeFilters;
     private final ImmutableMap<Namespace, ImmutableSet<RecipeSystem<?>>> recipeSystemTags;
     private final ImmutableMap<Namespace, ImmutableSet<Namespace>> tagsByRecipeSystem;
     private final ImmutableListMultimap<net.minecraft.world.item.crafting.RecipeType<?>, VanillaRecipeSystem<?>> vanillaRecipeSystemsByType;
@@ -198,9 +196,6 @@ public class RecipeApiImpl implements RecipeApi {
             Collectors2.toImmutableMap(Map.Entry::getKey, entry -> Sets.immutable.withAll(entry.getValue()))
         );
         this.ingredientResolvers = builder.ingredientResolvers.entrySet().stream().collect(
-            Collectors2.toImmutableMap(Map.Entry::getKey, entry -> Sets.immutable.withAll(entry.getValue()))
-        );
-        this.recipeFilters = builder.recipeFilters.entrySet().stream().collect(
             Collectors2.toImmutableMap(Map.Entry::getKey, entry -> Sets.immutable.withAll(entry.getValue()))
         );
         this.projectionPlugins = Maps.immutable.ofMap(builder.projectionPlugins);
@@ -252,7 +247,6 @@ public class RecipeApiImpl implements RecipeApi {
         this.handlerEntries = base.handlerEntries;
         this.jeiRecipeTypes = jeiRecipeTypes;
         this.ingredientResolvers = base.ingredientResolvers;
-        this.recipeFilters = base.recipeFilters;
         this.projectionPlugins = base.projectionPlugins;
         this.projectionContextOptions = base.projectionContextOptions;
         this.recipeSystemTags = recipeSystemTags;
@@ -554,14 +548,6 @@ public class RecipeApiImpl implements RecipeApi {
             }
         }
         return null;
-    }
-
-    @SuppressWarnings("unchecked")
-    @Override
-    public <R> RichIterable<? extends RecipeFilter<R>> getFilter(Namespace id, RecipeSystem<R> system) {
-        var filterType = new RecipeApiRegistryBuilder.FilterEntryType(id, system.systemId());
-        ImmutableSet<? extends RecipeFilter<?>> filters = recipeFilters.get(filterType);
-        return filters == null ? Sets.immutable.empty() : (RichIterable<? extends RecipeFilter<R>>) filters;
     }
 
     @Override

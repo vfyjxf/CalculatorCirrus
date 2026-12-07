@@ -2,6 +2,11 @@ package dev.vfyjxf.cirrus.ui.widget.calculator.calc;
 
 import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
 import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentation;
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentationRegistry;
+import dev.vfyjxf.cirrus.api.content.ui.DisplaySurface;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationSide;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
@@ -20,7 +25,6 @@ import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiSlotAmount;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiTooltipProvider;
-import dev.vfyjxf.cirrus.ui.workbench.value.ValueTypeGaugeRenderer;
 import dev.vfyjxf.cirrus.util.NumberUtils;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
@@ -258,78 +262,71 @@ public class RecipeContentSlotWidget extends Widget implements OreUiTooltipProvi
         if (slotBackground) {
             canvas.texture(CirrusUiTheme.textures(this).slotBase(), 0, 0, width(), height());
         }
-        if (content.isEmpty()) {
+        if (content == RecipeContent.empty()) {
             return;
         }
-        if (content instanceof ValueContent<?> val) {
-            ValueTypeGaugeRenderer.drawMiniEmblem(
-                canvas,
-                val.type().typeId().toString(),
-                slotBorder,
-                slotBorder,
-                contentSize,
-                CirrusUiTheme.palette(this),
-                CirrusUiTheme.mode(this),
-                1.0f
-            );
-            if (decorated && val.amount() > 0L) {
-                OreUiSlotAmount.drawInSlot(canvas, 0, 0, width(), val.amount(), CirrusUiTheme.palette(this));
+        PresentationContext ctx = PresentationContext.of(
+            DisplaySurface.slotList,
+            PresentationSide.neutral,
+            false,
+            content.amount(),
+            content.chance()
+        );
+        ContentPresentation presentation = ContentPresentationRegistry.instance().resolve(content, ctx);
+        ContentPresentation.SurfaceRenderer surfaceRenderer = presentation.surfaceRenderer();
+        if (surfaceRenderer != null) {
+            surfaceRenderer.render(canvas, content, 0, 0, width(), height(), ctx, hovered(), partialTicks);
+            if (presentation.hasOverlays()) {
+                ContentRenderBatch.render(
+                    canvas,
+                    partialTicks,
+                    batch -> presentation.submitOverlays(
+                        batch,
+                        content,
+                        slotBorder,
+                        slotBorder,
+                        contentSize,
+                        contentSize,
+                        ctx,
+                        hovered()
+                    )
+                );
+            }
+            if (decorated && !presentation.managesAmountOverlay() && content.amount() > 0L) {
+                OreUiSlotAmount.drawInSlot(canvas, 0, 0, width(), content.amount(), CirrusUiTheme.palette(this));
             }
             renderHoverHighlight(canvas);
             return;
         }
-        int count = renderer().visualCount(content);
-        if (count <= 0) {
-            renderHoverHighlight(canvas);
-            return;
-        }
-        int visualIndex = currentVisualIndex(count);
-        if (content instanceof ToolUsageContent) {
-            ContentRenderBatch.render(
-                canvas,
-                partialTicks,
-                batch -> batch.submitRecipeContent(
-                    content,
-                    visualIndex,
-                    slotBorder,
-                    slotBorder,
-                    contentSize,
-                    contentSize,
-                    RenderOptions.decorated
-                )
-            );
-            renderHoverHighlight(canvas);
-            return;
-        }
-        if (decorated && content.amount() <= 1L) {
-            ContentRenderBatch.render(
-                canvas,
-                partialTicks,
-                batch -> batch.submitRecipeContent(
-                    content,
-                    visualIndex,
-                    slotBorder,
-                    slotBorder,
-                    contentSize,
-                    contentSize,
-                    RenderOptions.decorated
-                )
-            );
-        } else {
-            ContentRenderBatch.render(
-                canvas,
-                partialTicks,
-                batch -> batch.submitRecipeContent(
-                    content,
-                    visualIndex,
-                    slotBorder,
-                    slotBorder,
-                    contentSize,
-                    contentSize,
-                    RenderOptions.baseOnly
-                )
-            );
-            if (decorated && content.amount() > 1L) {
+        int count = visualCount();
+        int visualIndex = count > 0 ? currentVisualIndex(count) : 0;
+        if (count > 0 || presentation.hasOverlays()) {
+            ContentRenderBatch.render(canvas, partialTicks, batch -> {
+                if (count > 0) {
+                    batch.submitRecipeContent(
+                        content,
+                        visualIndex,
+                        slotBorder,
+                        slotBorder,
+                        contentSize,
+                        contentSize,
+                        RenderOptions.baseOnly
+                    );
+                }
+                if (presentation.hasOverlays()) {
+                    presentation.submitOverlays(
+                        batch,
+                        content,
+                        slotBorder,
+                        slotBorder,
+                        contentSize,
+                        contentSize,
+                        ctx,
+                        hovered()
+                    );
+                }
+            });
+            if (decorated && !presentation.managesAmountOverlay() && content.amount() > 1L) {
                 OreUiSlotAmount.drawInSlot(canvas, 0, 0, width(), content.amount(), CirrusUiTheme.palette(this));
             }
         }
@@ -351,32 +348,43 @@ public class RecipeContentSlotWidget extends Widget implements OreUiTooltipProvi
     }
 
     private void updateTooltip() {
-        if (content.isEmpty()) {
+        if (content == RecipeContent.empty()) {
             setTooltip(Tooltip.create());
             return;
         }
-        RecipeContentRenderer<RecipeContent> renderer = renderer();
-        int count = renderer.visualCount(content);
-        if (count <= 0) {
-            setTooltip(Tooltip.create());
-            return;
-        }
-        int visualIndex = currentVisualIndex(count);
-        TooltipContext context;
-        try {
-            context = TooltipContext.create();
-        } catch (NullPointerException ignored) {
-            setTooltip(Tooltip.create());
-            lastVisualIndex = visualIndex;
-            return;
-        }
-        Tooltip tooltip = renderer.tooltip(content, visualIndex, context);
+        int count = visualCount();
+        int visualIndex = count > 0 ? currentVisualIndex(count) : 0;
+        PresentationContext ctx = PresentationContext.of(
+            DisplaySurface.slotList,
+            PresentationSide.neutral,
+            false,
+            content.amount(),
+            content.chance()
+        );
+        ContentPresentation presentation = ContentPresentationRegistry.instance().resolve(content, ctx);
+        Tooltip tooltip = presentation.resolveTooltip(content, ctx, () -> {
+            if (count <= 0) {
+                return null;
+            }
+            try {
+                return renderer().tooltip(content, visualIndex, TooltipContext.create());
+            } catch (RuntimeException ignored) {
+                return null;
+            }
+        });
         setTooltip(tooltip == null ? Tooltip.create() : tooltip);
         lastVisualIndex = visualIndex;
     }
 
     private int visualCount() {
-        return content.isEmpty() ? 0 : renderer().visualCount(content);
+        if (content.isEmpty()) {
+            return 0;
+        }
+        try {
+            return renderer().visualCount(content);
+        } catch (RuntimeException ignored) {
+            return 0;
+        }
     }
 
     private int currentVisualIndex(int visualCount) {

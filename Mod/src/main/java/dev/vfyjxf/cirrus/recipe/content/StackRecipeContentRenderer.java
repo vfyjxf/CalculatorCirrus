@@ -2,6 +2,9 @@ package dev.vfyjxf.cirrus.recipe.content;
 
 import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
 import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentation;
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentationRegistry;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.content.StackContent;
@@ -48,6 +51,11 @@ public final class StackRecipeContentRenderer implements RecipeContentRenderer<S
     public @Nullable TooltipStack<?> tooltipStack(StackContent<?, ?> content, int visualIndex) {
         return RecipeContentRenderSupport
                 .tooltipStackForStack(RecipeContentRenderSupport.stackForTooltipDisplay(content, content.content()));
+    }
+
+    @Override
+    public ContentPresentation resolvePresentation(StackContent<?, ?> content, PresentationContext context) {
+        return ContentPresentationRegistry.instance().resolve(content, context);
     }
 
     @Override

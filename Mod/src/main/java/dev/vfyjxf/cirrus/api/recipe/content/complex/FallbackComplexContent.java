@@ -52,6 +52,10 @@ public class FallbackComplexContent implements ComplexContent {
         this.chance = chance;
     }
 
+    public ICustomIngredient ingredient() {
+        return ingredient;
+    }
+
     private static boolean overridesEquals(Class<?> cls) {
         return overridesEqualsCache.computeIfAbsent(cls, c -> {
             try {

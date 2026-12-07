@@ -1,11 +1,13 @@
 package dev.vfyjxf.cirrus;
 
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentationRegistry;
 import dev.vfyjxf.cirrus.api.plugin.CirrusPlugin;
 import dev.vfyjxf.cirrus.api.plugin.ClientCirrusPlugin;
 import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
 import dev.vfyjxf.cirrus.content.ClientContentApiImpl;
 import dev.vfyjxf.cirrus.content.ClientContentRegistryBuilder;
 import dev.vfyjxf.cirrus.content.ContentApiImpl;
+import dev.vfyjxf.cirrus.content.ui.ContentPresentationRegistryBuilder;
 import dev.vfyjxf.cirrus.event.EventListeners;
 import dev.vfyjxf.cirrus.internal.integration.jei.JeiFallbackRecipeSystemPlugin;
 import dev.vfyjxf.cirrus.internal.integration.jei.JeiIntegration;
@@ -142,6 +144,14 @@ public final class CirrusClient extends Cirrus {
         );
         var contentApi = new ClientContentApiImpl(contentRegistry);
         ContentApiImpl.attach(contentApi);
+        var presentationRegistry = new ContentPresentationRegistryBuilder();
+        clientPlugins.dispatchLogged(
+            plugin -> plugin.registerContentPresentation(presentationRegistry),
+            "Registering Content Presentations",
+            logger,
+            tracker.phase("Registering Content Presentations")
+        );
+        ContentPresentationRegistry.attach(presentationRegistry.build());
     }
 
     @Override

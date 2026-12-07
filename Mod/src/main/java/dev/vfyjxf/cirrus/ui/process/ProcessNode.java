@@ -1,5 +1,13 @@
 package dev.vfyjxf.cirrus.ui.process;
 
+import dev.vfyjxf.cirrus.api.content.type.ContentType;
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentation;
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentationRegistry;
+import dev.vfyjxf.cirrus.api.content.ui.DisplaySurface;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationGroup;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationGroups;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationSide;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
@@ -110,18 +118,18 @@ public record ProcessNode(
     /**
      * A single material input/output slot.
      *
-     * @param materialName display name
-     * @param amount       quantity
-     * @param category     registered material category for colour coding/grouping
-     * @param chance       output chance (1.0 = 100%, only meaningful for outputs)
-     * @param isCatalyst   true if this material is not consumed
-     * @param content      structured recipe content payload for exact / tag / alternative inputs
-     * @param visualStack  optional stack content for rendering the primary icon
+     * @param displayName display name
+     * @param amount      quantity
+     * @param group       resolved presentation group for colour coding/grouping
+     * @param chance      output chance (1.0 = 100%, only meaningful for outputs)
+     * @param isCatalyst  true if this material is not consumed
+     * @param content     structured recipe content payload for exact / tag / alternative inputs
+     * @param visualStack optional stack content for rendering the primary icon
      */
     public record MaterialSlot(
         Component displayName,
         int amount,
-        MaterialCategory category,
+        PresentationGroup group,
         double chance,
         boolean isCatalyst,
         RecipeContent content,
@@ -131,24 +139,26 @@ public record ProcessNode(
             displayName = displayName == null ? Component.empty() : displayName;
             content = content == null ? RecipeContent.empty() : content;
             visualStack = visualStack == null ? ProcessNode.visualStack(content) : visualStack;
-            category = category == null ? MaterialCategories.infer(content, visualStack, isCatalyst) : category;
+            if (group == null) {
+                group = inferGroup(content, visualStack, isCatalyst);
+            }
         }
 
         public MaterialSlot(
             Component displayName,
             int amount,
-            MaterialCategory category,
+            PresentationGroup group,
             double chance,
             boolean isCatalyst,
             RecipeContent content
         ) {
-            this(displayName, amount, category, chance, isCatalyst, content, ProcessNode.visualStack(content));
+            this(displayName, amount, group, chance, isCatalyst, content, ProcessNode.visualStack(content));
         }
 
         public MaterialSlot(
             String materialName,
             int amount,
-            MaterialCategory category,
+            PresentationGroup group,
             double chance,
             boolean isCatalyst,
             RecipeContent content
@@ -156,17 +166,36 @@ public record ProcessNode(
             this(
                 Component.literal(Objects.requireNonNullElse(materialName, "")),
                 amount,
-                category,
+                group,
                 chance,
                 isCatalyst,
                 content
             );
         }
 
+        public static MaterialSlot of(
+            String materialName,
+            int amount,
+            double chance,
+            boolean isCatalyst,
+            RecipeContent content
+        ) {
+            ContentStack<?, ?> visual = ProcessNode.visualStack(content);
+            return new MaterialSlot(
+                Component.literal(Objects.requireNonNullElse(materialName, "")),
+                amount,
+                inferGroup(content, visual, isCatalyst),
+                chance,
+                isCatalyst,
+                content,
+                visual
+            );
+        }
+
         public MaterialSlot(
             String materialName,
             int amount,
-            MaterialCategory category,
+            PresentationGroup group,
             double chance,
             boolean isCatalyst,
             RecipeContent content,
@@ -175,7 +204,7 @@ public record ProcessNode(
             this(
                 Component.literal(Objects.requireNonNullElse(materialName, "")),
                 amount,
-                category,
+                group,
                 chance,
                 isCatalyst,
                 content,
@@ -186,7 +215,7 @@ public record ProcessNode(
         public MaterialSlot(
             String materialName,
             int amount,
-            MaterialCategory category,
+            PresentationGroup group,
             double chance,
             boolean isCatalyst,
             @Nullable ItemStack itemStack,
@@ -195,7 +224,7 @@ public record ProcessNode(
             this(
                 materialName,
                 amount,
-                category,
+                group,
                 chance,
                 isCatalyst,
                 defaultContent(amount, chance, itemStack, fluidStack),
@@ -203,12 +232,12 @@ public record ProcessNode(
             );
         }
 
-        public MaterialSlot(String materialName, int amount, MaterialCategory category) {
-            this(materialName, amount, category, 1.0, false, RecipeContent.empty(), ContentStack.empty());
+        public MaterialSlot(String materialName, int amount, PresentationGroup group) {
+            this(materialName, amount, group, 1.0, false, RecipeContent.empty(), ContentStack.empty());
         }
 
-        public MaterialSlot(String materialName, int amount, MaterialCategory category, boolean isCatalyst) {
-            this(materialName, amount, category, 1.0, isCatalyst, RecipeContent.empty(), ContentStack.empty());
+        public MaterialSlot(String materialName, int amount, PresentationGroup group, boolean isCatalyst) {
+            this(materialName, amount, group, 1.0, isCatalyst, RecipeContent.empty(), ContentStack.empty());
         }
 
         /**
@@ -218,7 +247,7 @@ public record ProcessNode(
             return new MaterialSlot(
                 stack.getHoverName(),
                 amount,
-                MaterialCategories.item,
+                PresentationGroups.item,
                 1.0,
                 false,
                 OutputContent.fromItemStack(stack, Math.max(1, amount)),
@@ -233,7 +262,7 @@ public record ProcessNode(
             return new MaterialSlot(
                 stack.getHoverName(),
                 amount,
-                MaterialCategories.item,
+                PresentationGroups.item,
                 chance,
                 false,
                 OutputContent.fromItemStack(stack, Math.max(1, amount)),
@@ -248,7 +277,7 @@ public record ProcessNode(
             return new MaterialSlot(
                 stack.getHoverName(),
                 amount,
-                MaterialCategories.catalyst,
+                PresentationGroups.catalyst,
                 1.0,
                 true,
                 OutputContent.fromItemStack(stack, Math.max(1, amount)),
@@ -263,7 +292,7 @@ public record ProcessNode(
             return new MaterialSlot(
                 stack.getHoverName(),
                 amount,
-                MaterialCategories.fluid,
+                PresentationGroups.fluid,
                 1.0,
                 false,
                 OutputContent.fromFluidStack(stack, Math.max(1, amount)),
@@ -278,7 +307,7 @@ public record ProcessNode(
             return new MaterialSlot(
                 name,
                 amount,
-                MaterialCategories.value,
+                PresentationGroups.value,
                 1.0,
                 false,
                 RecipeContent.empty(),
@@ -287,18 +316,26 @@ public record ProcessNode(
         }
 
         /**
-         * Whether this slot has a renderable visual (item or fluid).
+         * Whether this slot has a renderable visual or structured content payload.
          */
         public boolean hasVisual() {
-            return visualStack.notEmpty() || content.notEmpty();
+            return visualStack.notEmpty() || content != RecipeContent.empty();
+        }
+
+        public ContentPresentation resolvePresentation(DisplaySurface surface, PresentationSide side) {
+            PresentationContext ctx = PresentationContext.of(surface, side, isCatalyst, amount, chance);
+            if (content != RecipeContent.empty()) {
+                return ContentPresentationRegistry.instance().resolve(content, ctx);
+            }
+            return ContentPresentation.standardSlot(isCatalyst ? PresentationGroups.catalyst : group);
         }
 
         public String materialName() {
             return displayName.getString();
         }
 
-        public MaterialCategory type() {
-            return category;
+        public PresentationGroup type() {
+            return group;
         }
 
         public @Nullable ItemStack itemStack() {
@@ -315,6 +352,28 @@ public record ProcessNode(
             }
             ContentStack<Fluid, FluidStack> fluid = visualStack.cast();
             return fluid.value().copy();
+        }
+
+        @SuppressWarnings({"rawtypes", "unchecked"})
+        private static PresentationGroup inferGroup(
+            RecipeContent content,
+            ContentStack<?, ?> visualStack,
+            boolean isCatalyst
+        ) {
+            PresentationContext ctx = PresentationContext.simple(DisplaySurface.recipePreview, isCatalyst);
+            if (content != null && content != RecipeContent.empty()) {
+                return ContentPresentationRegistry.instance().resolve(content, ctx).group();
+            }
+            if (visualStack != null && visualStack.notEmpty()) {
+                return ContentPresentationRegistry.instance()
+                        .resolveForContentType(
+                            (ContentType) visualStack.contentType(),
+                            (ContentStack) visualStack,
+                            ctx
+                        )
+                        .group();
+            }
+            return isCatalyst ? PresentationGroups.catalyst : PresentationGroups.unknown;
         }
 
         private static RecipeContent defaultContent(

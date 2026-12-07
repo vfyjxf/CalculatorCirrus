@@ -22,6 +22,7 @@ import net.neoforged.neoforge.common.crafting.DataComponentIngredient;
 import net.neoforged.neoforge.fluids.crafting.DataComponentFluidIngredient;
 import org.jetbrains.annotations.Range;
 
+import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Set;
@@ -94,6 +95,18 @@ public final class DataComponentContent<T> implements ComplexContent {
 
     public boolean strict() {
         return strict;
+    }
+
+    public ContentType<T> contentType() {
+        return contentType;
+    }
+
+    public Set<T> contentObjects() {
+        return Collections.unmodifiableSet(contentObjects);
+    }
+
+    public DataComponentPatch componentPatch() {
+        return componentPatch;
     }
 
     @Override

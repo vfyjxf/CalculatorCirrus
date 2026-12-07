@@ -2,6 +2,7 @@ package dev.vfyjxf.cirrus.ui.execution.widget;
 
 import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
 import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentation;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
@@ -13,7 +14,6 @@ import dev.vfyjxf.cirrus.api.recipe.render.RecipeDisplayLayout;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
-import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionRecipePreviewLayout;
 import dev.vfyjxf.cirrus.ui.execution.tooltip.ExecutionRecipeTooltipPreview;
@@ -25,7 +25,6 @@ import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiRecipeGrid;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiSlotAmount;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiTooltipProvider;
-import dev.vfyjxf.cirrus.ui.workbench.value.ValueTypeGaugeRenderer;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
@@ -111,8 +110,8 @@ public final class ExecutionRecipeLayoutPreviewWidget extends Widget implements 
         return layout.hasTypedSections();
     }
 
-    public int valueCount() {
-        return layout.valueCount();
+    public int auxiliaryCount() {
+        return layout.auxiliaryCount();
     }
 
     public boolean framed() {
@@ -130,7 +129,6 @@ public final class ExecutionRecipeLayoutPreviewWidget extends Widget implements 
         int baseX = frameOffsetX();
         int baseY = frameOffsetY();
         CirrusPalette palette = CirrusUiTheme.palette(this);
-        WorkbenchThemeMode theme = CirrusUiTheme.mode(this);
 
         renderSlotBackgrounds(canvas, baseX, baseY);
         if (layout.showArrow()) {
@@ -141,9 +139,9 @@ public final class ExecutionRecipeLayoutPreviewWidget extends Widget implements 
             int midY = baseY + layout.arrowY() + arrowH / 2;
             OreUiRecipeGrid.drawRecipeArrow(canvas, ax0, ax1, midY, palette, false);
         }
-        renderSlotContents(canvas, baseX, baseY, partialTicks);
+        renderSlotContents(canvas, baseX, baseY, mouseX, mouseY, partialTicks);
         renderHoveredSlotHighlight(canvas, baseX, baseY, mouseX, mouseY, palette);
-        renderValueMeters(canvas, baseX, baseY, mouseX, mouseY, palette, theme);
+        renderAuxiliaryEntries(canvas, baseX, baseY, mouseX, mouseY, palette, partialTicks);
     }
 
     private void renderHoveredSlotHighlight(
@@ -157,48 +155,89 @@ public final class ExecutionRecipeLayoutPreviewWidget extends Widget implements 
         if (!hovered()) {
             return;
         }
-        int sz = ExecutionRecipePreviewLayout.slotSize;
-        for (ExecutionRecipePreviewLayout.SlotEntry entry : layout.inputs()) {
-            int sx = baseX + entry.x();
-            int sy = baseY + entry.y();
-            if (mouseX >= sx && mouseX < sx + sz && mouseY >= sy && mouseY < sy + sz) {
-                canvas.fill(sx + 1, sy + 1, sz - 2, sz - 2, OreUiPaint.withAlpha(palette.focusRing(), 0.18f));
-                canvas.strokeRect(sx, sy, sz, sz, palette.focusRing(), 1);
-                return;
-            }
+        ExecutionRecipePreviewLayout.SlotEntry entry = layout.slotAt(mouseX - baseX, mouseY - baseY);
+        if (entry == null) {
+            return;
         }
-        for (ExecutionRecipePreviewLayout.SlotEntry entry : layout.outputs()) {
-            int sx = baseX + entry.x();
-            int sy = baseY + entry.y();
-            if (mouseX >= sx && mouseX < sx + sz && mouseY >= sy && mouseY < sy + sz) {
-                canvas.fill(sx + 1, sy + 1, sz - 2, sz - 2, OreUiPaint.withAlpha(palette.focusRing(), 0.18f));
-                canvas.strokeRect(sx, sy, sz, sz, palette.focusRing(), 1);
-                return;
-            }
-        }
+        int sx = baseX + entry.x();
+        int sy = baseY + entry.y();
+        int sw = entry.width();
+        int sh = entry.height();
+        canvas.fill(sx + 1, sy + 1, Math.max(1, sw - 2), Math.max(1, sh - 2), OreUiPaint.withAlpha(palette.focusRing(), 0.18f));
+        canvas.strokeRect(sx, sy, sw, sh, palette.focusRing(), 1);
     }
 
-    private void renderValueMeters(
+    private void renderAuxiliaryEntries(
         SceneCanvas canvas,
         int baseX,
         int baseY,
         int mouseX,
         int mouseY,
         CirrusPalette palette,
-        WorkbenchThemeMode theme
+        float partialTicks
     ) {
-        if (layout.valueEntries().isEmpty()) {
+        if (layout.auxiliaryEntries().isEmpty()) {
             return;
         }
-        if (layout.valueDividerY() >= 0) {
-            canvas.fill(baseX, baseY + layout.valueDividerY(), layout.width(), 1, OreUiPaint.cardDivider(palette));
+        if (layout.auxiliaryDividerY() >= 0) {
+            canvas.fill(baseX, baseY + layout.auxiliaryDividerY(), layout.width(), 1, OreUiPaint.cardDivider(palette));
         }
-        for (ExecutionRecipePreviewLayout.ValueEntryBox box : layout.valueEntries()) {
+        for (ExecutionRecipePreviewLayout.AuxiliaryBox box : layout.auxiliaryEntries()) {
             int mx = baseX + box.x();
             int my = baseY + box.y();
-            boolean hovered = mouseX >= mx && mouseX < mx + box.width() && mouseY >= my && mouseY < my + box.height();
-            ValueTypeGaugeRenderer
-                    .drawDatabaseMeter(canvas, box.entry(), mx, my, box.width(), box.height(), palette, theme, hovered);
+            boolean isHovered = mouseX >= mx && mouseX < mx + box.width() && mouseY >= my && mouseY < my + box.height();
+            ContentPresentation.SurfaceRenderer renderer = box.presentation().surfaceRenderer();
+            if (renderer != null) {
+                renderer.render(
+                    canvas,
+                    box.content(),
+                    mx,
+                    my,
+                    box.width(),
+                    box.height(),
+                    box.context(),
+                    isHovered,
+                    partialTicks
+                );
+            } else {
+                renderDefaultAuxiliaryChip(canvas, box, mx, my, palette, isHovered);
+            }
+            if (box.presentation().hasOverlays()) {
+                ContentRenderBatch.render(
+                    canvas,
+                    partialTicks,
+                    batch -> box.presentation().submitOverlays(
+                        batch,
+                        box.content(),
+                        mx,
+                        my,
+                        box.width(),
+                        box.height(),
+                        box.context(),
+                        isHovered
+                    )
+                );
+            }
+        }
+    }
+
+    private void renderDefaultAuxiliaryChip(
+        SceneCanvas canvas,
+        ExecutionRecipePreviewLayout.AuxiliaryBox box,
+        int x,
+        int y,
+        CirrusPalette palette,
+        boolean hovered
+    ) {
+        int accent = box.presentation().group().accentColor();
+        int bg = hovered ? palette.cardSurfaceHover() : palette.recessedSurface();
+        int border = hovered ? palette.focusRing() : palette.hairlineBorder();
+        canvas.fill(x, y, box.width(), box.height(), bg);
+        canvas.strokeRect(x, y, box.width(), box.height(), border, 1);
+        canvas.fill(x + 1, y + 1, 2, Math.max(1, box.height() - 2), accent);
+        String label = box.slot().materialName();
+        if (!label.isEmpty()) {
+            canvas.drawString(label, x + 6, y + Math.max(1, (box.height() - 8) / 2), palette.textPrimary(), false);
         }
     }
 
@@ -222,54 +261,150 @@ public final class ExecutionRecipeLayoutPreviewWidget extends Widget implements 
             this,
             baseX + section.x(),
             baseY + section.y(),
-            ExecutionRecipePreviewLayout.slotSize,
+            section.cellWidth(),
+            section.cellHeight(),
             section.cells()
         );
     }
 
-    private void renderSlotContents(SceneCanvas canvas, int baseX, int baseY, float partialTicks) {
+    private void renderSlotContents(
+        SceneCanvas canvas,
+        int baseX,
+        int baseY,
+        int mouseX,
+        int mouseY,
+        float partialTicks
+    ) {
         ContentRenderBatch.render(canvas, partialTicks, batch -> {
             for (ExecutionRecipePreviewLayout.SlotEntry entry : layout.inputs()) {
-                submitSlot(batch, entry, baseX, baseY);
+                if (entry.presentation().surfaceRenderer() == null) {
+                    submitSlotAndOverlays(batch, entry, baseX, baseY, mouseX, mouseY);
+                }
             }
             for (ExecutionRecipePreviewLayout.SlotEntry entry : layout.outputs()) {
-                submitSlot(batch, entry, baseX, baseY);
+                if (entry.presentation().surfaceRenderer() == null) {
+                    submitSlotAndOverlays(batch, entry, baseX, baseY, mouseX, mouseY);
+                }
             }
         });
 
-        for (ExecutionRecipePreviewLayout.SlotEntry entry : layout.inputs()) {
-            renderFallbackMarker(context().font(), canvas.layeredGraphics(), entry, baseX, baseY);
-            renderAmount(context().font(), canvas.layeredGraphics(), entry, baseX, baseY);
-        }
-        for (ExecutionRecipePreviewLayout.SlotEntry entry : layout.outputs()) {
-            renderFallbackMarker(context().font(), canvas.layeredGraphics(), entry, baseX, baseY);
-            renderAmount(context().font(), canvas.layeredGraphics(), entry, baseX, baseY);
+        renderCustomAndOverlays(canvas, layout.inputs(), baseX, baseY, mouseX, mouseY, partialTicks);
+        renderCustomAndOverlays(canvas, layout.outputs(), baseX, baseY, mouseX, mouseY, partialTicks);
+    }
+
+    private void renderCustomAndOverlays(
+        SceneCanvas canvas,
+        List<ExecutionRecipePreviewLayout.SlotEntry> entries,
+        int baseX,
+        int baseY,
+        int mouseX,
+        int mouseY,
+        float partialTicks
+    ) {
+        for (ExecutionRecipePreviewLayout.SlotEntry entry : entries) {
+            ContentPresentation.SurfaceRenderer customRenderer = entry.presentation().surfaceRenderer();
+            if (customRenderer != null) {
+                int sx = baseX + entry.x();
+                int sy = baseY + entry.y();
+                boolean isHovered = isEntryHovered(entry, sx, sy, mouseX, mouseY);
+                RecipeContent content = ExecutionRecipePreviewLayout.slotContent(entry.slot());
+                customRenderer.render(
+                    canvas,
+                    content,
+                    sx,
+                    sy,
+                    entry.width(),
+                    entry.height(),
+                    entry.context(),
+                    isHovered,
+                    partialTicks
+                );
+                if (entry.presentation().hasOverlays()) {
+                    int pad = entry.presentation().layout().innerPadding();
+                    int innerW = Math.max(1, entry.width() - pad * 2);
+                    int innerH = Math.max(1, entry.height() - pad * 2);
+                    ContentRenderBatch.render(
+                        canvas,
+                        partialTicks,
+                        batch -> entry.presentation().submitOverlays(
+                            batch,
+                            content,
+                            sx + pad,
+                            sy + pad,
+                            innerW,
+                            innerH,
+                            entry.context(),
+                            isHovered
+                        )
+                    );
+                }
+            } else {
+                if (!entry.presentation().hasOverlays()) {
+                    renderFallbackMarker(canvas.layeredGraphics(), entry, baseX, baseY);
+                }
+                if (!entry.presentation().managesAmountOverlay()) {
+                    renderAmount(context().font(), canvas.layeredGraphics(), entry, baseX, baseY);
+                }
+            }
         }
     }
 
-    private void submitSlot(
+    private boolean isEntryHovered(
+        ExecutionRecipePreviewLayout.SlotEntry entry,
+        int sx,
+        int sy,
+        int mouseX,
+        int mouseY
+    ) {
+        return hovered()
+                && mouseX >= sx
+                && mouseX < sx + entry.width()
+                && mouseY >= sy
+                && mouseY < sy + entry.height();
+    }
+
+    private void submitSlotAndOverlays(
         ContentRenderBatch batch,
         ExecutionRecipePreviewLayout.SlotEntry entry,
         int baseX,
-        int baseY
+        int baseY,
+        int mouseX,
+        int mouseY
     ) {
         RecipeContent content = ExecutionRecipePreviewLayout.slotContent(entry.slot());
-        if (!ExecutionOverlayContentHelper.hasRenderableVisual(content)) {
-            return;
+        int sx = baseX + entry.x();
+        int sy = baseY + entry.y();
+        int pad = entry.presentation().layout().innerPadding();
+        int innerX = sx + pad;
+        int innerY = sy + pad;
+        int innerW = Math.max(1, entry.width() - pad * 2);
+        int innerH = Math.max(1, entry.height() - pad * 2);
+        if (ExecutionOverlayContentHelper.hasRenderableVisual(content)) {
+            batch.submitRecipeContent(
+                content,
+                ExecutionOverlayContentHelper.currentVisualIndex(content),
+                innerX,
+                innerY,
+                innerW,
+                innerH,
+                RenderOptions.baseOnly
+            );
         }
-        batch.submitRecipeContent(
-            content,
-            ExecutionOverlayContentHelper.currentVisualIndex(content),
-            baseX + entry.x() + 1,
-            baseY + entry.y() + 1,
-            ExecutionRecipePreviewLayout.slotInnerSize,
-            ExecutionRecipePreviewLayout.slotInnerSize,
-            RenderOptions.baseOnly
-        );
+        if (entry.presentation().hasOverlays() && content != RecipeContent.empty()) {
+            entry.presentation().submitOverlays(
+                batch,
+                content,
+                innerX,
+                innerY,
+                innerW,
+                innerH,
+                entry.context(),
+                isEntryHovered(entry, sx, sy, mouseX, mouseY)
+            );
+        }
     }
 
     private void renderFallbackMarker(
-        Font font,
         GuiGraphics graphics,
         ExecutionRecipePreviewLayout.SlotEntry entry,
         int baseX,
@@ -280,9 +415,9 @@ public final class ExecutionRecipeLayoutPreviewWidget extends Widget implements 
                 || ExecutionOverlayContentHelper.hasRenderableVisual(ExecutionRecipePreviewLayout.slotContent(slot))) {
             return;
         }
-        int color = slot.isCatalyst() ? 0xFFE5B567 : 0xFF7FA6C4;
-        int cx = baseX + entry.x() + ExecutionRecipePreviewLayout.slotSize / 2;
-        int cy = baseY + entry.y() + ExecutionRecipePreviewLayout.slotSize / 2;
+        int color = entry.presentation().group().accentColor();
+        int cx = baseX + entry.x() + entry.width() / 2;
+        int cy = baseY + entry.y() + entry.height() / 2;
         graphics.fill(cx - 2, cy - 2, cx + 2, cy + 2, color);
         graphics.fill(cx - 1, cy - 1, cx + 1, cy + 1, 0xFF1F242D);
     }
@@ -300,10 +435,18 @@ public final class ExecutionRecipeLayoutPreviewWidget extends Widget implements 
         }
         int slotX = baseX + entry.x();
         int slotY = baseY + entry.y();
-        renderAmount(font, graphics, slot.amount(), slotX, slotY);
+        renderAmount(font, graphics, slot.amount(), slotX, slotY, entry.width(), entry.height());
     }
 
-    private void renderAmount(Font font, GuiGraphics graphics, int amount, int slotX, int slotY) {
+    private void renderAmount(
+        Font font,
+        GuiGraphics graphics,
+        int amount,
+        int slotX,
+        int slotY,
+        int slotW,
+        int slotH
+    ) {
         if (amount <= 1) {
             return;
         }
@@ -312,8 +455,8 @@ public final class ExecutionRecipeLayoutPreviewWidget extends Widget implements 
         if (text.isEmpty()) {
             return;
         }
-        int tx = slotX + ExecutionRecipePreviewLayout.slotSize - 1 - font.width(text);
-        int ty = slotY + ExecutionRecipePreviewLayout.slotSize - 9;
+        int tx = slotX + slotW - 1 - font.width(text);
+        int ty = slotY + slotH - 9;
         graphics.pose().pushPose();
         graphics.pose().translate(tx, ty, 200);
         OreUiSlotAmount.drawAdaptiveText(graphics, font, text, OreUiSlotAmount.tierColor(amount, palette), palette);
@@ -322,7 +465,7 @@ public final class ExecutionRecipeLayoutPreviewWidget extends Widget implements 
 
     @Override
     public @Nullable Tooltip hoverTooltip(int mouseX, int mouseY) {
-        if (CirrusUiTheme.shellContext(this) != null) {
+        if (CirrusUiTheme.shellContext(this) != null && richTooltipAt(mouseX, mouseY) != null) {
             return null;
         }
         return super.hoverTooltip(mouseX, mouseY);
@@ -330,26 +473,50 @@ public final class ExecutionRecipeLayoutPreviewWidget extends Widget implements 
 
     @Override
     public @Nullable OreUiRichTooltip richTooltipAt(double localX, double localY) {
-        ExecutionRecipePreviewLayout.ValueEntryBox box = layout
-                .valueAt(localX - frameOffsetX(), localY - frameOffsetY());
+        ExecutionRecipePreviewLayout.AuxiliaryBox box = layout
+                .auxiliaryAt(localX - frameOffsetX(), localY - frameOffsetY());
         if (box != null) {
-            return ValueTypeGaugeRenderer.richTooltipFor(box.entry(), CirrusUiTheme.palette(this));
+            return null;
         }
-        RecipeContent content = contentAt(localX, localY);
-        if (content == null || content.isEmpty()) {
+        ExecutionRecipePreviewLayout.SlotEntry entry = layout
+                .slotAt(localX - frameOffsetX(), localY - frameOffsetY());
+        if (entry == null) {
+            return null;
+        }
+        if (entry.presentation().tooltipProvider() != null) {
+            return null;
+        }
+        RecipeContent content = ExecutionRecipePreviewLayout.slotContent(entry.slot());
+        if (content.isEmpty()) {
             return null;
         }
         return RecipeContentSlotWidget.richTooltipFor(content, null);
     }
 
     private @Nullable Tooltip tooltipAt(double localX, double localY) {
-        ExecutionRecipePreviewLayout.ValueEntryBox box = layout
-                .valueAt(localX - frameOffsetX(), localY - frameOffsetY());
+        ExecutionRecipePreviewLayout.AuxiliaryBox box = layout
+                .auxiliaryAt(localX - frameOffsetX(), localY - frameOffsetY());
         if (box != null) {
-            return ValueTypeGaugeRenderer.tooltipFor(box.entry());
+            return box.presentation().resolveTooltip(box.content(), box.context(), null);
         }
-        RecipeContent content = contentAt(localX, localY);
-        if (content == null || content.isEmpty()) {
+        ExecutionRecipePreviewLayout.SlotEntry entry = layout
+                .slotAt(localX - frameOffsetX(), localY - frameOffsetY());
+        if (entry == null) {
+            return null;
+        }
+        RecipeContent content = ExecutionRecipePreviewLayout.slotContent(entry.slot());
+        if (content == RecipeContent.empty()) {
+            return null;
+        }
+        return entry.presentation().resolveTooltip(
+            content,
+            entry.context(),
+            () -> baseRendererTooltip(content)
+        );
+    }
+
+    private static @Nullable Tooltip baseRendererTooltip(RecipeContent content) {
+        if (content.isEmpty()) {
             return null;
         }
         try {
@@ -361,40 +528,9 @@ public final class ExecutionRecipeLayoutPreviewWidget extends Widget implements 
                 ExecutionOverlayContentHelper.currentVisualIndex(content),
                 TooltipContext.create()
             );
-        } catch (NullPointerException ignored) {
+        } catch (RuntimeException ignored) {
             return null;
         }
-    }
-
-    private @Nullable RecipeContent contentAt(double localX, double localY) {
-        int baseX = frameOffsetX();
-        int baseY = frameOffsetY();
-        RecipeContent input = contentAt(layout.inputs(), localX, localY, baseX, baseY);
-        if (input != null) {
-            return input;
-        }
-        return contentAt(layout.outputs(), localX, localY, baseX, baseY);
-    }
-
-    private @Nullable RecipeContent contentAt(
-        List<ExecutionRecipePreviewLayout.SlotEntry> entries,
-        double localX,
-        double localY,
-        int baseX,
-        int baseY
-    ) {
-        for (ExecutionRecipePreviewLayout.SlotEntry entry : entries) {
-            int x = baseX + entry.x();
-            int y = baseY + entry.y();
-            if (localX >= x
-                    && localX < x + ExecutionRecipePreviewLayout.slotSize
-                    && localY >= y
-                    && localY < y + ExecutionRecipePreviewLayout.slotSize) {
-                RecipeContent content = ExecutionRecipePreviewLayout.slotContent(entry.slot());
-                return content.isEmpty() ? null : content;
-            }
-        }
-        return null;
     }
 
     private int frameOffsetX() {

@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.ui.execution;
 
+import dev.vfyjxf.cirrus.api.content.ui.PresentationGroups;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionRecipePreviewLayout;
-import dev.vfyjxf.cirrus.ui.process.MaterialCategories;
 import dev.vfyjxf.cirrus.ui.process.ProcessNode.MaterialSlot;
 import org.junit.jupiter.api.Test;
 
@@ -17,7 +17,7 @@ class ExecutionRecipePreviewLayoutTest {
     void fallbackPreviewKeepsCraftingGridAsSingleInputSection() {
         List<MaterialSlot> inputs = Collections.nCopies(9, null);
         ExecutionRecipePreviewLayout.Layout layout = ExecutionRecipePreviewLayout
-                .build(inputs, List.of(new MaterialSlot("Output", 1, MaterialCategories.item)));
+                .build(inputs, List.of(new MaterialSlot("Output", 1, PresentationGroups.item)));
 
         assertEquals(1, layout.inputSections().size());
         assertEquals(1, layout.outputSections().size());
@@ -29,13 +29,13 @@ class ExecutionRecipePreviewLayoutTest {
     void fallbackPreviewPartitionsInputsCatalystsAndOutputsByRole() {
         ExecutionRecipePreviewLayout.Layout layout = ExecutionRecipePreviewLayout.build(
             List.of(
-                new MaterialSlot("Iron", 1, MaterialCategories.item),
-                new MaterialSlot("Water", 1000, MaterialCategories.fluid),
-                new MaterialSlot("Mold", 1, MaterialCategories.catalyst, true)
+                new MaterialSlot("Iron", 1, PresentationGroups.item),
+                new MaterialSlot("Water", 1000, PresentationGroups.fluid),
+                new MaterialSlot("Mold", 1, PresentationGroups.catalyst, true)
             ),
             List.of(
-                new MaterialSlot("Plate", 1, MaterialCategories.item),
-                new MaterialSlot("Steam", 1000, MaterialCategories.fluid)
+                new MaterialSlot("Plate", 1, PresentationGroups.item),
+                new MaterialSlot("Steam", 1000, PresentationGroups.fluid)
             )
         );
 

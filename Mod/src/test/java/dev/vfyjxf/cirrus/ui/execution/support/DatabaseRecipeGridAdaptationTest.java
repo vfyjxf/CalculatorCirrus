@@ -1,10 +1,10 @@
 package dev.vfyjxf.cirrus.ui.execution.support;
 
+import dev.vfyjxf.cirrus.api.content.ui.PresentationGroups;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.projection.GridSpec;
 import dev.vfyjxf.cirrus.api.recipe.render.RecipeDisplayLayout;
 import dev.vfyjxf.cirrus.api.recipe.render.RecipeDisplayResolver;
-import dev.vfyjxf.cirrus.ui.process.MaterialCategories;
 import dev.vfyjxf.cirrus.ui.process.ProcessNode.MaterialSlot;
 import org.junit.jupiter.api.Test;
 
@@ -53,7 +53,7 @@ final class DatabaseRecipeGridAdaptationTest {
     private static List<MaterialSlot> dummySlots(int count) {
         List<MaterialSlot> list = new ArrayList<>(count);
         for (int i = 0; i < count; i++) {
-            list.add(new MaterialSlot("item-" + i, 1, MaterialCategories.item));
+            list.add(new MaterialSlot("item-" + i, 1, PresentationGroups.item));
         }
         return list;
     }

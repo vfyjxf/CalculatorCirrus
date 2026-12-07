@@ -3,6 +3,11 @@ package dev.vfyjxf.cirrus.ui.tooltip;
 import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
 import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
 import dev.vfyjxf.cirrus.api.content.render.RenderPass;
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentation;
+import dev.vfyjxf.cirrus.api.content.ui.ContentPresentationRegistry;
+import dev.vfyjxf.cirrus.api.content.ui.DisplaySurface;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationSide;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
@@ -857,6 +862,42 @@ public final class RichTooltipComponent implements TooltipComponent {
             int iconX,
             int iconY
         ) {
+            RecipeContent content = slot.content();
+            if (content != RecipeContent.empty()) {
+                PresentationContext ctx = PresentationContext.of(
+                    DisplaySurface.tooltip,
+                    PresentationSide.neutral,
+                    slot.isCatalyst(),
+                    slot.amount(),
+                    slot.chance()
+                );
+                ContentPresentation presentation = ContentPresentationRegistry.instance().resolve(content, ctx);
+                boolean renderedVisual = false;
+                if (ExecutionOverlayContentHelper.hasRenderableVisual(content)) {
+                    batch.submitRecipeContent(content, iconX, iconY, iconSize, iconSize, RenderOptions.baseOnly);
+                    renderedVisual = true;
+                }
+                if (presentation.hasOverlays()) {
+                    presentation.submitOverlays(batch, content, iconX, iconY, iconSize, iconSize, ctx, false);
+                    renderedVisual = true;
+                }
+                if (renderedVisual) {
+                    if (!presentation.managesAmountOverlay() && slot.amount() > 1) {
+                        String amt = shortAmount(slot.amount());
+                        if (!amt.isEmpty()) {
+                            batch.text(
+                                amt,
+                                iconX + iconSize - font.width(amt),
+                                iconY + iconSize - 8,
+                                0xFFFFFFFF,
+                                true,
+                                font
+                            );
+                        }
+                    }
+                    return;
+                }
+            }
             ContentStack<?, ?> stack = slot.visualStack();
             if (stack.notEmpty()) {
                 if (stack.isItem()) {
@@ -877,9 +918,10 @@ public final class RichTooltipComponent implements TooltipComponent {
                 }
                 return;
             }
-            int typeColor = slot.category().color();
+            int typeColor = slot.group().accentColor();
             batch.fill(RenderPass.underlay, iconX + 1, iconY + 1, iconSize - 2, iconSize - 2, typeColor);
-            String initial = slot.category().name().substring(0, 1);
+            String groupName = slot.group().name();
+            String initial = groupName.isEmpty() ? "?" : groupName.substring(0, 1);
             int tw = font.width(initial);
             batch.text(initial, iconX + (iconSize - tw) / 2, iconY + 4, 0xFFFFFFFF, true, font);
         }

@@ -18,6 +18,7 @@ import dev.vfyjxf.cirrus.recipe.content.StackRecipeContentRenderer;
 import dev.vfyjxf.cirrus.recipe.content.TagStackRecipeContentRenderer;
 import dev.vfyjxf.cirrus.recipe.content.TypedStackListRecipeContentRenderer;
 import dev.vfyjxf.cirrus.recipe.content.ValueRecipeContentRenderer;
+import dev.vfyjxf.cirrus.recipe.content.complex.BuiltinComplexContentRenderers;
 import dev.vfyjxf.cirrus.recipe.content.resolver.item.CompoundIngredientResolver;
 import dev.vfyjxf.cirrus.recipe.content.resolver.item.DataComponentIngredientResolver;
 import dev.vfyjxf.cirrus.recipe.content.resolver.item.DifferenceIngredientResolver;
@@ -272,6 +273,7 @@ public class InternalPlugin implements CirrusPlugin, ModPlugin {
         register.registerRenderer(RecipeContentType.STACK_LIST, StackListRecipeContentRenderer.instance);
         register.registerRenderer(RecipeContentType.TYPED_STACK_LIST, TypedStackListRecipeContentRenderer.instance);
         register.registerRenderer(RecipeContentType.COMPLEX, ComplexRecipeContentRenderer.instance);
+        BuiltinComplexContentRenderers.registerAll(register);
     }
 
     @Override

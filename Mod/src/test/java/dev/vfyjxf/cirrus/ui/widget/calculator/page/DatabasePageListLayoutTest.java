@@ -853,7 +853,7 @@ class DatabasePageListLayoutTest {
                 .children().get(1);
 
         assertEquals(2, originalPreview.outputSlotCount());
-        assertEquals(3, originalPreview.valueCount());
+        assertEquals(3, originalPreview.auxiliaryCount());
     }
 
     @Test
