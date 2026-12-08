@@ -1,13 +1,19 @@
 package dev.vfyjxf.cirrus.ui.execution.layout;
 
 import dev.vfyjxf.cirrus.ui.execution.MainPanel;
+import dev.vfyjxf.cirrus.ui.launcher.CirrusEdgeDockOverlay;
 import dev.vfyjxf.cloudlib.api.ui.base.UiScaleScope;
 import dev.vfyjxf.cloudlib.api.ui.base.UiViewportScale;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenOccupancySnapshot;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenRegionSensor;
 import dev.vfyjxf.cloudlib.api.ui.overlay.OverlayContext;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.renderer.Rect2i;
 import org.jspecify.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.List;
 
 public final class ExecutionOverlayLayout {
     //region constants
@@ -23,6 +29,11 @@ public final class ExecutionOverlayLayout {
     public static final int jeiBottomButtonVanillaHeight = 26;
     public static final int jeiBottomClearanceGap = 8;
     public static final int jeiBottomInset = jeiBottomButtonVanillaHeight + jeiBottomClearanceGap;
+    public static final int stencilVerticalGap = 4;
+    private static final int topChromeAnchorMax = 28;
+    private static final float topChromeMaxHeightFraction = 0.35f;
+    private static final int bottomChromeAnchorMax = 48;
+    private static final float bottomChromeMinYFraction = 0.65f;
     private static final int minimumVisibleHeight = 160;
     //endregion
 
@@ -35,6 +46,16 @@ public final class ExecutionOverlayLayout {
     }
 
     public static Rect2i panelBounds(@Nullable Screen screen, int screenWidth, int screenHeight) {
+        List<Rect2i> obstacles = collectScreenObstacles(screen, UiScaleScope.current());
+        return panelBounds(screen, screenWidth, screenHeight, obstacles);
+    }
+
+    public static Rect2i panelBounds(
+        @Nullable Screen screen,
+        int screenWidth,
+        int screenHeight,
+        List<Rect2i> logicalObstacles
+    ) {
         boolean compactInsets = usesCompactInsets(screen);
         int stripLimit = leftStripLimit(screen, screenWidth, compactInsets);
         int preferredWidth = MainPanel.preferredPanelWidth(preferredWidth(screen, screenWidth, compactInsets));
@@ -45,7 +66,8 @@ public final class ExecutionOverlayLayout {
             compactInsets,
             preferredWidth,
             MainPanel.minPanelWidth,
-            MainPanel.maxPanelWidth
+            MainPanel.maxPanelWidth,
+            logicalObstacles
         );
     }
 
@@ -64,7 +86,8 @@ public final class ExecutionOverlayLayout {
             compactInsets,
             preferredWidth,
             minWidth,
-            maxWidth
+            maxWidth,
+            List.of()
         );
     }
 
@@ -76,6 +99,33 @@ public final class ExecutionOverlayLayout {
         int preferredWidth,
         int minWidth,
         int maxWidth
+    ) {
+        return panelBoundsForStrip(
+            screenWidth,
+            screenHeight,
+            stripLimitWidth,
+            compactInsets,
+            preferredWidth,
+            minWidth,
+            maxWidth,
+            List.of()
+        );
+    }
+
+    /**
+     * Computes panel bounds inside the left strip while clearing top-anchored chrome (such as FTB
+     * Library sidebar buttons) and bottom-anchored buttons (such as JEI bottom buttons and the
+     * Cirrus edge dock) detected via stencil sensing.
+     */
+    public static Rect2i panelBoundsForStrip(
+        int screenWidth,
+        int screenHeight,
+        int stripLimitWidth,
+        boolean compactInsets,
+        int preferredWidth,
+        int minWidth,
+        int maxWidth,
+        List<Rect2i> logicalObstacles
     ) {
         int leftInset = compactInsets ? jeiLeftInset : panelLeftInset;
         int rightInset = compactInsets ? jeiRightGap : panelRightInset;
@@ -93,6 +143,20 @@ public final class ExecutionOverlayLayout {
             width = availableWidth;
         }
 
+        int x = clamp(leftInset, 0, Math.max(0, screenWidth - width));
+        if (logicalObstacles != null && !logicalObstacles.isEmpty() && width > 0 && screenHeight > 0) {
+            VerticalClearance clearance = resolveVerticalClearance(
+                screenHeight,
+                x,
+                width,
+                topInset,
+                bottomInset,
+                logicalObstacles
+            );
+            topInset = clearance.topInset();
+            bottomInset = clearance.bottomInset();
+        }
+
         int reservedBottomInset = bottomInset;
         int maxHeightAfterTopInset = Math.max(0, screenHeight - topInset);
         if (maxHeightAfterTopInset <= minimumVisibleHeight) {
@@ -107,9 +171,77 @@ public final class ExecutionOverlayLayout {
             height = Math.max(0, screenHeight - topInset);
         }
 
-        int x = clamp(leftInset, 0, Math.max(0, screenWidth - width));
         int y = clamp(topInset, 0, Math.max(0, screenHeight - height));
         return new Rect2i(x, y, width, height);
+    }
+
+    public record VerticalClearance(int topInset, int bottomInset) {}
+
+    /**
+     * Resolves top and bottom vertical clearances for a panel column {@code [panelX, panelX + panelWidth)}
+     * from logical-space screen obstacles. Only top-edge chrome (e.g. FTB Library buttons) pushes the
+     * top down, and only bottom-edge chrome (e.g. JEI/mod bottom buttons and the Cirrus dock) pushes
+     * the bottom up; middle-band content is ignored to avoid collapsing the panel.
+     */
+    public static VerticalClearance resolveVerticalClearance(
+        int screenHeight,
+        int panelX,
+        int panelWidth,
+        int baseTopInset,
+        int baseBottomInset,
+        List<Rect2i> logicalObstacles
+    ) {
+        if (screenHeight <= 0 || panelWidth <= 0 || logicalObstacles.isEmpty()) {
+            return new VerticalClearance(baseTopInset, baseBottomInset);
+        }
+        int colLeft = panelX - 2;
+        int colRight = panelX + panelWidth + 2;
+        int maxTopBottom = Math.round(screenHeight * topChromeMaxHeightFraction);
+        int minBottomTop = Math.round(screenHeight * bottomChromeMinYFraction);
+
+        int topInset = baseTopInset;
+        int bottomInset = baseBottomInset;
+
+        for (Rect2i obstacle : logicalObstacles) {
+            if (obstacle == null || obstacle.getWidth() <= 0 || obstacle.getHeight() <= 0) {
+                continue;
+            }
+            int obsLeft = obstacle.getX();
+            int obsRight = obsLeft + obstacle.getWidth();
+            if (obsRight <= colLeft || obsLeft >= colRight) {
+                continue;
+            }
+            int obsTop = obstacle.getY();
+            int obsBottom = obsTop + obstacle.getHeight();
+
+            if (obsTop <= topChromeAnchorMax && obsBottom <= maxTopBottom) {
+                topInset = Math.max(topInset, obsBottom + stencilVerticalGap);
+            } else if (obsBottom >= screenHeight - bottomChromeAnchorMax && obsTop >= minBottomTop) {
+                int neededBottom = Math.max(0, screenHeight - obsTop) + stencilVerticalGap;
+                bottomInset = Math.max(bottomInset, neededBottom);
+            }
+        }
+        return new VerticalClearance(topInset, bottomInset);
+    }
+
+    /**
+     * Collects stencil-detected screen obstacles together with {@link CirrusEdgeDockOverlay}'s own
+     * bounds (since the dock renders unrecorded to avoid self-occlusion), all in logical {@code uiDp}.
+     */
+    public static List<Rect2i> collectScreenObstacles(@Nullable Screen screen, @Nullable UiViewportScale scale) {
+        if (screen == null) {
+            return List.of();
+        }
+        List<Rect2i> obstacles = new ArrayList<>();
+        ScreenOccupancySnapshot snapshot = ScreenRegionSensor.instance().latest(screen).orElse(null);
+        if (snapshot != null && snapshot.hasStencilData() && !snapshot.isEmpty()) {
+            obstacles.addAll(scale != null ? snapshot.rect2isInScale(scale) : snapshot.rect2is());
+        }
+        Rect2i dock = CirrusEdgeDockOverlay.currentDockBounds(screen, scale);
+        if (dock != null) {
+            obstacles.add(dock);
+        }
+        return obstacles;
     }
 
     /**

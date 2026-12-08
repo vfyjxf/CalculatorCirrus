@@ -15,6 +15,8 @@ import dev.vfyjxf.cirrus.ui.execution.layout.ExecutionOverlayLayout;
 import dev.vfyjxf.cirrus.ui.execution.overlay.ExecutionOverlayOpenState;
 import dev.vfyjxf.cirrus.ui.execution.overlay.ExecutionOverlayRoot;
 import dev.vfyjxf.cirrus.util.CirrusNamespaces;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.CaptureCadence;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenExclusionQuery;
 import dev.vfyjxf.cloudlib.api.ui.overlay.OverlayEntry;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.Screen;
@@ -50,7 +52,16 @@ public class ExecutionOverlay {
                 Rect2i bounds = ExecutionOverlayLayout.panelBounds(context);
                 return new ExecutionOverlayRoot(handle, bounds, context.width(), context.height());
             }, (widget, context) -> widget.exclusionBounds())
-            .withDensityPolicy(ExecutionOverlayClientConfig::workbenchUiDensityPolicy);
+            .withDensityPolicy(ExecutionOverlayClientConfig::workbenchUiDensityPolicy)
+            .withScreenExclusionSensing(
+                ScreenExclusionQuery.builder()
+                        .screenFilter(AbstractContainerScreen.class::isInstance)
+                        .cellSize(4)
+                        .cadence(CaptureCadence.reactive)
+                        .includeKnownBounds(false)
+                        .includeTooltips(false)
+                        .build()
+            );
     /**
      * Returns {@code true} only when the Execution Overlay is both open AND actually has a client driver
      * mounted for {@code screen} (i.e. it is genuinely rendering on this screen).

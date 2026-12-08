@@ -103,6 +103,61 @@ class CirrusQuickLaunchAndEdgeDockTest {
     }
 
     @Test
+    void dockShiftsRightAndVerticallyAlignsWithJeiBottomLeftButtonFromStencil() {
+        // JEI bottom-left bookmark button sits higher than raw screenMargin: y=[321, 351) (center 336)
+        List<Rect2i> jeiStencil = List.of(
+            new Rect2i(6, 321, 20, 30),
+            new Rect2i(240, 321, 160, 30)
+        );
+        Rect2i dock = CirrusEdgeDockOverlay.resolveDockRect(640, 360, List.of(), List.of(), jeiStencil);
+
+        assertEquals(26 + CirrusEdgeDockOverlay.widgetGap, dock.getX());
+        int expectedAlignedY = 321 + Math.round((30 - CirrusEdgeDockOverlay.dockHeight) / 2.0f);
+        assertEquals(expectedAlignedY, dock.getY());
+        assertTrue(dock.getX() + dock.getWidth() <= 240 - CirrusEdgeDockOverlay.widgetGap);
+    }
+
+    @Test
+    void dockShiftsLeftOrRightIntoNearestUnobstructedHorizontalGap() {
+        // Case 1: left edge and JEI search bar are contiguous -> shifts RIGHT past JEI [122, 342)
+        Rect2i shiftedRight = CirrusEdgeDockOverlay.resolveDockRect(
+            640,
+            360,
+            List.of(new Rect2i(4, 336, 118, 20)),
+            List.of(),
+            List.of(new Rect2i(122, 334, 220, 20))
+        );
+        assertEquals(342 + CirrusEdgeDockOverlay.widgetGap, shiftedRight.getX());
+
+        // Case 2: preferred position (x=124) collides with wide JEI obstacle [150, 380), while a
+        // closer clean gap [44, 106) exists to the LEFT -> shifts LEFT into [55, 106).
+        List<Rect2i> twoLeftWidgets = List.of(
+            new Rect2i(4, 336, 36, 20),
+            new Rect2i(110, 336, 10, 20)
+        );
+        Rect2i shiftedLeft = CirrusEdgeDockOverlay.resolveDockRect(
+            640,
+            360,
+            twoLeftWidgets,
+            List.of(),
+            List.of(new Rect2i(150, 334, 230, 20))
+        );
+        assertEquals(110 - CirrusEdgeDockOverlay.widgetGap - CirrusEdgeDockOverlay.dockWidth, shiftedLeft.getX());
+        assertTrue(shiftedLeft.getX() >= 40 + CirrusEdgeDockOverlay.widgetGap);
+        assertTrue(shiftedLeft.getX() + shiftedLeft.getWidth() <= 110 - CirrusEdgeDockOverlay.widgetGap);
+    }
+
+    @Test
+    void dockIgnoresUpperStencilObstaclesOutsideBottomBand() {
+        // FTB top-left icons at y=[4, 24) must not displace the bottom-left dock
+        List<Rect2i> upperOnly = List.of(new Rect2i(4, 4, 100, 20));
+        Rect2i dock = CirrusEdgeDockOverlay.resolveDockRect(640, 360, List.of(), List.of(), upperOnly);
+
+        assertEquals(CirrusEdgeDockOverlay.screenMargin, dock.getX());
+        assertEquals(360 - CirrusEdgeDockOverlay.dockHeight - CirrusEdgeDockOverlay.screenMargin, dock.getY());
+    }
+
+    @Test
     void autoPeekRespectsManualDismissUntilNewPlanStarts() {
         try {
             ExecutionOverlayOpenState.resetDismissedState();

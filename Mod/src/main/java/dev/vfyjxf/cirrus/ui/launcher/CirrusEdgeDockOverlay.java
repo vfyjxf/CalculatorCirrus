@@ -17,6 +17,11 @@ import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cloudlib.api.ui.base.UiDensityPolicy;
 import dev.vfyjxf.cloudlib.api.ui.base.UiScaleScope;
 import dev.vfyjxf.cloudlib.api.ui.base.UiViewportScale;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.CaptureCadence;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenExclusionLease;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenExclusionQuery;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenOccupancySnapshot;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenRegionSensor;
 import dev.vfyjxf.cloudlib.api.ui.texture.ImageTexture;
 import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
@@ -36,6 +41,7 @@ import org.jspecify.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -110,6 +116,8 @@ public final class CirrusEdgeDockOverlay {
     private static boolean calcPressed;
     private static boolean execPressed;
     private static @Nullable Screen lastRenderedScreen;
+    private static @Nullable Screen leasedScreen;
+    private static @Nullable ScreenExclusionLease activeStencilLease;
 
     private CirrusEdgeDockOverlay() {}
 
@@ -120,9 +128,11 @@ public final class CirrusEdgeDockOverlay {
             lastRenderedScreen = screen;
         }
         if (!shouldShowOn(screen)) {
+            releaseStencilLease();
             resetTransientState();
             return;
         }
+        ensureStencilLease(screen);
         UiDensityPolicy policy = ExecutionOverlayClientConfig.workbenchUiDensityPolicy();
         UiViewportScale scale = UiViewportScale.resolveWindow(policy);
         int logicalW = scale.logicalWidth();
@@ -148,7 +158,7 @@ public final class CirrusEdgeDockOverlay {
 
         GuiGraphics graphics = event.getGuiGraphics();
 
-        UiScaleScope.renderScaled(graphics, policy, activeScale -> {
+        ScreenRegionSensor.instance().runUnrecorded(graphics, () -> UiScaleScope.renderScaled(graphics, policy, activeScale -> {
             List<Component> pendingTooltip = null;
             graphics.pose().pushPose();
             graphics.pose().translate(0f, 0f, 340f);
@@ -211,7 +221,7 @@ public final class CirrusEdgeDockOverlay {
                     (int) Math.round(mouseY)
                 );
             }
-        });
+        }));
     }
 
     public static void mousePressed(ScreenEvent.MouseButtonPressed.Pre event) {
@@ -267,7 +277,25 @@ public final class CirrusEdgeDockOverlay {
     }
 
     public static void onScreenClosing(ScreenEvent.Closing event) {
+        if (event.getScreen() == leasedScreen) {
+            releaseStencilLease();
+        }
         resetTransientState();
+    }
+
+    /**
+     * Returns the dock's current bounds in {@code scale}'s logical coordinates when the dock is
+     * actively displayed on {@code screen}, or {@code null} when hidden.
+     */
+    public static @Nullable Rect2i currentDockBounds(@Nullable Screen screen, @Nullable UiViewportScale scale) {
+        if (!shouldShowOn(screen) || screen == null) {
+            return null;
+        }
+        UiViewportScale resolved = scale != null ? scale : currentScale();
+        if (resolved.logicalWidth() < 120 || resolved.logicalHeight() < 96) {
+            return null;
+        }
+        return resolveDockRect(screen, resolved);
     }
 
     // --- Pure Geometry Helpers (Unit-Testable) ---
@@ -301,7 +329,8 @@ public final class CirrusEdgeDockOverlay {
                 bottomCenterObstacles.add(logicalRect);
             }
         }
-        return resolveDockRect(logicalW, logicalH, bottomLeftWidgets, bottomCenterObstacles);
+        List<Rect2i> stencilObstacles = collectStencilObstacles(screen, scale);
+        return resolveDockRect(logicalW, logicalH, bottomLeftWidgets, bottomCenterObstacles, stencilObstacles);
     }
 
     public static Rect2i resolveDockRect(
@@ -309,6 +338,21 @@ public final class CirrusEdgeDockOverlay {
         int logicalH,
         List<Rect2i> bottomLeftWidgets,
         List<Rect2i> bottomCenterObstacles
+    ) {
+        return resolveDockRect(logicalW, logicalH, bottomLeftWidgets, bottomCenterObstacles, List.of());
+    }
+
+    /**
+     * Resolves the dual-button dock rectangle, avoiding bottom-band stencil obstacles (such as JEI
+     * bookmark/config buttons, search bar, or sidebars) by sliding horizontally right or left into
+     * the nearest unobstructed gap, and falling back to shifting upward only if no horizontal gap fits.
+     */
+    public static Rect2i resolveDockRect(
+        int logicalW,
+        int logicalH,
+        List<Rect2i> bottomLeftWidgets,
+        List<Rect2i> bottomCenterObstacles,
+        List<Rect2i> stencilObstacles
     ) {
         int x = screenMargin;
         int y = Math.max(screenMargin, logicalH - dockHeight - screenMargin);
@@ -331,16 +375,221 @@ public final class CirrusEdgeDockOverlay {
         y = Mth.clamp(y, screenMargin, Math.max(screenMargin, logicalH - dockHeight - 2));
 
         Rect2i candidate = new Rect2i(x, y, dockWidth, dockHeight);
-        for (Rect2i obstacle : bottomCenterObstacles) {
-            if (intersects(candidate, obstacle)) {
-                int shiftedY = obstacle.getY() - dockHeight - widgetGap;
-                if (shiftedY >= screenMargin) {
-                    candidate = new Rect2i(x, shiftedY, dockWidth, dockHeight);
+        if (stencilObstacles.isEmpty()) {
+            for (Rect2i obstacle : bottomCenterObstacles) {
+                if (intersects(candidate, obstacle)) {
+                    int shiftedY = obstacle.getY() - dockHeight - widgetGap;
+                    if (shiftedY >= screenMargin) {
+                        candidate = new Rect2i(x, shiftedY, dockWidth, dockHeight);
+                    }
+                    break;
                 }
-                break;
+            }
+            return candidate;
+        }
+
+        int resolvedX = candidate.getX();
+        int resolvedY = alignYToBottomToolbar(logicalH, candidate.getY(), resolvedX, stencilObstacles);
+        List<Rect2i> bandObstacles = collectBandObstacles(
+            resolvedY,
+            dockHeight,
+            bottomLeftWidgets,
+            bottomCenterObstacles,
+            stencilObstacles
+        );
+        Rect2i alignedCandidate = new Rect2i(resolvedX, resolvedY, dockWidth, dockHeight);
+        if (!collidesWithAny(alignedCandidate, bandObstacles)) {
+            return alignedCandidate;
+        }
+
+        Integer horizontalX = findNearestHorizontalSlot(logicalW, resolvedX, bandObstacles);
+        if (horizontalX != null) {
+            int finalY = alignYToBottomToolbar(logicalH, resolvedY, horizontalX, stencilObstacles);
+            return new Rect2i(horizontalX, finalY, dockWidth, dockHeight);
+        }
+
+        int minObstacleY = alignedCandidate.getY();
+        for (Rect2i obstacle : bandObstacles) {
+            if (intersects(alignedCandidate, obstacle)) {
+                minObstacleY = Math.min(minObstacleY, obstacle.getY());
             }
         }
-        return candidate;
+        int shiftedY = minObstacleY - dockHeight - widgetGap;
+        if (shiftedY >= screenMargin) {
+            return new Rect2i(resolvedX, shiftedY, dockWidth, dockHeight);
+        }
+        return alignedCandidate;
+    }
+
+    private static int alignYToBottomToolbar(
+        int logicalH,
+        int fallbackY,
+        int dockX,
+        List<Rect2i> stencilObstacles
+    ) {
+        int bandTop = Math.max(0, fallbackY - dockHeight);
+        int maxToolbarHeight = dockHeight * 2;
+        Rect2i nearest = null;
+        int nearestDist = Integer.MAX_VALUE;
+        int dockRight = dockX + dockWidth;
+
+        for (Rect2i obstacle : stencilObstacles) {
+            if (obstacle == null || obstacle.getWidth() <= 0 || obstacle.getHeight() <= 0) {
+                continue;
+            }
+            if (obstacle.getHeight() > maxToolbarHeight) {
+                continue;
+            }
+            int obsTop = obstacle.getY();
+            int obsBottom = obsTop + obstacle.getHeight();
+            if (obsBottom < bandTop || obsTop > logicalH) {
+                continue;
+            }
+            int obsLeft = obstacle.getX();
+            int obsRight = obsLeft + obstacle.getWidth();
+            int horizDist = obsRight < dockX ? (dockX - obsRight) : (obsLeft > dockRight ? (obsLeft - dockRight) : 0);
+            if (horizDist < nearestDist) {
+                nearestDist = horizDist;
+                nearest = obstacle;
+            }
+        }
+        if (nearest == null) {
+            return fallbackY;
+        }
+        int alignedY = nearest.getY() + Math.round((nearest.getHeight() - dockHeight) / 2.0f);
+        int maxY = Math.max(screenMargin, logicalH - dockHeight - screenMargin);
+        return Mth.clamp(alignedY, screenMargin, maxY);
+    }
+
+    private static List<Rect2i> collectBandObstacles(
+        int bandY,
+        int bandHeight,
+        List<Rect2i> bottomLeftWidgets,
+        List<Rect2i> bottomCenterObstacles,
+        List<Rect2i> stencilObstacles
+    ) {
+        int bandTop = bandY - 2;
+        int bandBottom = bandY + bandHeight + 2;
+        List<Rect2i> out = new ArrayList<>();
+        appendBandOverlaps(bottomLeftWidgets, bandTop, bandBottom, out);
+        appendBandOverlaps(bottomCenterObstacles, bandTop, bandBottom, out);
+        appendBandOverlaps(stencilObstacles, bandTop, bandBottom, out);
+        return out;
+    }
+
+    private static void appendBandOverlaps(List<Rect2i> source, int bandTop, int bandBottom, List<Rect2i> out) {
+        for (Rect2i rect : source) {
+            if (rect == null || rect.getWidth() <= 0 || rect.getHeight() <= 0) {
+                continue;
+            }
+            int top = rect.getY();
+            int bottom = top + rect.getHeight();
+            if (top < bandBottom && bottom > bandTop) {
+                out.add(rect);
+            }
+        }
+    }
+
+    private static boolean collidesWithAny(Rect2i candidate, List<Rect2i> obstacles) {
+        for (Rect2i obstacle : obstacles) {
+            if (intersects(candidate, obstacle)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static @Nullable Integer findNearestHorizontalSlot(
+        int logicalW,
+        int preferredX,
+        List<Rect2i> bandObstacles
+    ) {
+        int leftBound = screenMargin;
+        int rightBound = logicalW - screenMargin;
+        if (rightBound - leftBound < dockWidth) {
+            return null;
+        }
+
+        List<int[]> blocked = new ArrayList<>(bandObstacles.size());
+        for (Rect2i obstacle : bandObstacles) {
+            int x0 = Math.max(leftBound, obstacle.getX() - widgetGap);
+            int x1 = Math.min(rightBound, obstacle.getX() + obstacle.getWidth() + widgetGap);
+            if (x1 > x0) {
+                blocked.add(new int[]{x0, x1});
+            }
+        }
+        blocked.sort(Comparator.comparingInt(a -> a[0]));
+
+        List<int[]> merged = new ArrayList<>(blocked.size());
+        for (int[] interval : blocked) {
+            if (merged.isEmpty() || interval[0] > merged.getLast()[1]) {
+                merged.add(interval);
+            } else {
+                merged.getLast()[1] = Math.max(merged.getLast()[1], interval[1]);
+            }
+        }
+
+        Integer bestX = null;
+        int bestDist = Integer.MAX_VALUE;
+        int cursor = leftBound;
+        for (int[] interval : merged) {
+            if (interval[0] - cursor >= dockWidth) {
+                int candidateX = Mth.clamp(preferredX, cursor, interval[0] - dockWidth);
+                int dist = Math.abs(candidateX - preferredX);
+                if (dist < bestDist || (dist == bestDist && bestX != null && candidateX > bestX)) {
+                    bestDist = dist;
+                    bestX = candidateX;
+                }
+            }
+            cursor = Math.max(cursor, interval[1]);
+        }
+        if (rightBound - cursor >= dockWidth) {
+            int candidateX = Mth.clamp(preferredX, cursor, rightBound - dockWidth);
+            int dist = Math.abs(candidateX - preferredX);
+            if (dist < bestDist || (dist == bestDist && bestX != null && candidateX > bestX)) {
+                bestX = candidateX;
+            }
+        }
+        return bestX;
+    }
+
+    private static void ensureStencilLease(Screen screen) {
+        if (activeStencilLease != null && activeStencilLease.isActive() && leasedScreen == screen) {
+            return;
+        }
+        releaseStencilLease();
+        ScreenExclusionQuery query = ScreenExclusionQuery.builder()
+                .screenFilter(s -> s == screen)
+                .cellSize(4)
+                .cadence(CaptureCadence.reactive)
+                .includeKnownBounds(false)
+                .includeTooltips(false)
+                .build();
+        leasedScreen = screen;
+        activeStencilLease = ScreenRegionSensor.instance().acquire(query);
+    }
+
+    private static void releaseStencilLease() {
+        ScreenExclusionLease lease = activeStencilLease;
+        activeStencilLease = null;
+        leasedScreen = null;
+        if (lease != null) {
+            lease.close();
+        }
+    }
+
+    private static List<Rect2i> collectStencilObstacles(Screen screen, UiViewportScale scale) {
+        ScreenOccupancySnapshot snapshot = null;
+        ScreenExclusionLease lease = activeStencilLease;
+        if (lease != null && lease.isActive() && leasedScreen == screen) {
+            snapshot = lease.latest().orElse(null);
+        } else {
+            snapshot = ScreenRegionSensor.instance().latest(screen).orElse(null);
+        }
+        if (snapshot == null || !snapshot.hasStencilData() || snapshot.isEmpty()) {
+            return List.of();
+        }
+        return snapshot.rect2isInScale(scale);
     }
 
     public static Rect2i calculatorButtonRect(Rect2i dock) {

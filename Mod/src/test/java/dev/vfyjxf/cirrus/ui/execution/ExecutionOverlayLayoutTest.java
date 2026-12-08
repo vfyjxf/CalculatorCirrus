@@ -4,6 +4,8 @@ import dev.vfyjxf.cirrus.ui.execution.layout.ExecutionOverlayLayout;
 import net.minecraft.client.renderer.Rect2i;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -72,5 +74,53 @@ class ExecutionOverlayLayoutTest {
         assertEquals(2, bounds.getY());
         assertEquals(162, bounds.getWidth());
         assertEquals(236, bounds.getHeight());
+    }
+
+    @Test
+    void panelClearsTopFtbButtonsAndBottomDockObstacles() {
+        // Top-left FTB Library buttons (two rows: y=[2, 42)) and bottom buttons/dock (y=[312, 356))
+        List<Rect2i> obstacles = List.of(
+            new Rect2i(2, 2, 120, 40),
+            new Rect2i(6, 312, 90, 44)
+        );
+        Rect2i bounds = ExecutionOverlayLayout.panelBoundsForStrip(
+            640,
+            360,
+            232,
+            true,
+            220,
+            172,
+            280,
+            obstacles
+        );
+
+        assertEquals(42 + ExecutionOverlayLayout.stencilVerticalGap, bounds.getY());
+        assertTrue(bounds.getY() + bounds.getHeight() <= 312 - ExecutionOverlayLayout.stencilVerticalGap);
+    }
+
+    @Test
+    void panelIgnoresMiddleBandObstaclesAndUnrelatedRightColumnObstacles() {
+        // Middle-band transient content (y=[100, 220)) and far-right obstacles (x=[420, 620)) must not shrink panel
+        List<Rect2i> obstacles = List.of(
+            new Rect2i(10, 100, 180, 120),
+            new Rect2i(420, 4, 200, 36),
+            new Rect2i(420, 320, 200, 36)
+        );
+        Rect2i baseline = ExecutionOverlayLayout.panelBoundsForStrip(640, 360, 232, true, 220, 172, 280);
+        Rect2i withUnrelated = ExecutionOverlayLayout.panelBoundsForStrip(
+            640,
+            360,
+            232,
+            true,
+            220,
+            172,
+            280,
+            obstacles
+        );
+
+        assertEquals(baseline.getX(), withUnrelated.getX());
+        assertEquals(baseline.getY(), withUnrelated.getY());
+        assertEquals(baseline.getWidth(), withUnrelated.getWidth());
+        assertEquals(baseline.getHeight(), withUnrelated.getHeight());
     }
 }

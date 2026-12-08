@@ -14,6 +14,8 @@ import dev.vfyjxf.cloudlib.api.ui.base.UiScaleScope;
 import dev.vfyjxf.cloudlib.api.ui.base.UiViewportScale;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenOccupancySnapshot;
+import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenRegionSensor;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
@@ -46,6 +48,7 @@ public class ExecutionOverlayRoot extends CompositeWidget<Widget> {
     private float animProgress;
     private long animStartMs;
     private boolean animating;
+    private long lastStencilVersion = -1L;
     //endregion
 
     //region setup
@@ -164,6 +167,8 @@ public class ExecutionOverlayRoot extends CompositeWidget<Widget> {
             return;
         }
         Rect2i next = ExecutionOverlayLayout.panelBounds(containerScreen, screenW, screenH);
+        ScreenOccupancySnapshot snap = ScreenRegionSensor.instance().latest(containerScreen).orElse(null);
+        lastStencilVersion = snap == null ? -1L : snap.version();
         if (next.getX() != panelBounds.getX()
                 || next.getY() != panelBounds.getY()
                 || next.getWidth() != panelBounds.getWidth()
@@ -172,6 +177,21 @@ public class ExecutionOverlayRoot extends CompositeWidget<Widget> {
             applyRootBounds();
             traceLayer.useStyle(UIStyle.of(positionAbsolute(), inset(0), sizeOf(screenW, screenH)));
             tooltipLayer.useStyle(UIStyle.of(positionAbsolute(), inset(0), sizeOf(screenW, screenH)));
+        }
+    }
+
+    private void syncIfStencilUpdated() {
+        if (!lifecycle().mounted() || !ExecutionOverlayOpenState.open()) {
+            return;
+        }
+        Screen screen = context().currentScreen();
+        if (!(screen instanceof AbstractContainerScreen<?>)) {
+            return;
+        }
+        ScreenOccupancySnapshot snap = ScreenRegionSensor.instance().latest(screen).orElse(null);
+        long version = snap == null ? -1L : snap.version();
+        if (version != lastStencilVersion) {
+            syncContainerBounds();
         }
     }
 
@@ -195,7 +215,9 @@ public class ExecutionOverlayRoot extends CompositeWidget<Widget> {
     private void applyOpenState() {
         boolean nextOpen = ExecutionOverlayOpenState.open();
         if (nextOpen != targetOpen) {
-            if (!nextOpen) {
+            if (nextOpen) {
+                ScreenRegionSensor.instance().invalidate();
+            } else {
                 panel.archiveAndClearOnClose();
             }
             stepOpenAnimation();
@@ -243,6 +265,7 @@ public class ExecutionOverlayRoot extends CompositeWidget<Widget> {
 
     @Override
     protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
+        syncIfStencilUpdated();
         stepOpenAnimation();
         super.renderInternal(canvas, mouseX, mouseY, partialTicks);
     }
