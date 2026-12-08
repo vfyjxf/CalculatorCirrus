@@ -6,7 +6,6 @@ import dev.vfyjxf.cirrus.ui.execution.overlay.ExecutionOverlayOpenState;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiSlotAmount;
 import dev.vfyjxf.cloudlib.api.ui.base.UiDensityPolicy;
 import dev.vfyjxf.cloudlib.api.ui.base.UiViewportScale;
-import dev.vfyjxf.cloudlib.api.ui.overlay.ScreenBoundsResolver;
 import net.minecraft.client.renderer.Rect2i;
 import org.junit.jupiter.api.Test;
 
@@ -39,41 +38,31 @@ class CirrusQuickLaunchAndEdgeDockTest {
     }
 
     @Test
-    void edgeDockAttachesFlushToGuiBorderAndFlipsOnCollision() {
-        Rect2i gui = new Rect2i(220, 90, 176, 166);
-        var expanded = CirrusEdgeDockOverlay.resolvePlacement(
-            gui,
-            CirrusEdgeDockOverlay.expandedWidth,
-            CirrusEdgeDockOverlay.expandedHeight,
-            640,
-            360,
-            List.of()
-        );
-        assertEquals(ScreenBoundsResolver.Edge.right, expanded.edge());
-        assertEquals(220 + 176 - 2, expanded.bounds().getX());
+    void bottomLeftDockChainsAfterExistingWidgetsAndClearsBottomLedge() {
+        Rect2i emptyDock = CirrusEdgeDockOverlay.resolveDockRect(640, 360, List.of(), List.of());
+        assertEquals(CirrusEdgeDockOverlay.screenMargin, emptyDock.getX());
+        assertEquals(360 - CirrusEdgeDockOverlay.dockHeight - CirrusEdgeDockOverlay.screenMargin, emptyDock.getY());
 
-        Rect2i calc = CirrusEdgeDockOverlay.calculatorButtonRect(expanded.bounds(), expanded.edge());
-        Rect2i exec = CirrusEdgeDockOverlay.executionButtonRect(expanded.bounds(), expanded.edge());
-        assertEquals(calc.getX(), exec.getX());
-        assertTrue(exec.getY() >= calc.getY() + calc.getHeight() + CirrusEdgeDockOverlay.buttonGap);
+        // Chained right after guide book + Dark Mode button at bottom-left
+        List<Rect2i> bottomLeftWidgets = List.of(
+            new Rect2i(4, 336, 20, 20),
+            new Rect2i(28, 336, 68, 20)
+        );
+        Rect2i chainedDock = CirrusEdgeDockOverlay.resolveDockRect(640, 360, bottomLeftWidgets, List.of());
+        assertEquals(28 + 68 + CirrusEdgeDockOverlay.widgetGap, chainedDock.getX());
+        assertEquals(CirrusEdgeDockOverlay.dockWidth, chainedDock.getWidth());
+        assertEquals(CirrusEdgeDockOverlay.dockHeight, chainedDock.getHeight());
+
+        Rect2i calc = CirrusEdgeDockOverlay.calculatorButtonRect(chainedDock);
+        Rect2i exec = CirrusEdgeDockOverlay.executionButtonRect(chainedDock);
+        assertEquals(calc.getY(), exec.getY());
+        assertEquals(calc.getX() + calc.getWidth() + CirrusEdgeDockOverlay.buttonGap, exec.getX());
+        // Bottom padding must leave clear space above the 2px ledge + 1px highlight + 1px outer border
+        int dockBottom = chainedDock.getY() + chainedDock.getHeight();
+        int buttonBottom = calc.getY() + calc.getHeight();
+        assertTrue(dockBottom - buttonBottom >= CirrusEdgeDockOverlay.shellPadBottom);
         assertTrue(CirrusEdgeDockOverlay.contains(calc, calc.getX() + 1, calc.getY() + 1));
         assertFalse(CirrusEdgeDockOverlay.contains(calc, exec.getX() + 1, exec.getY() + 1));
-
-        // When right edge is occupied, dock flips cleanly to the left edge of the GUI.
-        var flipped = CirrusEdgeDockOverlay.resolvePlacement(
-            gui,
-            CirrusEdgeDockOverlay.expandedWidth,
-            CirrusEdgeDockOverlay.expandedHeight,
-            640,
-            360,
-            List.of(new Rect2i(392, 0, 240, 360))
-        );
-        assertEquals(ScreenBoundsResolver.Edge.left, flipped.edge());
-        assertEquals(220 - CirrusEdgeDockOverlay.expandedWidth + 2, flipped.bounds().getX());
-
-        UiViewportScale scale4x = UiViewportScale.resolve(UiDensityPolicy.adaptive(1.25f), 1920, 1080, 4.0);
-        Rect2i vanillaExcl = CirrusEdgeDockOverlay.toVanillaExclusionRect(expanded.bounds(), scale4x);
-        assertTrue(vanillaExcl.getWidth() > 0 && vanillaExcl.getHeight() > 0);
     }
 
     @Test
@@ -106,12 +95,11 @@ class CirrusQuickLaunchAndEdgeDockTest {
     }
 
     @Test
-    void edgeDockSnapsMagneticallyToAllFourGuiBorders() {
-        Rect2i gui = new Rect2i(200, 100, 176, 166);
-        assertEquals(ScreenBoundsResolver.Edge.left, CirrusEdgeDockOverlay.snapEdgeForPointer(gui, 180, 180));
-        assertEquals(ScreenBoundsResolver.Edge.right, CirrusEdgeDockOverlay.snapEdgeForPointer(gui, 390, 180));
-        assertEquals(ScreenBoundsResolver.Edge.top, CirrusEdgeDockOverlay.snapEdgeForPointer(gui, 288, 85));
-        assertEquals(ScreenBoundsResolver.Edge.bottom, CirrusEdgeDockOverlay.snapEdgeForPointer(gui, 288, 280));
+    void bottomLeftDockAvoidsCenteredBottomSearchBarObstacle() {
+        List<Rect2i> bottomLeftWidgets = List.of(new Rect2i(4, 336, 130, 20));
+        List<Rect2i> centerSearchBar = List.of(new Rect2i(130, 336, 180, 20));
+        Rect2i dock = CirrusEdgeDockOverlay.resolveDockRect(440, 360, bottomLeftWidgets, centerSearchBar);
+        assertTrue(dock.getY() + dock.getHeight() <= 336 - CirrusEdgeDockOverlay.widgetGap);
     }
 
     @Test

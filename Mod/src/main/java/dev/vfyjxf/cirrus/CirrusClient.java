@@ -68,7 +68,6 @@ public final class CirrusClient extends Cirrus {
     private void registerJeiBookmarkOverlayButtons() {
         EventListeners.register(ScreenEvent.Render.Post.class, CirrusEdgeDockOverlay::render);
         EventListeners.register(ScreenEvent.MouseButtonPressed.Pre.class, CirrusEdgeDockOverlay::mousePressed);
-        EventListeners.register(ScreenEvent.MouseDragged.Pre.class, CirrusEdgeDockOverlay::mouseDragged);
         EventListeners.register(ScreenEvent.MouseButtonReleased.Pre.class, CirrusEdgeDockOverlay::mouseReleased);
         EventListeners.register(ScreenEvent.Closing.class, CirrusEdgeDockOverlay::onScreenClosing);
         EventListeners.register(RenderTooltipEvent.GatherComponents.class, CirrusQuickLaunchHandler::onGatherTooltipComponents);
