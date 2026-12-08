@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.engine;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.OwnedMachineGroup;
@@ -209,7 +209,7 @@ public final class CirrusPlanningService implements PlanningService {
     private EvalOutput evaluate(
         PlanningRequest request,
         @Nullable WorldPlanningProfile sessionProfileOverride,
-        Map<ComponentStackKey, Long> stockOverrides,
+        Map<StackKey, Long> stockOverrides,
         Set<CompiledRecipeKey> extraSessionBans,
         @Nullable Set<String> dismissedPromptIds
     ) {
@@ -263,13 +263,13 @@ public final class CirrusPlanningService implements PlanningService {
             b.ownMachine(owned.machine(), count);
         }
 
-        for (ComponentStackKey baseRes : request.context().baseBoundary().contracts().keySet()) {
+        for (StackKey baseRes : request.context().baseBoundary().contracts().keySet()) {
             b.promoteBaseSource(baseRes);
         }
-        for (ComponentStackKey baseRes : request.context().baseBoundary().certifiedNaturalResources()) {
+        for (StackKey baseRes : request.context().baseBoundary().certifiedNaturalResources()) {
             b.promoteBaseSource(baseRes);
         }
-        for (ComponentStackKey forceExpand : request.context().baseBoundary().forceExpandResources()) {
+        for (StackKey forceExpand : request.context().baseBoundary().forceExpandResources()) {
             b.demoteBaseSource(forceExpand);
         }
 
@@ -330,15 +330,15 @@ public final class CirrusPlanningService implements PlanningService {
 
     private static PlanningInventoryView buildInventory(
         InventorySnapshot snapshot,
-        Map<ComponentStackKey, Long> stockOverrides
+        Map<StackKey, Long> stockOverrides
     ) {
         PlanningInventoryView base = PlanningInventoryView.fromInventorySnapshot(snapshot);
         if (stockOverrides.isEmpty()) {
             return base;
         }
         PlanningInventoryView.Builder b = PlanningInventoryView.builder();
-        Map<ComponentStackKey, Long> merged = new LinkedHashMap<>(base.exactEntries());
-        for (Map.Entry<ComponentStackKey, Long> e : stockOverrides.entrySet()) {
+        Map<StackKey, Long> merged = new LinkedHashMap<>(base.exactEntries());
+        for (Map.Entry<StackKey, Long> e : stockOverrides.entrySet()) {
             long amt = e.getValue();
             if (amt <= 0L) {
                 merged.remove(e.getKey());
@@ -346,7 +346,7 @@ public final class CirrusPlanningService implements PlanningService {
                 merged.put(e.getKey(), amt);
             }
         }
-        for (Map.Entry<ComponentStackKey, Long> e : merged.entrySet()) {
+        for (Map.Entry<StackKey, Long> e : merged.entrySet()) {
             if (e.getValue() > 0L) {
                 b.add(e.getKey(), e.getValue());
             }
@@ -365,7 +365,7 @@ public final class CirrusPlanningService implements PlanningService {
     ) {
         PlanMetrics m = outcome.metrics();
         long elapsedMs = Math.max(0L, m.totalMicros() / 1_000L);
-        Map<ComponentStackKey, Long> requestedTargets = new LinkedHashMap<>(request.targets().size() * 2);
+        Map<StackKey, Long> requestedTargets = new LinkedHashMap<>(request.targets().size() * 2);
         for (TargetDemand td : request.targets()) {
             requestedTargets.merge(td.resource(), td.amount(), Long::sum);
         }
@@ -483,9 +483,9 @@ public final class CirrusPlanningService implements PlanningService {
         }
 
         Infeasible inf = (Infeasible) outcome;
-        Map<ComponentStackKey, String> unmet = new LinkedHashMap<>();
+        Map<StackKey, String> unmet = new LinkedHashMap<>();
         String reasonTag = inf.reason().name();
-        for (ComponentStackKey target : inf.unmetTargets()) {
+        for (StackKey target : inf.unmetTargets()) {
             unmet.put(target, reasonTag);
         }
         Optional<ConflictDiagnosis> conflict = buildConflictDiagnosis(inf, request);
@@ -513,7 +513,7 @@ public final class CirrusPlanningService implements PlanningService {
         long elapsedMs,
         PlanMetrics m
     ) {
-        ComponentStackKey blocked = request.targets().get(0).resource();
+        StackKey blocked = request.targets().get(0).resource();
         List<String> ids = new ArrayList<>(Math.max(1, cert.violations().size()));
         for (String v : cert.violations()) {
             ids.add("verification:" + v);
@@ -521,7 +521,7 @@ public final class CirrusPlanningService implements PlanningService {
         if (ids.isEmpty()) {
             ids.add("verification:certificate_invalid");
         }
-        Map<ComponentStackKey, String> unmet = new LinkedHashMap<>();
+        Map<StackKey, String> unmet = new LinkedHashMap<>();
         for (TargetDemand td : request.targets()) {
             unmet.put(td.resource(), "verificationFailed");
         }
@@ -544,7 +544,7 @@ public final class CirrusPlanningService implements PlanningService {
     }
 
     private static Optional<ConflictDiagnosis> buildConflictDiagnosis(Infeasible inf, PlanningRequest request) {
-        ComponentStackKey blocked = !inf.unmetTargets().isEmpty()
+        StackKey blocked = !inf.unmetTargets().isEmpty()
                 ? inf.unmetTargets().iterator().next()
                 : request.targets().get(0).resource();
         List<String> ids = new ArrayList<>();
@@ -571,17 +571,17 @@ public final class CirrusPlanningService implements PlanningService {
     ProductionPlan projectExecutionGraph(
         ResolvedWorldView world,
         ExecutionGraph exec,
-        Map<ComponentStackKey, Long> requestedTargets,
+        Map<StackKey, Long> requestedTargets,
         PlanMetrics metrics,
         String strategyLabelKey,
         boolean conditionalDraft,
         List<String> missingEvidenceKeys
     ) {
         List<PlanStep> planSteps = new ArrayList<>(exec.steps().size());
-        Map<ComponentStackKey, String> producerStepByRes = new HashMap<>();
+        Map<StackKey, String> producerStepByRes = new HashMap<>();
         Map<ChannelKey, String> provisionStepByChannel = new HashMap<>();
         Map<MachineEntry, Integer> machinesToProvision = new LinkedHashMap<>();
-        Set<ComponentStackKey> catalystsRequired = new LinkedHashSet<>();
+        Set<StackKey> catalystsRequired = new LinkedHashSet<>();
 
         double totalWaitSec = 0.0;
         double totalSetupCap = 0.0;
@@ -606,7 +606,7 @@ public final class CirrusPlanningService implements PlanningService {
                 CostVector cv = new CostVector(0.25, 0.0, 0.0, 0.0, 0.0, 0.5);
                 totalSteps += 0.5;
                 planSteps.add(new ConvertStep(stepId, deps, ov.recipeKey(), ov.batches(), bindings, cv));
-                for (ComponentStackKey out : ov.producedOutputs().keySet()) {
+                for (StackKey out : ov.producedOutputs().keySet()) {
                     producerStepByRes.put(out, stepId);
                 }
             } else if (step instanceof CraftBatchStep cb) {
@@ -622,10 +622,10 @@ public final class CirrusPlanningService implements PlanningService {
                 totalWaitSec += projectedCraft.stepCost().passiveWaitSeconds();
                 totalSteps += 1.0;
                 planSteps.add(projectedCraft);
-                for (ComponentStackKey out : cb.producedOutputs().keySet()) {
+                for (StackKey out : cb.producedOutputs().keySet()) {
                     producerStepByRes.put(out, stepId);
                 }
-                for (ComponentStackKey carrier : cb.carrierReturnByproducts().keySet()) {
+                for (StackKey carrier : cb.carrierReturnByproducts().keySet()) {
                     producerStepByRes.put(carrier, stepId);
                 }
             } else if (step instanceof SteadyCycleLoopStep loop) {
@@ -661,14 +661,14 @@ public final class CirrusPlanningService implements PlanningService {
                     iterWaitSec += tmpl.stepCost().passiveWaitSeconds();
                     templateSteps.add(tmpl);
                 }
-                Map<ComponentStackKey, Long> netDelta = new LinkedHashMap<>();
-                for (Map.Entry<ComponentStackKey, Long> e : loop.externalConsumedInputsPerIteration().entrySet()) {
+                Map<StackKey, Long> netDelta = new LinkedHashMap<>();
+                for (Map.Entry<StackKey, Long> e : loop.externalConsumedInputsPerIteration().entrySet()) {
                     netDelta.merge(e.getKey(), -e.getValue(), Long::sum);
                 }
-                for (Map.Entry<ComponentStackKey, Long> e : loop.externalProducedOutputsPerIteration().entrySet()) {
+                for (Map.Entry<StackKey, Long> e : loop.externalProducedOutputsPerIteration().entrySet()) {
                     netDelta.merge(e.getKey(), e.getValue(), Long::sum);
                 }
-                for (Map.Entry<ComponentStackKey, Long> e : loop.carrierReturnByproductsPerIteration().entrySet()) {
+                for (Map.Entry<StackKey, Long> e : loop.carrierReturnByproductsPerIteration().entrySet()) {
                     netDelta.merge(e.getKey(), e.getValue(), Long::sum);
                 }
                 String macroId = "cirrus_cycle:"
@@ -690,10 +690,10 @@ public final class CirrusPlanningService implements PlanningService {
                         cv
                     )
                 );
-                for (ComponentStackKey out : loop.externalProducedOutputsPerIteration().keySet()) {
+                for (StackKey out : loop.externalProducedOutputsPerIteration().keySet()) {
                     producerStepByRes.put(out, stepId);
                 }
-                for (ComponentStackKey carrier : loop.carrierReturnByproductsPerIteration().keySet()) {
+                for (StackKey carrier : loop.carrierReturnByproductsPerIteration().keySet()) {
                     producerStepByRes.put(carrier, stepId);
                 }
             } else if (step instanceof ProvisionChannelStep prov) {
@@ -751,7 +751,7 @@ public final class CirrusPlanningService implements PlanningService {
 
         // Map surplus byproducts back to producing step IDs.
         List<ByproductEntry> byproducts = new ArrayList<>(exec.totalSurplusByproducts().size());
-        for (Map.Entry<ComponentStackKey, Long> e : exec.totalSurplusByproducts().entrySet()) {
+        for (Map.Entry<StackKey, Long> e : exec.totalSurplusByproducts().entrySet()) {
             if (e.getValue() > 0L) {
                 String srcStep = producerStepByRes.getOrDefault(e.getKey(), "s0");
                 byproducts.add(new ByproductEntry(e.getKey(), e.getValue(), srcStep));
@@ -845,7 +845,7 @@ public final class CirrusPlanningService implements PlanningService {
 
     private static Map<Integer, SlotBinding> projectSlotBindings(
         List<SlotBindingSpec> scheduledBindings,
-        Map<ComponentStackKey, Long> consumedInputs
+        Map<StackKey, Long> consumedInputs
     ) {
         Map<Integer, SlotBinding> out = new LinkedHashMap<>();
         if (!scheduledBindings.isEmpty()) {
@@ -855,18 +855,18 @@ public final class CirrusPlanningService implements PlanningService {
             return out;
         }
         int idx = 0;
-        for (ComponentStackKey key : consumedInputs.keySet()) {
+        for (StackKey key : consumedInputs.keySet()) {
             out.put(idx++, new SlotBinding(key, List.of(key)));
         }
         return out;
     }
 
     private static List<String> collectResourceDeps(
-        Set<ComponentStackKey> resources,
-        Map<ComponentStackKey, String> producerStepByRes
+        Set<StackKey> resources,
+        Map<StackKey, String> producerStepByRes
     ) {
         List<String> deps = new ArrayList<>(resources.size());
-        for (ComponentStackKey res : resources) {
+        for (StackKey res : resources) {
             String dep = producerStepByRes.get(res);
             if (dep != null && !deps.contains(dep)) {
                 deps.add(dep);
@@ -881,11 +881,11 @@ public final class CirrusPlanningService implements PlanningService {
         List<String> deps,
         CraftBatchStep cb,
         Map<ChannelKey, String> provisionStepByChannel,
-        Set<ComponentStackKey> catalystsRequired
+        Set<StackKey> catalystsRequired
     ) {
         List<String> stepDeps = new ArrayList<>(deps);
         Optional<MachineEntry> chosenMachine = Optional.empty();
-        Map<Integer, ComponentStackKey> catalystBindings = new LinkedHashMap<>();
+        Map<Integer, StackKey> catalystBindings = new LinkedHashMap<>();
         int catIdx = 0;
 
         if (!cb.channelBindings().isEmpty()) {
@@ -900,7 +900,7 @@ public final class CirrusPlanningService implements PlanningService {
                         chosenMachine = binding.boundMachine();
                     }
                 } else if (binding.boundItem().isPresent()) {
-                    ComponentStackKey bound = binding.boundItem().get();
+                    StackKey bound = binding.boundItem().get();
                     catalystBindings.put(catIdx++, bound);
                     catalystsRequired.add(bound);
                 }
@@ -919,19 +919,19 @@ public final class CirrusPlanningService implements PlanningService {
                         chosenMachine = Optional.of(mc.compatibleMachines().get(0));
                     }
                 } else if (ch instanceof CatalystChannel cc) {
-                    ComponentStackKey cat = ownedOpt.flatMap(ResolvedWorldView.OwnedChannelBinding::matchedItem)
+                    StackKey cat = ownedOpt.flatMap(ResolvedWorldView.OwnedChannelBinding::matchedItem)
                             .orElse(!cc.candidates().isEmpty() ? cc.candidates().get(0) : null);
                     if (cat != null) {
                         catalystBindings.put(catIdx++, cat);
                         catalystsRequired.add(cat);
                     }
                 } else if (ch instanceof ContainerChannel cont) {
-                    ComponentStackKey cItem = ownedOpt.flatMap(ResolvedWorldView.OwnedChannelBinding::matchedItem)
+                    StackKey cItem = ownedOpt.flatMap(ResolvedWorldView.OwnedChannelBinding::matchedItem)
                             .orElse(cont.container());
                     catalystBindings.put(catIdx++, cItem);
                     catalystsRequired.add(cItem);
                 } else if (ch instanceof SeedChannel seed) {
-                    ComponentStackKey sItem = ownedOpt.flatMap(ResolvedWorldView.OwnedChannelBinding::matchedItem)
+                    StackKey sItem = ownedOpt.flatMap(ResolvedWorldView.OwnedChannelBinding::matchedItem)
                             .orElse(seed.seed());
                     catalystBindings.put(catIdx++, sItem);
                     catalystsRequired.add(sItem);
@@ -957,16 +957,16 @@ public final class CirrusPlanningService implements PlanningService {
         );
     }
 
-    private static MachineEntry resolveMachineEntry(MachineChannel mc, ComponentStackKey itemBuilt) {
+    private static MachineEntry resolveMachineEntry(MachineChannel mc, StackKey itemBuilt) {
         for (MachineEntry m : mc.compatibleMachines()) {
             if (m.contentKey().map(itemBuilt::equals).orElse(false)) {
                 return m;
             }
         }
-        if (itemBuilt.hasComponents()) {
-            ComponentStackKey bare = itemBuilt.withoutComponents();
+        if (itemBuilt.hasExtraComponents()) {
+            StackKey identity = itemBuilt.toIdentity();
             for (MachineEntry m : mc.compatibleMachines()) {
-                if (m.contentKey().map(bare::equals).orElse(false)) {
+                if (m.contentKey().map(identity::equals).orElse(false)) {
                     return m;
                 }
             }
@@ -1020,8 +1020,8 @@ public final class CirrusPlanningService implements PlanningService {
                     }
                 }
 
-                List<ComponentStackKey> unownedItems = extractRepresentativeChannelItems(fo.unownedChannelsToBuild());
-                List<ComponentStackKey> allItems = extractRepresentativeChannelItems(fo.requiredChannels());
+                List<StackKey> unownedItems = extractRepresentativeChannelItems(fo.unownedChannelsToBuild());
+                List<StackKey> allItems = extractRepresentativeChannelItems(fo.requiredChannels());
                 routeSummaries.add(
                     new RouteOptionSummary(
                         optId,
@@ -1107,13 +1107,13 @@ public final class CirrusPlanningService implements PlanningService {
         return out;
     }
 
-    private static List<ComponentStackKey> extractRepresentativeChannelItems(List<ReusableChannel> channels) {
+    private static List<StackKey> extractRepresentativeChannelItems(List<ReusableChannel> channels) {
         if (channels.isEmpty()) {
             return List.of();
         }
-        Set<ComponentStackKey> items = new LinkedHashSet<>(channels.size());
+        Set<StackKey> items = new LinkedHashSet<>(channels.size());
         for (ReusableChannel ch : channels) {
-            List<ComponentStackKey> cands = ch.candidateItems();
+            List<StackKey> cands = ch.candidateItems();
             if (!cands.isEmpty()) {
                 items.add(cands.get(0));
             }
@@ -1235,12 +1235,12 @@ public final class CirrusPlanningService implements PlanningService {
         }
 
         // Build candidate universe from all graph resources + player's live inventory stacks.
-        Set<ComponentStackKey> universe = new LinkedHashSet<>(base.resources());
+        Set<StackKey> universe = new LinkedHashSet<>(base.resources());
         universe.addAll(inventory.stockedResources());
 
         RawRecipeGraph.Builder b = RawRecipeGraph.builder(base.catalogVersion());
         b.addUnresolvedOutputs(base.unresolvedOutputs());
-        for (ComponentStackKey key : universe) {
+        for (StackKey key : universe) {
             b.internResource(key);
         }
 
@@ -1250,11 +1250,11 @@ public final class CirrusPlanningService implements PlanningService {
             for (ConsumedInputSlot in : rec.consumedInputs()) {
                 if (in.predicate().isPresent()) {
                     var pred = in.predicate().get();
-                    Set<ComponentStackKey> matched = new LinkedHashSet<>();
+                    Set<StackKey> matched = new LinkedHashSet<>();
                     for (int cid : in.candidateResourceIds()) {
                         matched.add(base.resourceOf(cid));
                     }
-                    for (ComponentStackKey cand : universe) {
+                    for (StackKey cand : universe) {
                         if (pred.matches(cand)) {
                             matched.add(cand);
                         }
@@ -1276,11 +1276,11 @@ public final class CirrusPlanningService implements PlanningService {
             for (ChannelSlot cs : rec.channelSlots()) {
                 if (cs.predicate().isPresent()) {
                     var pred = cs.predicate().get();
-                    Set<ComponentStackKey> matched = new LinkedHashSet<>();
+                    Set<StackKey> matched = new LinkedHashSet<>();
                     for (int cid : cs.candidateResourceIds()) {
                         matched.add(base.resourceOf(cid));
                     }
-                    for (ComponentStackKey cand : universe) {
+                    for (StackKey cand : universe) {
                         if (pred.matches(cand)) {
                             matched.add(cand);
                         }
@@ -1360,7 +1360,7 @@ public final class CirrusPlanningService implements PlanningService {
         b.addUnresolvedOutputs(graph.unresolvedOutputs());
         Set<CompiledRecipeKey> seen = new LinkedHashSet<>();
 
-        for (ComponentStackKey res : graph.allProducibleResources()) {
+        for (StackKey res : graph.allProducibleResources()) {
             b.internResource(res);
             for (CompiledRecipe r : graph.producersOf(res)) {
                 if (!seen.add(r.key())) {
@@ -1428,7 +1428,7 @@ public final class CirrusPlanningService implements PlanningService {
 
         private record SessionState(
             WorldPlanningProfile sessionProfile,
-            Map<ComponentStackKey, Long> stockOverrides,
+            Map<StackKey, Long> stockOverrides,
             Set<CompiledRecipeKey> extraSessionBans,
             Set<String> dismissedPrompts,
             EvalOutput eval
@@ -1458,7 +1458,7 @@ public final class CirrusPlanningService implements PlanningService {
             redoStack.clear();
 
             WorldPlanningProfile nextProfile = current.sessionProfile;
-            Map<ComponentStackKey, Long> nextStock = new LinkedHashMap<>(current.stockOverrides);
+            Map<StackKey, Long> nextStock = new LinkedHashMap<>(current.stockOverrides);
             Set<CompiledRecipeKey> nextBans = new LinkedHashSet<>(current.extraSessionBans);
             Set<String> nextDismissed = new LinkedHashSet<>(current.dismissedPrompts);
 

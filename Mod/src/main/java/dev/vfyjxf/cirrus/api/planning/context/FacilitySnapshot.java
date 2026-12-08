@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.context;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
@@ -74,7 +74,7 @@ public record FacilitySnapshot(
         return false;
     }
 
-    public List<AutomatedLine> automatedLinesFor(ComponentStackKey output) {
+    public List<AutomatedLine> automatedLinesFor(StackKey output) {
         Objects.requireNonNull(output, "output");
         List<AutomatedLine> out = new ArrayList<>();
         for (AutomatedLine line : automatedLines) {

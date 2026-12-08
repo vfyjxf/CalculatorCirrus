@@ -11,10 +11,22 @@ public record MetadataAvailability(
     boolean hasEnergy,
     boolean hasChances,
     boolean hasExplicitContainerReturns,
-    boolean hasWorldTruth
+    boolean hasWorldTruth,
+    boolean hasMonteCarloEvidence
 ) {
 
+    public MetadataAvailability(
+        boolean hasDurations,
+        boolean hasEnergy,
+        boolean hasChances,
+        boolean hasExplicitContainerReturns,
+        boolean hasWorldTruth
+    ) {
+        this(hasDurations, hasEnergy, hasChances, hasExplicitContainerReturns, hasWorldTruth, false);
+    }
+
     public static final MetadataAvailability offlineTraceDefaults = new MetadataAvailability(
+        false,
         false,
         false,
         false,
@@ -27,6 +39,7 @@ public record MetadataAvailability(
         true,
         true,
         true,
-        true
+        true,
+        false
     );
 }

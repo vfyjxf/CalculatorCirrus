@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.engine;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningBudget;
@@ -66,11 +66,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class StructuralAuditRegressionTest {
 
-    private static ComponentStackKey item(String ns, String path) {
+    private static StackKey item(String ns, String path) {
         return OfflineContentTypes.item(ResourceLocation.fromNamespaceAndPath(ns, path));
     }
 
-    private static ComponentStackKey itemComp(String ns, String path, String compJson) {
+    private static StackKey itemComp(String ns, String path, String compJson) {
         return OfflineContentTypes.itemWithComponents(ResourceLocation.fromNamespaceAndPath(ns, path), compJson);
     }
 
@@ -113,11 +113,11 @@ class StructuralAuditRegressionTest {
         Namespace crafting = Namespace.ofMc("crafting");
         List<MachineEntry> table = List.of(machine("minecraft", "crafting_table"));
 
-        ComponentStackKey oakLog = item("minecraft", "oak_log");
-        ComponentStackKey birchLog = item("minecraft", "birch_log");
-        ComponentStackKey oakPlanks = item("minecraft", "oak_planks");
-        ComponentStackKey birchPlanks = item("minecraft", "birch_planks");
-        ComponentStackKey crate = item("audit", "crate");
+        StackKey oakLog = item("minecraft", "oak_log");
+        StackKey birchLog = item("minecraft", "birch_log");
+        StackKey oakPlanks = item("minecraft", "oak_planks");
+        StackKey birchPlanks = item("minecraft", "birch_planks");
+        StackKey crate = item("audit", "crate");
         TagKey<?> planksTag = OfflineContentTypes.tagFor(
             OfflineContentTypes.itemContentType,
             ResourceLocation.fromNamespaceAndPath("minecraft", "planks")
@@ -197,12 +197,12 @@ class StructuralAuditRegressionTest {
         List<MachineEntry> table = List.of(machine("minecraft", "crafting_table"));
 
         // Case 1: 2-step catalyst regeneration cycle (boot: 4 raw -> 1 cat0; A1: cat0 + 2 ore -> cat1 + alloy; A2: cat1 + flux -> cat0).
-        ComponentStackKey raw = item("audit", "raw_cat");
-        ComponentStackKey cat0 = item("audit", "cat_0");
-        ComponentStackKey cat1 = item("audit", "cat_1");
-        ComponentStackKey ore = item("audit", "ore");
-        ComponentStackKey flux = item("audit", "flux");
-        ComponentStackKey alloy = item("audit", "alloy");
+        StackKey raw = item("audit", "raw_cat");
+        StackKey cat0 = item("audit", "cat_0");
+        StackKey cat1 = item("audit", "cat_1");
+        StackKey ore = item("audit", "ore");
+        StackKey flux = item("audit", "flux");
+        StackKey alloy = item("audit", "alloy");
         addRecipe(
             b, crafting, "boot_cat0", table, true,
             List.of(RawRecipeGraph.singleInput(b, raw, 4L)), List.of(), List.of(RawRecipeGraph.output(b, cat0, 1L))
@@ -222,10 +222,10 @@ class StructuralAuditRegressionTest {
 
         // Case 2: 2-step fuel-driven amplifying SCC (boot: 16 shard -> 1 gem;
         //   excite: 1 gem + 1 dust -> 1 excited_gem; split: 1 excited_gem + 1 dust -> 2 gem).
-        ComponentStackKey shard = item("audit", "shard");
-        ComponentStackKey dust = item("audit", "dust");
-        ComponentStackKey excitedGem = item("audit", "excited_gem");
-        ComponentStackKey gem = item("audit", "gem");
+        StackKey shard = item("audit", "shard");
+        StackKey dust = item("audit", "dust");
+        StackKey excitedGem = item("audit", "excited_gem");
+        StackKey gem = item("audit", "gem");
         addRecipe(
             b, crafting, "boot_gem", table, true,
             List.of(RawRecipeGraph.singleInput(b, shard, 16L)), List.of(), List.of(RawRecipeGraph.output(b, gem, 1L))
@@ -285,9 +285,9 @@ class StructuralAuditRegressionTest {
         Namespace pressSys = Namespace.of("audit", "pressing");
         List<MachineEntry> table = List.of(machine("minecraft", "crafting_table"));
 
-        ComponentStackKey iron = item("minecraft", "iron_ingot");
-        ComponentStackKey plate = item("audit", "iron_plate");
-        ComponentStackKey casing = item("audit", "casing");
+        StackKey iron = item("minecraft", "iron_ingot");
+        StackKey plate = item("audit", "iron_plate");
+        StackKey casing = item("audit", "casing");
 
         addRecipe(
             b, pressSys, "press_plate", table, true,
@@ -329,17 +329,17 @@ class StructuralAuditRegressionTest {
         Namespace smeltSys = Namespace.ofMc("smelting");
         List<MachineEntry> table = List.of(machine("minecraft", "crafting_table"));
 
-        ComponentStackKey cobble = item("minecraft", "cobblestone");
-        ComponentStackKey furnaceItem = item("minecraft", "furnace");
-        ComponentStackKey rawIron = item("minecraft", "raw_iron");
-        ComponentStackKey iron = item("minecraft", "iron_ingot");
-        ComponentStackKey pressItem = item("audit", "press_machine");
-        ComponentStackKey rollerItem = item("audit", "roller_machine");
-        ComponentStackKey rareCore = item("audit", "rare_core");
-        ComponentStackKey uncraftableOrigin = item("audit", "unobtainable_origin");
-        ComponentStackKey gear = item("audit", "gear");
-        ComponentStackKey hammer = item("audit", "hammer");
-        ComponentStackKey plate = item("audit", "hammered_plate");
+        StackKey cobble = item("minecraft", "cobblestone");
+        StackKey furnaceItem = item("minecraft", "furnace");
+        StackKey rawIron = item("minecraft", "raw_iron");
+        StackKey iron = item("minecraft", "iron_ingot");
+        StackKey pressItem = item("audit", "press_machine");
+        StackKey rollerItem = item("audit", "roller_machine");
+        StackKey rareCore = item("audit", "rare_core");
+        StackKey uncraftableOrigin = item("audit", "unobtainable_origin");
+        StackKey gear = item("audit", "gear");
+        StackKey hammer = item("audit", "hammer");
+        StackKey plate = item("audit", "hammered_plate");
 
         // Rare core has a banned recipe (so it is NOT baseSource, only obtainable from stock).
         addRecipe(
@@ -465,11 +465,11 @@ class StructuralAuditRegressionTest {
         Namespace megaSys = Namespace.of("audit", "mega_foundry");
         List<MachineEntry> table = List.of(machine("minecraft", "crafting_table"));
 
-        ComponentStackKey cobble = item("minecraft", "cobblestone");
-        ComponentStackKey rawOre = item("audit", "raw_ore");
-        ComponentStackKey megaMachine = item("audit", "mega_foundry_machine");
-        ComponentStackKey ingot = item("audit", "mega_ingot");
-        ComponentStackKey superBlock = item("audit", "super_block");
+        StackKey cobble = item("minecraft", "cobblestone");
+        StackKey rawOre = item("audit", "raw_ore");
+        StackKey megaMachine = item("audit", "mega_foundry_machine");
+        StackKey ingot = item("audit", "mega_ingot");
+        StackKey superBlock = item("audit", "super_block");
 
         // Expensive one-time machine: 1000 cobble -> mega_foundry_machine.
         addRecipe(
@@ -488,8 +488,8 @@ class StructuralAuditRegressionTest {
         );
 
         // Also test atomic witness update: expensive route vs cheaper route to target_x.
-        ComponentStackKey targetX = item("audit", "target_x");
-        ComponentStackKey expMat = item("audit", "exp_mat");
+        StackKey targetX = item("audit", "target_x");
+        StackKey expMat = item("audit", "exp_mat");
         addRecipe(
             b, crafting, "expensive_x", table, true,
             List.of(RawRecipeGraph.singleInput(b, expMat, 50L)), List.of(), List.of(RawRecipeGraph.output(b, targetX, 1L))
@@ -527,9 +527,9 @@ class StructuralAuditRegressionTest {
         // 1. Multi-candidate stock-only recycling overlay (P7 recycling back-edge via stockWakeup):
         //    ingot has normal producer raw -> ingot, plus salvage({scrapA, scrapB}, 2) -> 1 ingot,
         //    and scrapA/scrapB are crafted from ingot (so salvage moves to stockWakeup = stockOnly!).
-        ComponentStackKey baseMat = item("audit", "base_mat");
-        ComponentStackKey fabMachine = item("audit", "fab_machine");
-        ComponentStackKey widget = item("audit", "widget");
+        StackKey baseMat = item("audit", "base_mat");
+        StackKey fabMachine = item("audit", "fab_machine");
+        StackKey widget = item("audit", "widget");
 
         // Fixed-charge test: hand craft widget costs 8 base_mat; fabMachine costs 50 base_mat to build, then 1 base_mat/widget.
         addRecipe(
@@ -548,10 +548,10 @@ class StructuralAuditRegressionTest {
         // Multi-candidate stock-only wakeup: 55 composting mass-sink recipes into metal (moving the entire
         // composter system to stockWakeup = stockOnly!), including one multi-candidate {scrapA, scrapB} (amt 2) -> 1 metal!
         Namespace composterSys = Namespace.ofMc("composting");
-        ComponentStackKey scrapA = item("audit", "scrap_a");
-        ComponentStackKey scrapB = item("audit", "scrap_b");
-        ComponentStackKey metal = item("audit", "metal");
-        ComponentStackKey rawMetal = item("audit", "raw_metal");
+        StackKey scrapA = item("audit", "scrap_a");
+        StackKey scrapB = item("audit", "scrap_b");
+        StackKey metal = item("audit", "metal");
+        StackKey rawMetal = item("audit", "raw_metal");
         addRecipe(
             b, crafting, "smelt_metal", table, true,
             List.of(RawRecipeGraph.singleInput(b, rawMetal, 20L)), List.of(), List.of(RawRecipeGraph.output(b, metal, 1L))
@@ -606,16 +606,16 @@ class StructuralAuditRegressionTest {
         // 1. Part A1 multi-modifier preservation, Part A2 non-clique ring rejection, Part B craft->unpack preservation,
         //    and IsomorphicChannelMerge slot-shape preservation.
         RawRecipeGraph.Builder b = RawRecipeGraph.builder(1L);
-        List<ComponentStackKey> cloths = List.of(
+        List<StackKey> cloths = List.of(
             item("audit", "cloth_0"),
             item("audit", "cloth_1"),
             item("audit", "cloth_2"),
             item("audit", "cloth_3"),
             item("audit", "cloth_4")
         );
-        ComponentStackKey dyeA = item("audit", "red_dye");
-        ComponentStackKey dyeB = item("audit", "red_petal");
-        ComponentStackKey fiber = item("audit", "fiber");
+        StackKey dyeA = item("audit", "red_dye");
+        StackKey dyeB = item("audit", "red_petal");
+        StackKey fiber = item("audit", "fiber");
         addRecipe(
             b, crafting, "weave_cloth0", table, true,
             List.of(RawRecipeGraph.singleInput(b, fiber, 2L)), List.of(), List.of(RawRecipeGraph.output(b, cloths.get(0), 1L))
@@ -643,7 +643,7 @@ class StructuralAuditRegressionTest {
         );
 
         // Non-clique 5-ring (average symmetric degree == 2.0, NOT a clique: r0 has no direct edge to r2!).
-        List<ComponentStackKey> ring = List.of(
+        List<StackKey> ring = List.of(
             item("audit", "r0"),
             item("audit", "r1"),
             item("audit", "r2"),
@@ -663,9 +663,9 @@ class StructuralAuditRegressionTest {
         }
 
         // Part B: packing pair nugget_bar <-> block_bar where block_bar has an external producer super_ore -> block_bar!
-        ComponentStackKey superOre = item("audit", "super_ore");
-        ComponentStackKey barIngot = item("audit", "bar_ingot");
-        ComponentStackKey barBlock = item("audit", "bar_block");
+        StackKey superOre = item("audit", "super_ore");
+        StackKey barIngot = item("audit", "bar_ingot");
+        StackKey barBlock = item("audit", "bar_block");
         addRecipe(
             b, crafting, "pack_bar", table, true,
             List.of(RawRecipeGraph.singleInput(b, barIngot, 9L)), List.of(), List.of(RawRecipeGraph.output(b, barBlock, 1L))
@@ -680,8 +680,8 @@ class StructuralAuditRegressionTest {
         );
 
         // IsomorphicChannelMerge: two recipes with different slot split shapes ([1, 1] vs [2]) must NOT be merged.
-        ComponentStackKey copper = item("audit", "copper");
-        ComponentStackKey wire = item("audit", "wire");
+        StackKey copper = item("audit", "copper");
+        StackKey wire = item("audit", "wire");
         addRecipe(
             b, crafting, "wire_two_slots", table, true,
             List.of(RawRecipeGraph.singleInput(b, copper, 1L), RawRecipeGraph.singleInput(b, copper, 1L)),
@@ -716,12 +716,12 @@ class StructuralAuditRegressionTest {
 
         // 2. Exact component semantics in checkChannelOwned + live ChannelSlot predicate binding in CirrusPlanningService!
         RawRecipeGraph.Builder b2 = RawRecipeGraph.builder(2L);
-        ComponentStackKey bareWand = item("audit", "wand");
-        ComponentStackKey tier2Wand = itemComp("audit", "wand", "{\"tier\":2}");
-        ComponentStackKey bareCrystal = item("audit", "crystal");
-        ComponentStackKey pureCrystal = itemComp("audit", "crystal", "{\"pure\":true}");
-        ComponentStackKey focus = item("audit", "arcane_focus");
-        ComponentStackKey relic = item("audit", "relic");
+        StackKey bareWand = item("audit", "wand");
+        StackKey tier2Wand = itemComp("audit", "wand", "{\"tier\":2}");
+        StackKey bareCrystal = item("audit", "crystal");
+        StackKey pureCrystal = itemComp("audit", "crystal", "{\"pure\":true}");
+        StackKey focus = item("audit", "arcane_focus");
+        StackKey relic = item("audit", "relic");
 
         // Exact component catalyst requirement: requires tier2Wand (identityAndComponent).
         addRecipe(
@@ -745,7 +745,7 @@ class StructuralAuditRegressionTest {
         // Live predicate on BOTH ConsumedInputSlot AND ChannelSlot (empty static candidates, matched only from player inventory!).
         SlotResourcePredicate purePred = new SlotResourcePredicate() {
             @Override
-            public boolean matches(ComponentStackKey candidate) {
+            public boolean matches(StackKey candidate) {
                 return candidate.equals(pureCrystal);
             }
 
@@ -756,7 +756,7 @@ class StructuralAuditRegressionTest {
         };
         SlotResourcePredicate wandPred = new SlotResourcePredicate() {
             @Override
-            public boolean matches(ComponentStackKey candidate) {
+            public boolean matches(StackKey candidate) {
                 return candidate.equals(tier2Wand);
             }
 

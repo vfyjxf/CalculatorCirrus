@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.ui.workbench.chrome;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.graph.InputSlot;
@@ -110,9 +110,9 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
     private final List<PickerCardHit> pickerCardHits = new ArrayList<>();
     private @Nullable Rect wellCompareRect;
 
-    private record RecipePinHit(Rect cardRect, Rect pinRect, ComponentStackKey target, CompiledRecipe recipe) {}
+    private record RecipePinHit(Rect cardRect, Rect pinRect, StackKey target, CompiledRecipe recipe) {}
 
-    private record PickerCardHit(Rect cardRect, ComponentStackKey resource) {}
+    private record PickerCardHit(Rect cardRect, StackKey resource) {}
 
     public TargetBasketPopoverWidget(WorkbenchShellContext context) {
         this.shellContext = Objects.requireNonNull(context, "context");
@@ -354,7 +354,7 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
         return true;
     }
 
-    public boolean addResource(@Nullable ComponentStackKey resource) {
+    public boolean addResource(@Nullable StackKey resource) {
         if (resource == null) {
             return false;
         }
@@ -388,7 +388,7 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
         if (item == null) {
             return false;
         }
-        ComponentStackKey resource = resourceOf(item);
+        StackKey resource = resourceOf(item);
         if (resource == null || !addResource(resource)) {
             return false;
         }
@@ -398,7 +398,7 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
         return true;
     }
 
-    private static @Nullable ComponentStackKey resourceOf(PaletteItem item) {
+    private static @Nullable StackKey resourceOf(PaletteItem item) {
         return switch (item.primaryAction()) {
             case PaletteAction.SetTarget setTarget -> setTarget.resource();
             case PaletteAction.AddToBasket addToBasket -> addToBasket.resource();
@@ -618,7 +618,7 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
             return added;
         }
         if (searchResults.isEmpty()) {
-            List<ComponentStackKey> suggestions = quickSuggestions();
+            List<StackKey> suggestions = quickSuggestions();
             int visible = Math.min(resultLimit, Math.max(0, suggestions.size() - searchScroll));
             for (int index = 0; index < visible; index++) {
                 if (contains(resultRect(index), localX, localY)) {
@@ -666,7 +666,7 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
         }
         Rect cmpRect = wellCompareRect;
         if (cmpRect != null && contains(cmpRect, localX, localY)) {
-            ComponentStackKey selectedRes = inspectedResource();
+            StackKey selectedRes = inspectedResource();
             if (selectedRes != null && shellContext instanceof WorkbenchShellWidget shell) {
                 shell.openRecipeAssistant(selectedRes);
                 CirrusUiSound.playClickSound();
@@ -702,7 +702,7 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
         return false;
     }
 
-    private @Nullable ComponentStackKey inspectedResource() {
+    private @Nullable StackKey inspectedResource() {
         if (draft.isEmpty()) {
             return null;
         }
@@ -710,7 +710,7 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
         return draft.get(idx).resource();
     }
 
-    private List<CompiledRecipe> filteredRecipesFor(@Nullable ComponentStackKey resource) {
+    private List<CompiledRecipe> filteredRecipesFor(@Nullable StackKey resource) {
         CompiledRecipeGraph graph = shellContext.activeGraph();
         if (graph == null || resource == null) {
             return List.of();
@@ -766,7 +766,7 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
         }
         int searchIdx = searchResultAt(localX, localY);
         if (searchIdx >= 0 && searchIdx < searchResults.size()) {
-            ComponentStackKey res = resourceOf(searchResults.get(searchIdx));
+            StackKey res = resourceOf(searchResults.get(searchIdx));
             if (res != null) {
                 return resourceCandidateTooltip(res);
             }
@@ -784,7 +784,7 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
         return null;
     }
 
-    private OreUiRichTooltip resourceCandidateTooltip(ComponentStackKey resource) {
+    private OreUiRichTooltip resourceCandidateTooltip(StackKey resource) {
         CompiledRecipeGraph graph = shellContext.activeGraph();
         List<CompiledRecipe> producers = graph == null ? List.of() : graph.producersOf(resource);
         OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(CoPilotPaint.resourceName(resource))
@@ -795,7 +795,7 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
             List<OreUiRichTooltip.ItemBadge> ins = new ArrayList<>();
             for (InputSlot in : first.inputs()) {
                 if (!in.candidates().isEmpty()) {
-                    ComponentStackKey cand = in.candidates().get(0);
+                    StackKey cand = in.candidates().get(0);
                     ins.add(OreUiRichTooltip.ItemBadge.of(cand, WorkbenchFormatters.formatResourceFlow(cand, in.amountPerBatch())));
                 }
             }
@@ -808,11 +808,11 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
         return builder.footer(Component.translatable("cirrus.ui.workbench.basket.add_target_footer")).build();
     }
 
-    private List<ComponentStackKey> pickerCandidates() {
+    private List<StackKey> pickerCandidates() {
         if (!searchResults.isEmpty()) {
-            List<ComponentStackKey> out = new ArrayList<>(searchResults.size());
+            List<StackKey> out = new ArrayList<>(searchResults.size());
             for (PaletteItem item : searchResults) {
-                ComponentStackKey res = resourceOf(item);
+                StackKey res = resourceOf(item);
                 if (res != null && !containsDraft(res)) {
                     out.add(res);
                 }
@@ -825,11 +825,11 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
         return quickSuggestions();
     }
 
-    private List<ComponentStackKey> quickSuggestions() {
+    private List<StackKey> quickSuggestions() {
         List<PaletteItem> catalog = CommandPaletteEngine.queryResources("", shellContext.activeGraph(), 500);
-        List<ComponentStackKey> out = new ArrayList<>(catalog.size());
+        List<StackKey> out = new ArrayList<>(catalog.size());
         for (PaletteItem item : catalog) {
-            ComponentStackKey candidate = resourceOf(item);
+            StackKey candidate = resourceOf(item);
             if (candidate != null && !containsDraft(candidate)) {
                 out.add(candidate);
             }
@@ -837,7 +837,7 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
         return out;
     }
 
-    private boolean containsDraft(ComponentStackKey candidate) {
+    private boolean containsDraft(StackKey candidate) {
         for (TargetDemand demand : draft) {
             if (candidate.equals(demand.resource())) {
                 return true;
@@ -1038,7 +1038,7 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
     ) {
         OreUiPaint.searchField(canvas, x, y, w, h, palette, false);
         CompiledRecipeGraph graph = shellContext.activeGraph();
-        List<ComponentStackKey> candidates = pickerCandidates();
+        List<StackKey> candidates = pickerCandidates();
         int totalCatalog = CommandPaletteEngine.fullCatalog(graph).size();
         int headerH = 16;
         ChromeText.drawFitted(
@@ -1096,7 +1096,7 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
                 if (idx >= candidates.size()) {
                     break;
                 }
-                ComponentStackKey resource = candidates.get(idx);
+                StackKey resource = candidates.get(idx);
                 int cx = x + 5 + col * (cellW + gapX);
                 Rect card = new Rect(cx, cy, cellW, cellH);
                 boolean hovered = contains(card, mouseX, mouseY);
@@ -1141,7 +1141,7 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
         int y,
         int w,
         int h,
-        ComponentStackKey target,
+        StackKey target,
         int mouseX,
         int mouseY
     ) {
@@ -1360,14 +1360,14 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
             }
             return;
         }
-        List<ComponentStackKey> suggestions = quickSuggestions();
+        List<StackKey> suggestions = quickSuggestions();
         int maxScroll = Math.max(0, suggestions.size() - resultLimit);
         searchScroll = Math.max(0, Math.min(maxScroll, searchScroll));
         int visible = Math.min(resultLimit, Math.max(0, suggestions.size() - searchScroll));
         CompiledRecipeGraph graph = shellContext.activeGraph();
         for (int index = 0; index < visible; index++) {
             Rect rect = resultRect(index);
-            ComponentStackKey resource = suggestions.get(searchScroll + index);
+            StackKey resource = suggestions.get(searchScroll + index);
             boolean hovered = ChromeText.hit(mouseX, mouseY, rect.x(), rect.y(), rect.width(), rect.height());
             canvas.fill(
                 rect.x(),
@@ -1490,7 +1490,7 @@ public class TargetBasketPopoverWidget extends WidgetGroup<Widget> implements Or
 
     private static void drawResourceIcon(
         SceneCanvas canvas,
-        @Nullable ComponentStackKey resource,
+        @Nullable StackKey resource,
         CirrusPalette palette,
         int x,
         int y,

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.chrome;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.InputSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.MachineRequirement;
@@ -33,8 +33,8 @@ class RecipeAssistantPopupTest {
         String id,
         String system,
         @Nullable String machine,
-        List<ComponentStackKey> ins,
-        ComponentStackKey out
+        List<StackKey> ins,
+        StackKey out
     ) {
         List<InputSlot> inputSlots = new ArrayList<>();
         for (int i = 0; i < ins.size(); i++) {
@@ -60,8 +60,8 @@ class RecipeAssistantPopupTest {
     @Test
     void recipeAssistantFiltersSearchesSortsAndPinsRecipes() {
         ChromeTestContext ctx = new ChromeTestContext(1280f, 720f, List.of(demand(ironIngot, 8L)));
-        ComponentStackKey ore = OfflineContentTypes.item("minecraft:iron_ore");
-        ComponentStackKey block = OfflineContentTypes.item("minecraft:iron_block");
+        StackKey ore = OfflineContentTypes.item("minecraft:iron_ore");
+        StackKey block = OfflineContentTypes.item("minecraft:iron_block");
         ctx.graph.add(ironIngot, coal, ore, block);
         ctx.graph.addRecipe(
             recipe(

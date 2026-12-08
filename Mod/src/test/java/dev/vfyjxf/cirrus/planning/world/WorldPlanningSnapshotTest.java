@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.planning.world;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentVariant;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
@@ -39,7 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class WorldPlanningSnapshotTest {
 
-    private static ComponentStackKey item(String ns, String path) {
+    private static StackKey item(String ns, String path) {
         return OfflineContentTypes.item(ResourceLocation.fromNamespaceAndPath(ns, path));
     }
 
@@ -100,12 +100,12 @@ class WorldPlanningSnapshotTest {
         ResourceLocation earlyId = ResourceLocation.fromNamespaceAndPath("modpack", "early_game");
         ResourceLocation lateId = ResourceLocation.fromNamespaceAndPath("modpack", "endgame_ae2");
 
-        ComponentStackKey cobble = item("minecraft", "cobblestone");
-        ComponentStackKey taggedTank = OfflineContentTypes.itemWithComponents(
+        StackKey cobble = item("minecraft", "cobblestone");
+        StackKey taggedTank = OfflineContentTypes.itemWithComponents(
             ResourceLocation.fromNamespaceAndPath("mekanism", "fluid_tank"),
             "{\"tier\":\"ultimate\"}"
         );
-        ComponentStackKey hammer = item("immersiveengineering", "hammer");
+        StackKey hammer = item("immersiveengineering", "hammer");
         MachineEntry furnaceMachine = machine("minecraft", "furnace");
         MachineCapabilityId smelterCap = MachineCapabilityGroups.capabilityOf(Namespace.ofMc("smelting"));
         CompiledRecipeKey pinnedKey = new CompiledRecipeKey(
@@ -185,8 +185,8 @@ class WorldPlanningSnapshotTest {
 
     @Test
     void storageSourceAdapterBuildsPlanningInventoryViewCleanly() {
-        ComponentStackKey iron = item("minecraft", "iron_ingot");
-        ComponentStackKey furnace = item("minecraft", "furnace");
+        StackKey iron = item("minecraft", "iron_ingot");
+        StackKey furnace = item("minecraft", "furnace");
         StorageSourceType<StorageSource> testType = new StorageSourceType<>(Namespace.of("test", "network"), null);
         StorageSource mockSource = new StorageSource() {
             @Override
@@ -211,7 +211,7 @@ class WorldPlanningSnapshotTest {
         PlanningInventoryView inv = PlanningInventoryView.fromStorageSources(List.of(mockSource));
         assertEquals(64L, inv.exactAmount(iron));
         assertEquals(1L, inv.exactAmount(furnace));
-        assertTrue(inv.hasExactOrBare(furnace, 1L));
+        assertTrue(inv.hasExactOrIdentity(furnace, 1L));
     }
 
     @Test
@@ -224,23 +224,23 @@ class WorldPlanningSnapshotTest {
         Namespace interlockB = Namespace.of("mod", "interlock_b");
         Namespace cobbleGenSys = Namespace.of("mod", "cobble_gen");
 
-        ComponentStackKey cobble = item("minecraft", "cobblestone");
-        ComponentStackKey cobble1x = item("compress", "cobble_1x");
-        ComponentStackKey cobble2x = item("compress", "cobble_2x");
-        ComponentStackKey rawIron = item("minecraft", "raw_iron");
-        ComponentStackKey ironIngot = item("minecraft", "iron_ingot");
-        ComponentStackKey ironDust = item("mod", "iron_dust");
-        ComponentStackKey furnaceItem = item("minecraft", "furnace");
-        ComponentStackKey crusherItem = item("mod", "crusher");
-        ComponentStackKey machineA = item("mod", "machine_a");
-        ComponentStackKey machineB = item("mod", "machine_b");
-        ComponentStackKey fanItem = item("create", "encased_fan");
-        ComponentStackKey fanWithNbt = OfflineContentTypes.itemWithComponents(
+        StackKey cobble = item("minecraft", "cobblestone");
+        StackKey cobble1x = item("compress", "cobble_1x");
+        StackKey cobble2x = item("compress", "cobble_2x");
+        StackKey rawIron = item("minecraft", "raw_iron");
+        StackKey ironIngot = item("minecraft", "iron_ingot");
+        StackKey ironDust = item("mod", "iron_dust");
+        StackKey furnaceItem = item("minecraft", "furnace");
+        StackKey crusherItem = item("mod", "crusher");
+        StackKey machineA = item("mod", "machine_a");
+        StackKey machineB = item("mod", "machine_b");
+        StackKey fanItem = item("create", "encased_fan");
+        StackKey fanWithNbt = OfflineContentTypes.itemWithComponents(
             ResourceLocation.fromNamespaceAndPath("create", "encased_fan"),
             "{\"speed\":32}"
         );
-        ComponentStackKey washedOre = item("create", "washed_ore");
-        ComponentStackKey genStone = item("mod", "gen_stone");
+        StackKey washedOre = item("create", "washed_ore");
+        StackKey genStone = item("mod", "gen_stone");
 
         List<MachineEntry> table = List.of(machine("minecraft", "crafting_table"));
 

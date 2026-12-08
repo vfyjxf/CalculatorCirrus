@@ -2,8 +2,8 @@ package dev.vfyjxf.cirrus.internal.integration.jei;
 
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
@@ -424,7 +424,7 @@ final class PlanFlowRenderHelper {
         int y,
         int w,
         int h,
-        @Nullable ComponentStackKey resource,
+        @Nullable StackKey resource,
         long neededAmount,
         String expectedText,
         String missingText,
@@ -466,7 +466,7 @@ final class PlanFlowRenderHelper {
         int y,
         int w,
         int h,
-        @Nullable ComponentStackKey resource,
+        @Nullable StackKey resource,
         String amountText,
         int accent,
         boolean done,
@@ -477,9 +477,6 @@ final class PlanFlowRenderHelper {
         int barH = 4;
         int slotH = Math.max(18, h - barH);
         CirrusTextures.Workbench.slotBase(theme).render(g, x, y, w, slotH);
-        if (done) {
-            g.fill(x + 1, y + 1, x + w - 1, y + slotH - 1, OreUiPaint.withAlpha(p.costS(), 0.14f));
-        }
         if (hovered) {
             drawBorder(g, x, y, w, slotH, p.focusRing());
         } else if (done) {
@@ -491,6 +488,27 @@ final class PlanFlowRenderHelper {
         drawSmallCheckbox(g, x + 1, y + 1, done, hovered, 220f);
         drawSlotCornerLabel(g, font, x, y, w, slotH, amountText, false, done ? OreUiSlotAmount.readyCountColor(p) : OreUiSlotAmount.tierColor(1L, p), p, 215f);
         drawFlatMeter(g, x, y + slotH, w, barH, done ? 1.0 : 0.25, done ? p.costS() : accent, p);
+    }
+
+    /**
+     * Calm recessed OreUI input tray matching the Workbench Swiss Bento input well (no nested slot boxes).
+     */
+    static void drawRecessedTray(GuiGraphics g, int x, int y, int w, int h, CirrusPalette p) {
+        if (w <= 2 || h <= 2) {
+            return;
+        }
+        g.fill(x, y, x + w, y + h, p.recessedSurface());
+        drawBorder(g, x, y, w, h, OreUiPaint.withAlpha(p.hairlineBorder(), 0.85f));
+    }
+
+    /**
+     * Crisp 4-column OreUI pixel chevron matching Workbench StepNodeCardRenderer.
+     */
+    static void drawPixelChevronRight(GuiGraphics g, int cx, int cy, int color) {
+        g.fill(cx - 2, cy - 3, cx - 1, cy + 4, color);
+        g.fill(cx - 1, cy - 2, cx, cy + 3, color);
+        g.fill(cx, cy - 1, cx + 1, cy + 2, color);
+        g.fill(cx + 1, cy, cx + 2, cy + 1, color);
     }
 
     private static void drawSlotCornerLabel(
@@ -560,7 +578,7 @@ final class PlanFlowRenderHelper {
     @SuppressWarnings({"rawtypes", "unchecked"})
     static void renderContent(
         GuiGraphics g,
-        @Nullable ComponentStackKey resource,
+        @Nullable StackKey resource,
         int x,
         int y,
         int size,
@@ -598,7 +616,7 @@ final class PlanFlowRenderHelper {
 
     static void drawSlotContent(
         GuiGraphics g,
-        @Nullable ComponentStackKey resource,
+        @Nullable StackKey resource,
         int slotX,
         int slotY,
         int slotSize,

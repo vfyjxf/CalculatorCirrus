@@ -2,7 +2,7 @@ package dev.vfyjxf.cirrus.internal.integration.jei;
 
 import com.google.gson.JsonElement;
 import com.mojang.serialization.JsonOps;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.model.StockLedger;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
@@ -26,12 +26,12 @@ class PlanFlowViewModelTest {
     }
 
     private static CirrusPlanBookmarkStore.PlanBookmarkEntry richEntry() {
-        ComponentStackKey ore = OfflineContentTypes.item("minecraft:iron_ore");
-        ComponentStackKey coal = OfflineContentTypes.item("minecraft:coal");
-        ComponentStackKey ingot = OfflineContentTypes.item("minecraft:iron_ingot");
-        ComponentStackKey plate = OfflineContentTypes.item("minecraft:iron_block");
-        ComponentStackKey mold = OfflineContentTypes.item("minecraft:bucket");
-        ComponentStackKey slag = OfflineContentTypes.item("minecraft:cobblestone");
+        StackKey ore = OfflineContentTypes.item("minecraft:iron_ore");
+        StackKey coal = OfflineContentTypes.item("minecraft:coal");
+        StackKey ingot = OfflineContentTypes.item("minecraft:iron_ingot");
+        StackKey plate = OfflineContentTypes.item("minecraft:iron_block");
+        StackKey mold = OfflineContentTypes.item("minecraft:bucket");
+        StackKey slag = OfflineContentTypes.item("minecraft:cobblestone");
 
         CirrusPlanBookmarkStore.StepLine s1 = new CirrusPlanBookmarkStore.StepLine(
             "s1",
@@ -212,8 +212,8 @@ class PlanFlowViewModelTest {
                 .filter(n -> "s4".equals(n.step().stepId())).findFirst().orElseThrow();
 
         assertEquals(36, s1.w());
-        assertEquals(87, s3.w());
-        assertEquals(70, s4.w());
+        assertEquals(106, s3.w());
+        assertEquals(89, s4.w());
         assertTrue(s4.finalTarget());
 
         List<PlanFlowViewModel.DagEdgeLayout> lrIntoS3 = lr.edges().stream()
@@ -272,7 +272,7 @@ class PlanFlowViewModelTest {
         );
         PlanFlowViewModel.DagLayout typed = PlanFlowViewModel.computeDagLayout(List.of(machineStep, fourInStep), false);
         assertEquals(38, typed.nodes().stream().filter(n -> "m1".equals(n.step().stepId())).findFirst().orElseThrow().w());
-        assertEquals(104, typed.nodes().stream().filter(n -> "c4".equals(n.step().stepId())).findFirst().orElseThrow().w());
+        assertEquals(123, typed.nodes().stream().filter(n -> "c4".equals(n.step().stepId())).findFirst().orElseThrow().w());
         assertEquals(PlanFlowViewModel.EdgeKind.machine, typed.edges().get(0).kind());
     }
 

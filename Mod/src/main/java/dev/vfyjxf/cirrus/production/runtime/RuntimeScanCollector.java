@@ -1,8 +1,8 @@
 package dev.vfyjxf.cirrus.production.runtime;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.ContentVariant;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.recipe.storage.StorageApi;
 import dev.vfyjxf.cirrus.api.recipe.storage.StorageSource;
 import dev.vfyjxf.cirrus.production.belief.ScanObservation;
@@ -50,7 +50,7 @@ public final class RuntimeScanCollector {
         if (inv == null) {
             return List.of();
         }
-        Map<ComponentStackKey, Long> counts = new LinkedHashMap<>();
+        Map<StackKey, Long> counts = new LinkedHashMap<>();
         accumulateStacks(inv.items, counts);
         accumulateStacks(inv.offhand, counts);
         return toObservations(counts, ScanSourceKind.playerInventory, "Player Inventory");
@@ -75,7 +75,7 @@ public final class RuntimeScanCollector {
                 String label = source.type() != null && source.type().id() != null
                         ? source.type().id().toString()
                         : "Storage Network";
-                Map<ComponentStackKey, Long> counts = new LinkedHashMap<>();
+                Map<StackKey, Long> counts = new LinkedHashMap<>();
                 for (ContentVariant variant : source.contents()) {
                     if (!(variant instanceof ContentStack<?, ?> contentStack)) {
                         continue;
@@ -83,7 +83,7 @@ public final class RuntimeScanCollector {
                     if (contentStack.isEmpty() || contentStack.amount() <= 0L) {
                         continue;
                     }
-                    ComponentStackKey key = ComponentStackKey.ofNormalized(contentStack);
+                    StackKey key = StackKey.of(contentStack);
                     counts.merge(key, contentStack.amount(), RuntimeScanCollector::addSaturating);
                 }
                 out.addAll(toObservations(counts, ScanSourceKind.storageNetwork, label));
@@ -104,7 +104,7 @@ public final class RuntimeScanCollector {
         }
         int r = Math.max(1, Math.min(maxNearbyRadius, radiusBlocks));
         BlockPos origin = player.blockPosition();
-        Map<ComponentStackKey, Long> blockCounts = new LinkedHashMap<>();
+        Map<StackKey, Long> blockCounts = new LinkedHashMap<>();
         BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
 
         int minY = Math.max(level.getMinBuildHeight(), origin.getY() - r);
@@ -126,7 +126,7 @@ public final class RuntimeScanCollector {
                     if (item == Items.AIR) {
                         continue;
                     }
-                    ComponentStackKey.fromItemStack(new ItemStack(item))
+                    StackKey.fromItemStack(new ItemStack(item))
                             .ifPresent(key -> blockCounts.merge(key, 1L, RuntimeScanCollector::addSaturating));
                 }
             }
@@ -134,18 +134,18 @@ public final class RuntimeScanCollector {
         return toObservations(blockCounts, ScanSourceKind.nearbyBlocks, "Nearby World (" + r + "m)");
     }
 
-    private static void accumulateStacks(List<ItemStack> stacks, Map<ComponentStackKey, Long> counts) {
+    private static void accumulateStacks(List<ItemStack> stacks, Map<StackKey, Long> counts) {
         for (ItemStack stack : stacks) {
             if (stack == null || stack.isEmpty() || stack.getCount() <= 0) {
                 continue;
             }
-            ComponentStackKey.fromItemStack(stack)
+            StackKey.fromItemStack(stack)
                     .ifPresent(key -> counts.merge(key, (long) stack.getCount(), RuntimeScanCollector::addSaturating));
         }
     }
 
     private static List<ScanObservation> toObservations(
-        Map<ComponentStackKey, Long> counts,
+        Map<StackKey, Long> counts,
         ScanSourceKind sourceKind,
         String label
     ) {
@@ -153,7 +153,7 @@ public final class RuntimeScanCollector {
             return List.of();
         }
         List<ScanObservation> list = new ArrayList<>(counts.size());
-        for (Map.Entry<ComponentStackKey, Long> e : counts.entrySet()) {
+        for (Map.Entry<StackKey, Long> e : counts.entrySet()) {
             list.add(new ScanObservation(e.getKey(), e.getValue(), sourceKind, label));
         }
         return list;

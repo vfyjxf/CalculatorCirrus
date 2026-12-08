@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.production.solver;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.planning.core.lang.WorkBudget;
 
 import java.util.Collections;
@@ -27,7 +27,11 @@ public final class ProductionQuery {
         balanced,
         minimalNewMachines,
         minimalRawResources,
-        minimalSteps
+        minimalSteps,
+        /** One-off handcraft intent: aggressively resists new machines and foreign tech lines. */
+        oneOffHandcraft,
+        /** Homebound intent: avoids unowned world trips / rare drops, preferring owned stock & crafting. */
+        homebound
     }
 
     public record SolverLimits(
@@ -35,8 +39,19 @@ public final class ProductionQuery {
         int maxPricingRounds,
         int maxReweightRounds,
         int maxBranchNodes,
-        boolean allowStockOnlySalvage
+        boolean allowStockOnlySalvage,
+        boolean fastHandoffOnBlocker
     ) {
+        public SolverLimits(
+            WorkBudget workBudget,
+            int maxPricingRounds,
+            int maxReweightRounds,
+            int maxBranchNodes,
+            boolean allowStockOnlySalvage
+        ) {
+            this(workBudget, maxPricingRounds, maxReweightRounds, maxBranchNodes, allowStockOnlySalvage, true);
+        }
+
         public SolverLimits {
             Objects.requireNonNull(workBudget, "workBudget");
             if (maxPricingRounds < 0) {
@@ -56,20 +71,21 @@ public final class ProductionQuery {
                 4,
                 3,
                 16,
+                true,
                 true
             );
         }
     }
 
-    private final Map<ComponentStackKey, Long> transientDemands;
-    private final Map<ComponentStackKey, Double> steadyStateRatesPerSecond;
+    private final Map<StackKey, Long> transientDemands;
+    private final Map<StackKey, Double> steadyStateRatesPerSecond;
     private final PlanningMode mode;
     private final ObjectiveProfile objectiveProfile;
     private final SolverLimits limits;
 
     private ProductionQuery(
-        Map<ComponentStackKey, Long> transientDemands,
-        Map<ComponentStackKey, Double> steadyStateRatesPerSecond,
+        Map<StackKey, Long> transientDemands,
+        Map<StackKey, Double> steadyStateRatesPerSecond,
         PlanningMode mode,
         ObjectiveProfile objectiveProfile,
         SolverLimits limits
@@ -81,11 +97,11 @@ public final class ProductionQuery {
         this.limits = Objects.requireNonNull(limits, "limits");
     }
 
-    public static ProductionQuery transientCraft(ComponentStackKey target, long amount) {
+    public static ProductionQuery transientCraft(StackKey target, long amount) {
         return builder().addTransientDemand(target, amount).build();
     }
 
-    public static ProductionQuery steadyState(ComponentStackKey target, double ratePerSecond) {
+    public static ProductionQuery steadyState(StackKey target, double ratePerSecond) {
         return builder().addSteadyStateRate(target, ratePerSecond).build();
     }
 
@@ -93,11 +109,11 @@ public final class ProductionQuery {
         return new Builder();
     }
 
-    public Map<ComponentStackKey, Long> transientDemands() {
+    public Map<StackKey, Long> transientDemands() {
         return transientDemands;
     }
 
-    public Map<ComponentStackKey, Double> steadyStateRatesPerSecond() {
+    public Map<StackKey, Double> steadyStateRatesPerSecond() {
         return steadyStateRatesPerSecond;
     }
 
@@ -123,15 +139,15 @@ public final class ProductionQuery {
 
     public static final class Builder {
 
-        private final Map<ComponentStackKey, Long> transientDemands = new LinkedHashMap<>();
-        private final Map<ComponentStackKey, Double> steadyStateRatesPerSecond = new LinkedHashMap<>();
+        private final Map<StackKey, Long> transientDemands = new LinkedHashMap<>();
+        private final Map<StackKey, Double> steadyStateRatesPerSecond = new LinkedHashMap<>();
         private boolean coupleBootstrapForSteady;
         private ObjectiveProfile objectiveProfile = ObjectiveProfile.balanced;
         private SolverLimits limits = SolverLimits.defaults();
 
         private Builder() {}
 
-        public Builder addTransientDemand(ComponentStackKey key, long amount) {
+        public Builder addTransientDemand(StackKey key, long amount) {
             Objects.requireNonNull(key, "key");
             if (amount <= 0L) {
                 throw new IllegalArgumentException("transient demand amount must be > 0");
@@ -140,7 +156,7 @@ public final class ProductionQuery {
             return this;
         }
 
-        public Builder addSteadyStateRate(ComponentStackKey key, double ratePerSecond) {
+        public Builder addSteadyStateRate(StackKey key, double ratePerSecond) {
             Objects.requireNonNull(key, "key");
             if (!Double.isFinite(ratePerSecond) || ratePerSecond <= 0.0) {
                 throw new IllegalArgumentException("steady-state rate must be finite and > 0");

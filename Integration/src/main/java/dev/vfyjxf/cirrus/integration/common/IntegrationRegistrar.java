@@ -13,7 +13,6 @@ import dev.vfyjxf.cirrus.api.register.ProjectionContextOptionRegister;
 import dev.vfyjxf.cirrus.api.register.ProjectionEffectRegister;
 import dev.vfyjxf.cirrus.api.register.ProjectionPluginRegister;
 import dev.vfyjxf.cirrus.api.register.RecipeContentRendererRegister;
-import dev.vfyjxf.cirrus.api.register.RecipeFilterRegister;
 import dev.vfyjxf.cirrus.api.register.RecipeSystemRegister;
 import dev.vfyjxf.cirrus.api.register.RecipeSystemTagRegister;
 import dev.vfyjxf.cirrus.api.register.StorageTypeRegister;
@@ -40,8 +39,6 @@ public interface IntegrationRegistrar {
     default void registerProjectionPlugin(ProjectionPluginRegister register) {}
 
     default void registerProjectionContextOption(ProjectionContextOptionRegister register) {}
-
-    default void registerRecipeFilter(RecipeFilterRegister register) {}
 
     default void registerRecipeSystemTag(RecipeSystemTagRegister register) {}
 

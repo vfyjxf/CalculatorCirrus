@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.layout;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.model.StockLedger;
 import dev.vfyjxf.cirrus.api.planning.plan.ByproductEntry;
@@ -202,7 +202,7 @@ class PreparationLedgerModelTest {
         assertTrue(model.stockCoverageRatio() <= 1.0);
     }
 
-    private static void assertFirst(LedgerSortKey key, boolean ascending, ComponentStackKey expected) {
+    private static void assertFirst(LedgerSortKey key, boolean ascending, StackKey expected) {
         PreparationLedgerModel model = build(key, ascending, "");
         AcquireRow first = model.acquireRows().get(0);
         assertNotNull(first);

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.graph.purify;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CatalystSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledCycleMacro;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
@@ -55,7 +55,7 @@ public final class PurifiedCompiledGraphView implements CompiledRecipeGraph {
 
     private static final SccTopology trivialSccTopology = new SccTopology() {
         @Override
-        public int sccIdOf(ComponentStackKey resource) {
+        public int sccIdOf(StackKey resource) {
             return -1;
         }
 
@@ -65,12 +65,12 @@ public final class PurifiedCompiledGraphView implements CompiledRecipeGraph {
         }
 
         @Override
-        public boolean isInNonTrivialScc(ComponentStackKey resource) {
+        public boolean isInNonTrivialScc(StackKey resource) {
             return false;
         }
 
         @Override
-        public Set<ComponentStackKey> membersOfScc(int sccId) {
+        public Set<StackKey> membersOfScc(int sccId) {
             return Set.of();
         }
 
@@ -85,9 +85,9 @@ public final class PurifiedCompiledGraphView implements CompiledRecipeGraph {
     private final List<CompiledRecipe> recipesByCompactId;
     private final long[] sourceRefsByCompactId;
     private final Map<CompiledRecipeKey, CompiledRecipe> byKey;
-    private final Map<ComponentStackKey, List<CompiledRecipe>> producersByRes;
-    private final Map<ComponentStackKey, List<CompiledRecipe>> consumersByRes;
-    private final Set<ComponentStackKey> producibleResources;
+    private final Map<StackKey, List<CompiledRecipe>> producersByRes;
+    private final Map<StackKey, List<CompiledRecipe>> consumersByRes;
+    private final Set<StackKey> producibleResources;
     private final GraphCompilationStats stats;
 
     private PurifiedCompiledGraphView(
@@ -96,8 +96,8 @@ public final class PurifiedCompiledGraphView implements CompiledRecipeGraph {
         List<CompiledRecipe> recipesByCompactId,
         long[] sourceRefsByCompactId,
         Map<CompiledRecipeKey, CompiledRecipe> byKey,
-        Map<ComponentStackKey, List<CompiledRecipe>> producersByRes,
-        Map<ComponentStackKey, List<CompiledRecipe>> consumersByRes,
+        Map<StackKey, List<CompiledRecipe>> producersByRes,
+        Map<StackKey, List<CompiledRecipe>> consumersByRes,
         GraphCompilationStats stats
     ) {
         this.purified = purified;
@@ -123,8 +123,8 @@ public final class PurifiedCompiledGraphView implements CompiledRecipeGraph {
         List<CompiledRecipe> recipes = new ArrayList<>(Math.max(16, purified.mainRecipes().size()));
         List<Long> sourceRefs = new ArrayList<>(Math.max(16, purified.mainRecipes().size()));
         Map<CompiledRecipeKey, CompiledRecipe> byKey = new LinkedHashMap<>();
-        Map<ComponentStackKey, List<CompiledRecipe>> producers = new LinkedHashMap<>();
-        Map<ComponentStackKey, List<CompiledRecipe>> consumers = new LinkedHashMap<>();
+        Map<StackKey, List<CompiledRecipe>> producers = new LinkedHashMap<>();
+        Map<StackKey, List<CompiledRecipe>> consumers = new LinkedHashMap<>();
 
         // 1. Main logical recipes (all merged branches).
         for (LogicalRecipe logical : purified.mainRecipes()) {
@@ -255,12 +255,12 @@ public final class PurifiedCompiledGraphView implements CompiledRecipeGraph {
             refArr[i] = sourceRefs.get(i);
         }
 
-        Map<ComponentStackKey, List<CompiledRecipe>> immutableProducers = new LinkedHashMap<>(producers.size() * 2);
-        for (Map.Entry<ComponentStackKey, List<CompiledRecipe>> e : producers.entrySet()) {
+        Map<StackKey, List<CompiledRecipe>> immutableProducers = new LinkedHashMap<>(producers.size() * 2);
+        for (Map.Entry<StackKey, List<CompiledRecipe>> e : producers.entrySet()) {
             immutableProducers.put(e.getKey(), List.copyOf(e.getValue()));
         }
-        Map<ComponentStackKey, List<CompiledRecipe>> immutableConsumers = new LinkedHashMap<>(consumers.size() * 2);
-        for (Map.Entry<ComponentStackKey, List<CompiledRecipe>> e : consumers.entrySet()) {
+        Map<StackKey, List<CompiledRecipe>> immutableConsumers = new LinkedHashMap<>(consumers.size() * 2);
+        for (Map.Entry<StackKey, List<CompiledRecipe>> e : consumers.entrySet()) {
             immutableConsumers.put(e.getKey(), List.copyOf(e.getValue()));
         }
 
@@ -319,19 +319,19 @@ public final class PurifiedCompiledGraphView implements CompiledRecipeGraph {
     }
 
     @Override
-    public List<CompiledRecipe> producersOf(ComponentStackKey output) {
+    public List<CompiledRecipe> producersOf(StackKey output) {
         List<CompiledRecipe> list = producersByRes.get(output);
         return list != null ? list : List.of();
     }
 
     @Override
-    public List<CompiledRecipe> consumersOf(ComponentStackKey input) {
+    public List<CompiledRecipe> consumersOf(StackKey input) {
         List<CompiledRecipe> list = consumersByRes.get(input);
         return list != null ? list : List.of();
     }
 
     @Override
-    public List<CompiledCycleMacro> cycleMacrosProducing(ComponentStackKey output) {
+    public List<CompiledCycleMacro> cycleMacrosProducing(StackKey output) {
         return List.of();
     }
 
@@ -349,7 +349,7 @@ public final class PurifiedCompiledGraphView implements CompiledRecipeGraph {
     }
 
     @Override
-    public Set<ComponentStackKey> allProducibleResources() {
+    public Set<StackKey> allProducibleResources() {
         return producibleResources;
     }
 
@@ -372,7 +372,7 @@ public final class PurifiedCompiledGraphView implements CompiledRecipeGraph {
     }
 
     @Override
-    public Set<ComponentStackKey> unresolvedOutputs() {
+    public Set<StackKey> unresolvedOutputs() {
         return purified.unresolvedOutputs();
     }
 
@@ -427,7 +427,7 @@ public final class PurifiedCompiledGraphView implements CompiledRecipeGraph {
         List<InputSlot> inputs = new ArrayList<>(consumedInputs.size());
         for (int i = 0; i < consumedInputs.size(); i++) {
             ConsumedInputSlot in = consumedInputs.get(i);
-            List<ComponentStackKey> cands = toKeys(in.candidateResourceIds(), layer0);
+            List<StackKey> cands = toKeys(in.candidateResourceIds(), layer0);
             if (cands.isEmpty() && in.predicate().isEmpty()) {
                 continue;
             }
@@ -437,7 +437,7 @@ public final class PurifiedCompiledGraphView implements CompiledRecipeGraph {
         List<CatalystSlot> catalysts = new ArrayList<>(channelSlots.size());
         for (int i = 0; i < channelSlots.size(); i++) {
             ChannelSlot cs = channelSlots.get(i);
-            List<ComponentStackKey> cands = toKeys(cs.candidateResourceIds(), layer0);
+            List<StackKey> cands = toKeys(cs.candidateResourceIds(), layer0);
             if (cands.isEmpty() && cs.predicate().isEmpty()) {
                 continue;
             }
@@ -483,8 +483,8 @@ public final class PurifiedCompiledGraphView implements CompiledRecipeGraph {
         );
     }
 
-    private static List<ComponentStackKey> toKeys(int[] ids, RawRecipeGraph layer0) {
-        List<ComponentStackKey> out = new ArrayList<>(ids.length);
+    private static List<StackKey> toKeys(int[] ids, RawRecipeGraph layer0) {
+        List<StackKey> out = new ArrayList<>(ids.length);
         for (int id : ids) {
             if (id >= 0 && id < layer0.resourceCount()) {
                 out.add(layer0.resourceOf(id));
@@ -499,8 +499,8 @@ public final class PurifiedCompiledGraphView implements CompiledRecipeGraph {
         List<CompiledRecipe> recipes,
         List<Long> sourceRefs,
         Map<CompiledRecipeKey, CompiledRecipe> byKey,
-        Map<ComponentStackKey, List<CompiledRecipe>> producers,
-        Map<ComponentStackKey, List<CompiledRecipe>> consumers
+        Map<StackKey, List<CompiledRecipe>> producers,
+        Map<StackKey, List<CompiledRecipe>> consumers
     ) {
         if (byKey.containsKey(cr.key())) {
             return;
@@ -512,7 +512,7 @@ public final class PurifiedCompiledGraphView implements CompiledRecipeGraph {
             producers.computeIfAbsent(out.resource(), k -> new ArrayList<>(2)).add(cr);
         }
         for (InputSlot in : cr.inputs()) {
-            for (ComponentStackKey cand : in.candidates()) {
+            for (StackKey cand : in.candidates()) {
                 consumers.computeIfAbsent(cand, k -> new ArrayList<>(2)).add(cr);
             }
         }

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.production.session;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
@@ -63,17 +63,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ProductionPlanningServiceTest {
 
-    private static ComponentStackKey item(String id) {
+    private static StackKey item(String id) {
         return OfflineContentTypes.item(ResourceLocation.parse(id));
     }
 
     @Test
     void adaptsProductionPlansPromptsRefinementAndUndoRedoThroughPlanningServiceApi() {
-        ComponentStackKey a = item("testmod:alpha");
-        ComponentStackKey b = item("testmod:beta");
-        ComponentStackKey target = item("testmod:widget");
+        StackKey a = item("testmod:alpha");
+        StackKey b = item("testmod:beta");
+        StackKey target = item("testmod:widget");
 
-        ComponentStackKey stone = item("testmod:stone");
+        StackKey stone = item("testmod:stone");
         RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
                 .worldTruth(
                     WorldTruthSnapshot.builder()
@@ -203,12 +203,12 @@ class ProductionPlanningServiceTest {
 
     @Test
     void banResourceOptionExcludesBlockerRouteAndRecordsTrace() {
-        ComponentStackKey stone = item("testmod:stone");
-        ComponentStackKey a = item("testmod:alpha");
-        ComponentStackKey b = item("testmod:beta");
-        ComponentStackKey c = item("testmod:gamma");
-        ComponentStackKey d = item("testmod:delta");
-        ComponentStackKey target = item("testmod:widget");
+        StackKey stone = item("testmod:stone");
+        StackKey a = item("testmod:alpha");
+        StackKey b = item("testmod:beta");
+        StackKey c = item("testmod:gamma");
+        StackKey d = item("testmod:delta");
+        StackKey target = item("testmod:widget");
 
         RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
                 .worldTruth(
@@ -319,13 +319,13 @@ class ProductionPlanningServiceTest {
 
     @Test
     void hardPinnedRecipeExcludesCompetingShortcutAndDisassemblyShardDoesNotCheatPhaseA() {
-        ComponentStackKey stone = item("testmod:stone");
-        ComponentStackKey star = item("testmod:star");
-        ComponentStackKey shard = item("testmod:star_shard");
-        ComponentStackKey rareA = item("testmod:rare_a");
-        ComponentStackKey rareB = item("testmod:rare_b");
-        ComponentStackKey rareC = item("testmod:rare_c");
-        ComponentStackKey rareD = item("testmod:rare_d");
+        StackKey stone = item("testmod:stone");
+        StackKey star = item("testmod:star");
+        StackKey shard = item("testmod:star_shard");
+        StackKey rareA = item("testmod:rare_a");
+        StackKey rareB = item("testmod:rare_b");
+        StackKey rareC = item("testmod:rare_c");
+        StackKey rareD = item("testmod:rare_d");
 
         RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
                 .worldTruth(
@@ -494,17 +494,17 @@ class ProductionPlanningServiceTest {
 
     @Test
     void consolidatesSharedFurnacePoolToCheapestMachineAndWiresConnectedDagWithoutFloatingNodes() {
-        ComponentStackKey cobble = item("minecraft:cobblestone");
-        ComponentStackKey rawIron = item("minecraft:raw_iron");
-        ComponentStackKey rawGold = item("minecraft:raw_gold");
-        ComponentStackKey diamond = item("minecraft:diamond");
-        ComponentStackKey ironIngot = item("minecraft:iron_ingot");
-        ComponentStackKey goldIngot = item("minecraft:gold_ingot");
-        ComponentStackKey cheapFurnace = item("minecraft:furnace");
-        ComponentStackKey expensiveFurnace = item("securitycraft:keypad_furnace");
-        ComponentStackKey forgingCatalyst = item("testmod:forging_catalyst");
-        ComponentStackKey expensiveBladeBase = item("testmod:diamond_blade_base");
-        ComponentStackKey alloySword = item("testmod:alloy_sword");
+        StackKey cobble = item("minecraft:cobblestone");
+        StackKey rawIron = item("minecraft:raw_iron");
+        StackKey rawGold = item("minecraft:raw_gold");
+        StackKey diamond = item("minecraft:diamond");
+        StackKey ironIngot = item("minecraft:iron_ingot");
+        StackKey goldIngot = item("minecraft:gold_ingot");
+        StackKey cheapFurnace = item("minecraft:furnace");
+        StackKey expensiveFurnace = item("securitycraft:keypad_furnace");
+        StackKey forgingCatalyst = item("testmod:forging_catalyst");
+        StackKey expensiveBladeBase = item("testmod:diamond_blade_base");
+        StackKey alloySword = item("testmod:alloy_sword");
 
         RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
                 .worldTruth(
@@ -673,8 +673,8 @@ class ProductionPlanningServiceTest {
 
     @Test
     void ownedStockTargetStillSurfacesVisibleAcquireStepAndPassesCertificate() {
-        ComponentStackKey rawIron = item("minecraft:raw_iron");
-        ComponentStackKey ironIngot = item("minecraft:iron_ingot");
+        StackKey rawIron = item("minecraft:raw_iron");
+        StackKey ironIngot = item("minecraft:iron_ingot");
 
         RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
                 .worldTruth(
@@ -732,8 +732,8 @@ class ProductionPlanningServiceTest {
 
     @Test
     void sccTopologicalOrderingKeepsDownstreamTargetLastAndAvoidsFloatingProvisionStep() {
-        ComponentStackKey raw = item("testmod:raw");
-        ComponentStackKey machine = item("testmod:press");
+        StackKey raw = item("testmod:raw");
+        StackKey machine = item("testmod:press");
         Namespace craft = Namespace.ofMc("crafting");
         CompiledRecipeKey keyCycleA = new CompiledRecipeKey(craft, Optional.of(ResourceLocation.parse("testmod:cycle_a")), 1L);
         CompiledRecipeKey keyCycleB = new CompiledRecipeKey(craft, Optional.of(ResourceLocation.parse("testmod:cycle_b")), 2L);

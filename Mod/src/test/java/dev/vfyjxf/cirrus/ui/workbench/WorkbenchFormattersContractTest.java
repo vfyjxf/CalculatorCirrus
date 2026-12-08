@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiSlotAmount;
 import org.junit.jupiter.api.Test;
@@ -28,8 +28,8 @@ class WorkbenchFormattersContractTest {
 
     @Test
     void fluidFormattingDistinguishesMillibucketsBucketsAndScaledBucketsFromItemCounts() {
-        ComponentStackKey water = OfflineContentTypes.fluid("minecraft:water");
-        ComponentStackKey iron = OfflineContentTypes.item("minecraft:iron_ingot");
+        StackKey water = OfflineContentTypes.fluid("minecraft:water");
+        StackKey iron = OfflineContentTypes.item("minecraft:iron_ingot");
         assertTrue(WorkbenchFormatters.isFluid(water));
         assertFalse(WorkbenchFormatters.isFluid(iron));
 

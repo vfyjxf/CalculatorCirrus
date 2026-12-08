@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.context;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 
 import java.util.Collections;
 import java.util.HashSet;
@@ -18,16 +18,16 @@ import java.util.TreeSet;
  * certified natural resources, and relative price partial-order constraints.
  */
 public record BaseBoundarySnapshot(
-    Map<ComponentStackKey, BaseContract> contracts,
-    Set<ComponentStackKey> forceExpandResources,
-    Set<ComponentStackKey> protectedRareResources,
-    Set<ComponentStackKey> certifiedNaturalResources,
+    Map<StackKey, BaseContract> contracts,
+    Set<StackKey> forceExpandResources,
+    Set<StackKey> protectedRareResources,
+    Set<StackKey> certifiedNaturalResources,
     List<PartialOrderConstraint> pricePartialOrders
 ) {
 
     public record PartialOrderConstraint(
-        ComponentStackKey cheaper,
-        ComponentStackKey moreExpensive,
+        StackKey cheaper,
+        StackKey moreExpensive,
         double minDeltaSeconds
     ) {
         public PartialOrderConstraint {
@@ -67,26 +67,26 @@ public record BaseBoundarySnapshot(
         pricePartialOrders = List.copyOf(pricePartialOrders);
     }
 
-    public Optional<BaseContract> activeContractFor(ComponentStackKey resource) {
+    public Optional<BaseContract> activeContractFor(StackKey resource) {
         if (forceExpandResources.contains(resource)) {
             return Optional.empty();
         }
         return Optional.ofNullable(contracts.get(resource));
     }
 
-    public boolean isProtectedRare(ComponentStackKey resource) {
+    public boolean isProtectedRare(StackKey resource) {
         return protectedRareResources.contains(resource);
     }
 
-    public boolean isCertifiedNatural(ComponentStackKey resource) {
+    public boolean isCertifiedNatural(StackKey resource) {
         return certifiedNaturalResources.contains(resource);
     }
 
     /**
      * Enforces declared partial order c_j >= c_i + delta_ij bottom-up on the DAG.
      */
-    public Map<ComponentStackKey, Double> enforcePartialOrder(Map<ComponentStackKey, Double> baseUnitPrices) {
-        TreeMap<ComponentStackKey, Double> adjusted = new TreeMap<>(baseUnitPrices);
+    public Map<StackKey, Double> enforcePartialOrder(Map<StackKey, Double> baseUnitPrices) {
+        TreeMap<StackKey, Double> adjusted = new TreeMap<>(baseUnitPrices);
         if (pricePartialOrders.isEmpty()) {
             return adjusted;
         }
@@ -116,16 +116,16 @@ public record BaseBoundarySnapshot(
         if (overlay == null || overlay.equals(empty)) {
             return this;
         }
-        TreeMap<ComponentStackKey, BaseContract> mergedContracts = new TreeMap<>(this.contracts);
+        TreeMap<StackKey, BaseContract> mergedContracts = new TreeMap<>(this.contracts);
         mergedContracts.putAll(overlay.contracts);
 
-        TreeSet<ComponentStackKey> mergedExpand = new TreeSet<>(this.forceExpandResources);
+        TreeSet<StackKey> mergedExpand = new TreeSet<>(this.forceExpandResources);
         mergedExpand.addAll(overlay.forceExpandResources);
 
-        TreeSet<ComponentStackKey> mergedRare = new TreeSet<>(this.protectedRareResources);
+        TreeSet<StackKey> mergedRare = new TreeSet<>(this.protectedRareResources);
         mergedRare.addAll(overlay.protectedRareResources);
 
-        TreeSet<ComponentStackKey> mergedNat = new TreeSet<>(this.certifiedNaturalResources);
+        TreeSet<StackKey> mergedNat = new TreeSet<>(this.certifiedNaturalResources);
         mergedNat.addAll(overlay.certifiedNaturalResources);
 
         Set<PartialOrderConstraint> seen = new HashSet<>(this.pricePartialOrders);

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.engine;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.planning.core.lang.SafeMath;
 import dev.vfyjxf.cirrus.planning.engine.ConsumableFlowSolver.FlowSolution;
 import dev.vfyjxf.cirrus.planning.engine.DeterministicPlanScheduler.PlannedFlowPhase;
@@ -181,7 +181,7 @@ public final class FacilityProvisioner {
         }
 
         IntOpenHashSet forbiddenTargets = new IntOpenHashSet();
-        Set<ComponentStackKey> forbiddenTargetKeys = new LinkedHashSet<>();
+        Set<StackKey> forbiddenTargetKeys = new LinkedHashSet<>();
         for (Integer targetGlobal : primaryTargetDemandsByGlobalRes.keySet()) {
             if (!world.resourceStatus(targetGlobal).baseSource()
                     && baseRemainingStock.getOrDefault(targetGlobal.intValue(), 0L) <= 0L) {
@@ -241,7 +241,7 @@ public final class FacilityProvisioner {
                     deficits.put(ck, req);
                 } else if (st instanceof Unbootstrappable unboot) {
                     ReusableChannel ch = neededChannels.get(ck);
-                    ComponentStackKey item = ch != null && !ch.candidateItems().isEmpty()
+                    StackKey item = ch != null && !ch.candidateItems().isEmpty()
                             ? ch.candidateItems().get(0)
                             : graph.resourceOf(0);
                     immediateConflicts.add(new ChannelCycleConflict(ck, item, unboot.blockingChannels(), Set.of()));
@@ -277,7 +277,7 @@ public final class FacilityProvisioner {
                 Provisionable prov = world.provisionableSpecOf(ck).orElse(null);
                 if (prov == null) {
                     ReusableChannel ch = world.channels().get(ck);
-                    ComponentStackKey item = ch != null && !ch.candidateItems().isEmpty()
+                    StackKey item = ch != null && !ch.candidateItems().isEmpty()
                             ? ch.candidateItems().get(0)
                             : graph.resourceOf(0);
                     return ProvisioningOutcome.failed(
@@ -341,7 +341,7 @@ public final class FacilityProvisioner {
                         continue;
                     }
                     long qty = deficits.getOrDefault(ck, 1L);
-                    ComponentStackKey item = prov.cheapestItem();
+                    StackKey item = prov.cheapestItem();
                     if (prov.worldConstructible()) {
                         worldConstructiblePlans.add(new ChannelProvisionPlan(ch, item, qty, tier, List.of(), true));
                         continue;
@@ -483,7 +483,7 @@ public final class FacilityProvisioner {
         List<ChannelCycleConflict> durConflicts = new ArrayList<>();
         for (ChannelKey ck : stage2DurabilityNeeded.keySet()) {
             ReusableChannel ch = world.channels().get(ck);
-            ComponentStackKey item = ch != null && !ch.candidateItems().isEmpty()
+            StackKey item = ch != null && !ch.candidateItems().isEmpty()
                     ? ch.candidateItems().get(0)
                     : graph.resourceOf(0);
             durConflicts.add(new ChannelCycleConflict(ck, item, stage2DurabilityNeeded.keySet(), Set.of()));
@@ -544,7 +544,7 @@ public final class FacilityProvisioner {
     private static List<ChannelCycleConflict> buildTierFailureConflicts(
         List<ChannelProvisionPlan> tierPlans,
         Map<ChannelKey, Provisionable> provisionableByKey,
-        Set<ComponentStackKey> forbiddenTargetKeys
+        Set<StackKey> forbiddenTargetKeys
     ) {
         List<ChannelCycleConflict> conflicts = new ArrayList<>(tierPlans.size());
         for (ChannelProvisionPlan plan : tierPlans) {
@@ -636,13 +636,13 @@ public final class FacilityProvisioner {
         return conflicts;
     }
 
-    private static int resolveGlobalResId(PurifiedRecipeGraph graph, ComponentStackKey key) {
+    private static int resolveGlobalResId(PurifiedRecipeGraph graph, StackKey key) {
         int exact = graph.resourceIdOf(key);
         if (exact >= 0) {
             return exact;
         }
-        if (key.hasComponents()) {
-            return graph.resourceIdOf(key.withoutComponents());
+        if (key.hasExtraComponents()) {
+            return graph.resourceIdOf(key.toIdentity());
         }
         return -1;
     }

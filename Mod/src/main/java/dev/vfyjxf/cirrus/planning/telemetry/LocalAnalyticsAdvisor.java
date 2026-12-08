@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.telemetry;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningContext;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.spi.PlanningTelemetrySink;
@@ -33,7 +33,7 @@ public final class LocalAnalyticsAdvisor implements PlanningTelemetrySink, Scori
     private final OnlinePreferenceLearner preferenceLearner = new OnlinePreferenceLearner();
     private final ExecutionFailureTracker failureTracker = new ExecutionFailureTracker();
     private final ConcurrentHashMap<Namespace, Double> emaSecondsPerBatchBySystem = new ConcurrentHashMap<>();
-    private final ConcurrentHashMap<ComponentStackKey, Long> targetCraftFrequency = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<StackKey, Long> targetCraftFrequency = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Long> ownedMachineUpdates = new ConcurrentHashMap<>();
     private final AtomicLong logicClock = new AtomicLong(0L);
 
@@ -109,11 +109,11 @@ public final class LocalAnalyticsAdvisor implements PlanningTelemetrySink, Scori
     }
 
     /** Returns top frequently queried targets that are good candidates for Base promotion. */
-    public List<ComponentStackKey> suggestFrequentBaseCandidates(long minQueryCount, int limit) {
+    public List<StackKey> suggestFrequentBaseCandidates(long minQueryCount, int limit) {
         return targetCraftFrequency.entrySet().stream()
                 .filter(e -> e.getValue() >= minQueryCount)
                 .sorted(
-                    Comparator.<Map.Entry<ComponentStackKey, Long>>comparingLong(Map.Entry::getValue).reversed()
+                    Comparator.<Map.Entry<StackKey, Long>>comparingLong(Map.Entry::getValue).reversed()
                             .thenComparing(Map.Entry::getKey)
                 )
                 .limit(Math.max(0, limit))

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningBudget;
@@ -41,12 +41,12 @@ import java.util.Set;
 
 final class FlowTestFixtures {
 
-    static final ComponentStackKey ironOre = OfflineContentTypes.item("minecraft:iron_ore");
-    static final ComponentStackKey coal = OfflineContentTypes.item("minecraft:coal");
-    static final ComponentStackKey ironIngot = OfflineContentTypes.item("minecraft:iron_ingot");
-    static final ComponentStackKey cogwheel = OfflineContentTypes.item("create:cogwheel");
-    static final ComponentStackKey diamond = OfflineContentTypes.item("minecraft:diamond");
-    static final ComponentStackKey piston = OfflineContentTypes.item("minecraft:piston");
+    static final StackKey ironOre = OfflineContentTypes.item("minecraft:iron_ore");
+    static final StackKey coal = OfflineContentTypes.item("minecraft:coal");
+    static final StackKey ironIngot = OfflineContentTypes.item("minecraft:iron_ingot");
+    static final StackKey cogwheel = OfflineContentTypes.item("create:cogwheel");
+    static final StackKey diamond = OfflineContentTypes.item("minecraft:diamond");
+    static final StackKey piston = OfflineContentTypes.item("minecraft:piston");
 
     static final String smelting = "minecraft:smelting";
     static final String crafting = "minecraft:crafting";
@@ -65,7 +65,7 @@ final class FlowTestFixtures {
         return new CostVector(human, passive, 0.0, 0.0, 0.0);
     }
 
-    static SlotBinding binding(ComponentStackKey resource) {
+    static SlotBinding binding(StackKey resource) {
         return new SlotBinding(resource, List.of());
     }
 

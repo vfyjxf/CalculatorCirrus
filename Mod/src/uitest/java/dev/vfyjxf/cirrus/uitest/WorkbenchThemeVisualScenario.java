@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.uitest;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.widget.calculator.page.DatabasePage;
@@ -322,7 +322,7 @@ public final class WorkbenchThemeVisualScenario {
 
             build.action("open recipe selection assistant popup for iron ingot", ctx -> {
                 sh().closeTransientOverlays(null);
-                sh().openRecipeAssistant(ComponentStackKey.ofItem(Items.IRON_INGOT));
+                sh().openRecipeAssistant(StackKey.ofItem(Items.IRON_INGOT));
             }).frames(6).check("recipe assistant open", () -> WorkbenchTestKit.shown(RecipeAssistantPopupWidget.class))
                     .screenshot("visual-" + tag + "-06b-recipe-assistant");
 

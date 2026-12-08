@@ -2,7 +2,7 @@ package dev.vfyjxf.cirrus.production.analytics;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.production.algebra.AnalyzedProductionModel;
 import dev.vfyjxf.cirrus.production.algebra.RecipeRegime;
 import dev.vfyjxf.cirrus.production.algebra.WormholeSystemDetector.CandidateMetrics;
@@ -123,7 +123,7 @@ public record PackProductionAuditReport(
             o.addProperty("fanOut", c.fanOutRatio());
             o.addProperty("bypassRatio", c.bypassRedundancyRatio());
             JsonArray samples = new JsonArray();
-            for (ComponentStackKey k : c.sampleExternalOutputs()) {
+            for (StackKey k : c.sampleExternalOutputs()) {
                 samples.add(k.displayId());
             }
             o.add("sampleOutputs", samples);

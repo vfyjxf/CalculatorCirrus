@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.engine;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.planning.world.StrategyConfig;
 
@@ -13,10 +13,10 @@ import java.util.Optional;
 import java.util.Set;
 
 /**
- * Strongly-typed planning request targeting one or more {@link ComponentStackKey} quantities.
+ * Strongly-typed planning request targeting one or more {@link StackKey} quantities.
  */
 public record PlanningQuery(
-    Map<ComponentStackKey, Long> targets,
+    Map<StackKey, Long> targets,
     boolean allowInteractivePause,
     Set<CompiledRecipeKey> sessionBannedRecipes,
     Optional<StrategyConfig> strategyOverride
@@ -29,9 +29,9 @@ public record PlanningQuery(
         if (targets.isEmpty()) {
             throw new IllegalArgumentException("PlanningQuery must specify at least one target");
         }
-        Map<ComponentStackKey, Long> cleanTargets = new LinkedHashMap<>(targets.size() * 2);
-        for (Map.Entry<ComponentStackKey, Long> e : targets.entrySet()) {
-            ComponentStackKey key = Objects.requireNonNull(e.getKey(), "target key");
+        Map<StackKey, Long> cleanTargets = new LinkedHashMap<>(targets.size() * 2);
+        for (Map.Entry<StackKey, Long> e : targets.entrySet()) {
+            StackKey key = Objects.requireNonNull(e.getKey(), "target key");
             Long amt = Objects.requireNonNull(e.getValue(), "target amount");
             if (amt <= 0L) {
                 throw new IllegalArgumentException("Target amount must be > 0 for " + key);
@@ -42,11 +42,11 @@ public record PlanningQuery(
         sessionBannedRecipes = Collections.unmodifiableSet(new LinkedHashSet<>(sessionBannedRecipes));
     }
 
-    public static PlanningQuery of(ComponentStackKey target, long amount) {
+    public static PlanningQuery of(StackKey target, long amount) {
         return new PlanningQuery(Map.of(target, amount), true, Set.of(), Optional.empty());
     }
 
-    public static PlanningQuery nonInteractive(ComponentStackKey target, long amount) {
+    public static PlanningQuery nonInteractive(StackKey target, long amount) {
         return new PlanningQuery(Map.of(target, amount), false, Set.of(), Optional.empty());
     }
 
@@ -55,14 +55,14 @@ public record PlanningQuery(
     }
 
     public static final class Builder {
-        private final Map<ComponentStackKey, Long> targets = new LinkedHashMap<>();
+        private final Map<StackKey, Long> targets = new LinkedHashMap<>();
         private boolean allowInteractivePause = true;
         private final Set<CompiledRecipeKey> sessionBannedRecipes = new LinkedHashSet<>();
         private Optional<StrategyConfig> strategyOverride = Optional.empty();
 
         private Builder() {}
 
-        public Builder target(ComponentStackKey key, long amount) {
+        public Builder target(StackKey key, long amount) {
             Objects.requireNonNull(key, "key");
             if (amount <= 0L) {
                 throw new IllegalArgumentException("Target amount must be > 0");

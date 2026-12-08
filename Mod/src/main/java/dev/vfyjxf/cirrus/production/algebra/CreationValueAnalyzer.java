@@ -1,5 +1,6 @@
 package dev.vfyjxf.cirrus.production.algebra;
 
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientClass;
 import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientInputSlot;
 import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientOutputSlot;
@@ -121,11 +122,13 @@ public final class CreationValueAnalyzer {
             int[] mems = qc.memberResourceIdsUnsafe();
             long[] mults = qc.memberLatticeMultipliersUnsafe();
             for (int i = 0; i < mems.length; i++) {
-                WorldSourceFact fact = universe.worldTruth().worldSources().get(universe.resourceOf(mems[i]));
+                StackKey memKey = universe.resourceOf(mems[i]);
+                WorldSourceFact fact = universe.worldTruth().worldSources().get(memKey);
                 if (fact == null) {
                     continue;
                 }
-                double perLattice = (1.0 + fact.objectiveDifficulty()) / ((double) mults[i] * qc.unitDivisor());
+                double effDiff = universe.worldTruth().effectiveDifficulty(memKey);
+                double perLattice = (1.0 + effDiff) / ((double) mults[i] * qc.unitDivisor());
                 boolean primary = fact.kind() == WorldSourceKind.naturalFluid
                         || fact.kind() == WorldSourceKind.blockDrop
                         || !hasStandardProducer[cid];
@@ -226,6 +229,10 @@ public final class CreationValueAnalyzer {
             if (qr.originKind() != RecipeOriginKind.standard) {
                 continue;
             }
+            if (isTaggedVariantOrRecycling(graph, qr)) {
+                candidateSalvage[rid] = true;
+                continue;
+            }
             double vIn = computeInputValue(graph, qr, value, hubBestCost);
             double vOut = computeOutputValue(qr, value);
             if (Double.isFinite(vIn) && vIn > 1e-12 && Double.isFinite(vOut)) {
@@ -274,6 +281,32 @@ public final class CreationValueAnalyzer {
             salvageCount,
             elapsedMicros
         );
+    }
+
+    private static boolean isTaggedVariantOrRecycling(QuotientGraph graph, QuotientRecipe qr) {
+        List<QuotientGraph.QuotientBranch> branches = qr.branches();
+        if (branches.isEmpty()) {
+            return false;
+        }
+        RecipeUniverse uni = graph.universe();
+        for (QuotientGraph.QuotientBranch br : branches) {
+            var ur = uni.recipeOf(br.universeRecipeId());
+            boolean tagged = false;
+            for (var tag : ur.categoryTags()) {
+                String path = tag.path();
+                if ("variantSwap".equalsIgnoreCase(path)
+                        || "variant_swap".equalsIgnoreCase(path)
+                        || "recycling".equalsIgnoreCase(path)
+                        || "recolor".equalsIgnoreCase(path)) {
+                    tagged = true;
+                    break;
+                }
+            }
+            if (!tagged) {
+                return false;
+            }
+        }
+        return true;
     }
 
     private static int drainKnuthHeap(

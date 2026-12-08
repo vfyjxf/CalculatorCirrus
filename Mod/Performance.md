@@ -52,9 +52,9 @@ their source, so planner per-op normalization stays cheap.
 |---|---|
 | `ComponentCanonicalizer`: weak-identity cache + equality pool + **generation counter**; `clear()` on datapack reload via `RecipePathSettings.clearRuntimeCaches` (+ soft cap) | `api/content/ComponentCanonicalizer.java` (new) |
 | `StackType.canonicalComponents` default; item override returns the prototype singleton for patch-empty stacks | `api/content/type/StackType.java`, `content/type/ItemStackType.java` |
-| `TypedContentStack`: lazy cached canonical holder (map + generation) and cached `ComponentStackKey`; `copy/normalize/copyWithAmount` adopt the caches of their COW-sharing source | `api/content/value/TypedContentStack.java` |
+| `TypedContentStack`: lazy cached canonical holder (map + generation) and cached `StackKey`; `copy/normalize/copyWithAmount` adopt the caches of their COW-sharing source | `api/content/value/TypedContentStack.java` |
 | `ContentStack.matches` fast path (exact-component strategies only, `usesExactComponents`): identity first → canonical `==` ⇒ equal; **different representatives in the same pool generation ⇒ provably unequal**; cross-generation falls back to the untouched vanilla path | `api/content/value/ContentStack.java`, `api/content/MatchStrategy.java` |
-| `ComponentStackKey`: component-aware amount-map key (value-based hash incl. components; canonical `==` fast equality with deep-equals fallback) replacing the component-blind `TypedContentStack` keying in `Stock.stackAmounts` and `ResourceLedger.byproducts` — also fixes the latent bug where same-item/different-component amounts merged | `api/content/value/ComponentStackKey.java` (new), `api/recipe/routing/Stock.java`, `api/recipe/routing/state/ResourceLedger.java` |
+| `StackKey`: component-aware amount-map key (value-based hash incl. components; canonical `==` fast equality with deep-equals fallback) replacing the component-blind `TypedContentStack` keying in `Stock.stackAmounts` and `ResourceLedger.byproducts` — also fixes the latent bug where same-item/different-component amounts merged | `api/content/value/StackKey.java` (new), `api/recipe/routing/Stock.java`, `api/recipe/routing/state/ResourceLedger.java` |
 
 Correctness: reference mismatch across pool generations never yields a wrong answer — it falls
 back to the original vanilla comparison. Differential tests assert fast path == slow path ==
@@ -102,7 +102,7 @@ Profiling the realistic planning workload (`chainComponentStocked`: 64-deep comp
 `-prof stack`) found two hotspots beyond comparison cost:
 
 1. **`Stock.add/consume/countMatching` linear scans (~18% of plan time)** — replaced with direct
-   `ComponentStackKey` map lookups (key equality is exactly `identityAndComponent`, so a map hit
+   `StackKey` map lookups (key equality is exactly `identityAndComponent`, so a map hit
    is equivalent to the old scan; list scans remain for kind/satisfy-based queries). Stock ops are
    now **O(1), size-independent**: at 4096 component entries, countMatching miss 76.9→0.62 µs
    (**124×**), addHit 42.1→0.73 µs (**58×**), consume+refill 79.6→1.4 µs (**55×**).

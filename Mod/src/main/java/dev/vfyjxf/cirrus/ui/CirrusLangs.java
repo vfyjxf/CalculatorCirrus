@@ -678,6 +678,12 @@ public final class CirrusLangs {
             public static final LangEntry outputLabel = ui("workbench.copilot.output_label");
             public static final LangEntry machineLabel = ui("workbench.copilot.machine_label");
             public static final LangEntry routeActions = ui("workbench.copilot.route_actions");
+            public static final LangEntry modPreferences = ui("workbench.copilot.mod_preferences");
+            public static final LangEntry modPreferencesHint = ui("workbench.copilot.mod_preferences_hint");
+            public static final LangEntry modStanceOpen = ui("workbench.copilot.mod_stance_open");
+            public static final LangEntry modStancePrefer = ui("workbench.copilot.mod_stance_prefer");
+            public static final LangEntry modStanceAvoid = ui("workbench.copilot.mod_stance_avoid");
+            public static final LangEntry modStanceBan = ui("workbench.copilot.mod_stance_ban");
 
             private Copilot() {}
         }

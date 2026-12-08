@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.spi;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionEstimate;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningContext;
 
@@ -16,5 +16,5 @@ public interface AcquisitionEstimatorSpi {
 
     int priority();
 
-    Optional<AcquisitionEstimate> estimate(ComponentStackKey resource, long quantity, PlanningContext context);
+    Optional<AcquisitionEstimate> estimate(StackKey resource, long quantity, PlanningContext context);
 }

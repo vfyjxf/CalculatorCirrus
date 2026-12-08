@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.planning.offline;
 
 import com.google.gson.JsonObject;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
@@ -55,7 +55,7 @@ public record ChainMetrics(
         int actions = steps.size();
         int crafts = 0;
         Set<CompiledRecipeKey> recipesSeen = new HashSet<>();
-        Set<ComponentStackKey> rawResources = new HashSet<>();
+        Set<StackKey> rawResources = new HashSet<>();
         int machines = 0;
         int discouraged = 0;
         int lastResort = 0;
@@ -66,8 +66,8 @@ public record ChainMetrics(
         int maxDepth = 0;
 
         Set<SinglePair> forwardConversions = new HashSet<>();
-        Map<ComponentStackKey, Long> convIn = new HashMap<>();
-        Map<ComponentStackKey, Long> convOut = new HashMap<>();
+        Map<StackKey, Long> convIn = new HashMap<>();
+        Map<StackKey, Long> convOut = new HashMap<>();
 
         HumanGuidanceView guidance = request.context().guidance();
         FacilitySnapshot facilities = request.context().facilities();
@@ -130,9 +130,9 @@ public record ChainMetrics(
                         if (rec.inputs().size() == 1
                                 && rec.outputs().size() == 1
                                 && craft.slotBindings().containsKey(rec.inputs().get(0).slotIndex())) {
-                            ComponentStackKey inKey = craft.slotBindings().get(rec.inputs().get(0).slotIndex())
+                            StackKey inKey = craft.slotBindings().get(rec.inputs().get(0).slotIndex())
                                     .chosenResource();
-                            ComponentStackKey outKey = rec.outputs().get(0).resource();
+                            StackKey outKey = rec.outputs().get(0).resource();
                             if (!inKey.equals(outKey)) {
                                 forwardConversions.add(new SinglePair(inKey, outKey));
                             }
@@ -153,9 +153,9 @@ public record ChainMetrics(
                         if (rec.inputs().size() == 1
                                 && rec.outputs().size() == 1
                                 && conv.slotBindings().containsKey(rec.inputs().get(0).slotIndex())) {
-                            ComponentStackKey inKey = conv.slotBindings().get(rec.inputs().get(0).slotIndex())
+                            StackKey inKey = conv.slotBindings().get(rec.inputs().get(0).slotIndex())
                                     .chosenResource();
-                            ComponentStackKey outKey = rec.outputs().get(0).resource();
+                            StackKey outKey = rec.outputs().get(0).resource();
                             if (!inKey.equals(outKey)) {
                                 forwardConversions.add(new SinglePair(inKey, outKey));
                             }
@@ -238,5 +238,5 @@ public record ChainMetrics(
         return obj;
     }
 
-    private record SinglePair(ComponentStackKey from, ComponentStackKey to) {}
+    private record SinglePair(StackKey from, StackKey to) {}
 }

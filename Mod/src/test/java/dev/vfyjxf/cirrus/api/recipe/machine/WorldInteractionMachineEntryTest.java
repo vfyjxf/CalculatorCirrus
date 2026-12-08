@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.recipe.machine;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
 import dev.vfyjxf.cirrus.api.recipe.RecipeApi;
@@ -107,9 +107,9 @@ class WorldInteractionMachineEntryTest {
             true
         );
 
-        ComponentStackKey oakLog = ComponentStackKey.ofItem(Items.OAK_LOG);
-        ComponentStackKey strippedLog = ComponentStackKey.ofItem(Items.STRIPPED_OAK_LOG);
-        ComponentStackKey star = ComponentStackKey.ofItem(Items.NETHER_STAR);
+        StackKey oakLog = StackKey.ofItem(Items.OAK_LOG);
+        StackKey strippedLog = StackKey.ofItem(Items.STRIPPED_OAK_LOG);
+        StackKey star = StackKey.ofItem(Items.NETHER_STAR);
 
         RawRecipeGraph.Builder b = RawRecipeGraph.builder(1L);
         int oakId = b.internResource(oakLog);

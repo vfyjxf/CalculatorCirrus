@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.graph.purify;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
@@ -29,11 +29,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RecipeGraphPurifierTest {
 
-    private static ComponentStackKey item(String ns, String path) {
+    private static StackKey item(String ns, String path) {
         return OfflineContentTypes.item(ResourceLocation.fromNamespaceAndPath(ns, path));
     }
 
-    private static ComponentStackKey fluid(String ns, String path) {
+    private static StackKey fluid(String ns, String path) {
         return OfflineContentTypes.fluid(ResourceLocation.fromNamespaceAndPath(ns, path));
     }
 
@@ -75,11 +75,11 @@ class RecipeGraphPurifierTest {
     void p1ConservedSelfLoopFallbackAndSeededReplicationNormalization() {
         RawRecipeGraph.Builder b = RawRecipeGraph.builder(1L);
         Namespace crafting = Namespace.ofMc("crafting");
-        ComponentStackKey bakeware = item("pamhc2foodcore", "bakewareitem");
-        ComponentStackKey flour = item("pamhc2foodcore", "flouritem");
-        ComponentStackKey bread = item("minecraft", "bread");
-        ComponentStackKey seed = item("mysticalagriculture", "iron_seeds");
-        ComponentStackKey essence = item("mysticalagriculture", "prosperity_shard");
+        StackKey bakeware = item("pamhc2foodcore", "bakewareitem");
+        StackKey flour = item("pamhc2foodcore", "flouritem");
+        StackKey bread = item("minecraft", "bread");
+        StackKey seed = item("mysticalagriculture", "iron_seeds");
+        StackKey essence = item("mysticalagriculture", "prosperity_shard");
         TagKey<?> bakewareTag = OfflineContentTypes.tagFor(
             OfflineContentTypes.itemContentType,
             ResourceLocation.fromNamespaceAndPath("c", "tool_bakeware")
@@ -139,16 +139,16 @@ class RecipeGraphPurifierTest {
         Namespace crafting = Namespace.ofMc("crafting");
         Namespace crushing = Namespace.of("jei", "category/mod/crushing");
 
-        ComponentStackKey emerald = item("minecraft", "emerald");
-        ComponentStackKey darkTankWater = OfflineContentTypes.itemWithComponents(
+        StackKey emerald = item("minecraft", "emerald");
+        StackKey darkTankWater = OfflineContentTypes.itemWithComponents(
             ResourceLocation.fromNamespaceAndPath("evilcraft", "dark_tank"),
             "{\"fluid\":\"minecraft:water\"}"
         );
-        ComponentStackKey water = fluid("minecraft", "water");
-        ComponentStackKey bucket = item("minecraft", "bucket");
-        ComponentStackKey waterBucket = item("minecraft", "water_bucket");
-        ComponentStackKey ice = item("minecraft", "ice");
-        ComponentStackKey packedIce = item("minecraft", "packed_ice");
+        StackKey water = fluid("minecraft", "water");
+        StackKey bucket = item("minecraft", "bucket");
+        StackKey waterBucket = item("minecraft", "water_bucket");
+        StackKey ice = item("minecraft", "ice");
+        StackKey packedIce = item("minecraft", "packed_ice");
 
         // 1. Pure perpetual motion: 1 emerald -> 2 emerald.
         addSimple(
@@ -272,17 +272,17 @@ class RecipeGraphPurifierTest {
         Namespace stonecutter = Namespace.of("jei", "category/mod/stonecutting");
         Namespace sieve = Namespace.of("jei", "category/exdeorum/sieve");
 
-        ComponentStackKey emerald = item("minecraft", "emerald");
-        ComponentStackKey pipeTool = item("pipe_connector", "connector");
-        ComponentStackKey stone = item("minecraft", "stone");
-        ComponentStackKey gravel = item("minecraft", "gravel");
-        ComponentStackKey mesh = item("exdeorum", "iron_mesh");
-        ComponentStackKey rawBase = item("minecraft", "cobblestone");
+        StackKey emerald = item("minecraft", "emerald");
+        StackKey pipeTool = item("pipe_connector", "connector");
+        StackKey stone = item("minecraft", "stone");
+        StackKey gravel = item("minecraft", "gravel");
+        StackKey mesh = item("exdeorum", "iron_mesh");
+        StackKey rawBase = item("minecraft", "cobblestone");
 
         // Build 18 cross-namespace items that all have normal crafting recipes.
         String[] namespaces = {"mod_a", "mod_b", "mod_c", "mod_d", "mod_e", "mod_f"};
         for (int i = 0; i < 18; i++) {
-            ComponentStackKey target = item(namespaces[i % namespaces.length], "widget_" + i);
+            StackKey target = item(namespaces[i % namespaces.length], "widget_" + i);
             addSimple(
                 b,
                 crafting,
@@ -319,7 +319,7 @@ class RecipeGraphPurifierTest {
                 List.of(RawRecipeGraph.output(b, target, 1L))
             );
             // Legitimate stonecutting: high lexical overlap ("stone_slab_0", "stone_brick_1", ...).
-            ComponentStackKey stoneVar = item("minecraft", "stone_cut_" + i);
+            StackKey stoneVar = item("minecraft", "stone_cut_" + i);
             addSimple(
                 b,
                 stonecutter,
@@ -363,11 +363,11 @@ class RecipeGraphPurifierTest {
         List<MachineEntry> table = List.of(machine("minecraft", "crafting_table"));
 
         // Packing family: raw_iron -> iron_ingot <-> iron_block, iron_ingot <-> iron_nugget, plus anvil needing iron_block.
-        ComponentStackKey rawIron = item("minecraft", "raw_iron");
-        ComponentStackKey ingot = item("minecraft", "iron_ingot");
-        ComponentStackKey block = item("minecraft", "iron_block");
-        ComponentStackKey nugget = item("minecraft", "iron_nugget");
-        ComponentStackKey anvil = item("minecraft", "anvil");
+        StackKey rawIron = item("minecraft", "raw_iron");
+        StackKey ingot = item("minecraft", "iron_ingot");
+        StackKey block = item("minecraft", "iron_block");
+        StackKey nugget = item("minecraft", "iron_nugget");
+        StackKey anvil = item("minecraft", "anvil");
 
         addSimple(
             b, smelting, ResourceLocation.fromNamespaceAndPath("test", "smelt_iron"), List.of(machine("minecraft", "furnace")), false, RecipeEvidenceTier.tierA,
@@ -395,8 +395,8 @@ class RecipeGraphPurifierTest {
         );
 
         // Variant tag recoloring family: string -> white_wool; #wool + dye_i -> wool_i (5 colors); red_wool -> red_bed.
-        ComponentStackKey string = item("minecraft", "string");
-        List<ComponentStackKey> wools = List.of(
+        StackKey string = item("minecraft", "string");
+        List<StackKey> wools = List.of(
             item("minecraft", "white_wool"),
             item("minecraft", "red_wool"),
             item("minecraft", "blue_wool"),
@@ -412,7 +412,7 @@ class RecipeGraphPurifierTest {
             List.of(RawRecipeGraph.singleInput(b, string, 4L)), List.of(), List.of(RawRecipeGraph.output(b, wools.get(0), 1L))
         );
         for (int i = 0; i < wools.size(); i++) {
-            ComponentStackKey dye = item("minecraft", "dye_" + i);
+            StackKey dye = item("minecraft", "dye_" + i);
             addSimple(
                 b, crafting, ResourceLocation.fromNamespaceAndPath("test", "dye_wool_" + i), table, true, RecipeEvidenceTier.tierA,
                 List.of(RawRecipeGraph.poolInput(b, Optional.of(woolTag), wools, 1L), RawRecipeGraph.singleInput(b, dye, 1L)),
@@ -452,13 +452,13 @@ class RecipeGraphPurifierTest {
         Namespace mekanismSmelt = Namespace.of("mekanism", "smelting");
         List<MachineEntry> table = List.of(machine("minecraft", "crafting_table"));
 
-        ComponentStackKey iron = item("minecraft", "iron_ingot");
-        ComponentStackKey rawIron = item("minecraft", "raw_iron");
-        ComponentStackKey bucket = item("minecraft", "bucket");
-        ComponentStackKey boneMeal = item("minecraft", "bone_meal");
-        ComponentStackKey bone = item("minecraft", "bone");
-        ComponentStackKey chestplate = item("minecraft", "iron_chestplate");
-        ComponentStackKey leather = item("minecraft", "leather");
+        StackKey iron = item("minecraft", "iron_ingot");
+        StackKey rawIron = item("minecraft", "raw_iron");
+        StackKey bucket = item("minecraft", "bucket");
+        StackKey boneMeal = item("minecraft", "bone_meal");
+        StackKey bone = item("minecraft", "bone");
+        StackKey chestplate = item("minecraft", "iron_chestplate");
+        StackKey leather = item("minecraft", "leather");
 
         // Native bucket craft (single output -> must NOT be flagged as carrier byproduct).
         addSimple(
@@ -505,8 +505,8 @@ class RecipeGraphPurifierTest {
 
         // Terminal component upgrade leaf: spell_book + scroll -> spell_book[lvl3] (consumerCount == 0).
         ResourceLocation spellBookLoc = ResourceLocation.fromNamespaceAndPath("irons_spellbooks", "spell_book");
-        ComponentStackKey bareBook = OfflineContentTypes.item(spellBookLoc);
-        ComponentStackKey upgradedBook = OfflineContentTypes.itemWithComponents(spellBookLoc, "{\"lvl\":3}");
+        StackKey bareBook = OfflineContentTypes.item(spellBookLoc);
+        StackKey upgradedBook = OfflineContentTypes.itemWithComponents(spellBookLoc, "{\"lvl\":3}");
         addSimple(
             b, Namespace.of("irons_spellbooks", "arcane_anvil"), ResourceLocation.fromNamespaceAndPath("test", "upgrade_book"),
             List.of(machine("irons_spellbooks", "arcane_anvil")), false, RecipeEvidenceTier.tierA,
@@ -517,7 +517,7 @@ class RecipeGraphPurifierTest {
 
         // Machine hygiene + Isomorphic merge: craftable furnace + creative_furnace (uncraftable) both on raw_iron -> iron_ingot,
         // PLUS a second system mekanism:smelting with identical stoichiometry raw_iron -> iron_ingot!
-        ComponentStackKey furnaceItem = item("minecraft", "furnace");
+        StackKey furnaceItem = item("minecraft", "furnace");
         addSimple(
             b, crafting, ResourceLocation.fromNamespaceAndPath("test", "craft_furnace"), table, true, RecipeEvidenceTier.tierA,
             List.of(RawRecipeGraph.singleInput(b, item("minecraft", "cobblestone"), 8L)),
@@ -536,7 +536,7 @@ class RecipeGraphPurifierTest {
         );
 
         // Zero-consumption generator (R6 candidate base source).
-        ComponentStackKey voidOre = item("test", "void_ore");
+        StackKey voidOre = item("test", "void_ore");
         addSimple(
             b, Namespace.of("test", "void_miner"), ResourceLocation.fromNamespaceAndPath("test", "mine_ore"),
             List.of(machine("test", "laser_base")), false, RecipeEvidenceTier.tierA,
@@ -634,10 +634,10 @@ class RecipeGraphPurifierTest {
         List<MachineEntry> table = List.of(machine("minecraft", "crafting_table"));
 
         // 1. Multi-candidate tag compression/decompression pair (like excessive_utilities 6_to_5):
-        ComponentStackKey baseStone = item("minecraft", "cobbled_deepslate");
-        ComponentStackKey comp5 = item("allthecompressed", "cobbled_deepslate_5x");
-        ComponentStackKey comp6A = item("allthecompressed", "cobbled_deepslate_6x");
-        ComponentStackKey comp6B = item("excessive_utilities", "compressed_cobbled_deepslate_6");
+        StackKey baseStone = item("minecraft", "cobbled_deepslate");
+        StackKey comp5 = item("allthecompressed", "cobbled_deepslate_5x");
+        StackKey comp6A = item("allthecompressed", "cobbled_deepslate_6x");
+        StackKey comp6B = item("excessive_utilities", "compressed_cobbled_deepslate_6");
         addSimple(
             b, crafting, ResourceLocation.fromNamespaceAndPath("test", "pack_5_to_6"), table, true, RecipeEvidenceTier.tierA,
             List.of(RawRecipeGraph.singleInput(b, comp5, 9L)), List.of(), List.of(RawRecipeGraph.output(b, comp6A, 1L))
@@ -656,9 +656,9 @@ class RecipeGraphPurifierTest {
         String[] outMods = {"minecraft", "mekanism", "create", "ae2", "powah", "thermal"};
         ResourceLocation combLoc = ResourceLocation.fromNamespaceAndPath("productivebees", "configurable_honeycomb");
         for (int i = 0; i < 24; i++) {
-            ComponentStackKey combVariant = OfflineContentTypes.itemWithComponents(combLoc, "bee=" + i);
-            ComponentStackKey prod = item(outMods[i % outMods.length], "resource_" + i);
-            ComponentStackKey ore = item("test", "raw_" + i);
+            StackKey combVariant = OfflineContentTypes.itemWithComponents(combLoc, "bee=" + i);
+            StackKey prod = item(outMods[i % outMods.length], "resource_" + i);
+            StackKey ore = item("test", "raw_" + i);
             addSimple(
                 b, altSys, ResourceLocation.fromNamespaceAndPath("test", "alt_" + i), List.of(machine("minecraft", "furnace")), false, RecipeEvidenceTier.tierA,
                 List.of(RawRecipeGraph.singleInput(b, ore, 1L)), List.of(), List.of(RawRecipeGraph.output(b, prod, 1L))
@@ -690,10 +690,10 @@ class RecipeGraphPurifierTest {
         Namespace drainSys = Namespace.of("jei", "category/create/draining");
         List<MachineEntry> rotary = List.of(machine("mekanism", "rotary_condensentrator"));
 
-        ComponentStackKey chemEthene = OfflineContentTypes.bare(Namespace.of("mekanism", "chemical"), "mekanism:ethene");
-        ComponentStackKey fluidEthene = OfflineContentTypes.fluid("mekanism:ethene");
-        ComponentStackKey etheneBucket = item("mekanism", "ethene_bucket");
-        ComponentStackKey biofuel = item("mekanism", "bio_fuel");
+        StackKey chemEthene = OfflineContentTypes.bare(Namespace.of("mekanism", "chemical"), "mekanism:ethene");
+        StackKey fluidEthene = OfflineContentTypes.fluid("mekanism:ethene");
+        StackKey etheneBucket = item("mekanism", "ethene_bucket");
+        StackKey biofuel = item("mekanism", "bio_fuel");
 
         // External producer for chemical ethene (1 producer) vs two dummy bucket-drain producers for fluid ethene.
         addSimple(
@@ -738,8 +738,8 @@ class RecipeGraphPurifierTest {
         Namespace crafting = Namespace.ofMc("crafting");
         List<MachineEntry> table = List.of(machine("minecraft", "crafting_table"));
 
-        ComponentStackKey heart = item("allthemodium", "piglich_heart");
-        ComponentStackKey block = item("allthemodium", "piglich_heart_block");
+        StackKey heart = item("allthemodium", "piglich_heart");
+        StackKey block = item("allthemodium", "piglich_heart_block");
 
         // 1 packing recipe + 2 distinct decompressing recipes (mirroring ATM10 Lite's mod + KubeJS recipes).
         addSimple(
@@ -775,9 +775,9 @@ class RecipeGraphPurifierTest {
         List<MachineEntry> chisel = List.of(machine("rechiseled", "chisel"));
 
         // 1. Multi-candidate 1-hop self-multiplier: otherflower + #dyes/yellow(yellow_dye, dandelion_dye) -> 3x yellow_dye
-        ComponentStackKey otherflower = item("occultism", "otherflower");
-        ComponentStackKey yellowDye = item("minecraft", "yellow_dye");
-        ComponentStackKey altYellow = item("test", "alt_yellow");
+        StackKey otherflower = item("occultism", "otherflower");
+        StackKey yellowDye = item("minecraft", "yellow_dye");
+        StackKey altYellow = item("test", "alt_yellow");
         addSimple(
             b, crafting, ResourceLocation.fromNamespaceAndPath("occultism", "otherflower_to_yellow_dye"), table, true, RecipeEvidenceTier.tierA,
             List.of(
@@ -790,10 +790,10 @@ class RecipeGraphPurifierTest {
 
         // 2. Bounded multi-hop SISO amplification inside a multi-candidate chiseling recipe:
         //    3 deepslate_bricks -> 6 deepslate_tile_slab; rechiseled({deepslate_tile_slab, polished_deepslate}) -> 1 deepslate_bricks
-        ComponentStackKey bricks = item("minecraft", "deepslate_bricks");
-        ComponentStackKey tiles = item("minecraft", "deepslate_tiles");
-        ComponentStackKey tileSlab = item("minecraft", "deepslate_tile_slab");
-        ComponentStackKey polished = item("minecraft", "polished_deepslate");
+        StackKey bricks = item("minecraft", "deepslate_bricks");
+        StackKey tiles = item("minecraft", "deepslate_tiles");
+        StackKey tileSlab = item("minecraft", "deepslate_tile_slab");
+        StackKey polished = item("minecraft", "polished_deepslate");
         addSimple(
             b, crafting, ResourceLocation.fromNamespaceAndPath("minecraft", "bricks_to_tiles"), table, true, RecipeEvidenceTier.tierA,
             List.of(RawRecipeGraph.singleInput(b, bricks, 4L)), List.of(), List.of(RawRecipeGraph.output(b, tiles, 4L))
@@ -810,11 +810,11 @@ class RecipeGraphPurifierTest {
         );
 
         // 3. Multi-unit carrier return byproduct: 4x milk_bottle + 1x bucket -> 1x milk_bucket + 4x glass_bottle
-        ComponentStackKey glass = item("minecraft", "glass");
-        ComponentStackKey bottle = item("minecraft", "glass_bottle");
-        ComponentStackKey bucket = item("minecraft", "bucket");
-        ComponentStackKey milkBucket = item("createfood", "skim_milk_bucket");
-        ComponentStackKey milkBottle = item("createfood", "skim_milk_bottle");
+        StackKey glass = item("minecraft", "glass");
+        StackKey bottle = item("minecraft", "glass_bottle");
+        StackKey bucket = item("minecraft", "bucket");
+        StackKey milkBucket = item("createfood", "skim_milk_bucket");
+        StackKey milkBottle = item("createfood", "skim_milk_bottle");
         addSimple(
             b, crafting, ResourceLocation.fromNamespaceAndPath("minecraft", "glass_bottle"), table, true, RecipeEvidenceTier.tierA,
             List.of(RawRecipeGraph.singleInput(b, glass, 3L)), List.of(), List.of(RawRecipeGraph.output(b, bottle, 3L))
@@ -826,8 +826,8 @@ class RecipeGraphPurifierTest {
             List.of(RawRecipeGraph.output(b, milkBottle, 1L), RawRecipeGraph.output(b, bucket, 1L))
         );
         for (int i = 0; i < 16; i++) {
-            ComponentStackKey soup = item("test", "bottle_dish_" + i);
-            ComponentStackKey soupOut = item("test", "bowl_dish_" + i);
+            StackKey soup = item("test", "bottle_dish_" + i);
+            StackKey soupOut = item("test", "bowl_dish_" + i);
             addSimple(
                 b, crafting, ResourceLocation.fromNamespaceAndPath("test", "dish_" + i), table, true, RecipeEvidenceTier.tierA,
                 List.of(RawRecipeGraph.singleInput(b, soup, 1L)),

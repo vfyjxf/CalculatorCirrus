@@ -86,6 +86,14 @@ public class InternalPlugin implements CirrusPlugin, ModPlugin {
 
         register.registerVariantForContent(Items.ENCHANTED_BOOK, EnchantedBookVariantType.instance);
         register.registerVariantForContent(Items.FIREWORK_ROCKET, FireworkRocketVariantType.instance);
+        register.registerVariantForContent(Items.POTION, PotionVariantType.instance);
+        register.registerVariantForContent(Items.SPLASH_POTION, PotionVariantType.instance);
+        register.registerVariantForContent(Items.LINGERING_POTION, PotionVariantType.instance);
+        register.registerVariantForContent(Items.TIPPED_ARROW, PotionVariantType.instance);
+        register.registerVariantForContent(Items.GOAT_HORN, InstrumentVariantType.instance);
+        register.registerVariantForContent(Items.OMINOUS_BOTTLE, OminousBottleVariantType.instance);
+        register.registerVariantForContent(Items.PAINTING, PaintingVariantType.instance);
+        register.registerVariantForContent(Items.SUSPICIOUS_STEW, SuspiciousStewVariantType.instance);
         //endregion
     }
 

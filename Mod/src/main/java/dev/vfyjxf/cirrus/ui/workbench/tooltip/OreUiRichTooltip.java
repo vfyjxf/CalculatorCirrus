@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.ui.workbench.tooltip;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.CoPilotPaint;
 import dev.vfyjxf.cloudlib.api.ui.texture.ImageTexture;
@@ -61,7 +61,7 @@ public final class OreUiRichTooltip {
 
     public record ItemBadge(@Nullable ContentStack<?, ?> stack, @Nullable Component countLabel) {
 
-        public static ItemBadge of(@Nullable ComponentStackKey resource, @Nullable String countLabel) {
+        public static ItemBadge of(@Nullable StackKey resource, @Nullable String countLabel) {
             return new ItemBadge(
                 CoPilotPaint.stackOf(resource, 1L),
                 countLabel == null ? null : Component.literal(countLabel)
@@ -87,7 +87,7 @@ public final class OreUiRichTooltip {
         }
 
         public static ItemEntry of(
-            @Nullable ComponentStackKey resource,
+            @Nullable StackKey resource,
             Component name,
             @Nullable Component trailing,
             Tone tone
@@ -411,7 +411,7 @@ public final class OreUiRichTooltip {
             return this;
         }
 
-        public Builder icon(@Nullable ComponentStackKey resource) {
+        public Builder icon(@Nullable StackKey resource) {
             this.iconStack = CoPilotPaint.stackOf(resource, 1L);
             return this;
         }

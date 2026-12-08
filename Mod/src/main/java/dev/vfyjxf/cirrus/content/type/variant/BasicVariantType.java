@@ -4,6 +4,9 @@ import dev.vfyjxf.cirrus.api.content.type.StackType;
 import dev.vfyjxf.cirrus.api.content.type.VariantType;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import dev.vfyjxf.cloudlib.util.Checks;
+import net.minecraft.core.component.DataComponentPatch;
+import net.minecraft.core.component.DataComponentType;
+import net.minecraft.world.item.ItemStack;
 
 public abstract class BasicVariantType<T, S> implements VariantType<T, S> {
 
@@ -25,5 +28,18 @@ public abstract class BasicVariantType<T, S> implements VariantType<T, S> {
     @Override
     public StackType<T, S> stackType() {
         return stackType;
+    }
+
+    protected static boolean hasPatchOtherThan(ItemStack stack, DataComponentType<?> identityComponent) {
+        DataComponentPatch patch = stack.getComponentsPatch();
+        if (patch.isEmpty()) {
+            return false;
+        }
+        for (var entry : patch.entrySet()) {
+            if (entry.getKey() != identityComponent || entry.getValue().isEmpty()) {
+                return true;
+            }
+        }
+        return false;
     }
 }

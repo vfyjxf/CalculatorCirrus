@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.plan;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
@@ -20,7 +20,7 @@ public record CraftStep(
     Optional<MachineEntry> chosenMachine,
     boolean executedByAutomation,
     Map<Integer, SlotBinding> slotBindings,
-    Map<Integer, ComponentStackKey> catalystBindings,
+    Map<Integer, StackKey> catalystBindings,
     CostVector stepCost
 ) implements PlanStep {
 

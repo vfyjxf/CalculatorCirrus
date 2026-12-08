@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.copilot;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.human.ApplyRulesFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.DeclareOwnedMachineFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceScope;
@@ -136,7 +136,7 @@ public final class CoPilotDnd {
         DragPayload.ResourceDrag drag,
         DropContext context
     ) {
-        ComponentStackKey resource = drag.resource();
+        StackKey resource = drag.resource();
         long amount = Math.max(1L, drag.suggestedAmount());
         return switch (target) {
             case canvasBlank -> {
@@ -151,7 +151,7 @@ public final class CoPilotDnd {
             }
             case acquireStep -> {
                 AcquireStep step = acquireStep(host, context.targetStepId());
-                if (step == null || !step.resource().sameContent(resource)) {
+                if (step == null || !step.resource().sameIdentity(resource)) {
                     yield DropOutcome.rejected();
                 }
                 host.refine(new OverrideStockFeedback(resource, amount), null);
@@ -247,7 +247,7 @@ public final class CoPilotDnd {
             }
             case acquireStep -> {
                 AcquireStep step = acquireStep(host, context.targetStepId());
-                yield step != null && step.resource().sameContent(drag.outputResource());
+                yield step != null && step.resource().sameIdentity(drag.outputResource());
             }
             default -> false;
         };
@@ -293,7 +293,7 @@ public final class CoPilotDnd {
         return persistToWorld ? GuidanceScope.worldSave : GuidanceScope.session;
     }
 
-    public static ResourceRule freeSourceRule(ComponentStackKey resource, boolean persistToWorld) {
+    public static ResourceRule freeSourceRule(StackKey resource, boolean persistToWorld) {
         return new ResourceRule(
             ruleId("free", resource),
             scopeFor(persistToWorld),
@@ -303,7 +303,7 @@ public final class CoPilotDnd {
         );
     }
 
-    public static ResourceRule banRule(ComponentStackKey resource, boolean persistToWorld) {
+    public static ResourceRule banRule(StackKey resource, boolean persistToWorld) {
         return new ResourceRule(
             ruleId("ban", resource),
             scopeFor(persistToWorld),
@@ -313,7 +313,7 @@ public final class CoPilotDnd {
         );
     }
 
-    public static String ruleId(String kind, ComponentStackKey resource) {
+    public static String ruleId(String kind, StackKey resource) {
         Objects.requireNonNull(resource, "resource");
         return ruleId(kind, resource.canonicalKey());
     }

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.graph.purify.pass;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
 import dev.vfyjxf.cirrus.planning.graph.purify.GraphPurificationPass;
@@ -179,7 +179,7 @@ public final class RecyclingBackEdgePass implements GraphPurificationPass {
         );
     }
 
-    private static boolean isFluid(ComponentStackKey key) {
+    private static boolean isFluid(StackKey key) {
         return OfflineContentTypes.fluidContentType.equals(key.contentTypeId());
     }
 }

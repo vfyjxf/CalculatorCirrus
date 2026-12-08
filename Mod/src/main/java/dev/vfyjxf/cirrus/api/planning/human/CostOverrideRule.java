@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.human;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 
 import java.util.Objects;
@@ -9,7 +9,7 @@ public record CostOverrideRule(
     String ruleId,
     GuidanceScope scope,
     RuleStrength strength,
-    ComponentStackKey resource,
+    StackKey resource,
     CostVector overrideUnitCost
 ) implements GuidanceRule {
 

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.ui.workbench.layout.CycleChamberGeometry;
 import dev.vfyjxf.cirrus.ui.workbench.layout.DagEdgeRoute;
 import dev.vfyjxf.cirrus.ui.workbench.layout.DagNodeBox;
@@ -84,7 +84,7 @@ public final class DagHitTester {
         SlotSide side,
         int index,
         RectF bounds,
-        @Nullable ComponentStackKey resource
+        @Nullable StackKey resource
     ) {}
 
     public static @Nullable DagNodeBox nodeAt(double worldX, double worldY, List<DagNodeBox> nodes) {
@@ -133,8 +133,8 @@ public final class DagHitTester {
 
     public static List<InlineSlot> inlineSlots(
         DagNodeBox node,
-        List<ComponentStackKey> inputs,
-        List<ComponentStackKey> outputs
+        List<StackKey> inputs,
+        List<StackKey> outputs
     ) {
         if (node == null) {
             return List.of();

@@ -4,7 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
@@ -112,7 +112,7 @@ public final class GraphFullTraceLoader {
         JsonArray resourcesArr = root.getAsJsonArray("resources");
         int resCount = resourcesArr.size();
         int[] exportToLayer0ResId = new int[resCount];
-        ComponentStackKey[] resourceKeys = new ComponentStackKey[resCount];
+        StackKey[] resourceKeys = new StackKey[resCount];
         for (int i = 0; i < resCount; i++) {
             JsonObject resObj = resourcesArr.get(i).getAsJsonObject();
             int expId = resObj.get("id").getAsInt();
@@ -125,7 +125,7 @@ public final class GraphFullTraceLoader {
                 ctId = OfflineContentTypes.itemContentType;
             }
             ResourceLocation loc = OfflineContentTypes.toSafeLocation(displayId);
-            ComponentStackKey key = hasComp
+            StackKey key = hasComp
                     ? OfflineContentTypes.withCanonicalComponents(ctId, loc, "comp#" + expId)
                     : OfflineContentTypes.bare(ctId, loc);
 
@@ -213,7 +213,7 @@ public final class GraphFullTraceLoader {
                     Optional<TagKey<?>> tag = Optional.empty();
                     if (inObj.has("tag")) {
                         String tagStr = inObj.get("tag").getAsString();
-                        ComponentStackKey firstKey = builder.resourceOf(cands[0]);
+                        StackKey firstKey = builder.resourceOf(cands[0]);
                         Namespace ct = firstKey.contentTypeId();
                         tag = Optional.of(OfflineContentTypes.tagFor(ct, tagStr));
                     }

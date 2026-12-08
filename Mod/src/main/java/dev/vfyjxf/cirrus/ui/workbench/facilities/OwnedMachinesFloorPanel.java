@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.facilities;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.OwnedMachineGroup;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
@@ -226,7 +226,7 @@ public class OwnedMachinesFloorPanel extends FacilitiesAndRulesWorkspace.Panel {
     private List<MachineCandidate> machineCandidates() {
         Map<MachineEntry, MachineCandidate> candidates = new LinkedHashMap<>();
         host().graph().ifPresent(graph -> {
-            for (ComponentStackKey resource : graph.allProducibleResources()) {
+            for (StackKey resource : graph.allProducibleResources()) {
                 for (CompiledRecipe recipe : graph.producersOf(resource)) {
                     MachineRequirement requirement = recipe.machineRequirement();
                     MachineCapabilityId capability = requirement.capabilityId().orElse(null);
@@ -262,7 +262,7 @@ public class OwnedMachinesFloorPanel extends FacilitiesAndRulesWorkspace.Panel {
 
     private record MachineCandidate(MachineEntry machine, MachineCapabilityId capability) {
         private String shortLabel() {
-            return machine.contentKey().map(ComponentStackKey::displayId).map(id -> {
+            return machine.contentKey().map(StackKey::displayId).map(id -> {
                 int colon = id.indexOf(':');
                 return colon < 0 ? id : id.substring(colon + 1);
             }).orElseGet(machine::canonicalKey);

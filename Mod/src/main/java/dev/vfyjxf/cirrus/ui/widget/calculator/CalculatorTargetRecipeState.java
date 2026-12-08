@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.widget.calculator;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.graph.OutputSlot;
@@ -163,7 +163,7 @@ public final class CalculatorTargetRecipeState {
                 // Ignore broken recipe system id lookup.
             }
             if (recipeId != null) {
-                outer : for (ComponentStackKey res : graph.allProducibleResources()) {
+                outer : for (StackKey res : graph.allProducibleResources()) {
                     for (CompiledRecipe candidate : graph.producersOf(res)) {
                         if (candidate.key().explicitRecipeId().filter(recipeId::equals).isPresent()) {
                             compiledOpt = Optional.of(candidate);
@@ -210,7 +210,7 @@ public final class CalculatorTargetRecipeState {
             return null;
         }
         if (output instanceof StackContent<?, ?> stackContent) {
-            Optional<ComponentStackKey> key = CirrusContentBridge.toConcreteKey(stackContent.content());
+            Optional<StackKey> key = CirrusContentBridge.toConcreteKey(stackContent.content());
             long amount = saturatedMultiply(Math.max(1L, stackContent.amount()), times);
             if (key.isPresent() && amount > 0L) {
                 return new TargetDemand(key.get(), amount);

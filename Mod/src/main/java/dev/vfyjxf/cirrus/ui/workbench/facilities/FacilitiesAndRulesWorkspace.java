@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.ui.workbench.facilities;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.machine.WorldInteractionMachineEntry;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
@@ -471,13 +471,13 @@ public class FacilitiesAndRulesWorkspace extends CompositeWidget<Widget> {
          */
         protected static final class Glyph extends Widget {
 
-            private final @Nullable ComponentStackKey resourceKey;
+            private final @Nullable StackKey resourceKey;
             private final String fallbackLabel;
             private final Supplier<CirrusPalette> palette;
             private @Nullable ContentStack<?, ?> resolved;
             private boolean resolveAttempted;
 
-            protected Glyph(@Nullable ComponentStackKey resourceKey, Supplier<CirrusPalette> palette, int size) {
+            protected Glyph(@Nullable StackKey resourceKey, Supplier<CirrusPalette> palette, int size) {
                 this.resourceKey = resourceKey;
                 this.fallbackLabel = resourceKey == null ? "" : resourceKey.displayId();
                 this.palette = palette;

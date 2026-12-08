@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.engine;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.planning.core.lang.SafeMath;
 import dev.vfyjxf.cirrus.planning.engine.ConsumableFlowSolver.FlowSolution;
@@ -84,13 +84,13 @@ public final class DeterministicPlanScheduler {
     public static final class SchedulingInfeasibleException extends RuntimeException {
         private static final long serialVersionUID = 1L;
         private final int globalResourceId;
-        private final ComponentStackKey resource;
+        private final StackKey resource;
         private final long shortfall;
         private final ExecutionPhase phase;
 
         public SchedulingInfeasibleException(
             int globalResourceId,
-            ComponentStackKey resource,
+            StackKey resource,
             long shortfall,
             ExecutionPhase phase,
             String message
@@ -106,7 +106,7 @@ public final class DeterministicPlanScheduler {
             return globalResourceId;
         }
 
-        public ComponentStackKey resource() {
+        public StackKey resource() {
             return resource;
         }
 
@@ -1302,7 +1302,7 @@ public final class DeterministicPlanScheduler {
             MutableSliceState ws = fire.sliceState;
             long b = fire.batches;
 
-            Map<ComponentStackKey, Long> stepConsumed = new LinkedHashMap<>();
+            Map<StackKey, Long> stepConsumed = new LinkedHashMap<>();
             List<SlotBindingSpec> slotBindings = new ArrayList<>(ws.routes.size());
             for (int si = 0; si < ws.routes.size(); si++) {
                 SlotRouteSpec sr = ws.routes.get(si);
@@ -1316,24 +1316,24 @@ public final class DeterministicPlanScheduler {
                         minRunningInternal.put(g, cur);
                     }
                 }
-                ComponentStackKey chosenKey = graph.resourceOf(g);
+                StackKey chosenKey = graph.resourceOf(g);
                 stepConsumed.merge(chosenKey, amt, Long::sum);
-                List<ComponentStackKey> candKeys = new ArrayList<>(sr.globalCandidates.length);
+                List<StackKey> candKeys = new ArrayList<>(sr.globalCandidates.length);
                 for (int gCand : sr.globalCandidates) {
                     candKeys.add(graph.resourceOf(gCand));
                 }
                 slotBindings.add(new SlotBindingSpec(sr.slotIndex, chosenKey, sr.amountPerBatch, candKeys));
             }
 
-            Map<ComponentStackKey, Long> stepProduced = new LinkedHashMap<>();
-            Map<ComponentStackKey, Long> stepCarriers = new LinkedHashMap<>();
+            Map<StackKey, Long> stepProduced = new LinkedHashMap<>();
+            Map<StackKey, Long> stepCarriers = new LinkedHashMap<>();
             for (ConeOutputSlot out : ws.action.outputs()) {
                 int gOut = cone.globalResIds()[out.localResourceId()];
                 long amt = safeMul(b, out.amount());
                 if (amt <= 0L) {
                     continue;
                 }
-                ComponentStackKey outKey = graph.resourceOf(gOut);
+                StackKey outKey = graph.resourceOf(gOut);
                 if (out.carrierReturnByproduct()) {
                     iterCarriersAll.addTo(gOut, amt);
                     stepCarriers.merge(outKey, amt, Long::sum);
@@ -1365,7 +1365,7 @@ public final class DeterministicPlanScheduler {
             );
         }
 
-        Map<ComponentStackKey, Long> workingSeedAmounts = new LinkedHashMap<>();
+        Map<StackKey, Long> workingSeedAmounts = new LinkedHashMap<>();
         var minIt = minRunningInternal.int2LongEntrySet().fastIterator();
         while (minIt.hasNext()) {
             var e = minIt.next();
@@ -1397,7 +1397,7 @@ public final class DeterministicPlanScheduler {
         }
 
         // Ensure all external inputs for ALL maxIters iterations are available in livePool (preserving working seeds!).
-        Map<ComponentStackKey, Long> extInPerIterMap = new LinkedHashMap<>();
+        Map<StackKey, Long> extInPerIterMap = new LinkedHashMap<>();
         var inIt = extInGlobal.int2LongEntrySet().fastIterator();
         while (inIt.hasNext()) {
             var e = inIt.next();
@@ -1416,7 +1416,7 @@ public final class DeterministicPlanScheduler {
             state.consumeFromPool(e.getIntKey(), safeMul(maxIters, e.getLongValue()), phase);
         }
 
-        Map<ComponentStackKey, Long> extOutPerIterMap = new LinkedHashMap<>();
+        Map<StackKey, Long> extOutPerIterMap = new LinkedHashMap<>();
         var outIt = extOutGlobal.int2LongEntrySet().fastIterator();
         while (outIt.hasNext()) {
             var e = outIt.next();
@@ -1426,7 +1426,7 @@ public final class DeterministicPlanScheduler {
             extOutPerIterMap.put(graph.resourceOf(g), perIter);
         }
 
-        Map<ComponentStackKey, Long> carrierPerIterMap = new LinkedHashMap<>();
+        Map<StackKey, Long> carrierPerIterMap = new LinkedHashMap<>();
         var carIt = iterCarriersAll.int2LongEntrySet().fastIterator();
         while (carIt.hasNext()) {
             var e = carIt.next();
@@ -1637,7 +1637,7 @@ public final class DeterministicPlanScheduler {
         Int2LongLinkedOpenHashMap stockOnlyNeeds = new Int2LongLinkedOpenHashMap();
         Int2LongLinkedOpenHashMap normalNeeds = new Int2LongLinkedOpenHashMap();
         List<SlotBindingSpec> slotBindings = new ArrayList<>(routes.size());
-        Map<ComponentStackKey, Long> consumedMap = new LinkedHashMap<>();
+        Map<StackKey, Long> consumedMap = new LinkedHashMap<>();
 
         for (int si = 0; si < routes.size(); si++) {
             SlotRouteSpec sr = routes.get(si);
@@ -1648,9 +1648,9 @@ public final class DeterministicPlanScheduler {
             } else {
                 normalNeeds.addTo(chosenGlobal, totalIn);
             }
-            ComponentStackKey chosenKey = graph.resourceOf(chosenGlobal);
+            StackKey chosenKey = graph.resourceOf(chosenGlobal);
             consumedMap.merge(chosenKey, totalIn, Long::sum);
-            List<ComponentStackKey> candKeys = new ArrayList<>(sr.globalCandidates.length);
+            List<StackKey> candKeys = new ArrayList<>(sr.globalCandidates.length);
             for (int gCand : sr.globalCandidates) {
                 candKeys.add(graph.resourceOf(gCand));
             }
@@ -1669,13 +1669,13 @@ public final class DeterministicPlanScheduler {
             state.ensureAvailable(e.getIntKey(), combinedNeed, phase);
         }
         // Deduct all consumed inputs from livePool strictly.
-        for (Map.Entry<ComponentStackKey, Long> ce : consumedMap.entrySet()) {
+        for (Map.Entry<StackKey, Long> ce : consumedMap.entrySet()) {
             int gId = graph.resourceIdOf(ce.getKey());
             state.consumeFromPool(gId, ce.getValue(), phase);
         }
 
-        Map<ComponentStackKey, Long> producedMap = new LinkedHashMap<>();
-        Map<ComponentStackKey, Long> carrierMap = new LinkedHashMap<>();
+        Map<StackKey, Long> producedMap = new LinkedHashMap<>();
+        Map<StackKey, Long> carrierMap = new LinkedHashMap<>();
         for (ConeOutputSlot out : a.outputs()) {
             int gOut = cone.globalResIds()[out.localResourceId()];
             long totalOut = effectiveBatchOutput(batches, out.amount(), out.chance());
@@ -1683,7 +1683,7 @@ public final class DeterministicPlanScheduler {
                 continue;
             }
             state.creditPool(gOut, totalOut);
-            ComponentStackKey outKey = graph.resourceOf(gOut);
+            StackKey outKey = graph.resourceOf(gOut);
             if (out.carrierReturnByproduct()) {
                 carrierMap.merge(outKey, totalOut, Long::sum);
             } else {
@@ -1752,8 +1752,8 @@ public final class DeterministicPlanScheduler {
             }
             state.consumeFromPool(edge.fromResourceId(), stepIn, phase);
             state.creditPool(edge.toResourceId(), stepOut);
-            ComponentStackKey fromKey = graph.resourceOf(edge.fromResourceId());
-            ComponentStackKey toKey = graph.resourceOf(edge.toResourceId());
+            StackKey fromKey = graph.resourceOf(edge.fromResourceId());
+            StackKey toKey = graph.resourceOf(edge.toResourceId());
             List<SlotBindingSpec> bindings = List.of(
                 new SlotBindingSpec(0, fromKey, edge.fromAmount(), List.of(fromKey))
             );
@@ -2322,12 +2322,12 @@ public final class DeterministicPlanScheduler {
         return a + b;
     }
 
-    private static int resolveGlobalResId(PurifiedRecipeGraph graph, ComponentStackKey key) {
+    private static int resolveGlobalResId(PurifiedRecipeGraph graph, StackKey key) {
         int exact = graph.resourceIdOf(key);
         if (exact >= 0) {
             return exact;
         }
-        return key.hasComponents() ? graph.resourceIdOf(key.withoutComponents()) : -1;
+        return key.hasExtraComponents() ? graph.resourceIdOf(key.toIdentity()) : -1;
     }
 
     private static final class SchedulerState {
@@ -2336,10 +2336,10 @@ public final class DeterministicPlanScheduler {
         final Int2LongOpenHashMap stage1ReservedStock = new Int2LongOpenHashMap();
         final Int2LongOpenHashMap livePool = new Int2LongOpenHashMap();
         final List<ScheduledStep> steps = new ArrayList<>();
-        final Map<ComponentStackKey, Long> totalBaseAcquisitions = new LinkedHashMap<>();
-        final Map<ComponentStackKey, Long> totalStockConsumed = new LinkedHashMap<>();
+        final Map<StackKey, Long> totalBaseAcquisitions = new LinkedHashMap<>();
+        final Map<StackKey, Long> totalStockConsumed = new LinkedHashMap<>();
         final Map<ChannelKey, MachineEntry> activeMachineByChannel = new LinkedHashMap<>();
-        final Map<ChannelKey, ComponentStackKey> activeItemByChannel = new LinkedHashMap<>();
+        final Map<ChannelKey, StackKey> activeItemByChannel = new LinkedHashMap<>();
         boolean enforceStage1Reservation;
 
         SchedulerState(ResolvedWorldView world, Map<Integer, Long> stage1ReservedByGlobal) {
@@ -2373,7 +2373,7 @@ public final class DeterministicPlanScheduler {
             }
         }
 
-        private void registerOneProvisionedChannel(ReusableChannel ch, ComponentStackKey itemBuilt) {
+        private void registerOneProvisionedChannel(ReusableChannel ch, StackKey itemBuilt) {
             ChannelKey ck = ch.key();
             activeItemByChannel.put(ck, itemBuilt);
             if (ch instanceof MachineChannel mc) {
@@ -2389,7 +2389,7 @@ public final class DeterministicPlanScheduler {
             for (ReusableChannel ch : requiredChannels) {
                 ChannelKey ck = ch.key();
                 MachineEntry boundMachine = activeMachineByChannel.get(ck);
-                ComponentStackKey boundItem = activeItemByChannel.get(ck);
+                StackKey boundItem = activeItemByChannel.get(ck);
                 if (ch instanceof MachineChannel mc) {
                     if (boundMachine == null && boundItem != null) {
                         boundMachine = matchMachineEntryForItem(mc, boundItem);
@@ -2419,16 +2419,16 @@ public final class DeterministicPlanScheduler {
             return bindings;
         }
 
-        private static MachineEntry matchMachineEntryForItem(MachineChannel mc, ComponentStackKey item) {
+        private static MachineEntry matchMachineEntryForItem(MachineChannel mc, StackKey item) {
             for (MachineEntry m : mc.compatibleMachines()) {
                 if (m.contentKey().map(item::equals).orElse(false)) {
                     return m;
                 }
             }
-            if (item.hasComponents()) {
-                ComponentStackKey bare = item.withoutComponents();
+            if (item.hasExtraComponents()) {
+                StackKey identity = item.toIdentity();
                 for (MachineEntry m : mc.compatibleMachines()) {
-                    if (m.contentKey().map(bare::equals).orElse(false)) {
+                    if (m.contentKey().map(identity::equals).orElse(false)) {
                         return m;
                     }
                 }
@@ -2478,7 +2478,7 @@ public final class DeterministicPlanScheduler {
             }
             long cur = livePool.getOrDefault(globalResId, 0L);
             if (cur < amount) {
-                ComponentStackKey key = world.graph().resourceOf(globalResId);
+                StackKey key = world.graph().resourceOf(globalResId);
                 throw new SchedulingInfeasibleException(
                     globalResId,
                     key,
@@ -2498,7 +2498,7 @@ public final class DeterministicPlanScheduler {
             }
             long avail = availableInitialStockFor(globalResId);
             if (avail < rem) {
-                ComponentStackKey key = world.graph().resourceOf(globalResId);
+                StackKey key = world.graph().resourceOf(globalResId);
                 throw new SchedulingInfeasibleException(
                     globalResId,
                     key,
@@ -2511,7 +2511,7 @@ public final class DeterministicPlanScheduler {
             long curTotal = unconsumedInitialStock.getOrDefault(globalResId, 0L);
             unconsumedInitialStock.put(globalResId, curTotal - rem);
             livePool.addTo(globalResId, rem);
-            ComponentStackKey key = world.graph().resourceOf(globalResId);
+            StackKey key = world.graph().resourceOf(globalResId);
             totalStockConsumed.merge(key, rem, Long::sum);
             emit(new ConsumeStockStep(nextStepIndex(), phase, key, rem));
         }
@@ -2528,13 +2528,13 @@ public final class DeterministicPlanScheduler {
                 long curTotal = unconsumedInitialStock.getOrDefault(globalResId, 0L);
                 unconsumedInitialStock.put(globalResId, curTotal - take);
                 livePool.addTo(globalResId, take);
-                ComponentStackKey key = world.graph().resourceOf(globalResId);
+                StackKey key = world.graph().resourceOf(globalResId);
                 totalStockConsumed.merge(key, take, Long::sum);
                 emit(new ConsumeStockStep(nextStepIndex(), phase, key, take));
                 rem -= take;
             }
             if (rem > 0L) {
-                ComponentStackKey key = world.graph().resourceOf(globalResId);
+                StackKey key = world.graph().resourceOf(globalResId);
                 if (!world.resourceStatus(globalResId).baseSource()) {
                     throw new SchedulingInfeasibleException(
                         globalResId,
@@ -2552,7 +2552,7 @@ public final class DeterministicPlanScheduler {
         }
 
         ExecutionGraph finish(List<ChannelProvisionPlan> provisionPlans) {
-            Map<ComponentStackKey, Long> surplus = new LinkedHashMap<>();
+            Map<StackKey, Long> surplus = new LinkedHashMap<>();
             var it = livePool.int2LongEntrySet().fastIterator();
             while (it.hasNext()) {
                 var e = it.next();

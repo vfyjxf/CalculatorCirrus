@@ -1,6 +1,7 @@
 package dev.vfyjxf.cirrus.api.content.type;
 
 import dev.vfyjxf.cloudlib.api.util.Namespace;
+import org.jspecify.annotations.Nullable;
 
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -18,8 +19,18 @@ record FallbackVariantType<T, S>(Namespace typeId, StackType<T, S> stackType) im
     }
 
     @Override
+    public boolean isFallback() {
+        return true;
+    }
+
+    @Override
     public S copyWithIdentity(S stack) {
-        return stackType.copy(stack);
+        if (stackType.isEmpty(stack)) {
+            return stack;
+        }
+        S bare = stackType.wildcard(stack);
+        long amount = stackType.getAmount(stack);
+        return stackType.getAmount(bare) == amount ? bare : stackType.copyWithAmount(bare, amount);
     }
 
     @Override
@@ -30,5 +41,15 @@ record FallbackVariantType<T, S>(Namespace typeId, StackType<T, S> stackType) im
     @Override
     public int hashIdentity(S stack) {
         return 0;
+    }
+
+    @Override
+    public boolean hasNonIdentityComponents(S stack) {
+        return stackType.hasComponents(stack);
+    }
+
+    @Override
+    public @Nullable String identityKey(S stack) {
+        return null;
     }
 }

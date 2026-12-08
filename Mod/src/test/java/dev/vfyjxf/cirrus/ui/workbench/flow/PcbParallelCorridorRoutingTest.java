@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 import dev.vfyjxf.cirrus.api.planning.plan.AcquireStep;
@@ -86,7 +86,7 @@ final class PcbParallelCorridorRoutingTest {
 
     @Test
     void obstacleAwareRouterAvoidsIntermediateCardsAndSharesSameSourceBus() {
-        ComponentStackKey redstone = OfflineContentTypes.item("minecraft:redstone");
+        StackKey redstone = OfflineContentTypes.item("minecraft:redstone");
         CostVector zero = new CostVector(0.0, 0.0, 0.0, 0.0, 0.0);
         AcquireStep dummy = new AcquireStep("src", List.of(), redstone, 64L, AcquisitionKind.manualGather, zero);
 
@@ -151,14 +151,14 @@ final class PcbParallelCorridorRoutingTest {
         List<DagEdgeRoute> edges = new ArrayList<>();
 
         // Layer 1 has two stacked blocker cards separated by a narrow 24px gap [160..184]
-        ComponentStackKey stone = OfflineContentTypes.item("minecraft:stone");
+        StackKey stone = OfflineContentTypes.item("minecraft:stone");
         AcquireStep dummy = new AcquireStep("mid", List.of(), stone, 1L, AcquisitionKind.manualGather, zero);
         nodes.add(new DagNodeBox("mid-top", dummy, 1, 0, "l1", 280f, 100f, 160f, 60f, false, List.of(), DagNodeBox.DiffStatus.kept));
         nodes.add(new DagNodeBox("mid-bot", dummy, 1, 1, "l1", 280f, 184f, 160f, 60f, false, List.of(), DagNodeBox.DiffStatus.kept));
 
         // 8 distinct source steps in Layer 0 skipping across Layer 1 to Layer 2 targets at blocked Y levels
         for (int i = 0; i < 8; i++) {
-            ComponentStackKey res = OfflineContentTypes.item("minecraft:item_" + i);
+            StackKey res = OfflineContentTypes.item("minecraft:item_" + i);
             AcquireStep srcStep = new AcquireStep("s" + i, List.of(), res, 1L, AcquisitionKind.manualGather, zero);
             AcquireStep dstStep = new AcquireStep("t" + i, List.of(), res, 1L, AcquisitionKind.manualGather, zero);
             float y = 105f + i * 16f;
@@ -230,11 +230,11 @@ final class PcbParallelCorridorRoutingTest {
 
         // 4 distinct sources in Layers 0..3 all emitting from the EXACT same Y=120 into Layer 5 targets in open sky.
         // Include a Layer 4 anchor node far below so Layer 3 -> Layer 5 is genuinely a multi-layer skip.
-        ComponentStackKey anchorRes = OfflineContentTypes.item("minecraft:cobblestone");
+        StackKey anchorRes = OfflineContentTypes.item("minecraft:cobblestone");
         AcquireStep anchorStep = new AcquireStep("l4_anchor", List.of(), anchorRes, 1L, AcquisitionKind.manualGather, zero);
         nodes.add(new DagNodeBox("l4_anchor", anchorStep, 4, 0, "l4", 4 * 260f, 640f, 150f, 40f, false, List.of(), DagNodeBox.DiffStatus.kept));
         for (int i = 0; i < 4; i++) {
-            ComponentStackKey res = OfflineContentTypes.item("minecraft:ore_" + i);
+            StackKey res = OfflineContentTypes.item("minecraft:ore_" + i);
             AcquireStep srcStep = new AcquireStep("src" + i, List.of(), res, 1L, AcquisitionKind.manualGather, zero);
             AcquireStep dstStep = new AcquireStep("dst" + i, List.of(), res, 1L, AcquisitionKind.manualGather, zero);
             float sx = i * 260f;
@@ -296,7 +296,7 @@ final class PcbParallelCorridorRoutingTest {
     @Test
     void sameSourceSkipEdgesShareOneHorizontalBusTrunk() {
         CostVector zero = new CostVector(0.0, 0.0, 0.0, 0.0, 0.0);
-        ComponentStackKey iron = OfflineContentTypes.item("minecraft:iron_ingot");
+        StackKey iron = OfflineContentTypes.item("minecraft:iron_ingot");
         AcquireStep step = new AcquireStep("iron", List.of(), iron, 64L, AcquisitionKind.manualGather, zero);
 
         List<DagNodeBox> nodes = List.of(

@@ -6,10 +6,10 @@ import dev.vfyjxf.cirrus.api.content.ui.ContentPresentation;
 import dev.vfyjxf.cirrus.api.content.ui.DisplaySurface;
 import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
 import dev.vfyjxf.cirrus.api.content.ui.PresentationSide;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentKind;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.ContentVariant;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.StackContent;
@@ -377,7 +377,7 @@ public final class RecipeDisplayRenderer {
             return;
         }
         try {
-            ComponentStackKey key = ComponentStackKey.of(item);
+            StackKey key = StackKey.of(item);
             JeiPlanBookmarkBridge.showRecipesFor(key);
         } catch (RuntimeException | LinkageError ignored) {
             // Headless / no-JEI fallback

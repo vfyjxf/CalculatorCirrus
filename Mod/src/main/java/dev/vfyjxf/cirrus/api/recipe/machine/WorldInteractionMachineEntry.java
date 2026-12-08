@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.api.recipe.machine;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.recipe.content.constraint.MachineConstraint;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import dev.vfyjxf.cloudlib.util.Checks;
@@ -172,7 +172,7 @@ public final class WorldInteractionMachineEntry implements MachineEntry {
     }
 
     @Override
-    public Optional<ComponentStackKey> contentKey() {
+    public Optional<StackKey> contentKey() {
         return Optional.empty();
     }
 

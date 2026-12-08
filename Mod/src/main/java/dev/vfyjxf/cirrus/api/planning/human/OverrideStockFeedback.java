@@ -1,10 +1,10 @@
 package dev.vfyjxf.cirrus.api.planning.human;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 
 import java.util.Objects;
 
-public record OverrideStockFeedback(ComponentStackKey resource, long newAvailableAmount) implements HumanFeedback {
+public record OverrideStockFeedback(StackKey resource, long newAvailableAmount) implements HumanFeedback {
 
     public OverrideStockFeedback {
         Objects.requireNonNull(resource, "resource");

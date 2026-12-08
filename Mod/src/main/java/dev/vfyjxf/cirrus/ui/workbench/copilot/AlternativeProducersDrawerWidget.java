@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.copilot;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.graph.InputSlot;
@@ -45,7 +45,7 @@ public class AlternativeProducersDrawerWidget extends Widget {
     public static final int maxRows = 8;
 
     private final CoPilotHost host;
-    private @Nullable ComponentStackKey resource;
+    private @Nullable StackKey resource;
     private @Nullable CompiledRecipeGraph graph;
     private boolean persistToWorld;
     private @Nullable String dragHighlight;
@@ -71,7 +71,7 @@ public class AlternativeProducersDrawerWidget extends Widget {
         onMouseLeave((mouseX, mouseY, context) -> dragHighlight = null);
     }
 
-    public AlternativeProducersDrawerWidget resource(@Nullable ComponentStackKey resource) {
+    public AlternativeProducersDrawerWidget resource(@Nullable StackKey resource) {
         this.resource = resource;
         return this;
     }
@@ -86,7 +86,7 @@ public class AlternativeProducersDrawerWidget extends Widget {
         return this;
     }
 
-    public @Nullable ComponentStackKey resource() {
+    public @Nullable StackKey resource() {
         return resource;
     }
 
@@ -137,16 +137,16 @@ public class AlternativeProducersDrawerWidget extends Widget {
         return true;
     }
 
-    public List<ComponentStackKey> inputPreview(CompiledRecipe recipe) {
-        List<ComponentStackKey> inputs = new ArrayList<>();
+    public List<StackKey> inputPreview(CompiledRecipe recipe) {
+        List<StackKey> inputs = new ArrayList<>();
         for (InputSlot slot : recipe.inputs()) {
             inputs.add(slot.candidates().get(0));
         }
         return List.copyOf(inputs);
     }
 
-    public List<ComponentStackKey> outputPreview(CompiledRecipe recipe) {
-        List<ComponentStackKey> outputs = new ArrayList<>();
+    public List<StackKey> outputPreview(CompiledRecipe recipe) {
+        List<StackKey> outputs = new ArrayList<>();
         for (OutputSlot slot : recipe.outputs()) {
             outputs.add(slot.resource());
         }
@@ -184,7 +184,7 @@ public class AlternativeProducersDrawerWidget extends Widget {
         OreUiPaint.raisedCard(canvas, rect.x(), rect.y(), rect.width(), rect.height(), palette, hover, false);
         int cursor = rect.x() + 4;
         int iconY = rect.y() + Math.max(2, (rect.height() - 14) / 2);
-        for (ComponentStackKey input : inputPreview(recipe)) {
+        for (StackKey input : inputPreview(recipe)) {
             OreUiPaint.slot(canvas, cursor, iconY, 14, palette);
             CoPilotPaint.icon(canvas, CoPilotPaint.stackOf(input, 1L), cursor + 1, iconY + 1, 12, palette);
             cursor += 15;
@@ -192,7 +192,7 @@ public class AlternativeProducersDrawerWidget extends Widget {
         cursor += 2;
         canvas.fill(cursor, rect.y() + rect.height() / 2, 5, 1, palette.textMuted());
         cursor += 7;
-        for (ComponentStackKey output : outputPreview(recipe)) {
+        for (StackKey output : outputPreview(recipe)) {
             OreUiPaint.slot(canvas, cursor, iconY, 14, palette);
             CoPilotPaint.icon(canvas, CoPilotPaint.stackOf(output, 1L), cursor + 1, iconY + 1, 12, palette);
             cursor += 15;

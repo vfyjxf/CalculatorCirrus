@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.engine;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
 import dev.vfyjxf.cirrus.planning.core.graph.MachineCapabilityGroups;
@@ -33,7 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class ModpackTraceEndToEndPlanningTest {
 
-    private static ComponentStackKey mc(String path) {
+    private static StackKey mc(String path) {
         return OfflineContentTypes.item(ResourceLocation.fromNamespaceAndPath("minecraft", path));
     }
 
@@ -87,7 +87,7 @@ class ModpackTraceEndToEndPlanningTest {
         }
         Assumptions.assumeTrue(!existing.isEmpty(), "No trace archives found in " + tracesDir);
 
-        List<ComponentStackKey> targets = List.of(
+        List<StackKey> targets = List.of(
             mc("anvil"),
             mc("piston"),
             mc("hopper"),
@@ -102,7 +102,7 @@ class ModpackTraceEndToEndPlanningTest {
             ResolvedWorldView world = ResolvedWorldView.resolve(purified, profile, PlanningInventoryView.empty);
 
             int solvedCount = 0;
-            for (ComponentStackKey target : targets) {
+            for (StackKey target : targets) {
                 if (purified.resourceIdOf(target) < 0) {
                     continue;
                 }
@@ -169,7 +169,7 @@ class ModpackTraceEndToEndPlanningTest {
 
         ResolvedWorldView world = ResolvedWorldView.resolve(purified, scratchProfile, PlanningInventoryView.empty);
 
-        List<ComponentStackKey> scratchTargets = List.of(
+        List<StackKey> scratchTargets = List.of(
             mc("anvil"),
             mc("blast_furnace"),
             mc("hopper"),
@@ -181,7 +181,7 @@ class ModpackTraceEndToEndPlanningTest {
         );
 
         int solvedCount = 0;
-        for (ComponentStackKey target : scratchTargets) {
+        for (StackKey target : scratchTargets) {
             if (purified.resourceIdOf(target) < 0) {
                 continue;
             }
@@ -229,10 +229,10 @@ class ModpackTraceEndToEndPlanningTest {
         );
 
         // Semantic regression guard: mekanism:enrichment_chamber bootstraps furnace@T1 -> metallurgic_infuser@T2 cleanly!
-        ComponentStackKey enrichmentChamber = OfflineContentTypes.item(
+        StackKey enrichmentChamber = OfflineContentTypes.item(
             ResourceLocation.fromNamespaceAndPath("mekanism", "enrichment_chamber")
         );
-        ComponentStackKey metallurgicInfuser = OfflineContentTypes.item(
+        StackKey metallurgicInfuser = OfflineContentTypes.item(
             ResourceLocation.fromNamespaceAndPath("mekanism", "metallurgic_infuser")
         );
         boolean hasEnrichment = purified.resourceIdOf(enrichmentChamber) >= 0;

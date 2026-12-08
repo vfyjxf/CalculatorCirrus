@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.uitest;
 
 import com.google.gson.JsonElement;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
@@ -107,15 +107,15 @@ import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.sizeFull;
 /** Deterministic populated workbench screen for dual-theme visual verification. */
 final class WorkbenchVisualFixture {
 
-    static final ComponentStackKey ironOre = ComponentStackKey.ofItem(Items.IRON_ORE);
-    static final ComponentStackKey coal = ComponentStackKey.ofItem(Items.COAL);
-    static final ComponentStackKey redstone = ComponentStackKey.ofItem(Items.REDSTONE);
-    static final ComponentStackKey oakPlanks = ComponentStackKey.ofItem(Items.OAK_PLANKS);
-    static final ComponentStackKey cobblestone = ComponentStackKey.ofItem(Items.COBBLESTONE);
-    static final ComponentStackKey ironIngot = ComponentStackKey.ofItem(Items.IRON_INGOT);
-    static final ComponentStackKey ironBlock = ComponentStackKey.ofItem(Items.IRON_BLOCK);
-    static final ComponentStackKey piston = ComponentStackKey.ofItem(Items.PISTON);
-    static final ComponentStackKey compass = ComponentStackKey.ofItem(Items.COMPASS);
+    static final StackKey ironOre = StackKey.ofItem(Items.IRON_ORE);
+    static final StackKey coal = StackKey.ofItem(Items.COAL);
+    static final StackKey redstone = StackKey.ofItem(Items.REDSTONE);
+    static final StackKey oakPlanks = StackKey.ofItem(Items.OAK_PLANKS);
+    static final StackKey cobblestone = StackKey.ofItem(Items.COBBLESTONE);
+    static final StackKey ironIngot = StackKey.ofItem(Items.IRON_INGOT);
+    static final StackKey ironBlock = StackKey.ofItem(Items.IRON_BLOCK);
+    static final StackKey piston = StackKey.ofItem(Items.PISTON);
+    static final StackKey compass = StackKey.ofItem(Items.COMPASS);
 
     private static final Namespace smelting = Namespace.parse("minecraft:smelting");
     private static final Namespace crafting = Namespace.parse("minecraft:crafting");
@@ -172,8 +172,8 @@ final class WorkbenchVisualFixture {
     private static CompiledRecipe recipe(
         int compactId,
         CompiledRecipeKey key,
-        List<ComponentStackKey> inputs,
-        List<ComponentStackKey> outputs,
+        List<StackKey> inputs,
+        List<StackKey> outputs,
         List<MachineEntry> machines,
         boolean hasCatalyst
     ) {
@@ -185,7 +185,7 @@ final class WorkbenchVisualFixture {
         }
         List<CatalystSlot> catalysts = hasCatalyst ? List.of(new CatalystSlot(0, List.of(coal), 1, 64)) : List.of();
         List<OutputSlot> outputSlots = new ArrayList<>();
-        for (ComponentStackKey output : outputs) {
+        for (StackKey output : outputs) {
             outputSlots.add(new OutputSlot(output, 1L));
         }
         return new CompiledRecipe(
@@ -716,7 +716,7 @@ final class WorkbenchVisualFixture {
     static final class VisualGraph implements CompiledRecipeGraph {
 
         private final Map<CompiledRecipeKey, CompiledRecipe> recipes = new TreeMap<>();
-        private final Set<ComponentStackKey> producible = new LinkedHashSet<>();
+        private final Set<StackKey> producible = new LinkedHashSet<>();
 
         void put(CompiledRecipe recipe) {
             recipes.put(recipe.key(), recipe);
@@ -736,7 +736,7 @@ final class WorkbenchVisualFixture {
         }
 
         @Override
-        public List<CompiledRecipe> producersOf(ComponentStackKey output) {
+        public List<CompiledRecipe> producersOf(StackKey output) {
             List<CompiledRecipe> result = new ArrayList<>();
             for (CompiledRecipe recipe : recipes.values()) {
                 for (OutputSlot slot : recipe.outputs()) {
@@ -750,7 +750,7 @@ final class WorkbenchVisualFixture {
         }
 
         @Override
-        public List<CompiledRecipe> consumersOf(ComponentStackKey input) {
+        public List<CompiledRecipe> consumersOf(StackKey input) {
             List<CompiledRecipe> result = new ArrayList<>();
             for (CompiledRecipe recipe : recipes.values()) {
                 for (InputSlot slot : recipe.inputs()) {
@@ -764,7 +764,7 @@ final class WorkbenchVisualFixture {
         }
 
         @Override
-        public List<CompiledCycleMacro> cycleMacrosProducing(ComponentStackKey output) {
+        public List<CompiledCycleMacro> cycleMacrosProducing(StackKey output) {
             return List.of();
         }
 
@@ -784,7 +784,7 @@ final class WorkbenchVisualFixture {
         }
 
         @Override
-        public Set<ComponentStackKey> allProducibleResources() {
+        public Set<StackKey> allProducibleResources() {
             return Set.copyOf(producible);
         }
 
@@ -792,7 +792,7 @@ final class WorkbenchVisualFixture {
         public SccTopology sccTopology() {
             return new SccTopology() {
                 @Override
-                public int sccIdOf(ComponentStackKey resource) {
+                public int sccIdOf(StackKey resource) {
                     return 0;
                 }
 
@@ -802,12 +802,12 @@ final class WorkbenchVisualFixture {
                 }
 
                 @Override
-                public boolean isInNonTrivialScc(ComponentStackKey resource) {
+                public boolean isInNonTrivialScc(StackKey resource) {
                     return false;
                 }
 
                 @Override
-                public Set<ComponentStackKey> membersOfScc(int sccId) {
+                public Set<StackKey> membersOfScc(int sccId) {
                     return Set.of();
                 }
 

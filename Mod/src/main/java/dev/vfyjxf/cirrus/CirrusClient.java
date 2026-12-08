@@ -3,6 +3,7 @@ package dev.vfyjxf.cirrus;
 import dev.vfyjxf.cirrus.api.content.ui.ContentPresentationRegistry;
 import dev.vfyjxf.cirrus.api.plugin.CirrusPlugin;
 import dev.vfyjxf.cirrus.api.plugin.ClientCirrusPlugin;
+import dev.vfyjxf.cirrus.api.ui.card.StepCardRegistry;
 import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
 import dev.vfyjxf.cirrus.content.ClientContentApiImpl;
 import dev.vfyjxf.cirrus.content.ClientContentRegistryBuilder;
@@ -152,6 +153,15 @@ public final class CirrusClient extends Cirrus {
             tracker.phase("Registering Content Presentations")
         );
         ContentPresentationRegistry.attach(presentationRegistry.build());
+        var stepCardRegistry = StepCardRegistry.builder();
+        StepCardRegistry.registerBuiltinDefaults(stepCardRegistry);
+        clientPlugins.dispatchLogged(
+            plugin -> plugin.registerStepCard(stepCardRegistry),
+            "Registering Step Card Extensions",
+            logger,
+            tracker.phase("Registering Step Card Extensions")
+        );
+        StepCardRegistry.attach(stepCardRegistry.build());
     }
 
     @Override

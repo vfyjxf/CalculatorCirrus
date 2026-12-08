@@ -112,7 +112,8 @@ class RecipeContentPresentationArchitectureTest {
         ContentRenderBatch batch = ContentRenderBatch.create();
         homoPres.submitOverlays(batch, homogeneousList, 0, 0, 16, 34, ctx, false);
         assertFalse(batch.isEmpty());
-        assertEquals(1, batch.textCount());
+        assertTrue(batch.fillCount() >= 4, "multi-candidate emblem should render OreUI stacked-card pixels");
+        assertEquals(0, batch.textCount(), "top-left emblem must not emit colliding bare numbers");
     }
 
     @Test
@@ -173,6 +174,10 @@ class RecipeContentPresentationArchitectureTest {
         ContentPresentation interPres = registry.resolve(intersection, ctx);
         assertNotEquals(PresentationGroups.unknown, interPres.group());
         assertTrue(interPres.hasOverlays());
+        ContentRenderBatch interBatch = ContentRenderBatch.create();
+        interPres.submitOverlays(interBatch, intersection, 0, 0, 16, 16, ctx, false);
+        assertTrue(interBatch.fillCount() >= 4, "intersection emblem should render OreUI Venn pixels");
+        assertEquals(0, interBatch.textCount());
         assertTooltipContains(interPres.resolveTooltip(intersection, ctx, null), "2 constraints");
 
         InputContent difference = DifferenceComponent.from(
@@ -192,12 +197,20 @@ class RecipeContentPresentationArchitectureTest {
         assertNotEquals(PresentationGroups.unknown, diffPres.group());
         // Recursive delegation preserves inner StackList overlay and composes Difference overlay on top!
         assertEquals(2, diffPres.overlays().size());
+        ContentRenderBatch diffBatch = ContentRenderBatch.create();
+        diffPres.submitOverlays(diffBatch, difference, 0, 0, 16, 16, ctx, false);
+        assertTrue(diffBatch.fillCount() >= 6, "composed stack-list + difference overlays should render OreUI pixels");
+        assertEquals(0, diffBatch.textCount());
         assertTooltipContains(diffPres.resolveTooltip(difference, ctx, null), "Excludes");
 
         InputContent fallback = FallbackComplexContent.from(new DummyCustomIngredient(), 1L, 1.0f);
         ContentPresentation fallbackPres = registry.resolve(fallback, ctx);
         assertEquals(PresentationGroups.item, fallbackPres.group());
         assertTrue(fallbackPres.hasOverlays());
+        ContentRenderBatch fallbackBatch = ContentRenderBatch.create();
+        fallbackPres.submitOverlays(fallbackBatch, fallback, 0, 0, 16, 16, ctx, false);
+        assertTrue(fallbackBatch.fillCount() >= 4, "fallback complex emblem should render OreUI cog pixels");
+        assertEquals(0, fallbackBatch.textCount());
         assertTooltipContains(fallbackPres.resolveTooltip(fallback, ctx, null), "DummyCustomIngredient");
     }
 
@@ -375,7 +388,8 @@ class RecipeContentPresentationArchitectureTest {
         ContentRenderBatch slotsBatch = ContentRenderBatch.create();
         RecipeContentSlotsWidget.submitContents(slotsBatch, List.of(durability, multiInput), 0, 0, 2, 1, true);
         assertFalse(slotsBatch.isEmpty());
-        assertTrue(slotsBatch.textCount() >= 2, "batch should contain both durability -4 and multi-candidate badge");
+        assertTrue(slotsBatch.textCount() >= 1, "batch should contain durability -4 badge");
+        assertTrue(slotsBatch.fillCount() >= 8, "batch should contain both durability corner ticks/plate and multi-candidate pixel emblem");
     }
 
     private static void assertTooltipContains(@Nullable Tooltip tooltip, String expected) {

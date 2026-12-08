@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.layout;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
@@ -38,7 +38,7 @@ class PlanDagLayoutStressTest {
     private static final int stepCount = 80;
     private static final long seed = 42L;
 
-    private static final ComponentStackKey[] pool = {WorkbenchLayoutFixtures.ironOre, WorkbenchLayoutFixtures.coal,
+    private static final StackKey[] pool = {WorkbenchLayoutFixtures.ironOre, WorkbenchLayoutFixtures.coal,
             WorkbenchLayoutFixtures.ironIngot, WorkbenchLayoutFixtures.ironBlock, WorkbenchLayoutFixtures.ironSheet,
             WorkbenchLayoutFixtures.diamond, WorkbenchLayoutFixtures.cogwheel, WorkbenchLayoutFixtures.shaft,
             WorkbenchLayoutFixtures.piston};
@@ -142,7 +142,7 @@ class PlanDagLayoutStressTest {
     }
 
     private static PlanStep stepFor(int index, String stepId, List<String> deps, Random random) {
-        ComponentStackKey resource = pool[random.nextInt(pool.length)];
+        StackKey resource = pool[random.nextInt(pool.length)];
         String system = systems[random.nextInt(systems.length)];
         CostVector cost = WorkbenchLayoutFixtures.cost(random.nextInt(12) * 0.5, random.nextInt(30) * 2.0);
         return switch (index % 7) {
@@ -198,7 +198,7 @@ class PlanDagLayoutStressTest {
         };
     }
 
-    private static CraftStep loopCard(String stepId, ComponentStackKey resource) {
+    private static CraftStep loopCard(String stepId, StackKey resource) {
         CompiledRecipeKey key = "t1".equals(stepId)
                 ? WorkbenchLayoutFixtures.loopCogwheel
                 : WorkbenchLayoutFixtures.loopShaft;

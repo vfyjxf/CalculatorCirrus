@@ -3,7 +3,7 @@ package dev.vfyjxf.cirrus.planning.world;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import dev.vfyjxf.cirrus.CirrusConstants;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
@@ -25,24 +25,24 @@ import java.util.Set;
  * catalysts, route pin/ban rules, tag member preferences, per-system exotic opt-ins,
  * Layer 1 pass overrides, and composable {@link StrategyConfig} + saved presets.
  *
- * <p>Uses strongly-typed {@link ResourceLocation}, {@link ComponentStackKey}, {@link MachineEntry},
+ * <p>Uses strongly-typed {@link ResourceLocation}, {@link StackKey}, {@link MachineEntry},
  * {@link MachineCapabilityId}, {@link CompiledRecipeKey}, {@link Namespace}, and {@link TagKey}
  * identifiers throughout and serializes losslessly to/from JSON via Mojang {@link Codec}.
  */
 public record WorldPlanningProfile(
     ResourceLocation profileId,
     String displayName,
-    Set<ComponentStackKey> promotedBaseSources,
-    Set<ComponentStackKey> demotedBaseSources,
+    Set<StackKey> promotedBaseSources,
+    Set<StackKey> demotedBaseSources,
     Map<MachineCapabilityId, Integer> ownedMachineCapabilities,
     Map<MachineEntry, Integer> ownedMachines,
-    Map<ComponentStackKey, Long> ownedCatalysts,
+    Map<StackKey, Long> ownedCatalysts,
     Set<CompiledRecipeKey> pinnedRecipes,
     Set<CompiledRecipeKey> bannedRecipes,
     Set<Namespace> preferredSystems,
     Set<Namespace> bannedSystems,
     Set<Namespace> optInExoticSystems,
-    Map<TagKey<?>, ComponentStackKey> preferredTagMembers,
+    Map<TagKey<?>, StackKey> preferredTagMembers,
     Map<Namespace, Boolean> purificationPassOverrides,
     StrategyConfig strategy,
     List<StrategyConfig.StrategyPreset> savedStrategyPresets
@@ -71,7 +71,7 @@ public record WorldPlanningProfile(
         );
     }
 
-    public record OwnedCatalystEntry(ComponentStackKey resource, long count) {
+    public record OwnedCatalystEntry(StackKey resource, long count) {
         public static final Codec<OwnedCatalystEntry> codec = RecordCodecBuilder.create(
             inst -> inst.group(
                 PlanningCodecs.resourceKeyCodec.fieldOf("resource").forGetter(OwnedCatalystEntry::resource),
@@ -80,7 +80,7 @@ public record WorldPlanningProfile(
         );
     }
 
-    public record PreferredTagMemberEntry(TagKey<?> tag, ComponentStackKey member) {
+    public record PreferredTagMemberEntry(TagKey<?> tag, StackKey member) {
         public static final Codec<PreferredTagMemberEntry> codec = RecordCodecBuilder.create(
             inst -> inst.group(
                 PlanningCodecs.tagKeyCodec.fieldOf("tag").forGetter(PreferredTagMemberEntry::tag),
@@ -221,8 +221,8 @@ public record WorldPlanningProfile(
     private static WorldPlanningProfile fromCodec(
         ResourceLocation profileId,
         String displayName,
-        List<ComponentStackKey> promotedBaseSources,
-        List<ComponentStackKey> demotedBaseSources,
+        List<StackKey> promotedBaseSources,
+        List<StackKey> demotedBaseSources,
         List<OwnedCapabilityEntry> ownedCaps,
         List<OwnedMachineEntry> ownedMachines,
         List<OwnedCatalystEntry> ownedCatalysts,
@@ -248,13 +248,13 @@ public record WorldPlanningProfile(
                 machMap.put(e.machine(), e.count());
             }
         }
-        Map<ComponentStackKey, Long> catMap = new LinkedHashMap<>();
+        Map<StackKey, Long> catMap = new LinkedHashMap<>();
         for (OwnedCatalystEntry e : ownedCatalysts) {
             if (e.count() > 0L) {
                 catMap.put(e.resource(), e.count());
             }
         }
-        Map<TagKey<?>, ComponentStackKey> tagMap = new LinkedHashMap<>();
+        Map<TagKey<?>, StackKey> tagMap = new LinkedHashMap<>();
         for (PreferredTagMemberEntry e : tagPrefs) {
             tagMap.put(e.tag(), e.member());
         }
@@ -285,17 +285,17 @@ public record WorldPlanningProfile(
     public static final class Builder {
         private ResourceLocation profileId;
         private String displayName;
-        private final Set<ComponentStackKey> promotedBaseSources = new LinkedHashSet<>();
-        private final Set<ComponentStackKey> demotedBaseSources = new LinkedHashSet<>();
+        private final Set<StackKey> promotedBaseSources = new LinkedHashSet<>();
+        private final Set<StackKey> demotedBaseSources = new LinkedHashSet<>();
         private final Map<MachineCapabilityId, Integer> ownedMachineCapabilities = new LinkedHashMap<>();
         private final Map<MachineEntry, Integer> ownedMachines = new LinkedHashMap<>();
-        private final Map<ComponentStackKey, Long> ownedCatalysts = new LinkedHashMap<>();
+        private final Map<StackKey, Long> ownedCatalysts = new LinkedHashMap<>();
         private final Set<CompiledRecipeKey> pinnedRecipes = new LinkedHashSet<>();
         private final Set<CompiledRecipeKey> bannedRecipes = new LinkedHashSet<>();
         private final Set<Namespace> preferredSystems = new LinkedHashSet<>();
         private final Set<Namespace> bannedSystems = new LinkedHashSet<>();
         private final Set<Namespace> optInExoticSystems = new LinkedHashSet<>();
-        private final Map<TagKey<?>, ComponentStackKey> preferredTagMembers = new LinkedHashMap<>();
+        private final Map<TagKey<?>, StackKey> preferredTagMembers = new LinkedHashMap<>();
         private final Map<Namespace, Boolean> purificationPassOverrides = new LinkedHashMap<>();
         private StrategyConfig strategy = StrategyConfig.balanced;
         private final List<StrategyConfig.StrategyPreset> savedStrategyPresets = new ArrayList<>();
@@ -334,14 +334,14 @@ public record WorldPlanningProfile(
             return this;
         }
 
-        public Builder promoteBaseSource(ComponentStackKey resource) {
+        public Builder promoteBaseSource(StackKey resource) {
             Objects.requireNonNull(resource, "resource");
             promotedBaseSources.add(resource);
             demotedBaseSources.remove(resource);
             return this;
         }
 
-        public Builder demoteBaseSource(ComponentStackKey resource) {
+        public Builder demoteBaseSource(StackKey resource) {
             Objects.requireNonNull(resource, "resource");
             demotedBaseSources.add(resource);
             promotedBaseSources.remove(resource);
@@ -368,7 +368,7 @@ public record WorldPlanningProfile(
             return this;
         }
 
-        public Builder ownCatalyst(ComponentStackKey resource, long count) {
+        public Builder ownCatalyst(StackKey resource, long count) {
             Objects.requireNonNull(resource, "resource");
             if (count <= 0L) {
                 ownedCatalysts.remove(resource);
@@ -411,7 +411,7 @@ public record WorldPlanningProfile(
             return this;
         }
 
-        public Builder preferTagMember(TagKey<?> tag, ComponentStackKey member) {
+        public Builder preferTagMember(TagKey<?> tag, StackKey member) {
             preferredTagMembers.put(Objects.requireNonNull(tag, "tag"), Objects.requireNonNull(member, "member"));
             return this;
         }

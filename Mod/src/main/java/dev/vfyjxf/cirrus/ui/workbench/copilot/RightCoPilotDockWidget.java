@@ -1,11 +1,13 @@
 package dev.vfyjxf.cirrus.ui.workbench.copilot;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
+import dev.vfyjxf.cirrus.api.planning.human.ApplyRulesFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceRule;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceScope;
 import dev.vfyjxf.cirrus.api.planning.human.MachineRule;
+import dev.vfyjxf.cirrus.api.planning.human.ModNamespaceRule;
 import dev.vfyjxf.cirrus.api.planning.human.RecipeRule;
 import dev.vfyjxf.cirrus.api.planning.human.ResourceRule;
 import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
@@ -53,8 +55,10 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
@@ -82,6 +86,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
     public static final int promptRowHeight = 18;
     public static final int dropZoneHeight = 32;
     public static final int machineStripHeight = 42;
+    public static final int modStripHeight = 58;
 
     public enum Tab {
         prompts, inspector, quickDrop
@@ -136,10 +141,12 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
         this.banDropZone = new QuickDropZone(CoPilotDnd.DropTarget.banSlot, false);
         this.planResourceStrip = new PlanResourceStrip();
         this.machineStrip = new MachineStrip();
+        this.modStanceStrip = new ModStanceStrip();
         dropPage.addWidget(freeDropZone);
         dropPage.addWidget(banDropZone);
         dropPage.addWidget(planResourceStrip);
         dropPage.addWidget(machineStrip);
+        dropPage.addWidget(modStanceStrip);
         addWidget(dropPage);
 
         onMouseReleased((input, ctx) -> {
@@ -158,10 +165,11 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
     private final QuickDropZone banDropZone;
     private final PlanResourceStrip planResourceStrip;
     private final MachineStrip machineStrip;
-    private @Nullable ComponentStackKey externalDragResource;
+    private final ModStanceStrip modStanceStrip;
+    private @Nullable StackKey externalDragResource;
     private @Nullable MachineEntry externalDragMachine;
     private @Nullable QuickDropZone externalHoveredZone;
-    private @Nullable ComponentStackKey stripPressedResource;
+    private @Nullable StackKey stripPressedResource;
     private @Nullable MachineEntry stripPressedMachine;
     private boolean stripDragging;
     private double stripPressSceneX;
@@ -171,7 +179,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
     private @Nullable QuickDropZone lastConsumedZone;
     private long lastConsumedAtMs;
 
-    public boolean hoverExternalResourceDrag(double sceneX, double sceneY, @Nullable ComponentStackKey resource) {
+    public boolean hoverExternalResourceDrag(double sceneX, double sceneY, @Nullable StackKey resource) {
         externalDragResource = resource;
         externalDragMachine = null;
         externalHoveredZone = null;
@@ -207,7 +215,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
         return false;
     }
 
-    public boolean dropExternalResource(double sceneX, double sceneY, @Nullable ComponentStackKey resource) {
+    public boolean dropExternalResource(double sceneX, double sceneY, @Nullable StackKey resource) {
         boolean hit = hoverExternalResourceDrag(sceneX, sceneY, resource);
         QuickDropZone targetZone = externalHoveredZone;
         clearExternalResourceDrag();
@@ -239,7 +247,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
 
     public boolean finishActiveDrag(double sceneX, double sceneY) {
         if (stripPressedResource != null) {
-            ComponentStackKey carried = stripPressedResource;
+            StackKey carried = stripPressedResource;
             boolean wasDragging = stripDragging;
             stripPressedResource = null;
             stripDragging = false;
@@ -283,6 +291,10 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
         return machineStrip;
     }
 
+    public ModStanceStrip modStanceStrip() {
+        return modStanceStrip;
+    }
+
     public void clearExternalResourceDrag() {
         externalDragResource = null;
         externalDragMachine = null;
@@ -304,7 +316,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
         FloatPos local = sceneToLocal(stripDragSceneX, stripDragSceneY);
         int gx = (int) Math.round(local.x()) - 11;
         int gy = (int) Math.round(local.y()) - 11;
-        ComponentStackKey iconResource = stripPressedResource != null
+        StackKey iconResource = stripPressedResource != null
                 ? stripPressedResource
                 : Objects.requireNonNull(stripPressedMachine).contentKey().orElse(null);
         Component label = stripPressedResource != null
@@ -329,7 +341,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
         );
     }
 
-    private @Nullable ComponentStackKey selectedStepResource() {
+    private @Nullable StackKey selectedStepResource() {
         WorkbenchUiSnapshot snapshot = host.snapshot();
         if (snapshot == null || snapshot.selectedStepIds().isEmpty()) {
             return null;
@@ -347,7 +359,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
         return null;
     }
 
-    private @Nullable ComponentStackKey primaryResourceOf(PlanStep step) {
+    private @Nullable StackKey primaryResourceOf(PlanStep step) {
         return inspector.outputResource(step);
     }
 
@@ -610,7 +622,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
 
         private record DroppedEntry(
             GuidanceRule rule,
-            @Nullable ComponentStackKey iconKey,
+            @Nullable StackKey iconKey,
             Component label,
             Component effectBadge,
             Rect rowRect,
@@ -662,7 +674,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
                         || (lastConsumedAtMs > 0L && OreUiMotion.nowMs() - lastConsumedAtMs < 150L)) {
                     return EventDispatch.pass;
                 }
-                ComponentStackKey selected = selectedStepResource();
+                StackKey selected = selectedStepResource();
                 if (selected != null && accepts(new DragPayload.ResourceDrag(selected, 1L, "quick-drop-click"))) {
                     recordDropConsumed(QuickDropZone.this);
                     CirrusUiSound.playClickSound();
@@ -733,7 +745,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
             return out;
         }
 
-        private @Nullable ComponentStackKey iconForRule(GuidanceRule rule) {
+        private @Nullable StackKey iconForRule(GuidanceRule rule) {
             if (rule instanceof ResourceRule rr) {
                 return rr.resource();
             }
@@ -761,7 +773,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
                 return CoPilotPaint.machineName(mr.machine());
             }
             if (rule instanceof RecipeRule rec) {
-                ComponentStackKey out = iconForRule(rule);
+                StackKey out = iconForRule(rule);
                 if (out != null) {
                     return CoPilotPaint.resourceName(out);
                 }
@@ -821,7 +833,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
                     return builder.build();
                 }
             }
-            ComponentStackKey selected = selectedStepResource();
+            StackKey selected = selectedStepResource();
             OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(
                 Component.translatable(free ? "cirrus.ui.workbench.copilot.free_zone_title" : "cirrus.ui.workbench.copilot.ban_zone_title")
             ).badge(
@@ -859,7 +871,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
             boolean mouseHover = mouseX >= 0 && mouseX < width && mouseY >= 0 && mouseY < height;
             long flashElapsed = lastConsumedZone == this ? Math.max(0L, OreUiMotion.nowMs() - lastConsumedAtMs) : 9999L;
             float flashStrength = flashElapsed < 420L ? 1.0f - (flashElapsed / 420.0f) : 0.0f;
-            ComponentStackKey selected = selectedStepResource();
+            StackKey selected = selectedStepResource();
             int ink = free ? palette.costS() : palette.ruleHardBan();
             int fill;
             if (dragHover) {
@@ -916,7 +928,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
                     false,
                     rowHov
                 );
-                ComponentStackKey iconKey = iconForRule(rule);
+                StackKey iconKey = iconForRule(rule);
                 if (iconKey != null) {
                     CoPilotPaint.icon(
                         canvas,
@@ -1007,7 +1019,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
                     return EventDispatch.pass;
                 }
                 FloatPos local = input.mouseRelative(this);
-                ComponentStackKey hit = resourceAt(local.x(), local.y());
+                StackKey hit = resourceAt(local.x(), local.y());
                 if (hit == null) {
                     return EventDispatch.pass;
                 }
@@ -1050,14 +1062,14 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
             });
         }
 
-        public List<ComponentStackKey> resources() {
+        public List<StackKey> resources() {
             WorkbenchUiSnapshot snapshot = host.snapshot();
             if (snapshot == null) {
                 return List.of();
             }
-            Set<ComponentStackKey> keys = new LinkedHashSet<>();
+            Set<StackKey> keys = new LinkedHashSet<>();
             for (PlanStep step : snapshot.selectedPlan().map(ProductionPlan::steps).orElse(List.of())) {
-                ComponentStackKey res = primaryResourceOf(step);
+                StackKey res = primaryResourceOf(step);
                 if (res != null) {
                     keys.add(res);
                 }
@@ -1065,8 +1077,8 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
             return List.copyOf(keys);
         }
 
-        public @Nullable ComponentStackKey resourceAt(double localX, double localY) {
-            List<ComponentStackKey> list = resources();
+        public @Nullable StackKey resourceAt(double localX, double localY) {
+            List<StackKey> list = resources();
             for (int index = 0; index < list.size(); index++) {
                 Rect r = chipRect(index);
                 if (r != null && r.contains(localX, localY)) {
@@ -1091,7 +1103,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
             if (stripDragging) {
                 return null;
             }
-            ComponentStackKey res = resourceAt(localX, localY);
+            StackKey res = resourceAt(localX, localY);
             if (res == null) {
                 return null;
             }
@@ -1119,7 +1131,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
                 2,
                 palette.textMuted()
             );
-            List<ComponentStackKey> list = resources();
+            List<StackKey> list = resources();
             if (list.isEmpty()) {
                 CoPilotPaint.text(
                     canvas,
@@ -1135,7 +1147,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
                 if (r == null || r.right() > w - 2) {
                     continue;
                 }
-                ComponentStackKey item = list.get(i);
+                StackKey item = list.get(i);
                 boolean isDraggedSource = stripDragging && item.equals(stripPressedResource);
                 boolean hov = !stripDragging && r.contains(mouseX, mouseY);
                 OreUiPaint.raisedButton(
@@ -1288,7 +1300,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
                 if (!isDraggedSource) {
                     int iconX = rect.x() + (rect.width() - 16) / 2;
                     int iconY = rect.y() + Math.max(1, (rect.height() - 2 - 16) / 2);
-                    ComponentStackKey iconKey = machine.contentKey().orElse(null);
+                    StackKey iconKey = machine.contentKey().orElse(null);
                     if (iconKey != null) {
                         CoPilotPaint.icon(
                             canvas,
@@ -1337,6 +1349,186 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
             private double localY(InputContext input) {
                 return input.mousePos().y() - absolutePos().y();
             }
+        }
+    }
+
+    /**
+     * Compact mod preference strip showing non-vanilla mods touched by the active plan.
+     * Clicking a mod cycles Default -> Prefer -> Avoid -> Off and replans immediately.
+     */
+    public final class ModStanceStrip extends Widget {
+
+        private static final int chipHeight = 16;
+        private static final int chipGap = 3;
+        private final Map<String, RuleStrength> localStances = new LinkedHashMap<>();
+
+        ModStanceStrip() {
+            setInteractive(true);
+            useStyle(heightOf(modStripHeight), flexShrink(0));
+            onMouseClicked((input, ctx) -> {
+                if (!input.isLeftClick()) {
+                    return EventDispatch.pass;
+                }
+                FloatPos local = input.mouseRelative(this);
+                String hitMod = modAt(local.x(), local.y());
+                if (hitMod == null) {
+                    return EventDispatch.pass;
+                }
+                cycleModStance(hitMod);
+                CirrusUiSound.playClickSound();
+                ctx.consume();
+                return EventDispatch.consumed;
+            });
+        }
+
+        public List<String> mods() {
+            Set<String> mods = new LinkedHashSet<>(localStances.keySet());
+            WorkbenchUiSnapshot snapshot = host.snapshot();
+            if (snapshot != null) {
+                for (PlanStep step : snapshot.selectedPlan().map(ProductionPlan::steps).orElse(List.of())) {
+                    if (step instanceof ProvisionMachineStep prov) {
+                        prov.machine().contentKey().ifPresent(k -> addNonVanillaMod(mods, k.displayId()));
+                    } else if (step instanceof CraftStep craft) {
+                        craft.chosenMachine().flatMap(MachineEntry::contentKey)
+                                .ifPresent(k -> addNonVanillaMod(mods, k.displayId()));
+                        addNonVanillaMod(mods, craft.recipeKey().systemId().toString());
+                    }
+                }
+            }
+            List<String> out = new ArrayList<>(mods);
+            return out.size() <= 6 ? List.copyOf(out) : List.copyOf(out.subList(0, 6));
+        }
+
+        private static void addNonVanillaMod(Set<String> mods, String id) {
+            int colon = id.indexOf(':');
+            String ns = colon > 0 ? id.substring(0, colon) : id;
+            if (!ns.isBlank() && !"minecraft".equals(ns) && !"c".equals(ns) && !"forge".equals(ns)) {
+                mods.add(ns);
+            }
+        }
+
+        private @Nullable RuleStrength currentStance(String modNs) {
+            return localStances.get(modNs);
+        }
+
+        public void cycleModStance(String modNs) {
+            RuleStrength cur = localStances.get(modNs);
+            RuleStrength next;
+            if (cur == null) {
+                next = RuleStrength.softPrefer;
+            } else if (cur == RuleStrength.softPrefer) {
+                next = RuleStrength.softPenalize;
+            } else if (cur == RuleStrength.softPenalize) {
+                next = RuleStrength.hardBan;
+            } else {
+                next = RuleStrength.softPrefer;
+            }
+            localStances.put(modNs, next);
+            ModNamespaceRule rule = new ModNamespaceRule(
+                "mod_pref:" + modNs,
+                GuidanceScope.worldSave,
+                next,
+                modNs
+            );
+            host.refine(new ApplyRulesFeedback(List.of(rule), true), null);
+        }
+
+        private Rect chipRect(int index, int totalWidth) {
+            int cols = 2;
+            int col = index % cols;
+            int row = index / cols;
+            int availW = Math.max(40, totalWidth - 8 - chipGap);
+            int cellW = Math.max(20, availW / cols);
+            int x = 4 + col * (cellW + chipGap);
+            int y = 16 + row * (chipHeight + chipGap);
+            return new Rect(x, y, cellW, chipHeight);
+        }
+
+        public @Nullable String modAt(double localX, double localY) {
+            int width = width();
+            List<String> list = mods();
+            int limit = Math.min(4, list.size());
+            for (int i = 0; i < limit; i++) {
+                if (chipRect(i, width).contains(localX, localY)) {
+                    return list.get(i);
+                }
+            }
+            return null;
+        }
+
+        @Override
+        protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
+            CirrusPalette palette = host.palette();
+            int width = width();
+            int height = height();
+            if (width <= 0 || height <= 0) {
+                return;
+            }
+            OreUiPaint.searchField(canvas, 0, 0, width, height, palette, false);
+            CoPilotPaint.text(
+                canvas,
+                CoPilotPaint.fit(canvas, CirrusLangs.Workbench.Copilot.modPreferences.get(), Math.max(12, width - 8)),
+                4,
+                2,
+                palette.textMuted()
+            );
+            List<String> list = mods();
+            if (list.isEmpty()) {
+                CoPilotPaint.text(
+                    canvas,
+                    CoPilotPaint.fit(canvas, CirrusLangs.Workbench.Copilot.modPreferencesHint.get(), Math.max(12, width - 8)),
+                    4,
+                    20,
+                    palette.textSecondary()
+                );
+                return;
+            }
+            int limit = Math.min(4, list.size());
+            for (int i = 0; i < limit; i++) {
+                String modNs = list.get(i);
+                Rect rect = chipRect(i, width);
+                if (rect.bottom() > height - 2) {
+                    break;
+                }
+                RuleStrength st = currentStance(modNs);
+                boolean hover = rect.contains(mouseX, mouseY);
+                boolean active = st == RuleStrength.softPrefer;
+                OreUiPaint.raisedButton(
+                    canvas,
+                    rect.x(),
+                    rect.y(),
+                    rect.width(),
+                    rect.height(),
+                    palette,
+                    false,
+                    hover,
+                    active,
+                    false
+                );
+                String stateText = stanceLabel(st).getString();
+                Component chipText = Component.literal(modNs + " · " + stateText);
+                int ink = active ? palette.textOnAccent() : palette.textPrimary();
+                CoPilotPaint.text(
+                    canvas,
+                    CoPilotPaint.fit(canvas, chipText, Math.max(12, rect.width() - 8)),
+                    rect.x() + 4,
+                    ChromeText.centeredButtonY(rect.y(), rect.height(), canvas),
+                    ink
+                );
+            }
+        }
+
+        private static Component stanceLabel(@Nullable RuleStrength st) {
+            if (st == RuleStrength.softPrefer) {
+                return CirrusLangs.Workbench.Copilot.modStancePrefer.get();
+            }
+            if (st == RuleStrength.softPenalize) {
+                return CirrusLangs.Workbench.Copilot.modStanceAvoid.get();
+            }
+            if (st == RuleStrength.hardBan) {
+                return CirrusLangs.Workbench.Copilot.modStanceBan.get();
+            }
+            return CirrusLangs.Workbench.Copilot.modStanceOpen.get();
         }
     }
 }

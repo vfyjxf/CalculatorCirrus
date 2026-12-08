@@ -1,10 +1,10 @@
 package dev.vfyjxf.cirrus.api.planning.graph;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 
 import java.util.Objects;
 
-public record OutputSlot(ComponentStackKey resource, long amountPerBatch) {
+public record OutputSlot(StackKey resource, long amountPerBatch) {
 
     public OutputSlot {
         Objects.requireNonNull(resource, "resource");

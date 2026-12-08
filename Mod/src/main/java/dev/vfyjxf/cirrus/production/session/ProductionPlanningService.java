@@ -2,8 +2,9 @@ package dev.vfyjxf.cirrus.production.session;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
+import dev.vfyjxf.cirrus.api.planning.context.BaseBoundarySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.OwnedMachineGroup;
@@ -24,11 +25,16 @@ import dev.vfyjxf.cirrus.api.planning.human.MachineRule;
 import dev.vfyjxf.cirrus.api.planning.human.ModNamespaceRule;
 import dev.vfyjxf.cirrus.api.planning.human.OverrideStockFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.PinResourceRecipeFeedback;
+import dev.vfyjxf.cirrus.api.planning.human.QuestionKey;
 import dev.vfyjxf.cirrus.api.planning.human.RecipeRule;
 import dev.vfyjxf.cirrus.api.planning.human.RejectStepFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.ResourceRule;
+import dev.vfyjxf.cirrus.api.planning.human.RouteForkDescriptor;
+import dev.vfyjxf.cirrus.api.planning.human.RouteForkDescriptor.RouteOptionSummary;
 import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
 import dev.vfyjxf.cirrus.api.planning.human.SystemRule;
+import dev.vfyjxf.cirrus.api.planning.human.TagDefaultRule;
+import dev.vfyjxf.cirrus.api.planning.human.VoIEstimate;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledCycleMacroKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.StockLedger;
@@ -54,7 +60,13 @@ import dev.vfyjxf.cirrus.planning.engine.PlanningTraceRecorder;
 import dev.vfyjxf.cirrus.production.algebra.AnalyzedProductionModel;
 import dev.vfyjxf.cirrus.production.belief.BeliefProvenance;
 import dev.vfyjxf.cirrus.production.belief.ProductionBeliefSnapshot;
+import dev.vfyjxf.cirrus.production.belief.ProductionBeliefSnapshot.EcosystemStance;
 import dev.vfyjxf.cirrus.production.belief.ProductionBeliefStore;
+import dev.vfyjxf.cirrus.production.decision.StrategicDecision;
+import dev.vfyjxf.cirrus.production.decision.StrategicDecision.DecisionCategory;
+import dev.vfyjxf.cirrus.production.decision.StrategicDecision.DecisionChoice;
+import dev.vfyjxf.cirrus.production.decision.StrategicDecision.HandoffTier;
+import dev.vfyjxf.cirrus.production.decision.StrategicDecisionEngine;
 import dev.vfyjxf.cirrus.production.solver.BeliefReachabilityIndex;
 import dev.vfyjxf.cirrus.production.solver.BlockerDecision;
 import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan;
@@ -67,6 +79,7 @@ import dev.vfyjxf.cirrus.production.solver.ProductionQuery.ObjectiveProfile;
 import dev.vfyjxf.cirrus.production.solver.PureJavaMipBackend;
 import dev.vfyjxf.cirrus.production.solver.SolvedFlowResult;
 import dev.vfyjxf.cirrus.production.solver.SolverBackend;
+import dev.vfyjxf.cirrus.production.solver.SolverCheckpoint;
 import dev.vfyjxf.cirrus.production.solver.UnifiedProductionSolver;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse;
 import dev.vfyjxf.cirrus.production.universe.RecipeUniverse.CandidatePool;
@@ -84,6 +97,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -104,6 +118,7 @@ public final class ProductionPlanningService implements PlanningService {
     private final ProductionBeliefStore sharedBeliefStore;
     private final SolverBackend backend;
     private final UnifiedProductionSolver solver = new UnifiedProductionSolver();
+    private final StrategicDecisionEngine decisionEngine = new StrategicDecisionEngine(solver);
     private final PlanMaterializer materializer = new PlanMaterializer();
     private final @Nullable ProductionRuntimeHost telemetrySink;
     private final @Nullable CompiledRecipeGraph compiledView;
@@ -167,18 +182,27 @@ public final class ProductionPlanningService implements PlanningService {
         PlanningResult result,
         MaterializedProductionPlan rawPlan,
         Map<String, List<DecisionOption>> promptOptionsById,
-        Map<String, CompiledRecipeKey> recipeByStepId
+        Map<String, CompiledRecipeKey> recipeByStepId,
+        @Nullable SolverCheckpoint checkpoint
     ) {}
 
     private AdaptedSolve solveAndAdapt(PlanningRequest request, ProductionBeliefSnapshot belief) {
+        return solveAndAdapt(request, belief, null);
+    }
+
+    private AdaptedSolve solveAndAdapt(
+        PlanningRequest request,
+        ProductionBeliefSnapshot belief,
+        @Nullable SolverCheckpoint prevCheckpoint
+    ) {
         BeliefReachabilityIndex index = getOrBuildReachability(belief, true);
         ProductionQuery query = buildQuery(request);
-        SolvedFlowResult flow = solver.solve(index, query, backend);
+        SolvedFlowResult flow = solver.resumeFromCheckpoint(prevCheckpoint, index, query, backend);
         MaterializedProductionPlan plan = materializer.materialize(model, belief, query, flow);
         if (telemetrySink != null) {
             telemetrySink.recordLatestPlan(plan);
         }
-        AdaptedSolve adapted = adaptToPlanningResult(request, plan);
+        AdaptedSolve adapted = adaptToPlanningResult(request, index, query, plan, flow.checkpoint());
         if (PlanningTraceRecorder.mode() != PlanningTraceRecorder.Mode.off) {
             PlanningTraceRecorder.recordExternal(
                 request,
@@ -223,7 +247,7 @@ public final class ProductionPlanningService implements PlanningService {
         beliefObj.addProperty("pinnedRecipes", belief.pinnedRecipes().size());
         if (!belief.bannedResources().isEmpty()) {
             JsonArray bannedArr = new JsonArray();
-            for (ComponentStackKey key : belief.bannedResources()) {
+            for (StackKey key : belief.bannedResources()) {
                 bannedArr.add(key.displayId());
             }
             beliefObj.add("bannedResourceIds", bannedArr);
@@ -276,7 +300,7 @@ public final class ProductionPlanningService implements PlanningService {
             JsonArray targetStepArr = new JsonArray();
             boolean allVisible = true;
             for (TargetDemand td : request.targets()) {
-                ComponentStackKey targetKey = td.resource();
+                StackKey targetKey = td.resource();
                 String matchedId = findStepProducingTarget(emittedPlan.steps(), targetKey, model.universe());
                 if (matchedId != null) {
                     targetStepArr.add(matchedId);
@@ -301,7 +325,7 @@ public final class ProductionPlanningService implements PlanningService {
                 }
                 bo.addProperty("assumedMacroAmount", bd.assumedMacroAmount());
                 JsonArray invArr = new JsonArray();
-                for (ComponentStackKey k : bd.involvedResources()) {
+                for (StackKey k : bd.involvedResources()) {
                     invArr.add(k.displayId());
                 }
                 bo.add("involvedResources", invArr);
@@ -313,7 +337,7 @@ public final class ProductionPlanningService implements PlanningService {
         if (!plan.assumedResources().isEmpty()) {
             JsonObject assumedObj = new JsonObject();
             int count = 0;
-            for (Map.Entry<ComponentStackKey, Long> e : plan.assumedResources().entrySet()) {
+            for (Map.Entry<StackKey, Long> e : plan.assumedResources().entrySet()) {
                 if (count++ >= 32) {
                     break;
                 }
@@ -325,7 +349,7 @@ public final class ProductionPlanningService implements PlanningService {
         if (!plan.newFacilitiesToBuild().isEmpty()) {
             JsonArray facArr = new JsonArray();
             int count = 0;
-            for (ComponentStackKey k : plan.newFacilitiesToBuild()) {
+            for (StackKey k : plan.newFacilitiesToBuild()) {
                 if (count++ >= 32) {
                     break;
                 }
@@ -336,7 +360,7 @@ public final class ProductionPlanningService implements PlanningService {
         if (!plan.worldResourcesAcquired().isEmpty()) {
             JsonObject worldObj = new JsonObject();
             int count = 0;
-            for (Map.Entry<ComponentStackKey, Long> e : plan.worldResourcesAcquired().entrySet()) {
+            for (Map.Entry<StackKey, Long> e : plan.worldResourcesAcquired().entrySet()) {
                 if (count++ >= 48) {
                     break;
                 }
@@ -352,7 +376,10 @@ public final class ProductionPlanningService implements PlanningService {
         if (cached != null && cached.allowSalvage() == allowSalvage && cached.belief().equals(belief)) {
             return cached.index();
         }
-        BeliefReachabilityIndex fresh = new BeliefReachabilityIndex(model, belief, allowSalvage);
+        BeliefReachabilityIndex prev = (cached != null && cached.allowSalvage() == allowSalvage)
+                ? cached.index()
+                : null;
+        BeliefReachabilityIndex fresh = BeliefReachabilityIndex.applyBeliefDelta(prev, model, belief, allowSalvage);
         cachedReachability = new CachedReachability(belief, allowSalvage, fresh);
         return fresh;
     }
@@ -369,6 +396,8 @@ public final class ProductionPlanningService implements PlanningService {
     private static ObjectiveProfile mapObjectiveProfile(PlanningProfile profile) {
         return switch (profile.profileId()) {
             case "minimal_new_machines" -> ObjectiveProfile.minimalNewMachines;
+            case "one_off_handcraft" -> ObjectiveProfile.oneOffHandcraft;
+            case "homebound" -> ObjectiveProfile.homebound;
             case "fast_craft", "minimal_steps" -> ObjectiveProfile.minimalSteps;
             case "conserve_materials", "minimal_raw_resources" -> ObjectiveProfile.minimalRawResources;
             default -> ObjectiveProfile.balanced;
@@ -387,7 +416,7 @@ public final class ProductionPlanningService implements PlanningService {
         InventorySnapshot inv = ctx.inventory();
         StockLedger avail = inv.available();
         StockLedger resv = inv.reserved();
-        for (Map.Entry<ComponentStackKey, Long> e : avail.entries().entrySet()) {
+        for (Map.Entry<StackKey, Long> e : avail.entries().entrySet()) {
             long net = e.getValue() - resv.amountOf(e.getKey());
             if (net > 0L) {
                 b.putOwnedStock(e.getKey(), Math.max(sharedSnap.ownedStockAmount(e.getKey()), net));
@@ -402,6 +431,14 @@ public final class ProductionPlanningService implements PlanningService {
                     .ifPresent(k -> b.putOwnedFacilityCount(k, Math.max(sharedSnap.ownedFacilityCount(k), count)));
         }
 
+        // 2b. Base supply boundaries from BaseBoundarySnapshot (unlimited abundant items).
+        BaseBoundarySnapshot boundary = ctx.baseBoundary();
+        for (StackKey contractKey : boundary.contracts().keySet()) {
+            if (!boundary.forceExpandResources().contains(contractKey)) {
+                b.addBaseSupply(contractKey);
+            }
+        }
+
         // 3. Guidance rules (persisted + session + interactive refinements).
         List<GuidanceRule> allRules = new ArrayList<>();
         allRules.addAll(ctx.guidance().allRules());
@@ -414,8 +451,12 @@ public final class ProductionPlanningService implements PlanningService {
 
     private static void applyGuidanceRule(GuidanceRule rule, ProductionBeliefSnapshot.Builder b) {
         if (rule instanceof ResourceRule rr) {
-            if (rr.treatAsFreeBaseSource() || rr.strength() == RuleStrength.hardPin) {
+            if (rr.treatAsFreeBaseSource()) {
+                b.addBaseSupply(rr.resource());
+            } else if (rr.strength() == RuleStrength.hardPin) {
                 b.confirmWorldSource(rr.resource());
+            } else if (rr.strength() == RuleStrength.softPrefer) {
+                b.preferResource(rr.resource());
             } else if (rr.strength() == RuleStrength.hardBan) {
                 b.banResource(rr.resource());
             }
@@ -435,9 +476,18 @@ public final class ProductionPlanningService implements PlanningService {
                 b.avoidSystem(sr.systemId());
             }
         } else if (rule instanceof ModNamespaceRule mnr) {
-            if (mnr.strength() == RuleStrength.hardPin || mnr.strength() == RuleStrength.softPrefer) {
+            if (mnr.strength() == RuleStrength.hardPin) {
                 b.enableWormhole("ns:" + mnr.modNamespace());
+                b.setEcosystemStance(mnr.modNamespace(), EcosystemStance.established);
+            } else if (mnr.strength() == RuleStrength.softPrefer) {
+                b.setEcosystemStance(mnr.modNamespace(), EcosystemStance.established);
+            } else if (mnr.strength() == RuleStrength.softPenalize) {
+                b.setEcosystemStance(mnr.modNamespace(), EcosystemStance.avoid);
+            } else if (mnr.strength() == RuleStrength.hardBan) {
+                b.setEcosystemStance(mnr.modNamespace(), EcosystemStance.banned);
             }
+        } else if (rule instanceof TagDefaultRule tdr) {
+            b.preferResource(tdr.preferredMember());
         } else if (rule instanceof RecipeRule rr) {
             if (rr.strength() == RuleStrength.hardPin) {
                 b.pinRecipe(rr.recipeKey());
@@ -449,9 +499,23 @@ public final class ProductionPlanningService implements PlanningService {
         }
     }
 
-    private AdaptedSolve adaptToPlanningResult(PlanningRequest request, MaterializedProductionPlan plan) {
+    private AdaptedSolve adaptToPlanningResult(
+        PlanningRequest request,
+        BeliefReachabilityIndex index,
+        ProductionQuery query,
+        MaterializedProductionPlan plan,
+        @Nullable SolverCheckpoint checkpoint
+    ) {
         Map<String, List<DecisionOption>> promptOptionsById = new LinkedHashMap<>();
-        List<DecisionPrompt> prompts = buildDecisionPrompts(plan.blockerDecisions(), promptOptionsById);
+        List<DecisionPrompt> prompts = new ArrayList<>(
+            buildDecisionPrompts(plan.blockerDecisions(), promptOptionsById)
+        );
+        if (plan.isFeasible() && plan.blockerDecisions().isEmpty()) {
+            List<StrategicDecision> advisories = decisionEngine.analyze(
+                model, index, query, plan, checkpoint, backend
+            );
+            appendAdvisoryPrompts(request, plan, advisories, prompts, promptOptionsById);
+        }
 
         Map<String, CompiledRecipeKey> recipeByStepId = new LinkedHashMap<>();
         long elapsedMs = Math.max(0L, plan.telemetry().totalMicros() / 1_000L);
@@ -474,7 +538,8 @@ public final class ProductionPlanningService implements PlanningService {
                 new PlanningResult(st, List.of(), List.of(), prompts, diag),
                 plan,
                 promptOptionsById,
-                recipeByStepId
+                recipeByStepId,
+                checkpoint
             );
         }
 
@@ -484,14 +549,14 @@ public final class ProductionPlanningService implements PlanningService {
         //           and index ALL concrete producers before wiring any dependency edges.
         //   Pass 2: wire exact inputs -> producerStep AND CraftStep.chosenMachine -> ProvisionMachineStep
         //           (or acquiring/crafting producer), breaking any rare feedback back-edge cleanly.
-        Map<ComponentStackKey, Long> toAcquire = new TreeMap<>();
+        Map<StackKey, Long> toAcquire = new TreeMap<>();
         List<AcquireStep> acquireSteps = new ArrayList<>();
-        Map<ComponentStackKey, List<String>> craftProducersByRes = new LinkedHashMap<>();
-        Map<ComponentStackKey, List<String>> acquireProducersByRes = new LinkedHashMap<>();
-        Map<ComponentStackKey, String> primaryProducerByRes = new LinkedHashMap<>();
+        Map<StackKey, List<String>> craftProducersByRes = new LinkedHashMap<>();
+        Map<StackKey, List<String>> acquireProducersByRes = new LinkedHashMap<>();
+        Map<StackKey, String> primaryProducerByRes = new LinkedHashMap<>();
 
         int acqIdx = 0;
-        for (Map.Entry<ComponentStackKey, Long> e : plan.worldResourcesAcquired().entrySet()) {
+        for (Map.Entry<StackKey, Long> e : plan.worldResourcesAcquired().entrySet()) {
             if (e.getValue() <= 0L) {
                 continue;
             }
@@ -510,7 +575,7 @@ public final class ProductionPlanningService implements PlanningService {
             acquireProducersByRes.computeIfAbsent(e.getKey(), k -> new ArrayList<>(1)).add(stepId);
             primaryProducerByRes.putIfAbsent(e.getKey(), stepId);
         }
-        for (Map.Entry<ComponentStackKey, Long> e : plan.assumedResources().entrySet()) {
+        for (Map.Entry<StackKey, Long> e : plan.assumedResources().entrySet()) {
             if (e.getValue() <= 0L) {
                 continue;
             }
@@ -553,7 +618,7 @@ public final class ProductionPlanningService implements PlanningService {
             if (idxs.size() == 1) {
                 TransientStep only = tSteps.get(idxs.getFirst());
                 boolean selfCyclic = false;
-                for (ComponentStackKey inKey : only.inputs().keySet()) {
+                for (StackKey inKey : only.inputs().keySet()) {
                     if (only.outputs().containsKey(inKey)) {
                         selfCyclic = true;
                         break;
@@ -579,7 +644,7 @@ public final class ProductionPlanningService implements PlanningService {
             }
             TransientStep ts = tSteps.get(i);
             UniverseRecipe ur = universe.recipeByKey(ts.recipeKey());
-            Set<ComponentStackKey> pureContainerReturns = null;
+            Set<StackKey> pureContainerReturns = null;
             if (ur != null && !ur.containerReturns().isEmpty()) {
                 pureContainerReturns = new LinkedHashSet<>(ur.containerReturns().size() * 2);
                 for (RecipeUniverse.ContainerReturnSlot ret : ur.containerReturns()) {
@@ -589,7 +654,7 @@ public final class ProductionPlanningService implements PlanningService {
                     pureContainerReturns.remove(universe.resourceOf(out.resourceId()));
                 }
             }
-            for (ComponentStackKey outKey : ts.outputs().keySet()) {
+            for (StackKey outKey : ts.outputs().keySet()) {
                 if (pureContainerReturns != null && pureContainerReturns.contains(outKey)) {
                     // Pure crafting remainder (e.g. empty bucket / glass bottle): do NOT index as a
                     // primary causal producer so bucket-filling steps never depend backwards on their consumers!
@@ -606,7 +671,7 @@ public final class ProductionPlanningService implements PlanningService {
         String[] loopStepIds = new String[validLoops.size()];
         long[] loopIterations = new long[validLoops.size()];
         @SuppressWarnings("unchecked")
-        Map<ComponentStackKey, Long>[] loopNetDeltas = new Map[validLoops.size()];
+        Map<StackKey, Long>[] loopNetDeltas = new Map[validLoops.size()];
         for (int li = 0; li < validLoops.size(); li++) {
             MaterializedCycleLoop mcl = validLoops.get(li);
             String loopId = "loop_" + li;
@@ -620,19 +685,19 @@ public final class ProductionPlanningService implements PlanningService {
                 iters = 1L;
             }
             loopIterations[li] = iters;
-            Map<ComponentStackKey, Long> delta = new LinkedHashMap<>();
+            Map<StackKey, Long> delta = new LinkedHashMap<>();
             for (int si : mcl.transientStepIndices()) {
                 TransientStep ts = tSteps.get(si);
-                for (Map.Entry<ComponentStackKey, Long> inE : ts.inputs().entrySet()) {
+                for (Map.Entry<StackKey, Long> inE : ts.inputs().entrySet()) {
                     delta.merge(inE.getKey(), -(inE.getValue() / iters), Math::addExact);
                 }
-                for (Map.Entry<ComponentStackKey, Long> outE : ts.outputs().entrySet()) {
+                for (Map.Entry<StackKey, Long> outE : ts.outputs().entrySet()) {
                     delta.merge(outE.getKey(), outE.getValue() / iters, Math::addExact);
                 }
             }
             delta.entrySet().removeIf(e -> e.getValue() == 0L);
             loopNetDeltas[li] = delta;
-            for (Map.Entry<ComponentStackKey, Long> de : delta.entrySet()) {
+            for (Map.Entry<StackKey, Long> de : delta.entrySet()) {
                 if (de.getValue() > 0L) {
                     craftProducersByRes.computeIfAbsent(de.getKey(), k -> new ArrayList<>(2)).add(loopId);
                     primaryProducerByRes.put(de.getKey(), loopId);
@@ -641,10 +706,10 @@ public final class ProductionPlanningService implements PlanningService {
         }
 
         Map<MachineEntry, Integer> machinesToProvision = new LinkedHashMap<>();
-        Map<ComponentStackKey, String> facProvisionStepByKey = new LinkedHashMap<>();
+        Map<StackKey, String> facProvisionStepByKey = new LinkedHashMap<>();
         List<ProvisionMachineStep> provisionSteps = new ArrayList<>();
         int facIdx = 0;
-        for (ComponentStackKey facKey : plan.newFacilitiesToBuild()) {
+        for (StackKey facKey : plan.newFacilitiesToBuild()) {
             MachineEntry me = MachineEntry.fromKey(facKey);
             machinesToProvision.merge(me, 1, Integer::sum);
             String facStepId = "fac_" + (facIdx++);
@@ -683,7 +748,7 @@ public final class ProductionPlanningService implements PlanningService {
             TransientStep ts = tSteps.get(i);
             String stepId = craftStepIds[i];
             Set<String> deps = new LinkedHashSet<>();
-            for (ComponentStackKey inKey : ts.inputs().keySet()) {
+            for (StackKey inKey : ts.inputs().keySet()) {
                 List<String> cProds = craftProducersByRes.get(inKey);
                 if (cProds != null) {
                     // Wire every valid craft producer of inKey (including intra-class quotient conversions
@@ -713,7 +778,7 @@ public final class ProductionPlanningService implements PlanningService {
             }
             UniverseRecipe ur = universe.recipeByKey(ts.recipeKey());
             Map<Integer, SlotBinding> slotBindings = buildSlotBindings(ur, universe, ts.inputs().keySet());
-            Map<Integer, ComponentStackKey> catalystBindings = buildCatalystBindings(
+            Map<Integer, StackKey> catalystBindings = buildCatalystBindings(
                 ur,
                 universe,
                 ts.requiredCatalysts(),
@@ -721,7 +786,7 @@ public final class ProductionPlanningService implements PlanningService {
             );
             // Wire every non-consumed catalyst / channel facility used by this recipe to its ProvisionMachineStep
             // (using the exact catalyst resolved by the solver so tiered catalyst pools align 1:1 with zero cycles!).
-            for (ComponentStackKey catKey : catalystBindings.values()) {
+            for (StackKey catKey : catalystBindings.values()) {
                 String catProv = facProvisionStepByKey.get(catKey);
                 if (catProv != null) {
                     deps.add(catProv);
@@ -732,7 +797,7 @@ public final class ProductionPlanningService implements PlanningService {
                     }
                 }
             }
-            for (ComponentStackKey catKey : ts.requiredCatalysts()) {
+            for (StackKey catKey : ts.requiredCatalysts()) {
                 String catProv = facProvisionStepByKey.get(catKey);
                 if (catProv != null) {
                     deps.add(catProv);
@@ -740,7 +805,7 @@ public final class ProductionPlanningService implements PlanningService {
             }
             Optional<MachineEntry> chosenMachine = Optional.empty();
             if (ts.requiredMachine() != null) {
-                ComponentStackKey machKey = ts.requiredMachine();
+                StackKey machKey = ts.requiredMachine();
                 chosenMachine = Optional.of(MachineEntry.fromKey(machKey));
                 // Link CraftStep directly to its ProvisionMachineStep (if newly built) so machine
                 // provision cards are wired into the DAG instead of floating as disconnected leaves!
@@ -787,7 +852,7 @@ public final class ProductionPlanningService implements PlanningService {
             MaterializedCycleLoop mcl = validLoops.get(li);
             String loopId = loopStepIds[li];
             long iters = loopIterations[li];
-            Map<ComponentStackKey, Long> netDelta = loopNetDeltas[li];
+            Map<StackKey, Long> netDelta = loopNetDeltas[li];
             List<Integer> idxs = mcl.transientStepIndices();
 
             List<CraftStep> template = new ArrayList<>(idxs.size());
@@ -801,13 +866,13 @@ public final class ProductionPlanningService implements PlanningService {
                 UniverseRecipe ur = universe.recipeByKey(ts.recipeKey());
                 long perIterBatches = Math.max(1L, ts.batches() / iters);
                 Map<Integer, SlotBinding> slotBindings = buildSlotBindings(ur, universe, ts.inputs().keySet());
-                Map<Integer, ComponentStackKey> catalystBindings = buildCatalystBindings(
+                Map<Integer, StackKey> catalystBindings = buildCatalystBindings(
                     ur,
                     universe,
                     ts.requiredCatalysts(),
                     facProvisionStepByKey
                 );
-                for (ComponentStackKey catKey : catalystBindings.values()) {
+                for (StackKey catKey : catalystBindings.values()) {
                     String catProv = facProvisionStepByKey.get(catKey);
                     if (catProv != null) {
                         loopDeps.add(catProv);
@@ -818,7 +883,7 @@ public final class ProductionPlanningService implements PlanningService {
                         }
                     }
                 }
-                for (ComponentStackKey catKey : ts.requiredCatalysts()) {
+                for (StackKey catKey : ts.requiredCatalysts()) {
                     String catProv = facProvisionStepByKey.get(catKey);
                     if (catProv != null) {
                         loopDeps.add(catProv);
@@ -826,7 +891,7 @@ public final class ProductionPlanningService implements PlanningService {
                 }
                 Optional<MachineEntry> chosenMachine = Optional.empty();
                 if (ts.requiredMachine() != null) {
-                    ComponentStackKey machKey = ts.requiredMachine();
+                    StackKey machKey = ts.requiredMachine();
                     chosenMachine = Optional.of(MachineEntry.fromKey(machKey));
                     String facProv = facProvisionStepByKey.get(machKey);
                     if (facProv != null) {
@@ -863,7 +928,7 @@ public final class ProductionPlanningService implements PlanningService {
             }
             // Wire external bootstrap seed producers (e.g. craft_self_amp_bootstrap / craft_cat5_seed_bootstrap / acid seeds)
             // and external net-negative feed producers into loopDeps!
-            for (ComponentStackKey seedKey : mcl.workingSeedAmounts().keySet()) {
+            for (StackKey seedKey : mcl.workingSeedAmounts().keySet()) {
                 List<String> cProds = craftProducersByRes.get(seedKey);
                 if (cProds != null) {
                     for (String p : cProds) {
@@ -877,7 +942,7 @@ public final class ProductionPlanningService implements PlanningService {
                     loopDeps.addAll(aProds);
                 }
             }
-            for (Map.Entry<ComponentStackKey, Long> de : netDelta.entrySet()) {
+            for (Map.Entry<StackKey, Long> de : netDelta.entrySet()) {
                 if (de.getValue() < 0L) {
                     List<String> cProds = craftProducersByRes.get(de.getKey());
                     if (cProds != null) {
@@ -914,7 +979,7 @@ public final class ProductionPlanningService implements PlanningService {
         // in the emitted DAG steps (if a target was 100% satisfied directly from ownedStockUsed
         // without any CraftStep or AcquireStep, surface an explicit baseSupply AcquireStep for it).
         for (TargetDemand td : request.targets()) {
-            ComponentStackKey targetKey = td.resource();
+            StackKey targetKey = td.resource();
             if (craftProducersByRes.containsKey(targetKey) || acquireProducersByRes.containsKey(targetKey)) {
                 continue;
             }
@@ -957,7 +1022,7 @@ public final class ProductionPlanningService implements PlanningService {
 
         // 4. Surplus byproducts.
         List<ByproductEntry> byproducts = new ArrayList<>();
-        for (Map.Entry<ComponentStackKey, Long> e : plan.transientSurplus().entrySet()) {
+        for (Map.Entry<StackKey, Long> e : plan.transientSurplus().entrySet()) {
             if (e.getValue() <= 0L) {
                 continue;
             }
@@ -985,10 +1050,17 @@ public final class ProductionPlanningService implements PlanningService {
             true,
             certNotes
         );
+        double totalWaitSec = 0.0;
+        for (PlanStep step : steps) {
+            double w = step.stepCost().passiveWaitSeconds();
+            if (Double.isFinite(w) && w > 0.0) {
+                totalWaitSec += w;
+            }
+        }
         CostVector totalCost = new CostVector(
             steps.size(),
             0.0,
-            0.0,
+            totalWaitSec,
             machinesToProvision.size() * 10.0,
             toAcquire.size(),
             steps.size()
@@ -1000,9 +1072,11 @@ public final class ProductionPlanningService implements PlanningService {
             missingKeys.add(bd.decisionId());
         }
 
+        String strategyKey = "cirrus.ui.workbench.strategy.balanced";
+        String planId = deterministicPlanId(request.targets(), strategyKey, conditional, steps);
         ProductionPlan apiPlan = new ProductionPlan(
-            "prod_v2_primary",
-            "cirrus.ui.workbench.strategy.balanced",
+            planId,
+            strategyKey,
             steps,
             prep,
             byproducts,
@@ -1018,7 +1092,8 @@ public final class ProductionPlanningService implements PlanningService {
                 new PlanningResult(PlanningStatus.provenInfeasible, List.of(), List.of(), prompts, diag),
                 plan,
                 promptOptionsById,
-                recipeByStepId
+                recipeByStepId,
+                checkpoint
             );
         }
 
@@ -1026,12 +1101,64 @@ public final class ProductionPlanningService implements PlanningService {
                 ? new PlanningResult(PlanningStatus.conditional, List.of(), List.of(apiPlan), prompts, diag)
                 : new PlanningResult(PlanningStatus.feasible, List.of(apiPlan), List.of(), prompts, diag);
 
-        return new AdaptedSolve(result, plan, promptOptionsById, recipeByStepId);
+        return new AdaptedSolve(result, plan, promptOptionsById, recipeByStepId, checkpoint);
+    }
+
+    private static String deterministicPlanId(
+        List<TargetDemand> targets,
+        String strategyKey,
+        boolean conditional,
+        List<PlanStep> steps
+    ) {
+        long hash = 0xcbf29ce484222325L;
+        hash = fnvMix(hash, strategyKey);
+        hash = fnvMix(hash, conditional ? "conditional" : "feasible");
+        for (TargetDemand td : targets) {
+            hash = fnvMix(hash, td.resource().canonicalKey());
+            hash = fnvMix(hash, Long.toString(td.amount()));
+        }
+        for (PlanStep step : steps) {
+            hash = fnvMix(hash, step.getClass().getSimpleName());
+            hash = fnvMix(hash, step.stepId());
+            if (step instanceof AcquireStep a) {
+                hash = fnvMix(hash, a.resource().canonicalKey());
+                hash = fnvMix(hash, Long.toString(a.amount()));
+                hash = fnvMix(hash, a.acquisitionKind().name());
+            } else if (step instanceof CraftStep c) {
+                hash = fnvMix(hash, c.recipeKey().toString());
+                hash = fnvMix(hash, Long.toString(c.batches()));
+                if (c.chosenMachine().isPresent()) {
+                    hash = fnvMix(hash, c.chosenMachine().get().canonicalKey());
+                }
+            } else if (step instanceof ProvisionMachineStep p) {
+                hash = fnvMix(hash, p.machine().canonicalKey());
+                hash = fnvMix(hash, Integer.toString(p.countToBuild()));
+            } else if (step instanceof CycleLoopStep loop) {
+                hash = fnvMix(hash, loop.macroKey().toString());
+                hash = fnvMix(hash, Long.toString(loop.iterations()));
+                for (CraftStep ts : loop.singleIterationTemplate()) {
+                    hash = fnvMix(hash, ts.recipeKey().toString());
+                    hash = fnvMix(hash, Long.toString(ts.batches()));
+                }
+            }
+        }
+        return "prod_v2_" + String.format(Locale.ROOT, "%016x", hash);
+    }
+
+    private static long fnvMix(long hash, String value) {
+        long h = hash;
+        for (int i = 0; i < value.length(); i++) {
+            h ^= value.charAt(i);
+            h *= 0x100000001b3L;
+        }
+        h ^= 0x1fL;
+        h *= 0x100000001b3L;
+        return h;
     }
 
     private static @Nullable String findStepProducingTarget(
         List<PlanStep> steps,
-        ComponentStackKey targetKey,
+        StackKey targetKey,
         RecipeUniverse universe
     ) {
         for (int i = steps.size() - 1; i >= 0; i--) {
@@ -1309,12 +1436,12 @@ public final class ProductionPlanningService implements PlanningService {
     private static Map<Integer, SlotBinding> buildSlotBindings(
         @Nullable UniverseRecipe ur,
         RecipeUniverse universe,
-        Set<ComponentStackKey> consumedInputs
+        Set<StackKey> consumedInputs
     ) {
         Map<Integer, SlotBinding> bindings = new LinkedHashMap<>();
         if (ur == null) {
             int slotIdx = 0;
-            for (ComponentStackKey inKey : consumedInputs) {
+            for (StackKey inKey : consumedInputs) {
                 bindings.put(slotIdx++, new SlotBinding(inKey, List.of(inKey)));
             }
             return bindings;
@@ -1326,9 +1453,9 @@ public final class ProductionPlanningService implements PlanningService {
             if (memberIds.length == 0) {
                 continue;
             }
-            ComponentStackKey chosen = null;
+            StackKey chosen = null;
             for (int rid : memberIds) {
-                ComponentStackKey cand = universe.resourceOf(rid);
+                StackKey cand = universe.resourceOf(rid);
                 if (consumedInputs.contains(cand)) {
                     chosen = cand;
                     break;
@@ -1342,19 +1469,19 @@ public final class ProductionPlanningService implements PlanningService {
         return bindings;
     }
 
-    private static Map<Integer, ComponentStackKey> buildCatalystBindings(
+    private static Map<Integer, StackKey> buildCatalystBindings(
         @Nullable UniverseRecipe ur,
         RecipeUniverse universe,
-        List<ComponentStackKey> solverChosenCatalysts,
-        Map<ComponentStackKey, String> facProvisionStepByKey
+        List<StackKey> solverChosenCatalysts,
+        Map<StackKey, String> facProvisionStepByKey
     ) {
         if (ur == null || ur.channelRequirements().isEmpty()) {
             return Map.of();
         }
-        Set<ComponentStackKey> solverCatSet = solverChosenCatalysts.isEmpty()
+        Set<StackKey> solverCatSet = solverChosenCatalysts.isEmpty()
                 ? Set.of()
                 : new LinkedHashSet<>(solverChosenCatalysts);
-        Map<Integer, ComponentStackKey> out = new LinkedHashMap<>(ur.channelRequirements().size());
+        Map<Integer, StackKey> out = new LinkedHashMap<>(ur.channelRequirements().size());
         for (int i = 0; i < ur.channelRequirements().size(); i++) {
             ChannelRequirement ch = ur.channelRequirements().get(i);
             CandidatePool pool = universe.poolOf(ch.poolId());
@@ -1362,10 +1489,10 @@ public final class ProductionPlanningService implements PlanningService {
             if (memberIds.length == 0) {
                 continue;
             }
-            ComponentStackKey chosen = null;
+            StackKey chosen = null;
             if (!solverCatSet.isEmpty()) {
                 for (int rid : memberIds) {
-                    ComponentStackKey cand = universe.resourceOf(rid);
+                    StackKey cand = universe.resourceOf(rid);
                     if (solverCatSet.contains(cand)) {
                         chosen = cand;
                         break;
@@ -1374,7 +1501,7 @@ public final class ProductionPlanningService implements PlanningService {
             }
             if (chosen == null) {
                 for (int rid : memberIds) {
-                    ComponentStackKey cand = universe.resourceOf(rid);
+                    StackKey cand = universe.resourceOf(rid);
                     if (facProvisionStepByKey.containsKey(cand)) {
                         chosen = cand;
                         break;
@@ -1422,7 +1549,7 @@ public final class ProductionPlanningService implements PlanningService {
                 case unownedFacilityChain -> {
                     kind = DecisionPromptKind.machineAvailability;
                     if (!bd.involvedResources().isEmpty()) {
-                        ComponentStackKey fac = bd.involvedResources().getFirst();
+                        StackKey fac = bd.involvedResources().getFirst();
                         MachineEntry me = MachineEntry.fromKey(fac);
                         opts.add(
                             new DecisionOption(
@@ -1478,7 +1605,7 @@ public final class ProductionPlanningService implements PlanningService {
                 case unreachableSourceScc, mandatoryBreederSeed -> {
                     kind = DecisionPromptKind.sourceBoundaryChoice;
                     if (!bd.involvedResources().isEmpty()) {
-                        ComponentStackKey rep = bd.involvedResources().getFirst();
+                        StackKey rep = bd.involvedResources().getFirst();
                         long qty = Math.max(1L, Math.round(Math.ceil(bd.assumedMacroAmount())));
                         opts.add(
                             new DecisionOption(
@@ -1498,7 +1625,7 @@ public final class ProductionPlanningService implements PlanningService {
                             )
                         );
                         List<GuidanceRule> banRules = new ArrayList<>(bd.involvedResources().size());
-                        for (ComponentStackKey key : bd.involvedResources()) {
+                        for (StackKey key : bd.involvedResources()) {
                             banRules.add(
                                 new ResourceRule(
                                     "ban:" + key.displayId(),
@@ -1519,13 +1646,283 @@ public final class ProductionPlanningService implements PlanningService {
                         );
                     }
                 }
+                case coRequiredCluster -> {
+                    boolean facCluster = bd.decisionId().startsWith("cluster_fac:");
+                    kind = facCluster ? DecisionPromptKind.machineAvailability : DecisionPromptKind.sourceBoundaryChoice;
+                    if (!bd.involvedResources().isEmpty()) {
+                        List<GuidanceRule> confirmRules = new ArrayList<>(bd.involvedResources().size());
+                        List<GuidanceRule> banRules = new ArrayList<>(bd.involvedResources().size());
+                        for (StackKey key : bd.involvedResources()) {
+                            if (facCluster) {
+                                MachineEntry me = MachineEntry.fromKey(key);
+                                confirmRules.add(new MachineRule("fac:" + key.displayId(), GuidanceScope.worldSave, RuleStrength.hardPin, me, false));
+                                banRules.add(new MachineRule("ban_fac:" + key.displayId(), GuidanceScope.worldSave, RuleStrength.hardBan, me, false));
+                            } else {
+                                confirmRules.add(new ResourceRule("ws:" + key.displayId(), GuidanceScope.worldSave, RuleStrength.hardPin, key, true));
+                                banRules.add(new ResourceRule("ban:" + key.displayId(), GuidanceScope.worldSave, RuleStrength.hardBan, key, false));
+                            }
+                        }
+                        opts.add(
+                            new DecisionOption(
+                                "confirm_cluster",
+                                (facCluster ? "Own all (" : "Have all (") + bd.involvedResources().size() + ")",
+                                CostVector.zero,
+                                List.copyOf(confirmRules)
+                            )
+                        );
+                        opts.add(
+                            new DecisionOption(
+                                "ban_cluster",
+                                "Skip these (" + bd.involvedResources().size() + ")",
+                                CostVector.zero,
+                                List.copyOf(banRules)
+                            )
+                        );
+                    }
+                }
+                case worldDomainGate -> {
+                    kind = DecisionPromptKind.sourceBoundaryChoice;
+                    if (!bd.involvedResources().isEmpty()) {
+                        List<GuidanceRule> allowRules = new ArrayList<>(bd.involvedResources().size());
+                        List<GuidanceRule> blockRules = new ArrayList<>(bd.involvedResources().size());
+                        for (StackKey key : bd.involvedResources()) {
+                            allowRules.add(new ResourceRule("ws:" + key.displayId(), GuidanceScope.worldSave, RuleStrength.hardPin, key, true));
+                            blockRules.add(new ResourceRule("ban:" + key.displayId(), GuidanceScope.worldSave, RuleStrength.hardBan, key, false));
+                        }
+                        opts.add(
+                            new DecisionOption(
+                                "unlock_domain",
+                                "Can obtain (" + (bd.wormholeId() != null ? bd.wormholeId() : bd.involvedResources().size() + " items") + ")",
+                                CostVector.zero,
+                                List.copyOf(allowRules)
+                            )
+                        );
+                        opts.add(
+                            new DecisionOption(
+                                "block_domain",
+                                "Avoid these sources",
+                                CostVector.zero,
+                                List.copyOf(blockRules)
+                            )
+                        );
+                    }
+                }
             }
             if (opts.size() >= 2) {
                 optionsByPromptId.put(pid, List.copyOf(opts));
-                prompts.add(new DecisionPrompt(pid, kind, bd.summary(), bd.summary(), 0.9, opts));
+                double lev = switch (bd.kind()) {
+                    case wormholeGate -> 0.96;
+                    case worldDomainGate -> 0.93;
+                    case coRequiredCluster -> Math.min(0.95, 0.85 + bd.involvedResources().size() * 0.02);
+                    default -> 0.85;
+                };
+                prompts.add(new DecisionPrompt(pid, kind, bd.summary(), bd.summary(), lev, opts));
             }
         }
         return prompts;
+    }
+
+    private static void appendAdvisoryPrompts(
+        PlanningRequest request,
+        MaterializedProductionPlan plan,
+        List<StrategicDecision> advisories,
+        List<DecisionPrompt> prompts,
+        Map<String, List<DecisionOption>> optionsByPromptId
+    ) {
+        if (advisories.isEmpty() || request.targets().isEmpty()) {
+            return;
+        }
+        StackKey primaryTarget = request.targets().getFirst().resource();
+        for (StrategicDecision sd : advisories) {
+            if (sd.tier() != HandoffTier.softAdvisory || sd.choices().isEmpty()) {
+                continue;
+            }
+            if (sd.category() == DecisionCategory.routeFork && !sd.subjectResources().isEmpty()) {
+                buildRouteForkAdvisoryPrompt(primaryTarget, plan, sd, prompts, optionsByPromptId);
+            } else if (sd.category() == DecisionCategory.baseSupplySuggestion && !sd.subjectResources().isEmpty()) {
+                StackKey item = sd.subjectResources().getFirst();
+                DecisionChoice accept = sd.choices().getFirst();
+                int savedSteps = Math.abs(accept.impact().stepDelta());
+                String pid = sd.decisionId();
+                List<DecisionOption> opts = List.of(
+                    new DecisionOption(
+                        "mark_base_supply",
+                        "Mark as base supply (-" + savedSteps + " steps)",
+                        CostVector.zero,
+                        List.of(
+                            new ResourceRule(
+                                "base:" + item.displayId(),
+                                GuidanceScope.worldSave,
+                                RuleStrength.hardPin,
+                                item,
+                                true
+                            )
+                        )
+                    ),
+                    new DecisionOption(
+                        "keep_expanded",
+                        "Keep crafting chain",
+                        CostVector.zero,
+                        List.of()
+                    )
+                );
+                optionsByPromptId.put(pid, opts);
+                String title = item.displayId() + " (" + savedSteps + " steps upstream)";
+                prompts.add(
+                    new DecisionPrompt(
+                        pid,
+                        DecisionPromptKind.baseOrSupplyBoundary,
+                        title,
+                        "Mark as base supply to stop expanding its upstream steps.",
+                        Math.min(0.74, 0.45 + savedSteps * 0.02),
+                        opts
+                    )
+                );
+            }
+        }
+    }
+
+    private static void buildRouteForkAdvisoryPrompt(
+        StackKey primaryTarget,
+        MaterializedProductionPlan plan,
+        StrategicDecision sd,
+        List<DecisionPrompt> prompts,
+        Map<String, List<DecisionOption>> optionsByPromptId
+    ) {
+        // Extract involved foreign namespaces from subject facilities.
+        Set<String> foreignNamespaces = new LinkedHashSet<>();
+        for (StackKey fac : sd.subjectResources()) {
+            String id = fac.displayId();
+            int colon = id.indexOf(':');
+            foreignNamespaces.add(colon > 0 ? id.substring(0, colon) : "minecraft");
+        }
+        if (foreignNamespaces.isEmpty()) {
+            return;
+        }
+        String leadNs = foreignNamespaces.iterator().next();
+        CompiledRecipeKey foreignRecipe = findForeignRecipeForNamespaces(plan, foreignNamespaces);
+        if (foreignRecipe == null) {
+            return;
+        }
+
+        DecisionChoice avoidChoice = null;
+        for (DecisionChoice ch : sd.choices()) {
+            if ("fork:avoid_foreign".equals(ch.choiceId())) {
+                avoidChoice = ch;
+                break;
+            }
+        }
+        // Only show a route fork card when a clean native alternative actually exists.
+        if (avoidChoice == null || !avoidChoice.impact().feasible()) {
+            return;
+        }
+
+        List<GuidanceRule> avoidRules = new ArrayList<>(foreignNamespaces.size());
+        List<GuidanceRule> establishRules = new ArrayList<>(foreignNamespaces.size());
+        List<GuidanceRule> banRules = new ArrayList<>(foreignNamespaces.size());
+        for (String ns : foreignNamespaces) {
+            avoidRules.add(new ModNamespaceRule("avoid_eco:" + ns, GuidanceScope.worldSave, RuleStrength.softPenalize, ns));
+            establishRules.add(new ModNamespaceRule("est_eco:" + ns, GuidanceScope.worldSave, RuleStrength.softPrefer, ns));
+            banRules.add(new ModNamespaceRule("ban_eco:" + ns, GuidanceScope.worldSave, RuleStrength.hardBan, ns));
+        }
+
+        int curSteps = plan.transientSteps().size();
+        int altSteps = Math.max(1, curSteps + avoidChoice.impact().stepDelta());
+        String pid = sd.decisionId();
+
+        DecisionOption optNative = new DecisionOption(
+            "use_native",
+            "Avoid " + leadNs + " (" + altSteps + " steps)",
+            CostVector.zero,
+            List.copyOf(avoidRules)
+        );
+        DecisionOption optForeign = new DecisionOption(
+            "keep_foreign",
+            "Use " + leadNs + " (" + curSteps + " steps)",
+            CostVector.zero,
+            List.copyOf(establishRules)
+        );
+        DecisionOption optBan = new DecisionOption(
+            "ban_foreign",
+            "Disable " + leadNs,
+            CostVector.zero,
+            List.copyOf(banRules)
+        );
+        List<DecisionOption> opts = List.of(optNative, optForeign, optBan);
+        optionsByPromptId.put(pid, opts);
+
+        RouteOptionSummary nativeSummary = new RouteOptionSummary(
+            "use_native",
+            Namespace.ofMc("crafting"),
+            foreignRecipe,
+            List.of(),
+            List.of(),
+            Map.of(),
+            List.of(),
+            false,
+            avoidChoice.recommended(),
+            0.0,
+            altSteps,
+            0.0,
+            altSteps,
+            null,
+            null
+        );
+        RouteOptionSummary foreignSummary = new RouteOptionSummary(
+            "keep_foreign",
+            foreignRecipe.systemId(),
+            foreignRecipe,
+            sd.subjectResources(),
+            sd.subjectResources(),
+            Map.of(),
+            List.of(),
+            false,
+            !avoidChoice.recommended(),
+            0.0,
+            curSteps,
+            sd.subjectResources().size() * 18.0,
+            curSteps,
+            null,
+            "ban_foreign"
+        );
+        RouteForkDescriptor fork = new RouteForkDescriptor(
+            primaryTarget,
+            primaryTarget,
+            false,
+            List.of(nativeSummary, foreignSummary)
+        );
+        prompts.add(
+            new DecisionPrompt(
+                pid,
+                new QuestionKey(DecisionPromptKind.routeComparison, pid, GuidanceScope.worldSave, 0L),
+                DecisionPromptKind.routeComparison,
+                "Alternative route without " + leadNs,
+                "Compare current route with a native-mod alternative.",
+                0.78,
+                VoIEstimate.zero,
+                GuidanceScope.worldSave,
+                opts,
+                Optional.of(fork)
+            )
+        );
+    }
+
+    private static @Nullable CompiledRecipeKey findForeignRecipeForNamespaces(
+        MaterializedProductionPlan plan,
+        Set<String> foreignNamespaces
+    ) {
+        for (TransientStep step : plan.transientSteps()) {
+            StackKey reqMach = step.requiredMachine();
+            if (reqMach != null) {
+                String id = reqMach.displayId();
+                int colon = id.indexOf(':');
+                String ns = colon > 0 ? id.substring(0, colon) : "minecraft";
+                if (foreignNamespaces.contains(ns)) {
+                    return step.recipeKey();
+                }
+            }
+        }
+        return plan.transientSteps().isEmpty() ? null : plan.transientSteps().getFirst().recipeKey();
     }
 
     private static Namespace parseNamespaceSafe(String id) {
@@ -1540,9 +1937,9 @@ public final class ProductionPlanningService implements PlanningService {
 
         private record SessionState(
             List<GuidanceRule> sessionRules,
-            Map<ComponentStackKey, Long> stockOverrides,
-            Map<ComponentStackKey, Integer> facilityOverrides,
-            Map<ComponentStackKey, CompiledRecipeKey> pinnedResourceRecipes
+            Map<StackKey, Long> stockOverrides,
+            Map<StackKey, Integer> facilityOverrides,
+            Map<StackKey, CompiledRecipeKey> pinnedResourceRecipes
         ) {}
 
         private final PlanningRequest initialRequest;
@@ -1554,7 +1951,7 @@ public final class ProductionPlanningService implements PlanningService {
         Session(PlanningRequest initialRequest) {
             this.initialRequest = initialRequest;
             this.currentState = new SessionState(List.of(), Map.of(), Map.of(), Map.of());
-            this.currentSolve = solveForState(currentState);
+            this.currentSolve = solveForState(currentState, null);
         }
 
         @Override
@@ -1568,7 +1965,7 @@ public final class ProductionPlanningService implements PlanningService {
             undoStack.addFirst(currentState);
             redoStack.clear();
             currentState = applyFeedback(currentState, feedback);
-            currentSolve = solveForState(currentState);
+            currentSolve = solveForState(currentState, currentSolve.checkpoint());
             return currentSolve.result();
         }
 
@@ -1580,7 +1977,7 @@ public final class ProductionPlanningService implements PlanningService {
             }
             redoStack.addFirst(currentState);
             currentState = prev;
-            currentSolve = solveForState(currentState);
+            currentSolve = solveForState(currentState, currentSolve.checkpoint());
             return currentSolve.result();
         }
 
@@ -1592,7 +1989,7 @@ public final class ProductionPlanningService implements PlanningService {
             }
             undoStack.addFirst(currentState);
             currentState = next;
-            currentSolve = solveForState(currentState);
+            currentSolve = solveForState(currentState, currentSolve.checkpoint());
             return currentSolve.result();
         }
 
@@ -1602,7 +1999,7 @@ public final class ProductionPlanningService implements PlanningService {
             redoStack.clear();
         }
 
-        private AdaptedSolve solveForState(SessionState state) {
+        private AdaptedSolve solveForState(SessionState state, @Nullable SolverCheckpoint prevCkpt) {
             ProductionBeliefSnapshot.Builder b = buildBeliefSnapshot(
                 initialRequest,
                 sharedBeliefStore.snapshot(),
@@ -1611,14 +2008,14 @@ public final class ProductionPlanningService implements PlanningService {
             state.stockOverrides().forEach(b::putOwnedStock);
             state.facilityOverrides().forEach(b::putOwnedFacilityCount);
             state.pinnedResourceRecipes().forEach(b::pinResourceRecipe);
-            return solveAndAdapt(initialRequest, b.build());
+            return solveAndAdapt(initialRequest, b.build(), prevCkpt);
         }
 
         private SessionState applyFeedback(SessionState state, HumanFeedback feedback) {
             List<GuidanceRule> rules = new ArrayList<>(state.sessionRules());
-            Map<ComponentStackKey, Long> stocks = new LinkedHashMap<>(state.stockOverrides());
-            Map<ComponentStackKey, Integer> facs = new LinkedHashMap<>(state.facilityOverrides());
-            Map<ComponentStackKey, CompiledRecipeKey> pinnedByRes = new LinkedHashMap<>(state.pinnedResourceRecipes());
+            Map<StackKey, Long> stocks = new LinkedHashMap<>(state.stockOverrides());
+            Map<StackKey, Integer> facs = new LinkedHashMap<>(state.facilityOverrides());
+            Map<StackKey, CompiledRecipeKey> pinnedByRes = new LinkedHashMap<>(state.pinnedResourceRecipes());
 
             if (feedback instanceof AnswerPromptFeedback apf) {
                 List<DecisionOption> opts = currentSolve.promptOptionsById().get(apf.promptId());
@@ -1725,11 +2122,24 @@ public final class ProductionPlanningService implements PlanningService {
         private void persistRulesToSharedBeliefs(List<GuidanceRule> rules) {
             for (GuidanceRule r : rules) {
                 if (r instanceof ResourceRule rr) {
-                    if (rr.treatAsFreeBaseSource() || rr.strength() == RuleStrength.hardPin) {
+                    if (rr.treatAsFreeBaseSource()) {
+                        sharedBeliefStore.setBaseSupply(
+                            rr.resource(),
+                            true,
+                            BeliefProvenance.playerConfirmed,
+                            "Marked as base supply"
+                        );
+                    } else if (rr.strength() == RuleStrength.hardPin) {
                         sharedBeliefStore.confirmWorldSource(
                             rr.resource(),
                             BeliefProvenance.playerConfirmed,
                             "Confirmed via decision card"
+                        );
+                    } else if (rr.strength() == RuleStrength.softPrefer) {
+                        sharedBeliefStore.preferResource(
+                            rr.resource(),
+                            BeliefProvenance.playerConfirmed,
+                            "Preferred material choice"
                         );
                     } else if (rr.strength() == RuleStrength.hardBan) {
                         sharedBeliefStore.banResource(
@@ -1744,11 +2154,46 @@ public final class ProductionPlanningService implements PlanningService {
                         BeliefProvenance.playerConfirmed,
                         "Enabled via decision card"
                     );
-                } else if (r instanceof ModNamespaceRule mnr && mnr.strength() == RuleStrength.hardPin) {
-                    sharedBeliefStore.enableWormhole(
-                        "ns:" + mnr.modNamespace(),
+                } else if (r instanceof ModNamespaceRule mnr) {
+                    if (mnr.strength() == RuleStrength.hardPin) {
+                        sharedBeliefStore.enableWormhole(
+                            "ns:" + mnr.modNamespace(),
+                            BeliefProvenance.playerConfirmed,
+                            "Enabled via decision card"
+                        );
+                        sharedBeliefStore.setEcosystemStance(
+                            mnr.modNamespace(),
+                            EcosystemStance.established,
+                            BeliefProvenance.playerConfirmed,
+                            "Mod marked as preferred"
+                        );
+                    } else if (mnr.strength() == RuleStrength.softPrefer) {
+                        sharedBeliefStore.setEcosystemStance(
+                            mnr.modNamespace(),
+                            EcosystemStance.established,
+                            BeliefProvenance.playerConfirmed,
+                            "Mod marked as preferred"
+                        );
+                    } else if (mnr.strength() == RuleStrength.softPenalize) {
+                        sharedBeliefStore.setEcosystemStance(
+                            mnr.modNamespace(),
+                            EcosystemStance.avoid,
+                            BeliefProvenance.playerConfirmed,
+                            "Mod marked as avoid"
+                        );
+                    } else if (mnr.strength() == RuleStrength.hardBan) {
+                        sharedBeliefStore.setEcosystemStance(
+                            mnr.modNamespace(),
+                            EcosystemStance.banned,
+                            BeliefProvenance.playerConfirmed,
+                            "Mod disabled"
+                        );
+                    }
+                } else if (r instanceof TagDefaultRule tdr) {
+                    sharedBeliefStore.preferResource(
+                        tdr.preferredMember(),
                         BeliefProvenance.playerConfirmed,
-                        "Enabled via decision card"
+                        "Preferred tag member"
                     );
                 } else if (r instanceof MachineRule mr) {
                     mr.machine().contentKey().ifPresent(k -> {

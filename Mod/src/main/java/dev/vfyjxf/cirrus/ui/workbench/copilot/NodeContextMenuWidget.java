@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.copilot;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.human.ApplyRulesFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.CycleBreakRule;
 import dev.vfyjxf.cirrus.api.planning.human.DeclareOwnedMachineFeedback;
@@ -88,7 +88,7 @@ public class NodeContextMenuWidget extends Widget {
     private final List<Item> items;
     private final @Nullable String stepId;
     private final @Nullable CompiledRecipeKey recipeKey;
-    private final @Nullable ComponentStackKey resource;
+    private final @Nullable StackKey resource;
     private final @Nullable MachineEntry machine;
     private final @Nullable Namespace systemId;
     private boolean persistToWorld;
@@ -100,7 +100,7 @@ public class NodeContextMenuWidget extends Widget {
         MenuKind kind,
         @Nullable String stepId,
         @Nullable CompiledRecipeKey recipeKey,
-        @Nullable ComponentStackKey resource,
+        @Nullable StackKey resource,
         @Nullable MachineEntry machine,
         @Nullable Namespace systemId
     ) {
@@ -146,7 +146,7 @@ public class NodeContextMenuWidget extends Widget {
 
     private String subjectFor() {
         if (machine != null) {
-            return machine.contentKey().map(ComponentStackKey::displayId).orElse(machine.canonicalKey());
+            return machine.contentKey().map(StackKey::displayId).orElse(machine.canonicalKey());
         }
         if (resource != null) {
             return resource.displayId();
@@ -455,7 +455,7 @@ public class NodeContextMenuWidget extends Widget {
             return resource.namespace();
         }
         if (machine != null) {
-            return machine.contentKey().map(ComponentStackKey::namespace).orElse(null);
+            return machine.contentKey().map(StackKey::namespace).orElse(null);
         }
         if (systemId != null) {
             return systemId.root();

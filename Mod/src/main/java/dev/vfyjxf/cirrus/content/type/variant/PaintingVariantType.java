@@ -4,10 +4,12 @@ import dev.vfyjxf.cirrus.api.CirrusTypes;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.core.component.DataComponents;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.CustomData;
+import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
 
@@ -22,26 +24,38 @@ public class PaintingVariantType extends BasicVariantType<Item, ItemStack> {
     @Override
     public ItemStack copyWithIdentity(ItemStack stack) {
         if (stack.getItem() != Items.PAINTING) return ItemStack.EMPTY;
-        CustomData entityData = stack.get(DataComponents.ENTITY_DATA);
-        if (entityData == null) return ItemStack.EMPTY;
-        CompoundTag compoundTag = entityData.copyTag();
         ItemStack ret = new ItemStack(Items.PAINTING, stack.getCount());
-        ret.set(DataComponents.ENTITY_DATA, CustomData.of(compoundTag));
+        CustomData entityData = stack.get(DataComponents.ENTITY_DATA);
+        if (entityData != null) {
+            CompoundTag source = entityData.copyTag();
+            Tag variant = source.get("variant");
+            if (variant != null) {
+                CompoundTag identityTag = new CompoundTag();
+                Tag id = source.get("id");
+                if (id != null) {
+                    identityTag.put("id", id.copy());
+                }
+                identityTag.put("variant", variant.copy());
+                ret.set(DataComponents.ENTITY_DATA, CustomData.of(identityTag));
+            }
+        }
         return ret;
     }
 
-    @SuppressWarnings("deprecation")
     @Override
     public boolean matchesVariantIdentity(ItemStack stack1, ItemStack stack2) {
-        var properties1 = stack1.get(DataComponents.ENTITY_DATA);
-        var properties2 = stack2.get(DataComponents.ENTITY_DATA);
-        if (properties1 == null || properties2 == null) return false;
-        return Objects.equals(properties1.getUnsafe().get("variant"), properties2.getUnsafe().get("variant"));
-
+        return Objects.equals(variantTag(stack1), variantTag(stack2));
     }
 
     @Override
     public int hashIdentity(ItemStack stack) {
-        return Objects.hashCode(stack.get(DataComponents.ENTITY_DATA));
+        return Objects.hashCode(variantTag(stack));
+    }
+
+    @SuppressWarnings("deprecation")
+    private static @Nullable Tag variantTag(ItemStack stack) {
+        CustomData properties = stack.get(DataComponents.ENTITY_DATA);
+        if (properties == null) return null;
+        return properties.getUnsafe().get("variant");
     }
 }

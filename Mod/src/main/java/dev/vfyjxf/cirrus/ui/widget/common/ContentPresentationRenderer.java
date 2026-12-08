@@ -8,8 +8,8 @@ import dev.vfyjxf.cirrus.api.content.ui.ContentPresentation;
 import dev.vfyjxf.cirrus.api.content.ui.ContentPresentationRegistry;
 import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
 import dev.vfyjxf.cirrus.api.content.ui.PresentationGroups;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
@@ -135,7 +135,7 @@ public final class ContentPresentationRenderer {
      */
     @SuppressWarnings({"rawtypes", "unchecked"})
     public static ResolvedResource resolveForResource(
-        @Nullable ComponentStackKey resource,
+        @Nullable StackKey resource,
         @Nullable ContentStack<?, ?> stack,
         @Nullable RecipeContent sourceContent,
         PresentationContext context

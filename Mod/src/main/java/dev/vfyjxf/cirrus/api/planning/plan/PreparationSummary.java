@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.plan;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.StockLedger;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 
@@ -15,7 +15,7 @@ public record PreparationSummary(
     StockLedger toAcquireFromWorld,
     Map<MachineEntry, Integer> machinesToProvision,
     List<String> existingLinesUsed,
-    List<ComponentStackKey> catalystsRequired
+    List<StackKey> catalystsRequired
 ) {
 
     public static final PreparationSummary empty = new PreparationSummary(

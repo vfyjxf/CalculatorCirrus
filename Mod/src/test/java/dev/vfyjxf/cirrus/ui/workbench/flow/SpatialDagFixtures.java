@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningBudget;
 import dev.vfyjxf.cirrus.api.planning.context.ProgressionState;
@@ -58,10 +58,10 @@ import java.util.function.Consumer;
 
 final class SpatialDagFixtures {
 
-    static final ComponentStackKey ore = OfflineContentTypes.item("minecraft:iron_ore");
-    static final ComponentStackKey ingot = OfflineContentTypes.item("minecraft:iron_ingot");
-    static final ComponentStackKey block = OfflineContentTypes.item("minecraft:iron_block");
-    static final ComponentStackKey gem = OfflineContentTypes.item("minecraft:diamond");
+    static final StackKey ore = OfflineContentTypes.item("minecraft:iron_ore");
+    static final StackKey ingot = OfflineContentTypes.item("minecraft:iron_ingot");
+    static final StackKey block = OfflineContentTypes.item("minecraft:iron_block");
+    static final StackKey gem = OfflineContentTypes.item("minecraft:diamond");
 
     static final CompiledRecipeKey r1 = key("minecraft:smelting", "r1");
     static final CompiledRecipeKey r2 = key("minecraft:crafting", "r2");
@@ -141,8 +141,8 @@ final class SpatialDagFixtures {
     static CompiledRecipe recipe(
         int compactId,
         CompiledRecipeKey key,
-        List<ComponentStackKey> inputs,
-        List<ComponentStackKey> outputs
+        List<StackKey> inputs,
+        List<StackKey> outputs
     ) {
         List<InputSlot> inputSlots = new ArrayList<>();
         for (int index = 0; index < inputs.size(); index++) {
@@ -151,7 +151,7 @@ final class SpatialDagFixtures {
             );
         }
         List<OutputSlot> outputSlots = new ArrayList<>();
-        for (ComponentStackKey output : outputs) {
+        for (StackKey output : outputs) {
             outputSlots.add(new OutputSlot(output, 1L));
         }
         return new CompiledRecipe(
@@ -284,7 +284,7 @@ final class SpatialDagFixtures {
         public void onHoverEdge(
             @Nullable String fromStepId,
             @Nullable String toStepId,
-            @Nullable ComponentStackKey resource
+            @Nullable StackKey resource
         ) {}
 
         @Override
@@ -359,7 +359,7 @@ final class SpatialDagFixtures {
         }
 
         @Override
-        public List<CompiledRecipe> producersOf(ComponentStackKey output) {
+        public List<CompiledRecipe> producersOf(StackKey output) {
             List<CompiledRecipe> producers = new ArrayList<>();
             for (CompiledRecipe recipe : recipes.values()) {
                 for (OutputSlot slot : recipe.outputs()) {
@@ -373,7 +373,7 @@ final class SpatialDagFixtures {
         }
 
         @Override
-        public List<CompiledRecipe> consumersOf(ComponentStackKey input) {
+        public List<CompiledRecipe> consumersOf(StackKey input) {
             List<CompiledRecipe> consumers = new ArrayList<>();
             for (CompiledRecipe recipe : recipes.values()) {
                 for (InputSlot slot : recipe.inputs()) {
@@ -387,7 +387,7 @@ final class SpatialDagFixtures {
         }
 
         @Override
-        public List<CompiledCycleMacro> cycleMacrosProducing(ComponentStackKey output) {
+        public List<CompiledCycleMacro> cycleMacrosProducing(StackKey output) {
             return List.of();
         }
 
@@ -407,7 +407,7 @@ final class SpatialDagFixtures {
         }
 
         @Override
-        public Set<ComponentStackKey> allProducibleResources() {
+        public Set<StackKey> allProducibleResources() {
             return Set.of();
         }
 
@@ -415,7 +415,7 @@ final class SpatialDagFixtures {
         public SccTopology sccTopology() {
             return new SccTopology() {
                 @Override
-                public int sccIdOf(ComponentStackKey resource) {
+                public int sccIdOf(StackKey resource) {
                     return 0;
                 }
 
@@ -425,12 +425,12 @@ final class SpatialDagFixtures {
                 }
 
                 @Override
-                public boolean isInNonTrivialScc(ComponentStackKey resource) {
+                public boolean isInNonTrivialScc(StackKey resource) {
                     return false;
                 }
 
                 @Override
-                public Set<ComponentStackKey> membersOfScc(int sccId) {
+                public Set<StackKey> membersOfScc(int sccId) {
                     return Set.of();
                 }
 

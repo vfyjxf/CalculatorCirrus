@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.context;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.StockLedger;
 
 import java.util.Collections;
@@ -23,7 +23,7 @@ public record InventorySnapshot(
     Map<InventoryTier, StockLedger> availableByTier,
     Map<InventoryTier, StockLedger> reservedByTier,
     Set<InventoryTier> alreadyOpenTiers,
-    Set<ComponentStackKey> protectedFromGenericTags
+    Set<StackKey> protectedFromGenericTags
 ) {
 
     public static final InventorySnapshot empty = new InventorySnapshot(
@@ -77,7 +77,7 @@ public record InventorySnapshot(
         if (protectedFromGenericTags.isEmpty()) {
             protectedFromGenericTags = Set.of();
         } else {
-            TreeSet<ComponentStackKey> sorted = new TreeSet<>(protectedFromGenericTags);
+            TreeSet<StackKey> sorted = new TreeSet<>(protectedFromGenericTags);
             protectedFromGenericTags = Collections.unmodifiableSet(sorted);
         }
     }
@@ -86,9 +86,9 @@ public record InventorySnapshot(
         Map<InventoryTier, StockLedger> availableByTier,
         Map<InventoryTier, StockLedger> reservedByTier,
         Set<InventoryTier> alreadyOpenTiers,
-        Set<ComponentStackKey> protectedFromGenericTags
+        Set<StackKey> protectedFromGenericTags
     ) {
-        TreeMap<ComponentStackKey, Long> mergedAvail = new TreeMap<>();
+        TreeMap<StackKey, Long> mergedAvail = new TreeMap<>();
         if (availableByTier != null) {
             for (StockLedger ledger : availableByTier.values()) {
                 if (ledger == null) continue;
@@ -103,7 +103,7 @@ public record InventorySnapshot(
                 }
             }
         }
-        TreeMap<ComponentStackKey, Long> mergedRes = new TreeMap<>();
+        TreeMap<StackKey, Long> mergedRes = new TreeMap<>();
         if (reservedByTier != null) {
             for (StockLedger ledger : reservedByTier.values()) {
                 if (ledger == null) continue;
@@ -129,7 +129,7 @@ public record InventorySnapshot(
     }
 
     /** Returns a copy with {@code resource} overridden to {@code amount} in hand stock while preserving tiers & protection sets. */
-    public InventorySnapshot withOverriddenStock(ComponentStackKey resource, long amount) {
+    public InventorySnapshot withOverriddenStock(StackKey resource, long amount) {
         Objects.requireNonNull(resource, "resource");
         long clamped = Math.max(0L, amount);
         EnumMap<InventoryTier, StockLedger> nextAvailByTier = new EnumMap<>(InventoryTier.class);
@@ -137,7 +137,7 @@ public record InventorySnapshot(
         for (InventoryTier tier : InventoryTier.values()) {
             StockLedger tierAvail = availableByTier.get(tier);
             if (tierAvail != null && !tierAvail.isEmpty()) {
-                TreeMap<ComponentStackKey, Long> m = new TreeMap<>(tierAvail.entries());
+                TreeMap<StackKey, Long> m = new TreeMap<>(tierAvail.entries());
                 m.remove(resource);
                 if (!m.isEmpty()) {
                     nextAvailByTier.put(tier, new StockLedger(m));
@@ -145,7 +145,7 @@ public record InventorySnapshot(
             }
             StockLedger tierRes = reservedByTier.get(tier);
             if (tierRes != null && !tierRes.isEmpty()) {
-                TreeMap<ComponentStackKey, Long> m = new TreeMap<>(tierRes.entries());
+                TreeMap<StackKey, Long> m = new TreeMap<>(tierRes.entries());
                 m.remove(resource);
                 if (!m.isEmpty()) {
                     nextResByTier.put(tier, new StockLedger(m));
@@ -153,7 +153,7 @@ public record InventorySnapshot(
             }
         }
         if (clamped > 0L) {
-            TreeMap<ComponentStackKey, Long> hand = new TreeMap<>();
+            TreeMap<StackKey, Long> hand = new TreeMap<>();
             StockLedger existingHand = nextAvailByTier.get(InventoryTier.hand);
             if (existingHand != null) {
                 hand.putAll(existingHand.entries());
@@ -165,15 +165,15 @@ public record InventorySnapshot(
     }
 
     /** Returns a copy excluding all specified resources while preserving tiers, open channels, and tag protections. */
-    public InventorySnapshot withoutResources(Set<ComponentStackKey> excluded) {
+    public InventorySnapshot withoutResources(Set<StackKey> excluded) {
         if (excluded == null || excluded.isEmpty() || (available.isEmpty() && availableByTier.isEmpty())) {
             return this;
         }
         boolean anyRemoved = false;
         EnumMap<InventoryTier, StockLedger> nextAvailByTier = new EnumMap<>(InventoryTier.class);
         for (var e : availableByTier.entrySet()) {
-            TreeMap<ComponentStackKey, Long> m = new TreeMap<>(e.getValue().entries());
-            for (ComponentStackKey ex : excluded) {
+            TreeMap<StackKey, Long> m = new TreeMap<>(e.getValue().entries());
+            for (StackKey ex : excluded) {
                 if (m.remove(ex) != null) {
                     anyRemoved = true;
                 }
@@ -188,7 +188,7 @@ public record InventorySnapshot(
         return fromTiers(nextAvailByTier, reservedByTier, alreadyOpenTiers, protectedFromGenericTags);
     }
 
-    public long usableAmount(ComponentStackKey key) {
+    public long usableAmount(StackKey key) {
         if (!availableByTier.isEmpty()) {
             long total = 0L;
             for (InventoryTier tier : InventoryTier.values()) {
@@ -204,7 +204,7 @@ public record InventorySnapshot(
         return Math.max(0L, available.amountOf(key) - reserved.amountOf(key));
     }
 
-    public long usableAmountInTier(ComponentStackKey key, InventoryTier tier) {
+    public long usableAmountInTier(StackKey key, InventoryTier tier) {
         StockLedger a = availableByTier.get(tier);
         if (a == null || a.isEmpty()) {
             return 0L;
@@ -220,18 +220,18 @@ public record InventorySnapshot(
         return net != null && !net.isEmpty();
     }
 
-    public boolean isProtectedFromGenericTag(ComponentStackKey key) {
+    public boolean isProtectedFromGenericTag(StackKey key) {
         return protectedFromGenericTags.contains(key);
     }
 
-    public Map<ComponentStackKey, Long> allUsable() {
+    public Map<StackKey, Long> allUsable() {
         if (available.isEmpty() && availableByTier.isEmpty()) {
             return Map.of();
         }
-        TreeMap<ComponentStackKey, Long> out = new TreeMap<>();
+        TreeMap<StackKey, Long> out = new TreeMap<>();
         if (!availableByTier.isEmpty()) {
             for (StockLedger ledger : availableByTier.values()) {
-                for (ComponentStackKey k : ledger.entries().keySet()) {
+                for (StackKey k : ledger.entries().keySet()) {
                     out.putIfAbsent(k, usableAmount(k));
                 }
             }

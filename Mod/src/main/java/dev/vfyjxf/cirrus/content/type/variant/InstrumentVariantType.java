@@ -21,7 +21,10 @@ public class InstrumentVariantType extends BasicVariantType<Item, ItemStack> {
     public ItemStack copyWithIdentity(ItemStack stack) {
         if (stack.getItem() == Items.AIR) return ItemStack.EMPTY;
         ItemStack ret = new ItemStack(stack.getItem(), stack.getCount());
-        ret.set(DataComponents.INSTRUMENT, stack.get(DataComponents.INSTRUMENT));
+        var instrument = stack.get(DataComponents.INSTRUMENT);
+        if (instrument != null) {
+            ret.set(DataComponents.INSTRUMENT, instrument);
+        }
         return ret;
     }
 
@@ -33,5 +36,10 @@ public class InstrumentVariantType extends BasicVariantType<Item, ItemStack> {
     @Override
     public int hashIdentity(ItemStack stack) {
         return Objects.hashCode(stack.get(DataComponents.INSTRUMENT));
+    }
+
+    @Override
+    public boolean hasNonIdentityComponents(ItemStack stack) {
+        return hasPatchOtherThan(stack, DataComponents.INSTRUMENT);
     }
 }

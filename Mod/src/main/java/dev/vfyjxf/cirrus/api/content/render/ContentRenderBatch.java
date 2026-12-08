@@ -439,6 +439,14 @@ public final class ContentRenderBatch {
         return submittedItems;
     }
 
+    public int fillCount() {
+        int total = rootScope.fillCount();
+        for (int i = 0; i < clippedScopes.size(); i++) {
+            total += clippedScopes.get(i).fillCount();
+        }
+        return total;
+    }
+
     public int textureCount() {
         int total = rootScope.textureCount();
         for (int i = 0; i < clippedScopes.size(); i++) {
@@ -1616,6 +1624,10 @@ public final class ContentRenderBatch {
                     callbacks.get(i).accept(ctx);
                 }
             }
+        }
+
+        int fillCount() {
+            return underlayFills.size() + overlayFills.size();
         }
 
         int textureCount() {

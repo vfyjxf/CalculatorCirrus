@@ -9,7 +9,7 @@ import dev.vfyjxf.cirrus.api.content.ui.ContentPresentationRegistry;
 import dev.vfyjxf.cirrus.api.content.ui.DisplaySurface;
 import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
 import dev.vfyjxf.cirrus.api.content.ui.PresentationSide;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.planning.tag.CanonicalRecipeTag;
 import dev.vfyjxf.cirrus.api.recipe.RecipeApi;
@@ -748,7 +748,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         if (projection == null) {
             return false;
         }
-        ComponentStackKey targetKey = focus.resource();
+        StackKey targetKey = focus.resource();
         ContentFocusRole effectiveRole = role == null ? ContentFocusRole.output : role;
         boolean checkOut = effectiveRole == ContentFocusRole.output || effectiveRole == ContentFocusRole.any;
         boolean checkIn = effectiveRole == ContentFocusRole.input || effectiveRole == ContentFocusRole.any;
@@ -769,7 +769,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         return false;
     }
 
-    private static boolean contentMatchesKey(@Nullable RecipeContent content, ComponentStackKey targetKey) {
+    private static boolean contentMatchesKey(@Nullable RecipeContent content, StackKey targetKey) {
         if (content == null || content.isEmpty()) {
             return false;
         }

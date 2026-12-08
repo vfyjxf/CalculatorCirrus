@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.graph;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.SlotResourcePredicate;
 
 import java.util.List;
@@ -9,7 +9,7 @@ import java.util.Optional;
 
 public record CatalystSlot(
     int slotIndex,
-    List<ComponentStackKey> candidates,
+    List<StackKey> candidates,
     int durabilityCostPerBatch,
     int maxDurability,
     Optional<SlotResourcePredicate> predicate
@@ -17,7 +17,7 @@ public record CatalystSlot(
 
     public CatalystSlot(
         int slotIndex,
-        List<ComponentStackKey> candidates,
+        List<StackKey> candidates,
         int durabilityCostPerBatch,
         int maxDurability
     ) {
@@ -42,7 +42,7 @@ public record CatalystSlot(
         }
     }
 
-    public boolean matchesResource(ComponentStackKey resource) {
+    public boolean matchesResource(StackKey resource) {
         if (candidates.contains(resource)) {
             return true;
         }

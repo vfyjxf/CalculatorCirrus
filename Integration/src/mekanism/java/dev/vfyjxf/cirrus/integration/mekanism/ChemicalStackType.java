@@ -143,7 +143,7 @@ public final class ChemicalStackType extends BasicStackType<Chemical, ChemicalSt
         if (stack1 == stack2) {
             return 0L;
         }
-        if (stack1.getChemical() != stack2.getChemical()) {
+        if (!matchesIdentity(stack1, stack2)) {
             return 0L;
         }
         return stack1.getAmount() - stack2.getAmount();
@@ -159,7 +159,7 @@ public final class ChemicalStackType extends BasicStackType<Chemical, ChemicalSt
         if (stack1 == stack2) {
             return true;
         }
-        if (strategy.withIdentity() && stack1.getChemical() != stack2.getChemical()) {
+        if (strategy.withIdentity() && !matchesIdentity(stack1, stack2, variantType)) {
             return false;
         }
         return !strategy.withAmount() || stack1.getAmount() == stack2.getAmount();

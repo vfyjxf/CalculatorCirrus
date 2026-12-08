@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.graph;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import net.minecraft.tags.TagKey;
 
 import java.util.List;
@@ -8,8 +8,8 @@ import java.util.Objects;
 import java.util.Optional;
 
 public record EquivalenceClass(
-    ComponentStackKey representative,
-    List<ComponentStackKey> members,
+    StackKey representative,
+    List<StackKey> members,
     Optional<TagKey<?>> sourceTagKey
 ) {
 

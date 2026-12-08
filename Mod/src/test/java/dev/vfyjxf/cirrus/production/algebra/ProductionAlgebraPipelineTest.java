@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.production.algebra;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
@@ -28,7 +28,7 @@ class ProductionAlgebraPipelineTest {
     private static final Namespace crafting = Namespace.ofMc("crafting");
     private static final Namespace smelting = Namespace.ofMc("smelting");
 
-    private static ComponentStackKey item(String ns, String path) {
+    private static StackKey item(String ns, String path) {
         return OfflineContentTypes.item(ResourceLocation.fromNamespaceAndPath(ns, path));
     }
 

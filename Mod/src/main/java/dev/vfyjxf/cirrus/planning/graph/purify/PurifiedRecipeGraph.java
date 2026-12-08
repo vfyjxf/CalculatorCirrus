@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.graph.purify;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
@@ -322,11 +322,11 @@ public final class PurifiedRecipeGraph {
         return layer0.resourceCount();
     }
 
-    public ComponentStackKey resourceOf(int resId) {
+    public StackKey resourceOf(int resId) {
         return layer0.resourceOf(resId);
     }
 
-    public int resourceIdOf(ComponentStackKey key) {
+    public int resourceIdOf(StackKey key) {
         return layer0.resourceIdOf(key);
     }
 
@@ -437,7 +437,7 @@ public final class PurifiedRecipeGraph {
         return carrierReturnResources.contains(resId);
     }
 
-    public Set<ComponentStackKey> unresolvedOutputs() {
+    public Set<StackKey> unresolvedOutputs() {
         return layer0.unresolvedOutputs();
     }
 

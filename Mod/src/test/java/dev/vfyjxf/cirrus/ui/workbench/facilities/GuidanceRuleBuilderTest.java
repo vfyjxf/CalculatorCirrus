@@ -2,7 +2,7 @@ package dev.vfyjxf.cirrus.ui.workbench.facilities;
 
 import com.google.gson.JsonElement;
 import com.mojang.serialization.JsonOps;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 import dev.vfyjxf.cirrus.api.planning.human.CostOverrideRule;
 import dev.vfyjxf.cirrus.api.planning.human.CycleBreakRule;
@@ -44,8 +44,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class GuidanceRuleBuilderTest {
 
-    private static final ComponentStackKey ironIngot = OfflineContentTypes.item("minecraft:iron_ingot");
-    private static final ComponentStackKey oakLog = OfflineContentTypes.item("minecraft:oak_log");
+    private static final StackKey ironIngot = OfflineContentTypes.item("minecraft:iron_ingot");
+    private static final StackKey oakLog = OfflineContentTypes.item("minecraft:oak_log");
     private static final MachineEntry furnace = OfflineContentTypes.machine("minecraft:furnace");
     private static final Namespace craftingSystem = Namespace.parse("minecraft:crafting");
     private static final Namespace smeltingSystem = Namespace.parse("minecraft:smelting");
@@ -250,14 +250,14 @@ class GuidanceRuleBuilderTest {
                 false
             )
         );
-        rules.add(new ResourceRule("ui/resource", scope, RuleStrength.hardPin, ComponentStackKey.ofItem(Items.IRON_INGOT), true));
+        rules.add(new ResourceRule("ui/resource", scope, RuleStrength.hardPin, StackKey.ofItem(Items.IRON_INGOT), true));
         rules.add(
             new TagDefaultRule(
                 "ui/tag",
                 scope,
                 RuleStrength.softPrefer,
                 logsTag,
-                ComponentStackKey.ofItem(Items.OAK_LOG)
+                StackKey.ofItem(Items.OAK_LOG)
             )
         );
         rules.add(
@@ -265,7 +265,7 @@ class GuidanceRuleBuilderTest {
                 "ui/cycle",
                 scope,
                 RuleStrength.hardBan,
-                ComponentStackKey.ofItem(Items.IRON_INGOT),
+                StackKey.ofItem(Items.IRON_INGOT),
                 smeltIron
             )
         );
@@ -274,7 +274,7 @@ class GuidanceRuleBuilderTest {
                 "ui/cost",
                 scope,
                 RuleStrength.softPenalize,
-                ComponentStackKey.ofItem(Items.IRON_INGOT),
+                StackKey.ofItem(Items.IRON_INGOT),
                 unitCost
             )
         );

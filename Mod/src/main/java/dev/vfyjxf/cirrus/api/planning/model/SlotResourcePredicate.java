@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.model;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 
 /**
  * Pure planning-layer resource predicate representing a non-enumerable input requirement
@@ -11,7 +11,7 @@ import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
  */
 public interface SlotResourcePredicate {
 
-    boolean matches(ComponentStackKey candidate);
+    boolean matches(StackKey candidate);
 
     String semanticSignature();
 }

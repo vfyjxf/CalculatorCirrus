@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.state;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.human.DecisionPrompt;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
@@ -14,7 +14,7 @@ import java.util.Set;
 
 public record ResolvedPrompt(
     DecisionPrompt raw,
-    @Nullable ComponentStackKey primaryResource,
+    @Nullable StackKey primaryResource,
     @Nullable MachineEntry primaryMachine,
     @Nullable TagKey<?> tag,
     @Nullable CompiledRecipeKey recipeKey,

@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
 import com.mojang.blaze3d.platform.InputConstants;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledCycleMacro;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
@@ -186,7 +186,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
     private boolean minimapUserVisible = true;
     private boolean locatorUserVisible = loadConfiguredLocatorRulerVisible();
     private @Nullable String anchorStepId;
-    private @Nullable ComponentStackKey anchorResource;
+    private @Nullable StackKey anchorResource;
     private Map<String, FloatPos> lastAppliedOffsets = Map.of();
     private long frameTimeMs;
     private long lastHoverPublishMs;
@@ -526,7 +526,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
     ) {
         WorkbenchUiSnapshot snapshot = host != null ? host.snapshot() : lastCheckedSnapshot;
         if (snapshot != null && !snapshot.targets().isEmpty()) {
-            Set<ComponentStackKey> targetKeys = new TreeSet<>();
+            Set<StackKey> targetKeys = new TreeSet<>();
             for (var td : snapshot.targets()) {
                 targetKeys.add(td.resource());
             }
@@ -542,7 +542,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                 boolean isPrimary = vis.primaryOutput() != null && targetKeys.contains(vis.primaryOutput());
                 boolean isAnyOut = isPrimary;
                 if (!isAnyOut) {
-                    for (ComponentStackKey out : vis.outputs()) {
+                    for (StackKey out : vis.outputs()) {
                         if (targetKeys.contains(out)) {
                             isAnyOut = true;
                             break;
@@ -951,7 +951,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         return layout;
     }
 
-    private record AnchorSnapshot(String stepId, @Nullable ComponentStackKey resource, float worldX, float worldY) {}
+    private record AnchorSnapshot(String stepId, @Nullable StackKey resource, float worldX, float worldY) {}
 
     private @Nullable AnchorSnapshot captureAnchor(
         PlanDagLayoutResult current,
@@ -991,7 +991,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
             return null;
         }
         StepNodeCardRenderer.StepVisuals v = currentVisuals.get(chosen.stepId());
-        ComponentStackKey res = v == null ? anchorResource : v.primaryOutput();
+        StackKey res = v == null ? anchorResource : v.primaryOutput();
         return new AnchorSnapshot(chosen.stepId(), res, chosen.centerX(), chosen.centerY());
     }
 
@@ -1132,7 +1132,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         if (result.isEmpty()) {
             return Map.of();
         }
-        Map<String, ComponentStackKey> inferred = new TreeMap<>();
+        Map<String, StackKey> inferred = new TreeMap<>();
         Map<String, Long> produced = new TreeMap<>();
         for (DagEdgeRoute edge : result.edges()) {
             if (edge.kind() != DagEdgeRoute.EdgeKind.material || edge.resource() == null) {
@@ -1469,6 +1469,24 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                 return true;
             }
         }
+        if (node.step() instanceof CraftStep && DagLodLevel.forZoom(viewport.zoom()) != DagLodLevel.macro) {
+            StepNodeCardRenderer.StepVisuals data = visuals.get(node.stepId());
+            if (data != null) {
+                StepNodeCardRenderer.CardSubRegion hit = StepNodeCardRenderer.hitTestSubRegion(
+                    node,
+                    data,
+                    peekCardScrollOffsets(node.stepId()),
+                    safeMinecraftFont(),
+                    world[0],
+                    world[1]
+                );
+                if (hit instanceof StepNodeCardRenderer.CardSubRegion.ExtensionTile ext && ext.tile().onClick() != null) {
+                    CirrusUiSound.playClickSound();
+                    ext.tile().onClick().run();
+                    return true;
+                }
+            }
+        }
         String promptId = inlineBeacons.get(node.stepId());
         if (promptId != null && beaconBounds(node).contains(world[0], world[1])) {
             dagHost.onInlineBeaconClick(promptId, node.stepId());
@@ -1553,7 +1571,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         return EventDispatch.consumed;
     }
 
-    private @Nullable ComponentStackKey draggedPrimaryResource() {
+    private @Nullable StackKey draggedPrimaryResource() {
         String anchor = drag.anchorStepId();
         if (anchor == null && !draggingStepIds.isEmpty()) {
             anchor = draggingStepIds.iterator().next();
@@ -1762,13 +1780,15 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         SmoothScrollAxis inAxis = cardScrollAxes.get(stepId + ":in");
         SmoothScrollAxis outAxis = cardScrollAxes.get(stepId + ":out");
         SmoothScrollAxis valAxis = cardScrollAxes.get(stepId + ":val");
-        if (inAxis == null && outAxis == null && valAxis == null) {
+        SmoothScrollAxis extAxis = cardScrollAxes.get(stepId + ":ext");
+        if (inAxis == null && outAxis == null && valAxis == null && extAxis == null) {
             return StepNodeCardRenderer.CardScrollOffsets.zero;
         }
         return new StepNodeCardRenderer.CardScrollOffsets(
             inAxis == null ? 0.0f : inAxis.stepAndRead(),
             outAxis == null ? 0.0f : outAxis.stepAndRead(),
-            valAxis == null ? 0.0f : valAxis.stepAndRead()
+            valAxis == null ? 0.0f : valAxis.stepAndRead(),
+            extAxis == null ? 0.0f : extAxis.stepAndRead()
         );
     }
 
@@ -1776,13 +1796,15 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         SmoothScrollAxis inAxis = cardScrollAxes.get(stepId + ":in");
         SmoothScrollAxis outAxis = cardScrollAxes.get(stepId + ":out");
         SmoothScrollAxis valAxis = cardScrollAxes.get(stepId + ":val");
-        if (inAxis == null && outAxis == null && valAxis == null) {
+        SmoothScrollAxis extAxis = cardScrollAxes.get(stepId + ":ext");
+        if (inAxis == null && outAxis == null && valAxis == null && extAxis == null) {
             return StepNodeCardRenderer.CardScrollOffsets.zero;
         }
         return new StepNodeCardRenderer.CardScrollOffsets(
             inAxis == null ? 0.0f : inAxis.current,
             outAxis == null ? 0.0f : outAxis.current,
-            valAxis == null ? 0.0f : valAxis.current
+            valAxis == null ? 0.0f : valAxis.current,
+            extAxis == null ? 0.0f : extAxis.current
         );
     }
 
@@ -1971,6 +1993,12 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
             double primary = Math.abs(scrollX) > 1e-4 ? -scrollX : -scrollY;
             cardScrollAxes.computeIfAbsent(node.stepId() + ":val", k -> new SmoothScrollAxis())
                     .scrollBy((float) (primary * 24.0), regions.valueMaxScroll());
+            return true;
+        }
+        if (regions.extensionMaxScroll() > 0.5f && regions.extensionBox().contains(wx, wy)) {
+            double primary = Math.abs(scrollX) > 1e-4 ? -scrollX : -scrollY;
+            cardScrollAxes.computeIfAbsent(node.stepId() + ":ext", k -> new SmoothScrollAxis())
+                    .scrollBy((float) (primary * 24.0), regions.extensionMaxScroll());
             return true;
         }
         return false;
@@ -4062,7 +4090,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
             DagNodeBox node = cell.nodes().get(k);
             StepNodeCardRenderer.StepVisuals data = visuals
                     .getOrDefault(node.stepId(), StepNodeCardRenderer.StepVisuals.empty());
-            ComponentStackKey icon = DagRichTooltips.primaryIconOf(node.step(), data);
+            StackKey icon = DagRichTooltips.primaryIconOf(node.step(), data);
             long amt = data.outputAmount() > 0L ? data.outputAmount() : data.count();
             OreUiSlotAmount.drawSlot(canvas, icon, amt, sx, sy, slotDim, palette);
             sx += step;
@@ -4544,6 +4572,8 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                                 DagRichTooltips.cardAdvisoryTooltip(node, adv.advisory(), palette);
                             case StepNodeCardRenderer.CardSubRegion.ContextTag ctx ->
                                 DagRichTooltips.cardContextTooltip(node, ctx.entry(), palette);
+                            case StepNodeCardRenderer.CardSubRegion.ExtensionTile ext ->
+                                DagRichTooltips.cardExtensionTooltip(node, ext.tile(), palette);
                         };
                     }
                 }
@@ -5250,17 +5280,17 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         }
 
         @Override
-        public List<CompiledRecipe> producersOf(ComponentStackKey output) {
+        public List<CompiledRecipe> producersOf(StackKey output) {
             return List.of();
         }
 
         @Override
-        public List<CompiledRecipe> consumersOf(ComponentStackKey input) {
+        public List<CompiledRecipe> consumersOf(StackKey input) {
             return List.of();
         }
 
         @Override
-        public List<CompiledCycleMacro> cycleMacrosProducing(ComponentStackKey output) {
+        public List<CompiledCycleMacro> cycleMacrosProducing(StackKey output) {
             return List.of();
         }
 
@@ -5275,7 +5305,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         }
 
         @Override
-        public Set<ComponentStackKey> allProducibleResources() {
+        public Set<StackKey> allProducibleResources() {
             return Set.of();
         }
 
@@ -5283,7 +5313,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         public SccTopology sccTopology() {
             return new SccTopology() {
                 @Override
-                public int sccIdOf(ComponentStackKey resource) {
+                public int sccIdOf(StackKey resource) {
                     return 0;
                 }
 
@@ -5293,12 +5323,12 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                 }
 
                 @Override
-                public boolean isInNonTrivialScc(ComponentStackKey resource) {
+                public boolean isInNonTrivialScc(StackKey resource) {
                     return false;
                 }
 
                 @Override
-                public Set<ComponentStackKey> membersOfScc(int sccId) {
+                public Set<StackKey> membersOfScc(int sccId) {
                     return Set.of();
                 }
 

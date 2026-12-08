@@ -1,9 +1,9 @@
 package dev.vfyjxf.cirrus.internal.performance;
 
 import dev.vfyjxf.cirrus.api.content.type.ValueType;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentResource;
 import dev.vfyjxf.cirrus.api.content.value.ContentValue;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.graph.RawIngredientSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawOutputSlot;
@@ -378,7 +378,7 @@ public final class CalculatorSyntheticScenario {
     ) {
         private static final Namespace syntheticContentType = Namespace.of("custom", "synthetic"); // NOPMD
 
-        public ComponentStackKey targetResourceKey() {
+        public StackKey targetResourceKey() {
             if (targetOutput instanceof ContentValue<?> value) {
                 return OfflineContentTypes.bare(syntheticContentType, value.type().typeId().toString());
             }
@@ -395,7 +395,7 @@ public final class CalculatorSyntheticScenario {
                 List<RawIngredientSlot> ins = new ArrayList<>(recipe.inputs().size());
                 for (InputContent in : recipe.inputs()) {
                     if (in instanceof ValueContent<?> vc && vc.amount() > 0L) {
-                        ComponentStackKey key = OfflineContentTypes
+                        StackKey key = OfflineContentTypes
                                 .bare(syntheticContentType, vc.type().typeId().toString());
                         ins.add(
                             new RawIngredientSlot(Optional.empty(), List.of(key), vc.amount(), SlotMatchMode.identity)
@@ -405,7 +405,7 @@ public final class CalculatorSyntheticScenario {
                 List<RawOutputSlot> outs = new ArrayList<>(recipe.outputs().size());
                 for (OutputContent out : recipe.outputs()) {
                     if (out instanceof ValueContent<?> vc && vc.amount() > 0L) {
-                        ComponentStackKey key = OfflineContentTypes
+                        StackKey key = OfflineContentTypes
                                 .bare(syntheticContentType, vc.type().typeId().toString());
                         outs.add(new RawOutputSlot(key, vc.amount()));
                     }

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 import dev.vfyjxf.cirrus.api.planning.plan.AcquireStep;
@@ -40,7 +40,7 @@ final class DagRenderPerformanceContractTest {
             for (int r = 0; r < perLayer; r++) {
                 float y = r * 92.0f;
                 String id = "n_" + l + "_" + r;
-                ComponentStackKey res = OfflineContentTypes.item("minecraft:res_" + (r % 16));
+                StackKey res = OfflineContentTypes.item("minecraft:res_" + (r % 16));
                 AcquireStep step = new AcquireStep(id, List.of(), res, 1L, AcquisitionKind.manualGather, zero);
                 List<DagNodeBox> inner = List.of();
                 boolean expanded = false;
@@ -75,7 +75,7 @@ final class DagRenderPerformanceContractTest {
                 DagNodeBox src = nodes.get(l * perLayer + r);
                 DagNodeBox dst1 = nodes.get((l + 1) * perLayer + r);
                 DagNodeBox dst2 = nodes.get((l + 1) * perLayer + ((r + 3) % perLayer));
-                ComponentStackKey res = OfflineContentTypes.item("minecraft:res_" + (r % 16));
+                StackKey res = OfflineContentTypes.item("minecraft:res_" + (r % 16));
                 edges.add(
                     new DagEdgeRoute(
                         src.stepId(),
@@ -188,7 +188,7 @@ final class DagRenderPerformanceContractTest {
 
     @Test
     void precomputedPolylineBoundsCullOffscreenAndComputeTrunkJunctions() {
-        ComponentStackKey gold = OfflineContentTypes.item("minecraft:gold_ingot");
+        StackKey gold = OfflineContentTypes.item("minecraft:gold_ingot");
         DagEdgeRoute e1 = new DagEdgeRoute(
             "src", "t1", DagEdgeRoute.EdgeKind.material, gold, 4L, 12L,
             100f, 100f, 150f, 100f, 250f, 40f, 300f, 40f, false, DagNodeBox.DiffStatus.kept

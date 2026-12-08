@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.bridge;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionOption;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionOracle;
 import dev.vfyjxf.cirrus.api.planning.context.BaseBoundarySnapshot;
@@ -165,7 +165,7 @@ public final class PlanningContextFactory {
 
             @Override
             public Optional<AcquisitionOption> assess(
-                ComponentStackKey key,
+                StackKey key,
                 long missingAmount,
                 ProgressionState prog
             ) {
@@ -209,7 +209,7 @@ public final class PlanningContextFactory {
     }
 
     public PlanningRequest createRequest(
-        ComponentStackKey target,
+        StackKey target,
         long amount,
         @Nullable Player player,
         @Nullable WorldFacilityRegistry facilityRegistry,
@@ -241,7 +241,7 @@ public final class PlanningContextFactory {
         if (inventory == null || targets == null || targets.isEmpty()) {
             return inventory == null ? InventorySnapshot.empty : inventory;
         }
-        Set<ComponentStackKey> excluded = new HashSet<>(targets.size() * 2);
+        Set<StackKey> excluded = new HashSet<>(targets.size() * 2);
         for (TargetDemand target : targets) {
             excluded.add(target.resource());
         }

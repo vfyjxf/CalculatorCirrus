@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.plan.AcquireStep;
@@ -227,7 +227,7 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
             StepTipRegion region = tipRegions.get(i);
             if (region.contains(localX, localY)) {
                 PlanStep step = region.step();
-                ComponentStackKey icon = iconResourceOf(step);
+                StackKey icon = iconResourceOf(step);
                 ExecutionReadiness readiness = readinessOf(step);
                 OreUiRichTooltip.Builder builder = OreUiRichTooltip
                         .builder(
@@ -362,7 +362,10 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
             checkedStepIds.add(stepId);
         }
         if (cachedPlan != null) {
-            CirrusPlanBookmarkStore.saveCheckedSteps(CirrusPlanBookmarkStore.planKeyOf(cachedPlan), checkedStepIds);
+            CirrusPlanBookmarkStore.saveCheckedSteps(
+                CirrusPlanBookmarkStore.planKeyOf(cachedPlan, host.snapshot().targets()),
+                checkedStepIds
+            );
         }
     }
 
@@ -399,7 +402,7 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
         if (step.stepId().toLowerCase(Locale.ROOT).contains(needle)) {
             return true;
         }
-        ComponentStackKey icon = iconResourceOf(step);
+        StackKey icon = iconResourceOf(step);
         if (icon != null
                 && (icon.displayId().toLowerCase(Locale.ROOT).contains(needle)
                         || CoPilotPaint.resourceName(icon).getString().toLowerCase(Locale.ROOT).contains(needle))) {
@@ -415,7 +418,7 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
                 return true;
             }
             for (var binding : craft.slotBindings().values()) {
-                ComponentStackKey k = binding.chosenResource();
+                StackKey k = binding.chosenResource();
                 if (k.displayId().toLowerCase(Locale.ROOT).contains(needle)
                         || CoPilotPaint.resourceName(k).getString().toLowerCase(Locale.ROOT).contains(needle)) {
                     return true;
@@ -618,7 +621,8 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
         groups = phaseGroupsOf(cachedPlan);
         summary = summarize(cachedPlan, probe);
         if (cachedPlan != null) {
-            Set<String> persisted = CirrusPlanBookmarkStore.checkedSteps(CirrusPlanBookmarkStore.planKeyOf(cachedPlan));
+            Set<String> persisted = CirrusPlanBookmarkStore
+                    .checkedSteps(CirrusPlanBookmarkStore.planKeyOf(cachedPlan, host.snapshot().targets()));
             if (!persisted.isEmpty()) {
                 checkedStepIds.addAll(persisted);
             }
@@ -878,7 +882,10 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
                 }
             }
             if (cachedPlan != null) {
-                CirrusPlanBookmarkStore.saveCheckedSteps(CirrusPlanBookmarkStore.planKeyOf(cachedPlan), checkedStepIds);
+                CirrusPlanBookmarkStore.saveCheckedSteps(
+                    CirrusPlanBookmarkStore.planKeyOf(cachedPlan, host.snapshot().targets()),
+                    checkedStepIds
+                );
             }
             filterMenuOpen = false;
         });
@@ -897,8 +904,10 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
             () -> {
                 checkedStepIds.clear();
                 if (cachedPlan != null) {
-                    CirrusPlanBookmarkStore
-                            .saveCheckedSteps(CirrusPlanBookmarkStore.planKeyOf(cachedPlan), checkedStepIds);
+                    CirrusPlanBookmarkStore.saveCheckedSteps(
+                        CirrusPlanBookmarkStore.planKeyOf(cachedPlan, host.snapshot().targets()),
+                        checkedStepIds
+                    );
                 }
                 filterMenuOpen = false;
             }
@@ -1066,7 +1075,7 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
         int slotX = checkboxX + checkboxSize + 7;
         int slotSize = 20;
         int slotY = cy + Math.max(2, (ch - 2 - slotSize) / 2);
-        ComponentStackKey iconRes = iconResourceOf(step);
+        StackKey iconRes = iconResourceOf(step);
         CoPilotPaint.renderSlotItem(
             canvas,
             iconRes == null ? null : CoPilotPaint.stackOf(iconRes, 1L),
@@ -1123,7 +1132,7 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
         }
     }
 
-    private @Nullable ComponentStackKey iconResourceOf(PlanStep step) {
+    private @Nullable StackKey iconResourceOf(PlanStep step) {
         return switch (step) {
             case AcquireStep acquire -> acquire.resource();
             case LinePullStep pull -> pull.resource();
@@ -1187,7 +1196,7 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
             ).getString();
             case CycleLoopStep loop -> {
                 CycleTopologyModel.Analysis cycle = CycleTopologyModel.analyze(loop, resolvedGraph());
-                ComponentStackKey primary = cycle.primaryOutput();
+                StackKey primary = cycle.primaryOutput();
                 String label = primary != null
                         ? CoPilotPaint.resourceName(primary).getString()
                                 + (cycle.primaryNetTotal() > 0L

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.production.solver;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import org.jspecify.annotations.Nullable;
 
 import java.util.List;
@@ -16,10 +16,11 @@ import java.util.Objects;
 public record BlockerDecision(
     String decisionId,
     BlockerKind kind,
-    List<ComponentStackKey> involvedResources,
+    List<StackKey> involvedResources,
     @Nullable String wormholeId,
     double assumedMacroAmount,
-    String summary
+    String summary,
+    int impactedDownstreamSteps
 ) {
     public enum BlockerKind {
         /** Zero-in-degree minimal unreachable source SCC (1-node missing drop or k-node interlock cycle). */
@@ -29,7 +30,22 @@ public record BlockerDecision(
         /** Mandatory breeder SCC requiring at least one starter seed to bootstrap. */
         mandatoryBreederSeed,
         /** Unconfirmed wormhole system or mod-namespace cut that would unblock the target. */
-        wormholeGate
+        wormholeGate,
+        /** Co-required AND-cluster of facilities or sources sharing an ecosystem / sink rolled into 1 decision. */
+        coRequiredCluster,
+        /** Factorized world-domain / dimension / high-risk acquisition gate (e.g. Nether/End/rare chest loot). */
+        worldDomainGate
+    }
+
+    public BlockerDecision(
+        String decisionId,
+        BlockerKind kind,
+        List<StackKey> involvedResources,
+        @Nullable String wormholeId,
+        double assumedMacroAmount,
+        String summary
+    ) {
+        this(decisionId, kind, involvedResources, wormholeId, assumedMacroAmount, summary, 0);
     }
 
     public BlockerDecision {

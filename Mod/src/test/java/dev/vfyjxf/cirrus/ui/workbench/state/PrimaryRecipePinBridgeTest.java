@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.state;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.graph.RawIngredientSlot;
@@ -44,9 +44,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PrimaryRecipePinBridgeTest {
 
     private static CompiledRecipeGraph buildTwoRecipeGraph(
-        ComponentStackKey target,
-        ComponentStackKey ingA,
-        ComponentStackKey ingB
+        StackKey target,
+        StackKey ingA,
+        StackKey ingB
     ) {
         RawRecipeRecord r1 = new RawRecipeRecord(
             Namespace.parse("minecraft:crafting"),
@@ -74,7 +74,7 @@ class PrimaryRecipePinBridgeTest {
         );
     }
 
-    private static CompiledRecipeKey recipeById(CompiledRecipeGraph graph, ComponentStackKey output, String id) {
+    private static CompiledRecipeKey recipeById(CompiledRecipeGraph graph, StackKey output, String id) {
         return graph.producersOf(output).stream()
                 .map(CompiledRecipe::key)
                 .filter(k -> k.explicitRecipeId().map(ResourceLocation::toString).map(id::equals).orElse(false))
@@ -84,7 +84,7 @@ class PrimaryRecipePinBridgeTest {
 
     @Test
     void injectsHardPinForPrimaryRecipeWhenNoConflictExists() {
-        ComponentStackKey target = OfflineContentTypes.item("allthetweaks:atm_star");
+        StackKey target = OfflineContentTypes.item("allthetweaks:atm_star");
         CompiledRecipeGraph graph = buildTwoRecipeGraph(
             target,
             OfflineContentTypes.item("test:core_a"),
@@ -110,7 +110,7 @@ class PrimaryRecipePinBridgeTest {
 
     @Test
     void respectsExplicitHardBanInPersistedOrSessionRules() {
-        ComponentStackKey target = OfflineContentTypes.item("allthetweaks:atm_star");
+        StackKey target = OfflineContentTypes.item("allthetweaks:atm_star");
         CompiledRecipeGraph graph = buildTwoRecipeGraph(
             target,
             OfflineContentTypes.item("test:core_a"),
@@ -148,7 +148,7 @@ class PrimaryRecipePinBridgeTest {
 
     @Test
     void overridesCompetingSessionHardPinOnSameOutput() {
-        ComponentStackKey target = OfflineContentTypes.item("allthetweaks:atm_star");
+        StackKey target = OfflineContentTypes.item("allthetweaks:atm_star");
         CompiledRecipeGraph graph = buildTwoRecipeGraph(
             target,
             OfflineContentTypes.item("test:core_a"),
@@ -173,7 +173,7 @@ class PrimaryRecipePinBridgeTest {
 
     @Test
     void resolveRecipeKeySurvivesThrowingRecipeSystemAndResolvesByIdentity() {
-        ComponentStackKey target = OfflineContentTypes.item("allthetweaks:atm_star");
+        StackKey target = OfflineContentTypes.item("allthetweaks:atm_star");
         CompiledRecipeGraph graph = buildTwoRecipeGraph(
             target,
             OfflineContentTypes.item("test:core_a"),

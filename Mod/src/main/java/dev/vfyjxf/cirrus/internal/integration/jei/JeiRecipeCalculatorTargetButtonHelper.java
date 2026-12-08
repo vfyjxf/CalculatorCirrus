@@ -1,8 +1,8 @@
 package dev.vfyjxf.cirrus.internal.integration.jei;
 
 import dev.vfyjxf.cirrus.api.content.ContentApi;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusContentBridge;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
@@ -73,13 +73,13 @@ public final class JeiRecipeCalculatorTargetButtonHelper {
     private static <I> @Nullable TargetDemand toTargetDemand(ITypedIngredient<I> typed) {
         I raw = typed.getIngredient();
         if (raw instanceof ItemStack itemStack && !itemStack.isEmpty()) {
-            Optional<ComponentStackKey> key = ComponentStackKey.fromItemStack(itemStack);
+            Optional<StackKey> key = StackKey.fromItemStack(itemStack);
             if (key.isPresent()) {
                 return new TargetDemand(key.get(), Math.max(1L, itemStack.getCount()));
             }
         }
         if (raw instanceof FluidStack fluidStack && !fluidStack.isEmpty()) {
-            Optional<ComponentStackKey> key = ComponentStackKey.fromFluidStack(fluidStack);
+            Optional<StackKey> key = StackKey.fromFluidStack(fluidStack);
             if (key.isPresent()) {
                 return new TargetDemand(key.get(), Math.max(1L, fluidStack.getAmount()));
             }
@@ -91,7 +91,7 @@ public final class JeiRecipeCalculatorTargetButtonHelper {
                 ContentStack<?, I> stack = ContentStack
                         .fromStack(stackType, raw, amount > 0L ? amount : stackType.quantity());
                 if (stack.notEmpty()) {
-                    Optional<ComponentStackKey> key = CirrusContentBridge.toConcreteKey(stack);
+                    Optional<StackKey> key = CirrusContentBridge.toConcreteKey(stack);
                     if (key.isPresent()) {
                         return new TargetDemand(key.get(), Math.max(1L, stack.amount()));
                     }

@@ -1,12 +1,12 @@
 package dev.vfyjxf.cirrus.api.planning.human;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 
 import java.util.List;
 import java.util.Objects;
 
 public record ConflictDiagnosis(
-    ComponentStackKey blockedResource,
+    StackKey blockedResource,
     List<String> minimalConflictRuleIds,
     String suggestedResolutionKey
 ) {

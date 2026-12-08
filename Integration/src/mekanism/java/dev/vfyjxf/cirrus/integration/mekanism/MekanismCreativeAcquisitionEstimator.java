@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.integration.mekanism;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionEstimate;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningContext;
@@ -25,7 +25,7 @@ final class MekanismCreativeAcquisitionEstimator implements AcquisitionEstimator
     private static final double creativeScarcityPerUnit = 100_000.0;
     private static final long creativeGuaranteedCap = Long.MAX_VALUE / 4L;
 
-    private volatile @Nullable Set<ComponentStackKey> creativeBaseKeys;
+    private volatile @Nullable Set<StackKey> creativeBaseKeys;
 
     @Override
     public String estimatorId() {
@@ -39,11 +39,11 @@ final class MekanismCreativeAcquisitionEstimator implements AcquisitionEstimator
 
     @Override
     public Optional<AcquisitionEstimate> estimate(
-        ComponentStackKey resource,
+        StackKey resource,
         long quantity,
         PlanningContext context
     ) {
-        if (!creativeBaseKeys().contains(resource.withoutComponents())) {
+        if (!creativeBaseKeys().contains(resource.toIdentity())) {
             return Optional.empty();
         }
         long q = Math.max(1L, quantity);
@@ -66,16 +66,16 @@ final class MekanismCreativeAcquisitionEstimator implements AcquisitionEstimator
         );
     }
 
-    private Set<ComponentStackKey> creativeBaseKeys() {
-        Set<ComponentStackKey> cached = creativeBaseKeys;
+    private Set<StackKey> creativeBaseKeys() {
+        Set<StackKey> cached = creativeBaseKeys;
         if (cached != null) {
             return cached;
         }
-        Set<ComponentStackKey> built = Set.of(
-            ComponentStackKey.ofItem(MekanismBlocks.CREATIVE_BIN.asItem()),
-            ComponentStackKey.ofItem(MekanismBlocks.CREATIVE_FLUID_TANK.asItem()),
-            ComponentStackKey.ofItem(MekanismBlocks.CREATIVE_ENERGY_CUBE.asItem()),
-            ComponentStackKey.ofItem(MekanismBlocks.CREATIVE_CHEMICAL_TANK.asItem())
+        Set<StackKey> built = Set.of(
+            StackKey.ofItem(MekanismBlocks.CREATIVE_BIN.asItem()),
+            StackKey.ofItem(MekanismBlocks.CREATIVE_FLUID_TANK.asItem()),
+            StackKey.ofItem(MekanismBlocks.CREATIVE_ENERGY_CUBE.asItem()),
+            StackKey.ofItem(MekanismBlocks.CREATIVE_CHEMICAL_TANK.asItem())
         );
         creativeBaseKeys = built;
         return built;

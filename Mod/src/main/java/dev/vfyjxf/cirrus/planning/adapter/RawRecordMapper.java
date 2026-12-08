@@ -4,7 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.RawIngredientSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawOutputSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawRecipeRecord;
@@ -58,12 +58,12 @@ public final class RawRecordMapper {
     }
 
     public static final class CandidatePool {
-        private final Map<String, ComponentStackKey> bareItems = new HashMap<>(4096);
-        private final Map<String, ComponentStackKey> bareFluids = new HashMap<>(512);
-        private final Map<List<ComponentStackKey>, List<ComponentStackKey>> internedLists = new HashMap<>(2048);
+        private final Map<String, StackKey> bareItems = new HashMap<>(4096);
+        private final Map<String, StackKey> bareFluids = new HashMap<>(512);
+        private final Map<List<StackKey>, List<StackKey>> internedLists = new HashMap<>(2048);
         private final Map<Set<String>, Set<String>> internedIdSets = new HashMap<>(2048);
 
-        public ComponentStackKey internBare(Namespace contentTypeId, String resourceId) {
+        public StackKey internBare(Namespace contentTypeId, String resourceId) {
             if (OfflineContentTypes.itemContentType.equals(contentTypeId)) {
                 return bareItems.computeIfAbsent(resourceId, OfflineContentTypes::item);
             }
@@ -73,15 +73,15 @@ public final class RawRecordMapper {
             return OfflineContentTypes.bare(contentTypeId, resourceId);
         }
 
-        public List<ComponentStackKey> internList(List<ComponentStackKey> candidates) {
+        public List<StackKey> internList(List<StackKey> candidates) {
             if (candidates.size() == 1) {
                 return List.of(candidates.get(0));
             }
-            List<ComponentStackKey> existing = internedLists.get(candidates);
+            List<StackKey> existing = internedLists.get(candidates);
             if (existing != null) {
                 return existing;
             }
-            List<ComponentStackKey> frozen = List.copyOf(candidates);
+            List<StackKey> frozen = List.copyOf(candidates);
             internedLists.put(frozen, frozen);
             return frozen;
         }
@@ -201,11 +201,11 @@ public final class RawRecordMapper {
                         return MappingResult.dropped(DropReason.invalidStack);
                     }
                     SlotMatchMode mode = modeOpt.get();
-                    Optional<ComponentStackKey> keyOpt = mapStackObject(stackObj, mode);
+                    Optional<StackKey> keyOpt = mapStackObject(stackObj, mode);
                     if (keyOpt.isEmpty()) {
                         return MappingResult.dropped(DropReason.invalidStack);
                     }
-                    ComponentStackKey key = keyOpt.get();
+                    StackKey key = keyOpt.get();
                     inputs.add(new RawIngredientSlot(Optional.empty(), List.of(key), amount, mode));
                     if (catalyst) {
                         if (catalystReturnOutputs == null) {
@@ -226,7 +226,7 @@ public final class RawRecordMapper {
                     }
                     Namespace contentTypeId = tagRegistry.resolveTagContentType(tagId, amount);
                     TagKey<?> tagKey = OfflineContentTypes.tagFor(contentTypeId, tagId);
-                    LinkedHashSet<ComponentStackKey> unique = new LinkedHashSet<>(valuesArr.size());
+                    LinkedHashSet<StackKey> unique = new LinkedHashSet<>(valuesArr.size());
                     LinkedHashSet<String> idStrings = new LinkedHashSet<>(valuesArr.size());
                     for (int j = 0; j < valuesArr.size(); j++) {
                         JsonElement ve = valuesArr.get(j);
@@ -241,7 +241,7 @@ public final class RawRecordMapper {
                     if (unique.isEmpty()) {
                         return MappingResult.dropped(DropReason.emptySlotCandidates);
                     }
-                    List<ComponentStackKey> candidates = pool.internList(new ArrayList<>(unique));
+                    List<StackKey> candidates = pool.internList(new ArrayList<>(unique));
                     if (catalyst) {
                         if (candidates.size() == 1) {
                             inputs.add(
@@ -271,14 +271,14 @@ public final class RawRecordMapper {
                     if (stacksArr == null || stacksArr.isEmpty()) {
                         return MappingResult.dropped(DropReason.emptySlotCandidates);
                     }
-                    LinkedHashSet<ComponentStackKey> unique = new LinkedHashSet<>(stacksArr.size());
+                    LinkedHashSet<StackKey> unique = new LinkedHashSet<>(stacksArr.size());
                     LinkedHashSet<String> idStrings = new LinkedHashSet<>(stacksArr.size());
                     for (int j = 0; j < stacksArr.size(); j++) {
                         JsonElement se = stacksArr.get(j);
                         if (!se.isJsonObject()) {
                             return MappingResult.dropped(DropReason.invalidStack);
                         }
-                        Optional<ComponentStackKey> key = mapConcreteStackObject(se.getAsJsonObject());
+                        Optional<StackKey> key = mapConcreteStackObject(se.getAsJsonObject());
                         if (key.isEmpty()) {
                             return MappingResult.dropped(DropReason.invalidStack);
                         }
@@ -288,7 +288,7 @@ public final class RawRecordMapper {
                     if (unique.isEmpty()) {
                         return MappingResult.dropped(DropReason.emptySlotCandidates);
                     }
-                    List<ComponentStackKey> candidates = pool.internList(new ArrayList<>(unique));
+                    List<StackKey> candidates = pool.internList(new ArrayList<>(unique));
                     SlotMatchMode mode = OfflineContentTypes.listSlotMatchMode(candidates);
                     if (catalyst) {
                         if (candidates.size() == 1) {
@@ -347,7 +347,7 @@ public final class RawRecordMapper {
                     if (stackObj == null) {
                         return MappingResult.dropped(DropReason.invalidStack);
                     }
-                    Optional<ComponentStackKey> key = mapConcreteStackObject(stackObj);
+                    Optional<StackKey> key = mapConcreteStackObject(stackObj);
                     if (key.isEmpty()) {
                         return MappingResult.dropped(DropReason.invalidStack);
                     }
@@ -366,7 +366,7 @@ public final class RawRecordMapper {
                         return MappingResult.dropped(DropReason.emptySlotCandidates);
                     }
                     Namespace contentTypeId = tagRegistry.resolveTagContentType(tagId, amount);
-                    LinkedHashSet<ComponentStackKey> unique = new LinkedHashSet<>(valuesArr.size());
+                    LinkedHashSet<StackKey> unique = new LinkedHashSet<>(valuesArr.size());
                     for (int j = 0; j < valuesArr.size(); j++) {
                         JsonElement ve = valuesArr.get(j);
                         if (ve.isJsonPrimitive() && ve.getAsJsonPrimitive().isString()) {
@@ -382,7 +382,7 @@ public final class RawRecordMapper {
                     if (unique.size() > 1) {
                         return MappingResult.dropped(DropReason.tagOutputMulti);
                     }
-                    ComponentStackKey only = unique.iterator().next();
+                    StackKey only = unique.iterator().next();
                     if (!neverProduced) {
                         outputs.add(new RawOutputSlot(only, amount));
                     }
@@ -396,13 +396,13 @@ public final class RawRecordMapper {
                     if (stacksArr == null || stacksArr.isEmpty()) {
                         return MappingResult.dropped(DropReason.emptySlotCandidates);
                     }
-                    LinkedHashSet<ComponentStackKey> unique = new LinkedHashSet<>(stacksArr.size());
+                    LinkedHashSet<StackKey> unique = new LinkedHashSet<>(stacksArr.size());
                     for (int j = 0; j < stacksArr.size(); j++) {
                         JsonElement se = stacksArr.get(j);
                         if (!se.isJsonObject()) {
                             return MappingResult.dropped(DropReason.invalidStack);
                         }
-                        Optional<ComponentStackKey> key = mapConcreteStackObject(se.getAsJsonObject());
+                        Optional<StackKey> key = mapConcreteStackObject(se.getAsJsonObject());
                         if (key.isEmpty()) {
                             return MappingResult.dropped(DropReason.invalidStack);
                         }
@@ -414,7 +414,7 @@ public final class RawRecordMapper {
                     if (unique.size() > 1) {
                         return MappingResult.dropped(DropReason.multiStackOutput);
                     }
-                    ComponentStackKey only = unique.iterator().next();
+                    StackKey only = unique.iterator().next();
                     if (!neverProduced) {
                         outputs.add(new RawOutputSlot(only, amount));
                     }
@@ -445,7 +445,7 @@ public final class RawRecordMapper {
         return MappingResult.kept(record);
     }
 
-    private Optional<ComponentStackKey> mapStackObject(JsonObject stackObj, SlotMatchMode mode) {
+    private Optional<StackKey> mapStackObject(JsonObject stackObj, SlotMatchMode mode) {
         Namespace contentTypeId = OfflineContentTypes.normalizeContentTypeId(stringOrEmpty(stackObj, "type"));
         if (contentTypeId == null) {
             return Optional.empty();
@@ -455,16 +455,16 @@ public final class RawRecordMapper {
             return Optional.empty();
         }
         JsonElement components = stackObj.get("components");
-        if (mode == SlotMatchMode.identity
-                || components == null
+        if (components == null
                 || components.isJsonNull()
                 || (components.isJsonObject() && components.getAsJsonObject().isEmpty())) {
             return Optional.of(pool.internBare(contentTypeId, resourceId));
         }
-        return Optional.of(OfflineContentTypes.withComponents(contentTypeId, resourceId, components));
+        StackKey key = OfflineContentTypes.withComponents(contentTypeId, resourceId, components);
+        return Optional.of(mode == SlotMatchMode.identity ? key.toIdentity() : key);
     }
 
-    private Optional<ComponentStackKey> mapConcreteStackObject(JsonObject stackObj) {
+    private Optional<StackKey> mapConcreteStackObject(JsonObject stackObj) {
         return mapStackObject(stackObj, SlotMatchMode.identityAndComponent);
     }
 

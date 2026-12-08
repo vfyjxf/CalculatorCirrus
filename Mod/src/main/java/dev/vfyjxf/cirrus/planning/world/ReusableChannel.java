@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.world;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
@@ -50,11 +50,11 @@ public sealed interface ReusableChannel
         }
     }
 
-    record CatalystChannelKey(Optional<TagKey<?>> tag, List<ComponentStackKey> candidates) implements ChannelKey {
+    record CatalystChannelKey(Optional<TagKey<?>> tag, List<StackKey> candidates) implements ChannelKey {
         public CatalystChannelKey {
             Objects.requireNonNull(tag, "tag");
             Objects.requireNonNull(candidates, "candidates");
-            List<ComponentStackKey> sorted = new ArrayList<>(candidates);
+            List<StackKey> sorted = new ArrayList<>(candidates);
             Collections.sort(sorted);
             candidates = List.copyOf(sorted);
         }
@@ -85,7 +85,7 @@ public sealed interface ReusableChannel
         }
     }
 
-    record ContainerChannelKey(ComponentStackKey container) implements ChannelKey {
+    record ContainerChannelKey(StackKey container) implements ChannelKey {
         public ContainerChannelKey {
             Objects.requireNonNull(container, "container");
         }
@@ -103,7 +103,7 @@ public sealed interface ReusableChannel
         }
     }
 
-    record SeedChannelKey(ComponentStackKey seed) implements ChannelKey {
+    record SeedChannelKey(StackKey seed) implements ChannelKey {
         public SeedChannelKey {
             Objects.requireNonNull(seed, "seed");
         }
@@ -172,7 +172,7 @@ public sealed interface ReusableChannel
 
     ChannelDemandSpec demandSpec();
 
-    List<ComponentStackKey> candidateItems();
+    List<StackKey> candidateItems();
 
     default long requiredCount(PlanningMode mode) {
         return demandSpec().requiredCount(mode);
@@ -200,8 +200,8 @@ public sealed interface ReusableChannel
         }
 
         @Override
-        public List<ComponentStackKey> candidateItems() {
-            List<ComponentStackKey> items = new ArrayList<>(compatibleMachines.size());
+        public List<StackKey> candidateItems() {
+            List<StackKey> items = new ArrayList<>(compatibleMachines.size());
             for (MachineEntry entry : compatibleMachines) {
                 entry.contentKey().ifPresent(items::add);
             }
@@ -211,7 +211,7 @@ public sealed interface ReusableChannel
 
     record CatalystChannel(
         Optional<TagKey<?>> tag,
-        List<ComponentStackKey> candidates,
+        List<StackKey> candidates,
         int durabilityCostPerBatch,
         int maxDurability,
         ChannelDemandSpec demandSpec,
@@ -219,7 +219,7 @@ public sealed interface ReusableChannel
     ) implements ReusableChannel {
         public CatalystChannel(
             Optional<TagKey<?>> tag,
-            List<ComponentStackKey> candidates,
+            List<StackKey> candidates,
             int durabilityCostPerBatch,
             int maxDurability,
             ChannelDemandSpec demandSpec
@@ -244,9 +244,9 @@ public sealed interface ReusableChannel
             maxDurability = Math.max(0, maxDurability);
         }
 
-        private static SlotMatchMode inferMatchMode(List<ComponentStackKey> candidates) {
-            for (ComponentStackKey c : candidates) {
-                if (c.hasComponents()) {
+        private static SlotMatchMode inferMatchMode(List<StackKey> candidates) {
+            for (StackKey c : candidates) {
+                if (c.hasExtraComponents()) {
                     return SlotMatchMode.identityAndComponent;
                 }
             }
@@ -259,7 +259,7 @@ public sealed interface ReusableChannel
         }
 
         @Override
-        public List<ComponentStackKey> candidateItems() {
+        public List<StackKey> candidateItems() {
             return candidates;
         }
 
@@ -286,15 +286,15 @@ public sealed interface ReusableChannel
     }
 
     record ContainerChannel(
-        ComponentStackKey container,
+        StackKey container,
         ChannelDemandSpec demandSpec,
         SlotMatchMode matchMode
     ) implements ReusableChannel {
-        public ContainerChannel(ComponentStackKey container, ChannelDemandSpec demandSpec) {
+        public ContainerChannel(StackKey container, ChannelDemandSpec demandSpec) {
             this(
                 container,
                 demandSpec,
-                container.hasComponents() ? SlotMatchMode.identityAndComponent : SlotMatchMode.identity
+                container.hasExtraComponents() ? SlotMatchMode.identityAndComponent : SlotMatchMode.identity
             );
         }
 
@@ -310,13 +310,13 @@ public sealed interface ReusableChannel
         }
 
         @Override
-        public List<ComponentStackKey> candidateItems() {
+        public List<StackKey> candidateItems() {
             return List.of(container);
         }
     }
 
     record SeedChannel(
-        ComponentStackKey seed,
+        StackKey seed,
         long minSeedCount,
         ChannelDemandSpec demandSpec
     ) implements ReusableChannel {
@@ -334,7 +334,7 @@ public sealed interface ReusableChannel
         }
 
         @Override
-        public List<ComponentStackKey> candidateItems() {
+        public List<StackKey> candidateItems() {
             return List.of(seed);
         }
     }

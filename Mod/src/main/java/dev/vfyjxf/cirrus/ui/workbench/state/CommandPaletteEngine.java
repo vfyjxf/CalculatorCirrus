@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.ui.workbench.state;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.human.ApplyRulesFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.DecisionPrompt;
@@ -177,8 +177,8 @@ public final class CommandPaletteEngine {
         return finalizeItems(items, limit);
     }
 
-    public static List<ComponentStackKey> fullCatalog(@Nullable CompiledRecipeGraph graph) {
-        LinkedHashSet<ComponentStackKey> catalog = new LinkedHashSet<>();
+    public static List<StackKey> fullCatalog(@Nullable CompiledRecipeGraph graph) {
+        LinkedHashSet<StackKey> catalog = new LinkedHashSet<>();
         if (graph != null) {
             catalog.addAll(graph.allProducibleResources());
         }
@@ -194,14 +194,14 @@ public final class CommandPaletteEngine {
         if (limit <= 0) {
             return List.of();
         }
-        List<ComponentStackKey> catalog = fullCatalog(graph);
+        List<StackKey> catalog = fullCatalog(graph);
         if (catalog.isEmpty()) {
             return List.of();
         }
-        Set<ComponentStackKey> producible = graph == null ? Set.of() : graph.allProducibleResources();
+        Set<StackKey> producible = graph == null ? Set.of() : graph.allProducibleResources();
         String raw = rawInput == null ? "" : rawInput.trim();
         if (raw.isEmpty()) {
-            List<ComponentStackKey> all = new ArrayList<>(catalog);
+            List<StackKey> all = new ArrayList<>(catalog);
             all.sort((left, right) -> {
                 boolean leftInGraph = producible.contains(left);
                 boolean rightInGraph = producible.contains(right);
@@ -231,7 +231,7 @@ public final class CommandPaletteEngine {
         boolean modOnly = query.startsWith("@");
         String modNeedle = modOnly ? query.substring(1).trim() : "";
         List<PaletteItem> items = new ArrayList<>();
-        for (ComponentStackKey resource : catalog) {
+        for (StackKey resource : catalog) {
             int score;
             if (modOnly) {
                 String ns = namespaceOf(resource);
@@ -397,7 +397,7 @@ public final class CommandPaletteEngine {
 
     private static List<PaletteItem> resourceItems(CompiledRecipeGraph graph, String query) {
         List<PaletteItem> items = new ArrayList<>();
-        for (ComponentStackKey resource : graph.allProducibleResources()) {
+        for (StackKey resource : graph.allProducibleResources()) {
             int score = matchResource(query, resource);
             if (score < 0) {
                 continue;
@@ -407,7 +407,7 @@ public final class CommandPaletteEngine {
         return items;
     }
 
-    private static int matchResource(String query, ComponentStackKey resource) {
+    private static int matchResource(String query, StackKey resource) {
         String id = resource.displayId();
         int best = match(query, id);
         int colon = id.indexOf(':');
@@ -442,7 +442,7 @@ public final class CommandPaletteEngine {
         return -1;
     }
 
-    private static String localizedResourceName(ComponentStackKey resource) {
+    private static String localizedResourceName(StackKey resource) {
         try {
             ContentStack<?, ?> stack = CoPilotPaint.stackOf(resource, 1L);
             if (stack == null || stack.isEmpty()) {
@@ -467,9 +467,9 @@ public final class CommandPaletteEngine {
         if (graph == null) {
             return items;
         }
-        List<ComponentStackKey> exact = new ArrayList<>();
-        List<ComponentStackKey> prefixed = new ArrayList<>();
-        for (ComponentStackKey resource : graph.allProducibleResources()) {
+        List<StackKey> exact = new ArrayList<>();
+        List<StackKey> prefixed = new ArrayList<>();
+        for (StackKey resource : graph.allProducibleResources()) {
             String candidate = namespaceOf(resource);
             if (candidate.equals(namespace)) {
                 exact.add(resource);
@@ -477,7 +477,7 @@ public final class CommandPaletteEngine {
                 prefixed.add(resource);
             }
         }
-        for (ComponentStackKey resource : exact.isEmpty() ? prefixed : exact) {
+        for (StackKey resource : exact.isEmpty() ? prefixed : exact) {
             items.add(targetItem(resource, resourceBase, categoryResource));
         }
         return items;
@@ -553,7 +553,7 @@ public final class CommandPaletteEngine {
     }
 
     private static @Nullable PaletteItem ownMachineItem(String argument, @Nullable CompiledRecipeGraph graph) {
-        ComponentStackKey key = resolveResource(argument, graph);
+        StackKey key = resolveResource(argument, graph);
         if (key == null) {
             return null;
         }
@@ -572,7 +572,7 @@ public final class CommandPaletteEngine {
     }
 
     private static @Nullable PaletteItem freeResourceItem(String argument, @Nullable CompiledRecipeGraph graph) {
-        ComponentStackKey resource = resolveResource(argument, graph);
+        StackKey resource = resolveResource(argument, graph);
         if (resource == null) {
             return null;
         }
@@ -595,7 +595,7 @@ public final class CommandPaletteEngine {
         );
     }
 
-    private static PaletteItem targetItem(ComponentStackKey resource, int score, String categoryKey) {
+    private static PaletteItem targetItem(StackKey resource, int score, String categoryKey) {
         return new PaletteItem(
             resourceItemPrefix + resource.canonicalKey(),
             categoryKey,
@@ -677,7 +677,7 @@ public final class CommandPaletteEngine {
         return text.toString();
     }
 
-    private static @Nullable ComponentStackKey stepIconResource(PlanStep step) {
+    private static @Nullable StackKey stepIconResource(PlanStep step) {
         return switch (step) {
             case AcquireStep acquire -> acquire.resource();
             case LinePullStep pull -> pull.resource();
@@ -689,7 +689,7 @@ public final class CommandPaletteEngine {
         };
     }
 
-    private static @Nullable ComponentStackKey resolveResource(String token, @Nullable CompiledRecipeGraph graph) {
+    private static @Nullable StackKey resolveResource(String token, @Nullable CompiledRecipeGraph graph) {
         String raw = token.trim();
         if (raw.isEmpty()) {
             return null;
@@ -697,8 +697,8 @@ public final class CommandPaletteEngine {
         if (graph != null) {
             String lowerRaw = lower(raw);
             String suffix = raw.indexOf(':') >= 0 ? null : (":" + lowerRaw);
-            ComponentStackKey best = null;
-            for (ComponentStackKey resource : graph.allProducibleResources()) {
+            StackKey best = null;
+            for (StackKey resource : graph.allProducibleResources()) {
                 String disp = lower(resource.displayId());
                 if (disp.equals(lowerRaw) || (suffix != null && disp.endsWith(suffix))) {
                     if (best == null || resource.compareTo(best) < 0) {
@@ -716,12 +716,12 @@ public final class CommandPaletteEngine {
         }
         var item = BuiltInRegistries.ITEM.getOptional(loc);
         if (item.isPresent()) {
-            return ComponentStackKey.ofItem(item.get());
+            return StackKey.ofItem(item.get());
         }
-        return BuiltInRegistries.FLUID.getOptional(loc).map(ComponentStackKey::ofFluid).orElse(null);
+        return BuiltInRegistries.FLUID.getOptional(loc).map(StackKey::ofFluid).orElse(null);
     }
 
-    private static String namespaceOf(ComponentStackKey resource) {
+    private static String namespaceOf(StackKey resource) {
         ResourceLocation loc = resource.location();
         if (loc != null) {
             return lower(loc.getNamespace());

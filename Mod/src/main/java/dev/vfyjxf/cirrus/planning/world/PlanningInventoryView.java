@@ -1,8 +1,8 @@
 package dev.vfyjxf.cirrus.planning.world;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.ContentVariant;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.InventoryTier;
 import dev.vfyjxf.cirrus.api.planning.model.StockLedger;
@@ -28,12 +28,15 @@ public final class PlanningInventoryView {
 
     public static final PlanningInventoryView empty = new PlanningInventoryView(Map.of(), Map.of());
 
-    private final Map<ComponentStackKey, Long> exactStock;
-    private final Map<ComponentStackKey, Long> bareStock;
+    private final Map<StackKey, Long> exactStock;
+    private final Map<StackKey, Long> identityStock;
 
-    private PlanningInventoryView(Map<ComponentStackKey, Long> exactStock, Map<ComponentStackKey, Long> bareStock) {
+    private PlanningInventoryView(
+        Map<StackKey, Long> exactStock,
+        Map<StackKey, Long> identityStock
+    ) {
         this.exactStock = Collections.unmodifiableMap(exactStock);
-        this.bareStock = Collections.unmodifiableMap(bareStock);
+        this.identityStock = Collections.unmodifiableMap(identityStock);
     }
 
     public static PlanningInventoryView captureFromStorageApi(@Nullable Player player) {
@@ -54,7 +57,7 @@ public final class PlanningInventoryView {
                 }
                 for (ContentVariant variant : source.contents()) {
                     if (variant instanceof ContentStack<?, ?> cs && !cs.isEmpty() && cs.amount() > 0L) {
-                        builder.add(ComponentStackKey.ofNormalized(cs), cs.amount());
+                        builder.add(StackKey.of(cs), cs.amount());
                     }
                 }
             } catch (RuntimeException | LinkageError ignored) {}
@@ -74,7 +77,7 @@ public final class PlanningInventoryView {
                 continue;
             }
             StockLedger resLedger = snapshot.reservedByTier().get(tier);
-            for (Map.Entry<ComponentStackKey, Long> e : availLedger.entries().entrySet()) {
+            for (Map.Entry<StackKey, Long> e : availLedger.entries().entrySet()) {
                 long reserved = resLedger != null ? resLedger.amountOf(e.getKey()) : 0L;
                 long net = e.getValue() - reserved;
                 if (net > 0L) {
@@ -93,54 +96,54 @@ public final class PlanningInventoryView {
         return exactStock.isEmpty();
     }
 
-    public long exactAmount(ComponentStackKey key) {
+    public long exactAmount(StackKey key) {
         Objects.requireNonNull(key, "key");
         return exactStock.getOrDefault(key, 0L);
     }
 
     /**
-     * Component-stripped stock query for identity-only matching and machine ownership fallback
-     * (e.g. matching a bare {@code create:encased_fan} requirement against a component-bearing copy).
+     * Identity-level stock query preserving {@code VariantType} identity while merging non-identity
+     * instance components (e.g. matching a bare {@code create:encased_fan} or a Healing Potion
+     * requirement against a renamed copy without confusing distinct variants).
      */
-    public long bareAmount(ComponentStackKey key) {
+    public long identityAmount(StackKey key) {
         Objects.requireNonNull(key, "key");
-        ComponentStackKey bare = key.hasComponents() ? key.withoutComponents() : key;
-        return bareStock.getOrDefault(bare, 0L);
+        StackKey identity = key.toIdentity();
+        return identityStock.getOrDefault(identity, 0L);
     }
 
-    public boolean hasExact(ComponentStackKey key, long minAmount) {
+    public boolean hasExact(StackKey key, long minAmount) {
         return exactAmount(key) >= minAmount;
     }
 
-    public boolean hasExactOrBare(ComponentStackKey key, long minAmount) {
+    public boolean hasExactOrIdentity(StackKey key, long minAmount) {
         if (exactAmount(key) >= minAmount) {
             return true;
         }
-        return !key.hasComponents() && bareAmount(key) >= minAmount;
+        return !key.hasExtraComponents() && identityAmount(key) >= minAmount;
     }
 
-    public Set<ComponentStackKey> stockedResources() {
+    public Set<StackKey> stockedResources() {
         return exactStock.keySet();
     }
 
-    public Map<ComponentStackKey, Long> exactEntries() {
+    public Map<StackKey, Long> exactEntries() {
         return exactStock;
     }
 
     public static final class Builder {
-        private final Map<ComponentStackKey, Long> exact = new LinkedHashMap<>();
-        private final Map<ComponentStackKey, Long> bare = new LinkedHashMap<>();
+        private final Map<StackKey, Long> exact = new LinkedHashMap<>();
+        private final Map<StackKey, Long> identity = new LinkedHashMap<>();
 
         private Builder() {}
 
-        public Builder add(ComponentStackKey key, long amount) {
+        public Builder add(StackKey key, long amount) {
             Objects.requireNonNull(key, "key");
             if (amount <= 0L) {
                 return this;
             }
             exact.merge(key, amount, SafeMath::addSaturating);
-            ComponentStackKey bareKey = key.hasComponents() ? key.withoutComponents() : key;
-            bare.merge(bareKey, amount, SafeMath::addSaturating);
+            identity.merge(key.toIdentity(), amount, SafeMath::addSaturating);
             return this;
         }
 
@@ -148,7 +151,7 @@ public final class PlanningInventoryView {
             if (exact.isEmpty()) {
                 return empty;
             }
-            return new PlanningInventoryView(new LinkedHashMap<>(exact), new LinkedHashMap<>(bare));
+            return new PlanningInventoryView(new LinkedHashMap<>(exact), new LinkedHashMap<>(identity));
         }
     }
 }

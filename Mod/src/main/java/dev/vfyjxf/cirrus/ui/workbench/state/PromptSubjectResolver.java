@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.state;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledCycleMacro;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
@@ -10,6 +10,7 @@ import dev.vfyjxf.cirrus.api.planning.human.DecisionPrompt;
 import dev.vfyjxf.cirrus.api.planning.human.DeclareOwnedMachineFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceRule;
 import dev.vfyjxf.cirrus.api.planning.human.MachineRule;
+import dev.vfyjxf.cirrus.api.planning.human.ModNamespaceRule;
 import dev.vfyjxf.cirrus.api.planning.human.RecipeRule;
 import dev.vfyjxf.cirrus.api.planning.human.ResourceRule;
 import dev.vfyjxf.cirrus.api.planning.human.RouteForkDescriptor;
@@ -76,12 +77,16 @@ public final class PromptSubjectResolver {
     }
 
     private static String canonicalDisplaySubjectKey(ResolvedPrompt item, CompiledRecipeGraph graph) {
+        String pid = item.raw().promptId();
+        if (pid.startsWith("cluster_") || pid.startsWith("domain:") || pid.startsWith("fork:")) {
+            return pid;
+        }
         if (item.primaryResource() != null) {
-            return "res:" + item.primaryResource().withoutComponents().canonicalKey();
+            return "res:" + item.primaryResource().toIdentity().canonicalKey();
         }
         if (item.primaryMachine() != null) {
             return "res:" + item.primaryMachine().contentKey()
-                    .map(k -> k.withoutComponents().canonicalKey())
+                    .map(k -> k.toIdentity().canonicalKey())
                     .orElseGet(item.primaryMachine()::canonicalKey);
         }
         if (item.tag() != null) {
@@ -90,7 +95,7 @@ public final class PromptSubjectResolver {
         if (item.recipeKey() != null) {
             Optional<CompiledRecipe> rec = graph.recipeByKey(item.recipeKey());
             if (rec.isPresent() && !rec.get().outputs().isEmpty()) {
-                return "res:" + rec.get().outputs().get(0).resource().withoutComponents().canonicalKey();
+                return "res:" + rec.get().outputs().get(0).resource().toIdentity().canonicalKey();
             }
             return "rec:" + item.recipeKey().shortString();
         }
@@ -120,7 +125,7 @@ public final class PromptSubjectResolver {
         @Nullable ProductionPlan plan,
         CompiledRecipeGraph graph
     ) {
-        ComponentStackKey primaryRes = fork.divergenceResource();
+        StackKey primaryRes = fork.divergenceResource();
         CompiledRecipeKey primaryRecipe = fork.options().isEmpty() ? null : fork.options().get(0).divergenceRecipe();
         Namespace primarySystem = fork.options().isEmpty() ? null : fork.options().get(0).systemId();
         MachineEntry singleMachine = null;
@@ -146,7 +151,7 @@ public final class PromptSubjectResolver {
         CompiledRecipeGraph graph
     ) {
         CompiledRecipeKey recipeKey = recipeFromRules(prompt);
-        ComponentStackKey resource = resourceFromRules(prompt);
+        StackKey resource = resourceFromRules(prompt);
         if (resource == null && recipeKey != null) {
             Optional<CompiledRecipe> rec = graph.recipeByKey(recipeKey);
             if (rec.isPresent() && !rec.get().outputs().isEmpty()) {
@@ -154,16 +159,17 @@ public final class PromptSubjectResolver {
             }
         }
         Namespace sysId = recipeKey != null ? recipeKey.systemId() : systemFromRules(prompt);
-        Set<String> anchors = Set.of();
+        Set<String> anchors = new LinkedHashSet<>();
         if (plan != null) {
             if (recipeKey != null) {
-                anchors = anchoredByRecipe(plan, graph, recipeKey);
+                anchors.addAll(anchoredByRecipe(plan, graph, recipeKey));
             }
-            if (anchors.isEmpty() && resource != null) {
-                anchors = anchoredByResource(plan, resource);
+            if (resource != null) {
+                anchors.addAll(anchoredByResource(plan, resource));
             }
+            anchors.addAll(anchoredByAllOptionRules(prompt, plan));
         }
-        return new ResolvedPrompt(prompt, resource, null, null, recipeKey, sysId, anchors, resolveOptions(prompt, false));
+        return new ResolvedPrompt(prompt, resource, null, null, recipeKey, sysId, Set.copyOf(anchors), resolveOptions(prompt, false));
     }
 
     private static Set<String> anchoredByRouteFork(
@@ -172,9 +178,9 @@ public final class PromptSubjectResolver {
         RouteForkDescriptor fork
     ) {
         Set<String> anchors = new LinkedHashSet<>();
-        ComponentStackKey divRes = fork.divergenceResource();
+        StackKey divRes = fork.divergenceResource();
         Set<CompiledRecipeKey> forkRecipes = new LinkedHashSet<>();
-        Set<ComponentStackKey> facilityItems = new LinkedHashSet<>();
+        Set<StackKey> facilityItems = new LinkedHashSet<>();
         for (RouteOptionSummary opt : fork.options()) {
             forkRecipes.add(opt.divergenceRecipe());
             facilityItems.addAll(opt.unownedFacilityItems());
@@ -189,12 +195,12 @@ public final class PromptSubjectResolver {
                         || recipeProduces(graph, convert.conversionRecipeKey(), divRes)) {
                     anchors.add(step.stepId());
                 }
-            } else if (step instanceof AcquireStep acquire && acquire.resource().sameContent(divRes)) {
+            } else if (step instanceof AcquireStep acquire && acquire.resource().sameIdentity(divRes)) {
                 anchors.add(step.stepId());
-            } else if (step instanceof LinePullStep pull && pull.resource().sameContent(divRes)) {
+            } else if (step instanceof LinePullStep pull && pull.resource().sameIdentity(divRes)) {
                 anchors.add(step.stepId());
             } else if (step instanceof ProvisionMachineStep prov) {
-                Optional<ComponentStackKey> mKey = prov.machine().contentKey();
+                Optional<StackKey> mKey = prov.machine().contentKey();
                 if (mKey.isPresent() && facilityItems.contains(mKey.get())) {
                     anchors.add(step.stepId());
                 }
@@ -206,14 +212,14 @@ public final class PromptSubjectResolver {
     private static boolean recipeProduces(
         CompiledRecipeGraph graph,
         CompiledRecipeKey recipeKey,
-        ComponentStackKey resource
+        StackKey resource
     ) {
         Optional<CompiledRecipe> rec = graph.recipeByKey(recipeKey);
         if (rec.isEmpty()) {
             return false;
         }
         for (var out : rec.get().outputs()) {
-            if (out.resource().sameContent(resource)) {
+            if (out.resource().sameIdentity(resource)) {
                 return true;
             }
         }
@@ -226,8 +232,14 @@ public final class PromptSubjectResolver {
             String raw = suffix(prompt.promptId(), promptMachinePrefix);
             machine = parseMachineFallback(raw);
         }
-        Set<String> anchors = machine == null || plan == null ? Set.of() : anchoredByMachine(plan, machine);
-        return new ResolvedPrompt(prompt, null, machine, null, null, null, anchors, resolveOptions(prompt, false));
+        Set<String> anchors = new LinkedHashSet<>();
+        if (plan != null) {
+            if (machine != null) {
+                anchors.addAll(anchoredByMachine(plan, machine));
+            }
+            anchors.addAll(anchoredByAllOptionRules(prompt, plan));
+        }
+        return new ResolvedPrompt(prompt, null, machine, null, null, null, Set.copyOf(anchors), resolveOptions(prompt, false));
     }
 
     private static ResolvedPrompt resolveTagChoice(
@@ -247,15 +259,21 @@ public final class PromptSubjectResolver {
     }
 
     private static ResolvedPrompt resolveResourcePrompt(DecisionPrompt prompt, @Nullable ProductionPlan plan) {
-        ComponentStackKey resource = resourceFromRules(prompt);
+        StackKey resource = resourceFromRules(prompt);
         if (resource == null) {
             String raw = suffix(prompt.promptId(), promptSupplyPrefix);
             if (raw == null || raw.isEmpty()) raw = suffix(prompt.promptId(), promptCatalystPrefix);
             if (raw == null || raw.isEmpty()) raw = suffix(prompt.promptId(), promptTripPrefix);
             resource = parseResourceFallback(raw);
         }
-        Set<String> anchors = resource == null || plan == null ? Set.of() : anchoredByResource(plan, resource);
-        return new ResolvedPrompt(prompt, resource, null, null, null, null, anchors, resolveOptions(prompt, false));
+        Set<String> anchors = new LinkedHashSet<>();
+        if (plan != null) {
+            if (resource != null) {
+                anchors.addAll(anchoredByResource(plan, resource));
+            }
+            anchors.addAll(anchoredByAllOptionRules(prompt, plan));
+        }
+        return new ResolvedPrompt(prompt, resource, null, null, null, null, Set.copyOf(anchors), resolveOptions(prompt, false));
     }
 
     private static ResolvedPrompt resolveRecipePrompt(
@@ -284,7 +302,7 @@ public final class PromptSubjectResolver {
     private static List<ResolvedPromptOption> resolveOptions(DecisionPrompt prompt, boolean tagChoice) {
         List<ResolvedPromptOption> options = new ArrayList<>(prompt.options().size());
         for (DecisionOption option : prompt.options()) {
-            ComponentStackKey variant = null;
+            StackKey variant = null;
             MachineEntry machine = null;
             for (GuidanceRule rule : option.compiledRules()) {
                 if (tagChoice && rule instanceof TagDefaultRule tagDefault) {
@@ -355,7 +373,47 @@ public final class PromptSubjectResolver {
         return anchors;
     }
 
-    private static Set<String> anchoredByResource(ProductionPlan plan, ComponentStackKey resource) {
+    private static Set<String> anchoredByAllOptionRules(DecisionPrompt prompt, ProductionPlan plan) {
+        Set<String> anchors = new LinkedHashSet<>();
+        Set<String> modNamespaces = new LinkedHashSet<>();
+        for (DecisionOption option : prompt.options()) {
+            for (GuidanceRule rule : option.compiledRules()) {
+                if (rule instanceof ResourceRule rr) {
+                    anchors.addAll(anchoredByResource(plan, rr.resource()));
+                } else if (rule instanceof MachineRule mr) {
+                    anchors.addAll(anchoredByMachine(plan, mr.machine()));
+                } else if (rule instanceof ModNamespaceRule mnr) {
+                    modNamespaces.add(mnr.modNamespace());
+                }
+            }
+        }
+        if (!modNamespaces.isEmpty()) {
+            for (PlanStep step : plan.steps()) {
+                if (step instanceof ProvisionMachineStep prov) {
+                    prov.machine().contentKey().ifPresent(k -> {
+                        String id = k.displayId();
+                        int colon = id.indexOf(':');
+                        String ns = colon > 0 ? id.substring(0, colon) : "minecraft";
+                        if (modNamespaces.contains(ns)) {
+                            anchors.add(step.stepId());
+                        }
+                    });
+                } else if (step instanceof CraftStep craft) {
+                    craft.chosenMachine().flatMap(MachineEntry::contentKey).ifPresent(k -> {
+                        String id = k.displayId();
+                        int colon = id.indexOf(':');
+                        String ns = colon > 0 ? id.substring(0, colon) : "minecraft";
+                        if (modNamespaces.contains(ns)) {
+                            anchors.add(step.stepId());
+                        }
+                    });
+                }
+            }
+        }
+        return anchors;
+    }
+
+    private static Set<String> anchoredByResource(ProductionPlan plan, StackKey resource) {
         Set<String> anchors = new LinkedHashSet<>();
         for (PlanStep step : plan.steps()) {
             if (step instanceof AcquireStep acquire && acquire.resource().equals(resource)) {
@@ -441,7 +499,7 @@ public final class PromptSubjectResolver {
         return null;
     }
 
-    private static @Nullable ComponentStackKey resourceFromRules(DecisionPrompt prompt) {
+    private static @Nullable StackKey resourceFromRules(DecisionPrompt prompt) {
         for (DecisionOption option : prompt.options()) {
             for (GuidanceRule rule : option.compiledRules()) {
                 if (rule instanceof ResourceRule resourceRule) {
@@ -479,11 +537,11 @@ public final class PromptSubjectResolver {
     }
 
     private static @Nullable MachineEntry parseMachineFallback(@Nullable String raw) {
-        ComponentStackKey key = parseResourceFallback(raw);
+        StackKey key = parseResourceFallback(raw);
         return key == null ? null : MachineEntry.fromKey(key);
     }
 
-    private static @Nullable ComponentStackKey parseResourceFallback(@Nullable String raw) {
+    private static @Nullable StackKey parseResourceFallback(@Nullable String raw) {
         if (raw == null || raw.isEmpty()) {
             return null;
         }
@@ -506,9 +564,9 @@ public final class PromptSubjectResolver {
             return null;
         }
         if ("minecraft:fluid".equals(contentTypeId)) {
-            return BuiltInRegistries.FLUID.getOptional(loc).map(ComponentStackKey::ofFluid).orElse(null);
+            return BuiltInRegistries.FLUID.getOptional(loc).map(StackKey::ofFluid).orElse(null);
         }
-        return BuiltInRegistries.ITEM.getOptional(loc).map(ComponentStackKey::ofItem).orElse(null);
+        return BuiltInRegistries.ITEM.getOptional(loc).map(StackKey::ofItem).orElse(null);
     }
 
     static @Nullable CompiledRecipeKey parseRecipeSuffix(@Nullable String raw) {

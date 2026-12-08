@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.copilot;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningBudget;
 import dev.vfyjxf.cirrus.api.planning.context.ProgressionState;
@@ -67,10 +67,10 @@ import java.util.TreeSet;
 
 final class CoPilotTestFixtures {
 
-    static final ComponentStackKey ironOre = OfflineContentTypes.item("minecraft:iron_ore");
-    static final ComponentStackKey ironIngot = OfflineContentTypes.item("minecraft:iron_ingot");
-    static final ComponentStackKey coal = OfflineContentTypes.item("minecraft:coal");
-    static final ComponentStackKey certus = OfflineContentTypes.item("ae2:certus_quartz_crystal");
+    static final StackKey ironOre = OfflineContentTypes.item("minecraft:iron_ore");
+    static final StackKey ironIngot = OfflineContentTypes.item("minecraft:iron_ingot");
+    static final StackKey coal = OfflineContentTypes.item("minecraft:coal");
+    static final StackKey certus = OfflineContentTypes.item("ae2:certus_quartz_crystal");
     static final Namespace smelting = Namespace.parse("minecraft:smelting");
     static final Namespace charging = Namespace.parse("ae2:charger");
     static final CompiledRecipeKey smeltIron = key(smelting, "minecraft:iron_ingot_from_smelting");
@@ -91,15 +91,15 @@ final class CoPilotTestFixtures {
         return new CostVector(human, passive, capital, scarcity, cognitive);
     }
 
-    static InputSlot input(int slotIndex, long amount, ComponentStackKey resource) {
+    static InputSlot input(int slotIndex, long amount, StackKey resource) {
         return new InputSlot(slotIndex, amount, Optional.empty(), List.of(resource), SlotMatchMode.identity);
     }
 
-    static SlotBinding binding(ComponentStackKey resource, ComponentStackKey... alternatives) {
+    static SlotBinding binding(StackKey resource, StackKey... alternatives) {
         return new SlotBinding(resource, List.of(alternatives));
     }
 
-    static AcquireStep acquire(String stepId, ComponentStackKey resource, long amount) {
+    static AcquireStep acquire(String stepId, StackKey resource, long amount) {
         return new AcquireStep(
             stepId,
             List.of(),
@@ -190,7 +190,7 @@ final class CoPilotTestFixtures {
 
     static ResolvedPrompt resolved(
         DecisionPrompt prompt,
-        @Nullable ComponentStackKey resource,
+        @Nullable StackKey resource,
         @Nullable MachineEntry machine,
         @Nullable TagKey<?> tag,
         @Nullable CompiledRecipeKey recipeKey,
@@ -199,7 +199,7 @@ final class CoPilotTestFixtures {
     ) {
         List<ResolvedPromptOption> options = new ArrayList<>();
         for (DecisionOption option : prompt.options()) {
-            ComponentStackKey variant = tag == null ? null : resource;
+            StackKey variant = tag == null ? null : resource;
             options.add(
                 new ResolvedPromptOption(
                     option,
@@ -397,7 +397,7 @@ final class CoPilotTestFixtures {
         final List<String> comparedPlans = new ArrayList<>();
         final List<Set<String>> selectedSteps = new ArrayList<>();
         final List<String> focusedSteps = new ArrayList<>();
-        final List<ComponentStackKey> alternativeRequests = new ArrayList<>();
+        final List<StackKey> alternativeRequests = new ArrayList<>();
         final List<LangEntry> toasts = new ArrayList<>();
         boolean reducedMotion;
 
@@ -456,7 +456,7 @@ final class CoPilotTestFixtures {
         }
 
         @Override
-        public void openAlternativesFor(ComponentStackKey resource) {
+        public void openAlternativesFor(StackKey resource) {
             alternativeRequests.add(resource);
         }
 
@@ -487,13 +487,13 @@ final class CoPilotTestFixtures {
     static final class FakeGraph implements CompiledRecipeGraph {
 
         private final Map<CompiledRecipeKey, CompiledRecipe> recipes = new TreeMap<>();
-        private final Set<ComponentStackKey> producible = new TreeSet<>();
+        private final Set<StackKey> producible = new TreeSet<>();
 
         void put(CompiledRecipe recipe) {
             recipes.put(recipe.key(), recipe);
         }
 
-        void producible(ComponentStackKey... resources) {
+        void producible(StackKey... resources) {
             producible.addAll(List.of(resources));
         }
 
@@ -508,7 +508,7 @@ final class CoPilotTestFixtures {
         }
 
         @Override
-        public List<CompiledRecipe> producersOf(ComponentStackKey output) {
+        public List<CompiledRecipe> producersOf(StackKey output) {
             List<CompiledRecipe> producers = new ArrayList<>();
             for (CompiledRecipe recipe : recipes.values()) {
                 for (OutputSlot slot : recipe.outputs()) {
@@ -522,7 +522,7 @@ final class CoPilotTestFixtures {
         }
 
         @Override
-        public List<CompiledRecipe> consumersOf(ComponentStackKey input) {
+        public List<CompiledRecipe> consumersOf(StackKey input) {
             List<CompiledRecipe> consumers = new ArrayList<>();
             for (CompiledRecipe recipe : recipes.values()) {
                 for (InputSlot slot : recipe.inputs()) {
@@ -536,7 +536,7 @@ final class CoPilotTestFixtures {
         }
 
         @Override
-        public List<CompiledCycleMacro> cycleMacrosProducing(ComponentStackKey output) {
+        public List<CompiledCycleMacro> cycleMacrosProducing(StackKey output) {
             return List.of();
         }
 
@@ -556,7 +556,7 @@ final class CoPilotTestFixtures {
         }
 
         @Override
-        public Set<ComponentStackKey> allProducibleResources() {
+        public Set<StackKey> allProducibleResources() {
             return Set.copyOf(producible);
         }
 
@@ -564,7 +564,7 @@ final class CoPilotTestFixtures {
         public SccTopology sccTopology() {
             return new SccTopology() {
                 @Override
-                public int sccIdOf(ComponentStackKey resource) {
+                public int sccIdOf(StackKey resource) {
                     return 0;
                 }
 
@@ -574,12 +574,12 @@ final class CoPilotTestFixtures {
                 }
 
                 @Override
-                public boolean isInNonTrivialScc(ComponentStackKey resource) {
+                public boolean isInNonTrivialScc(StackKey resource) {
                     return false;
                 }
 
                 @Override
-                public Set<ComponentStackKey> membersOfScc(int sccId) {
+                public Set<StackKey> membersOfScc(int sccId) {
                     return Set.of();
                 }
 

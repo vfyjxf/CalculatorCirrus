@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionOracle;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
@@ -46,15 +46,15 @@ final class PlanningTestSupport {
 
     private PlanningTestSupport() {}
 
-    static ComponentStackKey item(String id) {
+    static StackKey item(String id) {
         return OfflineContentTypes.item(id);
     }
 
-    static ComponentStackKey fluid(String id) {
+    static StackKey fluid(String id) {
         return OfflineContentTypes.fluid(id);
     }
 
-    static ComponentStackKey bare(Namespace contentType, String id) {
+    static StackKey bare(Namespace contentType, String id) {
         return OfflineContentTypes.bare(contentType, id);
     }
 
@@ -82,27 +82,27 @@ final class PlanningTestSupport {
         return List.copyOf(out);
     }
 
-    static RawIngredientSlot slot(ComponentStackKey key, long amount) {
+    static RawIngredientSlot slot(StackKey key, long amount) {
         return new RawIngredientSlot(Optional.empty(), List.of(key), amount, SlotMatchMode.identity);
     }
 
-    static RawIngredientSlot exactSlot(ComponentStackKey key, long amount) {
+    static RawIngredientSlot exactSlot(StackKey key, long amount) {
         return new RawIngredientSlot(Optional.empty(), List.of(key), amount, SlotMatchMode.identityAndComponent);
     }
 
-    static RawIngredientSlot tagSlot(TagKey<?> tag, List<ComponentStackKey> members, long amount) {
+    static RawIngredientSlot tagSlot(TagKey<?> tag, List<StackKey> members, long amount) {
         return new RawIngredientSlot(Optional.of(tag), members, amount, SlotMatchMode.identity);
     }
 
-    static RawIngredientSlot tagSlot(String tagId, List<ComponentStackKey> members, long amount) {
+    static RawIngredientSlot tagSlot(String tagId, List<StackKey> members, long amount) {
         return tagSlot(itemTag(tagId), members, amount);
     }
 
-    static RawIngredientSlot durabilityCatalyst(ComponentStackKey key, int durPerBatch, int maxDur) {
+    static RawIngredientSlot durabilityCatalyst(StackKey key, int durPerBatch, int maxDur) {
         return new RawIngredientSlot(Optional.empty(), List.of(key), 0L, SlotMatchMode.identity, durPerBatch, maxDur);
     }
 
-    static RawOutputSlot out(ComponentStackKey key, long amount) {
+    static RawOutputSlot out(StackKey key, long amount) {
         return new RawOutputSlot(key, amount);
     }
 
@@ -193,7 +193,7 @@ final class PlanningTestSupport {
 
     static PlanningResult plan(
         CompiledRecipeGraph graph,
-        ComponentStackKey target,
+        StackKey target,
         long amount,
         InventorySnapshot inv,
         FacilitySnapshot fac,
@@ -215,8 +215,8 @@ final class PlanningTestSupport {
     }
 
     static void warmUpJvm() {
-        ComponentStackKey a = item("minecraft:cobblestone");
-        ComponentStackKey b = item("test:warmup_out");
+        StackKey a = item("minecraft:cobblestone");
+        StackKey b = item("test:warmup_out");
         CompiledRecipeGraph g = compile(
             List.of(
                 rec(

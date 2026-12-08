@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.chrome;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.cost.CostWeights;
 import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
@@ -1121,7 +1121,7 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         return false;
     }
 
-    private static boolean matchesResource(ComponentStackKey key, String needle) {
+    private static boolean matchesResource(StackKey key, String needle) {
         if (key.displayId().toLowerCase(Locale.ROOT).contains(needle)) {
             return true;
         }
@@ -1270,7 +1270,7 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         return false;
     }
 
-    public boolean applyTarget(@Nullable ComponentStackKey resource, boolean addToBasket) {
+    public boolean applyTarget(@Nullable StackKey resource, boolean addToBasket) {
         if (resource == null) {
             return false;
         }

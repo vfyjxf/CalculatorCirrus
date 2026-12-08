@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.production.solver;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
@@ -41,7 +41,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ProductionSolverPipelineTest {
 
-    private record Amt(ComponentStackKey key, long count) {}
+    private record Amt(StackKey key, long count) {}
 
     private static final Namespace sysCrafting = Namespace.ofMc("crafting");
     private static final Namespace sysPress = OfflineContentTypes.parseNamespace("tech:press");
@@ -51,11 +51,11 @@ class ProductionSolverPipelineTest {
     private static final Namespace sysMachB = OfflineContentTypes.parseNamespace("tech:machine_b");
     private static final Namespace sysWormhole = OfflineContentTypes.parseNamespace("whmod:extract");
 
-    private static ComponentStackKey item(String id) {
+    private static StackKey item(String id) {
         return OfflineContentTypes.item(ResourceLocation.parse(id));
     }
 
-    private static Amt amt(ComponentStackKey key, long count) {
+    private static Amt amt(StackKey key, long count) {
         return new Amt(key, count);
     }
 
@@ -72,7 +72,7 @@ class ProductionSolverPipelineTest {
         RecipeUniverse.Builder b,
         Namespace sys,
         String id,
-        @Nullable ComponentStackKey machine,
+        @Nullable StackKey machine,
         boolean handCraftable,
         long durationTicks,
         List<Amt> inputs,
@@ -124,10 +124,10 @@ class ProductionSolverPipelineTest {
 
     @Test
     void transientBootstrapCraftsUnownedMachineAndPreservesExactConservation() {
-        ComponentStackKey iron = item("minecraft:iron_ingot");
-        ComponentStackKey redstone = item("minecraft:redstone");
-        ComponentStackKey compressor = item("tech:compressor");
-        ComponentStackKey plate = item("tech:iron_plate");
+        StackKey iron = item("minecraft:iron_ingot");
+        StackKey redstone = item("minecraft:redstone");
+        StackKey compressor = item("tech:compressor");
+        StackKey plate = item("tech:iron_plate");
 
         RecipeUniverse.Builder b = RecipeUniverse.builder(1L);
         b.internResource(iron);
@@ -170,9 +170,9 @@ class ProductionSolverPipelineTest {
 
     @Test
     void quotientLatticeCompressionUnpacksOwnedBlockIntoIngotsAndNuggetsConserved() {
-        ComponentStackKey nugget = item("minecraft:iron_nugget");
-        ComponentStackKey ingot = item("minecraft:iron_ingot");
-        ComponentStackKey block = item("minecraft:iron_block");
+        StackKey nugget = item("minecraft:iron_nugget");
+        StackKey ingot = item("minecraft:iron_ingot");
+        StackKey block = item("minecraft:iron_block");
 
         RecipeUniverse.Builder b = RecipeUniverse.builder(1L);
         addHandRecipe(b, "test:nugget_to_ingot", List.of(amt(nugget, 9)), List.of(amt(ingot, 1)));
@@ -211,11 +211,11 @@ class ProductionSolverPipelineTest {
 
     @Test
     void steadyStateComputesParallelMachinesAndP04FloorWhenDurationUnknown() {
-        ComponentStackKey rawOre = item("tech:raw_ore");
-        ComponentStackKey dust = item("tech:ore_dust");
-        ComponentStackKey mysteryOut = item("tech:mystery_out");
-        ComponentStackKey crusher = item("tech:crusher");
-        ComponentStackKey mysteryMach = item("tech:mystery_machine");
+        StackKey rawOre = item("tech:raw_ore");
+        StackKey dust = item("tech:ore_dust");
+        StackKey mysteryOut = item("tech:mystery_out");
+        StackKey crusher = item("tech:crusher");
+        StackKey mysteryMach = item("tech:mystery_machine");
 
         RecipeUniverse.Builder b = RecipeUniverse.builder(1L);
         b.internResource(rawOre);
@@ -257,10 +257,10 @@ class ProductionSolverPipelineTest {
 
     @Test
     void coupledBootstrapAndSteadyBuildsExactExtraMachinesMinusOwnedCount() {
-        ComponentStackKey ore = item("tech:copper_ore");
-        ComponentStackKey dust = item("tech:copper_dust");
-        ComponentStackKey iron = item("minecraft:iron_ingot");
-        ComponentStackKey crusher = item("tech:crusher");
+        StackKey ore = item("tech:copper_ore");
+        StackKey dust = item("tech:copper_dust");
+        StackKey iron = item("minecraft:iron_ingot");
+        StackKey crusher = item("tech:crusher");
 
         RecipeUniverse.Builder b = RecipeUniverse.builder(1L);
         b.internResource(ore);
@@ -298,12 +298,12 @@ class ProductionSolverPipelineTest {
 
     @Test
     void facilityFixedChargeSharingPrefersOneSharedMachineOverTwoSpecializedMachines() {
-        ComponentStackKey raw = item("tech:raw_metal");
-        ComponentStackKey outA = item("tech:part_a");
-        ComponentStackKey outB = item("tech:part_b");
-        ComponentStackKey machA = item("tech:specialist_a");
-        ComponentStackKey machB = item("tech:specialist_b");
-        ComponentStackKey machShared = item("tech:universal_press");
+        StackKey raw = item("tech:raw_metal");
+        StackKey outA = item("tech:part_a");
+        StackKey outB = item("tech:part_b");
+        StackKey machA = item("tech:specialist_a");
+        StackKey machB = item("tech:specialist_b");
+        StackKey machShared = item("tech:universal_press");
 
         RecipeUniverse.Builder b = RecipeUniverse.builder(1L);
         b.internResource(raw);
@@ -335,10 +335,10 @@ class ProductionSolverPipelineTest {
 
     @Test
     void unreachableSourceSccSurfacesMinimalBlockerAndResolvesAfterConfirmation() {
-        ComponentStackKey stone = item("minecraft:stone");
-        ComponentStackKey alpha = item("modx:alpha");
-        ComponentStackKey beta = item("modx:beta");
-        ComponentStackKey widget = item("modx:widget");
+        StackKey stone = item("minecraft:stone");
+        StackKey alpha = item("modx:alpha");
+        StackKey beta = item("modx:beta");
+        StackKey widget = item("modx:widget");
 
         RecipeUniverse.Builder b = RecipeUniverse.builder(1L);
         b.internResource(stone);
@@ -367,7 +367,7 @@ class ProductionSolverPipelineTest {
         assertTrue(blockedPlan.conservationAudit().transientExactConserved());
 
         // Player confirms the exact blocker resource surfaced by the solver -> 0 blockers on re-solve!
-        ComponentStackKey surfacedBlocker = blockedPlan.blockerDecisions().getFirst().involvedResources().getFirst();
+        StackKey surfacedBlocker = blockedPlan.blockerDecisions().getFirst().involvedResources().getFirst();
         store.confirmWorldSource(surfacedBlocker, BeliefProvenance.playerConfirmed, "Found in overworld");
         BeliefLedgerAnalytics ledger = BeliefLedgerAnalytics.build(store);
         assertEquals(1, ledger.totalEntryCount());
@@ -385,14 +385,14 @@ class ProductionSolverPipelineTest {
     @Test
     void wormholeInfrastructureIsGatedUntilEnabledInBelief() {
         RecipeUniverse.Builder b = RecipeUniverse.builder(1L);
-        ComponentStackKey comb = item("whmod:magic_comb");
+        StackKey comb = item("whmod:magic_comb");
         b.internResource(comb);
         String[] mods = {"moda", "modb", "modc", "modd", "mode"};
-        ComponentStackKey target = item("moda:ingot_0");
+        StackKey target = item("moda:ingot_0");
         for (int i = 0; i < 15; i++) {
             String ns = mods[i % mods.length];
-            ComponentStackKey out = item(ns + ":ingot_" + i);
-            ComponentStackKey rawOre = item(ns + ":ore_" + i);
+            StackKey out = item(ns + ":ingot_" + i);
+            StackKey rawOre = item(ns + ":ore_" + i);
             b.internResource(rawOre);
             // Normal core path: 4 raw_ore -> 1 ingot (expensive so wormhole would win if ungated!)
             addHandRecipe(b, ns + ":smelt_" + i, List.of(amt(rawOre, 4)), List.of(amt(out, 1)));
@@ -430,8 +430,8 @@ class ProductionSolverPipelineTest {
 
     @Test
     void stockOnlySalvageAllowedOnlyForOwnedStockAndNeverInSteadyState() {
-        ComponentStackKey diamond = item("minecraft:diamond");
-        ComponentStackKey chestplate = item("minecraft:diamond_chestplate");
+        StackKey diamond = item("minecraft:diamond");
+        StackKey chestplate = item("minecraft:diamond_chestplate");
 
         RecipeUniverse.Builder b = RecipeUniverse.builder(1L);
         b.internResource(diamond);
@@ -467,8 +467,8 @@ class ProductionSolverPipelineTest {
 
     @Test
     void doesNotCollapseOneToOneCyclicConversionBetweenIndependentWorldSources() {
-        ComponentStackKey dirt = item("minecraft:dirt");
-        ComponentStackKey grass = item("minecraft:grass_block");
+        StackKey dirt = item("minecraft:dirt");
+        StackKey grass = item("minecraft:grass_block");
 
         RecipeUniverse.Builder b = RecipeUniverse.builder(1L)
                 .worldTruth(
@@ -515,12 +515,12 @@ class ProductionSolverPipelineTest {
 
     @Test
     void sharedHighFanInFacilityDoesNotHitArtificialCapInfeasibilityDuringMip() {
-        ComponentStackKey ore = item("testmod:raw_ore");
-        ComponentStackKey dust = item("testmod:dust");
-        ComponentStackKey plate = item("testmod:plate");
-        ComponentStackKey crusher = item("testmod:crusher");
-        ComponentStackKey assembler = item("testmod:assembler");
-        ComponentStackKey core = item("testmod:hyper_core");
+        StackKey ore = item("testmod:raw_ore");
+        StackKey dust = item("testmod:dust");
+        StackKey plate = item("testmod:plate");
+        StackKey crusher = item("testmod:crusher");
+        StackKey assembler = item("testmod:assembler");
+        StackKey core = item("testmod:hyper_core");
 
         RecipeUniverse.Builder b = RecipeUniverse.builder(1L)
                 .worldTruth(
@@ -627,15 +627,15 @@ class ProductionSolverPipelineTest {
 
     @Test
     void craftableMetalsDecomposePastChestAndMobLootToRawOresWhileUncraftableLootStaysReachable() {
-        ComponentStackKey rawTin = item("test:raw_tin");
-        ComponentStackKey tinIngot = item("test:tin_ingot");
-        ComponentStackKey tinDust = item("test:tin_dust");
-        ComponentStackKey cobble = item("test:cobble");
-        ComponentStackKey furnace = item("test:furnace");
-        ComponentStackKey crusher = item("test:crusher");
-        ComponentStackKey rarePress = item("test:rare_press");
-        ComponentStackKey water = item("test:water");
-        ComponentStackKey washedDust = item("test:washed_tin_dust");
+        StackKey rawTin = item("test:raw_tin");
+        StackKey tinIngot = item("test:tin_ingot");
+        StackKey tinDust = item("test:tin_dust");
+        StackKey cobble = item("test:cobble");
+        StackKey furnace = item("test:furnace");
+        StackKey crusher = item("test:crusher");
+        StackKey rarePress = item("test:rare_press");
+        StackKey water = item("test:water");
+        StackKey washedDust = item("test:washed_tin_dust");
 
         WorldTruthSnapshot truth = WorldTruthSnapshot.builder()
                 .worldSource(rawTin, WorldSourceKind.blockDrop, 1.0, false)
@@ -697,11 +697,11 @@ class ProductionSolverPipelineTest {
 
     @Test
     void chestLootedCraftableMetalPartStillDecomposesToMissingUpstreamRawOre() {
-        ComponentStackKey cobble = item("test:cobble");
-        ComponentStackKey furnace = item("test:furnace");
-        ComponentStackKey rawAluminum = item("test:raw_aluminum");
-        ComponentStackKey aluminumIngot = item("test:aluminum_ingot");
-        ComponentStackKey aluminumRod = item("test:aluminum_rod");
+        StackKey cobble = item("test:cobble");
+        StackKey furnace = item("test:furnace");
+        StackKey rawAluminum = item("test:raw_aluminum");
+        StackKey aluminumIngot = item("test:aluminum_ingot");
+        StackKey aluminumRod = item("test:aluminum_rod");
 
         // Skyblock scenario: cobble is a world source, raw_aluminum is NOT yet a world source,
         // while modded village chest loot contains processed aluminum_rod!
@@ -779,11 +779,11 @@ class ProductionSolverPipelineTest {
 
     @Test
     void lazyCausalCycleEliminationBreaksUnownedMachineSelfBootstrap() {
-        ComponentStackKey iron = item("test:iron_ingot");
-        ComponentStackKey ore = item("test:star_ore");
-        ComponentStackKey blastFurnace = item("test:blast_furnace");
-        ComponentStackKey starCore = item("test:star_core");
-        ComponentStackKey product = item("test:final_alloy");
+        StackKey iron = item("test:iron_ingot");
+        StackKey ore = item("test:star_ore");
+        StackKey blastFurnace = item("test:blast_furnace");
+        StackKey starCore = item("test:star_core");
+        StackKey product = item("test:final_alloy");
 
         WorldTruthSnapshot truth = WorldTruthSnapshot.builder()
                 .worldSource(iron, WorldSourceKind.blockDrop, 2.0, false)
@@ -827,10 +827,10 @@ class ProductionSolverPipelineTest {
 
     @Test
     void causalSafeCatalystSelectionAvoidsSelfLoopAndZeroFloatingFacilities() {
-        ComponentStackKey dust = item("test:soul_dust");
-        ComponentStackKey will = item("test:demonic_will");
-        ComponentStackKey gemPetty = item("test:gem_petty");
-        ComponentStackKey gemLesser = item("test:gem_lesser");
+        StackKey dust = item("test:soul_dust");
+        StackKey will = item("test:demonic_will");
+        StackKey gemPetty = item("test:gem_petty");
+        StackKey gemLesser = item("test:gem_lesser");
 
         WorldTruthSnapshot truth = WorldTruthSnapshot.builder()
                 .worldSource(dust, WorldSourceKind.blockDrop, 1.0, false)
@@ -888,7 +888,7 @@ class ProductionSolverPipelineTest {
             "Must pick strictly upstream catalyst demonic_will"
         );
         // Every new facility to build must be referenced by at least one emitted TransientStep (zero floating sinks!).
-        for (ComponentStackKey fac : plan.newFacilitiesToBuild()) {
+        for (StackKey fac : plan.newFacilitiesToBuild()) {
             boolean used = plan.transientSteps().stream().anyMatch(
                 ts -> fac.equals(ts.requiredMachine()) || ts.requiredCatalysts().contains(fac)
             );
@@ -898,9 +898,9 @@ class ProductionSolverPipelineTest {
 
     @Test
     void hardPinnedTargetRecipeWithUnreachableDisassemblyShardExpandsCleanly() {
-        ComponentStackKey star = item("test:atm_star");
-        ComponentStackKey shard = item("test:atm_star_shard");
-        ComponentStackKey glue = item("test:star_glue");
+        StackKey star = item("test:atm_star");
+        StackKey shard = item("test:atm_star_shard");
+        StackKey glue = item("test:star_glue");
 
         WorldTruthSnapshot truth = WorldTruthSnapshot.builder()
                 .worldSource(glue, WorldSourceKind.blockDrop, 1.0, false)
@@ -934,11 +934,11 @@ class ProductionSolverPipelineTest {
 
     @Test
     void orphanedUnifiedTagSiblingIsNeverTreatedAsWorldSource() {
-        ComponentStackKey rawIron = item("minecraft:raw_iron");
-        ComponentStackKey ironIngot = item("minecraft:iron_ingot");
-        ComponentStackKey craftableGear = item("moda:iron_gear");
-        ComponentStackKey orphanedGear = item("modb:iron_gear");
-        ComponentStackKey machineFrame = item("moda:machine_frame");
+        StackKey rawIron = item("minecraft:raw_iron");
+        StackKey ironIngot = item("minecraft:iron_ingot");
+        StackKey craftableGear = item("moda:iron_gear");
+        StackKey orphanedGear = item("modb:iron_gear");
+        StackKey machineFrame = item("moda:machine_frame");
 
         // modb:iron_gear has NO recipe (unified away) and is tagged in #c:gears/iron alongside moda:iron_gear,
         // and even appears in chestLoot — structurally it is an orphaned tag sibling, NOT a free base source!
@@ -1008,10 +1008,10 @@ class ProductionSolverPipelineTest {
 
     @Test
     void unattributedMachineFreeTierCRecipeLosesToVerifiedCrafting() {
-        ComponentStackKey emerald = item("minecraft:emerald");
-        ComponentStackKey rawIron = item("minecraft:raw_iron");
-        ComponentStackKey ironIngot = item("minecraft:iron_ingot");
-        ComponentStackKey ironGear = item("test:iron_gear");
+        StackKey emerald = item("minecraft:emerald");
+        StackKey rawIron = item("minecraft:raw_iron");
+        StackKey ironIngot = item("minecraft:iron_ingot");
+        StackKey ironGear = item("test:iron_gear");
 
         WorldTruthSnapshot truth = WorldTruthSnapshot.builder()
                 .worldSource(emerald, WorldSourceKind.blockDrop, 1.0, false)

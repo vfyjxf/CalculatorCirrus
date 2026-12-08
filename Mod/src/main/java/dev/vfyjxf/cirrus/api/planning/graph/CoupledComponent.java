@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.graph;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 
 import java.util.Collections;
@@ -10,7 +10,7 @@ import java.util.TreeSet;
 
 public record CoupledComponent(
     CoupledKind kind,
-    Set<ComponentStackKey> resources,
+    Set<StackKey> resources,
     Set<Integer> recipeCompactIds,
     Set<MachineEntry> candidateNewMachines
 ) {

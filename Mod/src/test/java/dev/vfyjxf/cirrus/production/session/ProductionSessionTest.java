@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.production.session;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
@@ -35,7 +35,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ProductionSessionTest {
 
-    private static ComponentStackKey item(String id) {
+    private static StackKey item(String id) {
         return OfflineContentTypes.item(ResourceLocation.parse(id));
     }
 
@@ -43,11 +43,11 @@ class ProductionSessionTest {
         RecipeUniverse.Builder ub,
         Namespace sys,
         String id,
-        @Nullable ComponentStackKey machine,
+        @Nullable StackKey machine,
         boolean handCraftable,
-        ComponentStackKey in,
+        StackKey in,
         long inAmt,
-        ComponentStackKey out,
+        StackKey out,
         long outAmt,
         long ticks
     ) {
@@ -79,11 +79,11 @@ class ProductionSessionTest {
 
     @Test
     void interactiveBlockerResolutionScanConfirmUndoAndAnalyticsExport() {
-        ComponentStackKey rawA = item("testmod:cyc_a");
-        ComponentStackKey rawB = item("testmod:cyc_b");
-        ComponentStackKey ingot = item("testmod:alloy");
-        ComponentStackKey smelter = item("testmod:smelter");
-        ComponentStackKey brick = item("testmod:brick");
+        StackKey rawA = item("testmod:cyc_a");
+        StackKey rawB = item("testmod:cyc_b");
+        StackKey ingot = item("testmod:alloy");
+        StackKey smelter = item("testmod:smelter");
+        StackKey brick = item("testmod:brick");
 
         RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
                 .worldTruth(

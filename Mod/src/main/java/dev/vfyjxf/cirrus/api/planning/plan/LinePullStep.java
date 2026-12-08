@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.plan;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 
 import java.util.List;
@@ -10,7 +10,7 @@ public record LinePullStep(
     String stepId,
     List<String> dependsOnStepIds,
     String lineId,
-    ComponentStackKey resource,
+    StackKey resource,
     long amount,
     CostVector stepCost
 ) implements PlanStep {

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.production.algebra;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientInputSlot;
 import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientOutputSlot;
 import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientPoolHub;
@@ -77,7 +77,7 @@ public final class WormholeSystemDetector {
         double fanOutRatio,
         double bypassRedundancyRatio,
         boolean detectedWormhole,
-        List<ComponentStackKey> sampleExternalOutputs
+        List<StackKey> sampleExternalOutputs
     ) {}
 
     public record Result(
@@ -109,7 +109,7 @@ public final class WormholeSystemDetector {
         // Precompute canonical mod namespace per quotient class.
         String[] classNamespace = new String[classCount];
         for (int cid = 0; cid < classCount; cid++) {
-            ComponentStackKey key = universe.resourceOf(graph.classOf(cid).canonicalResourceId());
+            StackKey key = universe.resourceOf(graph.classOf(cid).canonicalResourceId());
             classNamespace[cid] = key.location() != null ? key.location().getNamespace() : "unknown";
         }
 
@@ -512,7 +512,7 @@ public final class WormholeSystemDetector {
         // Criterion 4: Bypass redundancy — fraction of external output classes that ALREADY have an
         // independent non-W eligible producer OR are a natural/world root.
         int bypassedCount = 0;
-        List<ComponentStackKey> sampleOuts = new ArrayList<>(6);
+        List<StackKey> sampleOuts = new ArrayList<>(6);
         var outIt = externalOutClasses.iterator();
         while (outIt.hasNext()) {
             int oc = outIt.nextInt();

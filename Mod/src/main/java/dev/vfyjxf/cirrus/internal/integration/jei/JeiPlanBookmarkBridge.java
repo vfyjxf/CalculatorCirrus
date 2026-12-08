@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.internal.integration.jei;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningBudget;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningContext;
@@ -28,6 +28,7 @@ import dev.vfyjxf.cirrus.ui.workbench.flow.StepNodeCardRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.layout.PreparationLedgerModel;
 import dev.vfyjxf.cirrus.ui.workbench.value.ValueTypeVisualRegistry;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
+import mezz.jei.api.ingredients.ITypedIngredient;
 import mezz.jei.api.recipe.IFocusFactory;
 import mezz.jei.api.recipe.RecipeIngredientRole;
 import mezz.jei.api.runtime.IBookmarkManager;
@@ -38,7 +39,9 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Optional;
 import java.util.Set;
 
 /**
@@ -49,10 +52,14 @@ public final class JeiPlanBookmarkBridge {
     private JeiPlanBookmarkBridge() {}
 
     public static boolean isPlanBookmarked(@Nullable ProductionPlan plan) {
+        return isPlanBookmarked(plan, List.of());
+    }
+
+    public static boolean isPlanBookmarked(@Nullable ProductionPlan plan, List<TargetDemand> targets) {
         if (plan == null) {
             return false;
         }
-        String id = CirrusPlanBookmarkStore.planKeyOf(plan);
+        String id = CirrusPlanBookmarkStore.planKeyOf(plan, targets);
         CirrusPlanBookmarkStore.PlanBookmarkEntry entry = CirrusPlanBookmarkStore.find(id);
         if (entry == null) {
             return false;
@@ -76,13 +83,26 @@ public final class JeiPlanBookmarkBridge {
         @Nullable PreparationLedgerModel ledger,
         Set<String> checkedStepIds
     ) {
-        String key = CirrusPlanBookmarkStore.planKeyOf(plan);
-        if (isPlanBookmarked(plan)) {
+        return togglePlanBookmark(plan, List.of(), null, ledger, checkedStepIds);
+    }
+
+    /**
+     * Toggles a production plan flow bookmark in JEI using full workbench context (targets, compiled graph, ledger).
+     */
+    public static boolean togglePlanBookmark(
+        ProductionPlan plan,
+        List<TargetDemand> targets,
+        @Nullable CompiledRecipeGraph graph,
+        @Nullable PreparationLedgerModel ledger,
+        Set<String> checkedStepIds
+    ) {
+        List<TargetDemand> safeTargets = targets == null ? List.of() : targets;
+        String key = CirrusPlanBookmarkStore.planKeyOf(plan, safeTargets);
+        if (isPlanBookmarked(plan, safeTargets)) {
             removePlanBookmark(key);
             return false;
         }
-        bookmarkPlan(plan, ledger, checkedStepIds);
-        return true;
+        return bookmarkPlan(plan, safeTargets, graph, ledger, checkedStepIds);
     }
 
     public static void bookmarkPlan(
@@ -90,18 +110,34 @@ public final class JeiPlanBookmarkBridge {
         @Nullable PreparationLedgerModel ledger,
         Set<String> checkedStepIds
     ) {
-        String title = resolveDisplayTitle(plan);
+        bookmarkPlan(plan, List.of(), null, ledger, checkedStepIds);
+    }
+
+    public static boolean bookmarkPlan(
+        ProductionPlan plan,
+        List<TargetDemand> targets,
+        @Nullable CompiledRecipeGraph graph,
+        @Nullable PreparationLedgerModel ledger,
+        Set<String> checkedStepIds
+    ) {
+        List<TargetDemand> safeTargets = targets == null ? List.of() : targets;
+        String title = resolveDisplayTitle(plan, safeTargets, graph);
         CirrusPlanBookmarkStore.PlanBookmarkEntry entry = CirrusPlanBookmarkStore
-                .fromPlan(plan, ledger, checkedStepIds, title);
+                .fromPlan(plan, safeTargets, graph, ledger, checkedStepIds, title);
         CirrusPlanBookmarkStore.put(entry);
         IJeiRuntime runtime = CirrusJeiPlugin.jeiRuntimeOrNull();
         if (runtime != null) {
             IBookmarkManager bookmarks = runtime.getGuiRuntime().getBookmarkManager();
             PlanFlowRecipe recipe = PlanFlowRecipe.of(entry);
             if (!bookmarks.contains(PlanFlowRecipeCategory.recipeType, recipe)) {
-                bookmarks.add(PlanFlowRecipeCategory.recipeType, recipe);
+                boolean added = bookmarks.add(PlanFlowRecipeCategory.recipeType, recipe);
+                if (!added && !bookmarks.contains(PlanFlowRecipeCategory.recipeType, recipe)) {
+                    CirrusPlanBookmarkStore.remove(entry.id());
+                    return false;
+                }
             }
         }
+        return true;
     }
 
     public static void removePlanBookmark(String id) {
@@ -117,15 +153,15 @@ public final class JeiPlanBookmarkBridge {
         }
     }
 
-    public static void showRecipesFor(@Nullable ComponentStackKey resource) {
+    public static void showRecipesFor(@Nullable StackKey resource) {
         showRoleFor(resource, RecipeIngredientRole.OUTPUT);
     }
 
-    public static void showUsesFor(@Nullable ComponentStackKey resource) {
+    public static void showUsesFor(@Nullable StackKey resource) {
         showRoleFor(resource, RecipeIngredientRole.INPUT);
     }
 
-    private static void showRoleFor(@Nullable ComponentStackKey resource, RecipeIngredientRole role) {
+    private static void showRoleFor(@Nullable StackKey resource, RecipeIngredientRole role) {
         if (resource == null) {
             return;
         }
@@ -155,11 +191,10 @@ public final class JeiPlanBookmarkBridge {
             return;
         }
         int mult = Math.max(1, scaleMultiplier);
-        long scaledAmount = safeScale(Math.max(1L, entry.primaryAmount()), mult);
+        List<TargetDemand> demands = scaledTargetDemands(entry, mult);
         CalculatorScreen screen = new CalculatorScreen();
         mc.setScreen(screen);
-        TargetDemand demand = new TargetDemand(entry.primaryResource(), scaledAmount);
-        screen.shell().tabManager().openOrFocusTab(List.of(demand), null);
+        screen.shell().tabManager().openOrFocusTab(demands, null);
     }
 
     static void sendBookmarkToExecution(CirrusPlanBookmarkStore.PlanBookmarkEntry entry) {
@@ -254,8 +289,7 @@ public final class JeiPlanBookmarkBridge {
             return null;
         }
         Minecraft mc = Minecraft.getInstance();
-        long scaledAmount = safeScale(Math.max(1L, entry.primaryAmount()), Math.max(1, scaleMultiplier));
-        List<TargetDemand> targets = List.of(new TargetDemand(entry.primaryResource(), scaledAmount));
+        List<TargetDemand> targets = scaledTargetDemands(entry, Math.max(1, scaleMultiplier));
         PlanningContext rawCtx = factory.createContext(mc == null ? null : mc.player, null, runtime.guidanceStore());
         InventorySnapshot filteredInv = PlanningContextFactory.excludeTargetStock(rawCtx.inventory(), targets);
         PlanningContext ctx = rawCtx.withInventory(filteredInv);
@@ -272,9 +306,36 @@ public final class JeiPlanBookmarkBridge {
         return result.paretoPlans().get(0);
     }
 
-    private static String resolveDisplayTitle(ProductionPlan plan) {
-        CirrusPlanningRuntime runtime = CirrusPlanningRuntime.sharedIfCreated();
-        CompiledRecipeGraph graph = runtime == null ? null : runtime.currentGraph().orElse(null);
+    private static List<TargetDemand> scaledTargetDemands(
+        CirrusPlanBookmarkStore.PlanBookmarkEntry entry,
+        int scaleMultiplier
+    ) {
+        int mult = Math.max(1, scaleMultiplier);
+        List<CirrusPlanBookmarkStore.MaterialLine> saved = entry.targets();
+        if (!saved.isEmpty()) {
+            List<TargetDemand> out = new ArrayList<>(saved.size());
+            for (CirrusPlanBookmarkStore.MaterialLine line : saved) {
+                out.add(new TargetDemand(line.resource(), safeScale(Math.max(1L, line.needed()), mult)));
+            }
+            return out;
+        }
+        return List.of(new TargetDemand(entry.primaryResource(), safeScale(Math.max(1L, entry.primaryAmount()), mult)));
+    }
+
+    private static String resolveDisplayTitle(
+        ProductionPlan plan,
+        List<TargetDemand> targets,
+        @Nullable CompiledRecipeGraph explicitGraph
+    ) {
+        if (!targets.isEmpty()) {
+            String primary = CoPilotPaint.resourceName(targets.get(0).resource()).getString();
+            return targets.size() > 1 ? (primary + " +" + (targets.size() - 1)) : primary;
+        }
+        CompiledRecipeGraph graph = explicitGraph;
+        if (graph == null) {
+            CirrusPlanningRuntime runtime = CirrusPlanningRuntime.sharedIfCreated();
+            graph = runtime == null ? null : runtime.currentGraph().orElse(null);
+        }
         for (int i = plan.steps().size() - 1; i >= 0; i--) {
             StepNodeCardRenderer.StepVisuals visuals = StepNodeCardRenderer
                     .resolve(plan.steps().get(i), graph, null, false);
@@ -285,7 +346,32 @@ public final class JeiPlanBookmarkBridge {
         return plan.planId();
     }
 
-    static @Nullable ContentStack<?, ?> resolveDisplayContent(@Nullable ComponentStackKey resource) {
+    static Optional<ITypedIngredient<?>> resolveTypedIngredient(@Nullable StackKey resource) {
+        if (resource == null) {
+            return Optional.empty();
+        }
+        IJeiRuntime runtime = CirrusJeiPlugin.jeiRuntimeOrNull();
+        if (runtime == null) {
+            return Optional.empty();
+        }
+        ContentStack<?, ?> content = resolveDisplayContent(resource);
+        if (content == null || content.isEmpty() || content.value() == null) {
+            return Optional.empty();
+        }
+        Object raw = content.value();
+        if (raw instanceof ItemStack itemStack) {
+            ItemStack copy = itemStack.copy();
+            copy.setCount(1);
+            raw = copy;
+        }
+        try {
+            return runtime.getIngredientManager().createTypedIngredient(raw).map(t -> (ITypedIngredient<?>) t);
+        } catch (RuntimeException | LinkageError ignored) {
+            return Optional.empty();
+        }
+    }
+
+    static @Nullable ContentStack<?, ?> resolveDisplayContent(@Nullable StackKey resource) {
         if (resource == null) {
             return null;
         }
@@ -300,7 +386,7 @@ public final class JeiPlanBookmarkBridge {
         return null;
     }
 
-    static ItemStack resolveDisplayStack(ComponentStackKey resource) {
+    static ItemStack resolveDisplayStack(StackKey resource) {
         ContentStack<?, ?> content = resolveDisplayContent(resource);
         if (content != null && content.value() instanceof ItemStack itemStack) {
             ItemStack copy = itemStack.copy();
@@ -310,7 +396,7 @@ public final class JeiPlanBookmarkBridge {
         return new ItemStack(Items.CRAFTING_TABLE);
     }
 
-    static PlanFlowViewModel.ResourceUnitSpec resolveUnitSpec(@Nullable ComponentStackKey resource) {
+    static PlanFlowViewModel.ResourceUnitSpec resolveUnitSpec(@Nullable StackKey resource) {
         if (resource == null) {
             return PlanFlowViewModel.ResourceUnitSpec.plain;
         }

@@ -5,7 +5,6 @@ import dev.vfyjxf.cirrus.api.content.ComponentCanonicalizer;
 import dev.vfyjxf.cirrus.api.content.type.ContentType;
 import dev.vfyjxf.cirrus.api.content.type.StackType;
 import dev.vfyjxf.cirrus.api.content.type.VariantType;
-import dev.vfyjxf.cirrus.content.ContentApiImpl;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -26,16 +25,13 @@ final class TypedContentStack<T, S> implements ContentStack<T, S> {
      * @see dev.vfyjxf.cirrus.api.content.ComponentCanonicalizer
      */
     private transient volatile @Nullable Canonical canonical;
-    private transient volatile @Nullable ComponentStackKey componentKey;
+    private transient volatile @Nullable StackKey stackKey;
 
     private record Canonical(@Nullable DataComponentMap components, long generation) {}
 
     TypedContentStack(StackType<T, S> type, long amount, S value) {
         this.type = type;
-        var api = ContentApiImpl.instance();
-        this.variantType = api != null
-                ? api.findVariantType(type, type.getContent(value))
-                : VariantType.fallback(type);
+        this.variantType = type.resolveVariantType(type.getContent(value));
         this.value = value;
         this.amount = amount;
     }
@@ -82,11 +78,15 @@ final class TypedContentStack<T, S> implements ContentStack<T, S> {
     }
 
     @Override
-    public ComponentStackKey componentKey() {
-        ComponentStackKey key = componentKey;
+    public StackKey key() {
+        StackKey key = stackKey;
         if (key == null) {
-            key = ComponentStackKey.of(this);
-            componentKey = key;
+            if (amount == type.quantity()) {
+                key = StackKey.create(this);
+            } else {
+                key = normalize().key();
+            }
+            stackKey = key;
         }
         return key;
     }
@@ -143,21 +143,24 @@ final class TypedContentStack<T, S> implements ContentStack<T, S> {
     private void adoptCachesFrom(TypedContentStack<?, ?> source) {
         if (this.canonical == null && source.canonical != null) {
             this.canonical = source.canonical;
-            ComponentStackKey sourceKey = source.componentKey;
-            this.componentKey = sourceKey == null ? null : sourceKey.forStack(this);
+        }
+        if (this.stackKey == null && source.stackKey != null) {
+            this.stackKey = source.stackKey;
         }
     }
 
     @SuppressWarnings("unchecked")
     @Override
     public boolean equals(Object o) {
+        if (this == o) return true;
         if (o == null || getClass() != o.getClass()) return false;
 
         TypedContentStack<?, ?> that = (TypedContentStack<?, ?>) o;
         return type == that.type
                 && variantType == that.variantType
                 && amount == that.amount
-                && type.contentType().matches(content(), (T) that.content());
+                && type.contentType().matches(content(), (T) that.content())
+                && variantType.matchesVariantIdentity(value, (S) that.value);
     }
 
     @Override
@@ -165,6 +168,7 @@ final class TypedContentStack<T, S> implements ContentStack<T, S> {
         int result = type.hashCode();
         result = 31 * result + variantType.hashCode();
         result = 31 * result + type.contentType().hash(content());
+        result = 31 * result + variantType.hashIdentity(value);
         result = 31 * result + Long.hashCode(amount);
         return result;
     }

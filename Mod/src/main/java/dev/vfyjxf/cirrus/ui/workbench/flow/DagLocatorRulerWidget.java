@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.plan.AcquireStep;
 import dev.vfyjxf.cirrus.api.planning.plan.ConvertStep;
 import dev.vfyjxf.cirrus.api.planning.plan.CraftStep;
@@ -1332,7 +1332,7 @@ public class DagLocatorRulerWidget extends Widget implements OreUiTooltipProvide
     private void drawNodeSlot(SceneCanvas canvas, NodeIconHit icon, CirrusPalette p) {
         StepNodeCardRenderer.StepVisuals data = visuals
                 .getOrDefault(icon.node().stepId(), StepNodeCardRenderer.StepVisuals.empty());
-        ComponentStackKey resource = DagRichTooltips.primaryIconOf(icon.node().step(), data);
+        StackKey resource = DagRichTooltips.primaryIconOf(icon.node().step(), data);
         long amount = data.outputAmount() > 0L ? data.outputAmount() : data.count();
         int sx = icon.x();
         int sy = icon.y();

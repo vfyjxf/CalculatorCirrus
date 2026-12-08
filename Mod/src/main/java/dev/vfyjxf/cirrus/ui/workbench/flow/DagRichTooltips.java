@@ -5,8 +5,8 @@ import dev.vfyjxf.cirrus.api.content.ui.ContentPresentationRegistry;
 import dev.vfyjxf.cirrus.api.content.ui.DisplaySurface;
 import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
 import dev.vfyjxf.cirrus.api.content.ui.PresentationSide;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.RecipeAdvisory;
 import dev.vfyjxf.cirrus.api.planning.plan.AcquireStep;
 import dev.vfyjxf.cirrus.api.planning.plan.ConvertStep;
@@ -18,6 +18,7 @@ import dev.vfyjxf.cirrus.api.planning.plan.ProvisionMachineStep;
 import dev.vfyjxf.cirrus.api.planning.plan.SetupLineStep;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.api.ui.card.CardExtensionTile;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
@@ -290,14 +291,14 @@ public final class DagRichTooltips {
         boolean hasInteractiveFlow = false;
         if (!cycle.steps().isEmpty()) {
             List<OreUiRichTooltip.RecipeRow> stepRows = new ArrayList<>(cycle.steps().size());
-            List<List<Map.Entry<ComponentStackKey, Long>>> rowInputSpecs = new ArrayList<>(cycle.steps().size());
-            List<List<Map.Entry<ComponentStackKey, Long>>> rowOutputSpecs = new ArrayList<>(cycle.steps().size());
+            List<List<Map.Entry<StackKey, Long>>> rowInputSpecs = new ArrayList<>(cycle.steps().size());
+            List<List<Map.Entry<StackKey, Long>>> rowOutputSpecs = new ArrayList<>(cycle.steps().size());
             List<@Nullable MachineEntry> rowMachines = new ArrayList<>(cycle.steps().size());
             for (CycleTopologyModel.StepFlowSummary summary : cycle.steps()) {
                 List<OreUiRichTooltip.ItemBadge> ins = new ArrayList<>(summary.inputsPerIter().size());
-                List<Map.Entry<ComponentStackKey, Long>> inSpecs = new ArrayList<>(summary.inputsPerIter().size());
+                List<Map.Entry<StackKey, Long>> inSpecs = new ArrayList<>(summary.inputsPerIter().size());
                 for (var e : summary.inputsPerIter().entrySet()) {
-                    ComponentStackKey res = e.getKey();
+                    StackKey res = e.getKey();
                     long amt = e.getValue();
                     inSpecs.add(Map.entry(res, amt));
                     Component countLabel = amt > 1L || WorkbenchFormatters.isFluid(res)
@@ -306,9 +307,9 @@ public final class DagRichTooltips {
                     ins.add(OreUiRichTooltip.ItemBadge.of(StepNodeCardRenderer.contentStackOf(res, resolver), countLabel));
                 }
                 List<OreUiRichTooltip.ItemBadge> outs = new ArrayList<>(summary.outputsPerIter().size());
-                List<Map.Entry<ComponentStackKey, Long>> outSpecs = new ArrayList<>(summary.outputsPerIter().size());
+                List<Map.Entry<StackKey, Long>> outSpecs = new ArrayList<>(summary.outputsPerIter().size());
                 for (var e : summary.outputsPerIter().entrySet()) {
-                    ComponentStackKey res = e.getKey();
+                    StackKey res = e.getKey();
                     long amt = e.getValue();
                     outSpecs.add(Map.entry(res, amt));
                     Component countLabel = amt > 1L || WorkbenchFormatters.isFluid(res)
@@ -317,7 +318,7 @@ public final class DagRichTooltips {
                     outs.add(OreUiRichTooltip.ItemBadge.of(StepNodeCardRenderer.contentStackOf(res, resolver), countLabel));
                 }
                 MachineEntry machine = summary.machine();
-                ComponentStackKey machineKey = machine == null || machine.isEmpty()
+                StackKey machineKey = machine == null || machine.isEmpty()
                         ? null
                         : machine.contentKey().orElse(null);
                 ContentStack<?, ?> machineStack = machineKey == null
@@ -338,8 +339,8 @@ public final class DagRichTooltips {
                 rowOutputSpecs.add(List.copyOf(outSpecs));
                 rowMachines.add(machine);
             }
-            final List<List<Map.Entry<ComponentStackKey, Long>>> inSpecsSnap = List.copyOf(rowInputSpecs);
-            final List<List<Map.Entry<ComponentStackKey, Long>>> outSpecsSnap = List.copyOf(rowOutputSpecs);
+            final List<List<Map.Entry<StackKey, Long>>> inSpecsSnap = List.copyOf(rowInputSpecs);
+            final List<List<Map.Entry<StackKey, Long>>> outSpecsSnap = List.copyOf(rowOutputSpecs);
             final List<@Nullable MachineEntry> machinesSnap = rowMachines;
             final long totalIterations = Math.max(1L, cycle.iterations());
             OreUiRichTooltip.RecipeFlowInteraction flowInteraction = new OreUiRichTooltip.RecipeFlowInteraction() {
@@ -359,7 +360,7 @@ public final class DagRichTooltips {
                         return null;
                     }
                     var spec = entries.get(badgeIndex);
-                    ComponentStackKey res = spec.getKey();
+                    StackKey res = spec.getKey();
                     long perIter = spec.getValue();
                     OreUiRichTooltip.Builder sub = OreUiRichTooltip.builder(StepNodeCardRenderer.nameOf(res, resolver))
                             .subtitle(res.displayId())
@@ -410,7 +411,7 @@ public final class DagRichTooltips {
                     if (machineStack != null && !machineStack.isEmpty()) {
                         sub.icon(machineStack);
                     }
-                    ComponentStackKey key = m.contentKey().orElse(null);
+                    StackKey key = m.contentKey().orElse(null);
                     sub.subtitle(key != null ? key.displayId() : m.canonicalKey());
                     return sub.build();
                 }
@@ -531,14 +532,14 @@ public final class DagRichTooltips {
                     Component.translatable("cirrus.ui.workbench.flow.node.cycle_return_bus_desc"),
                     OreUiRichTooltip.Tone.secondary
                 );
-        Map<ComponentStackKey, Long> carriers = new LinkedHashMap<>();
+        Map<StackKey, Long> carriers = new LinkedHashMap<>();
         for (CycleTopologyModel.InternalFlowEdge arc : cycle.returnArcs()) {
             if (arc.resource() != null) {
                 carriers.merge(arc.resource(), arc.perIterAmount(), Long::sum);
             }
         }
         List<OreUiRichTooltip.ItemEntry> entries = new ArrayList<>(carriers.size());
-        for (Map.Entry<ComponentStackKey, Long> entry : carriers.entrySet()) {
+        for (Map.Entry<StackKey, Long> entry : carriers.entrySet()) {
             Component trailing = Component.translatable(
                 "cirrus.ui.workbench.flow.node.cycle_per_round",
                 WorkbenchFormatters.formatResourceFlow(entry.getKey(), entry.getValue())
@@ -566,7 +567,7 @@ public final class DagRichTooltips {
         @Nullable PlanVisualResolver resolver,
         CirrusPalette palette
     ) {
-        ComponentStackKey res = slot.resource();
+        StackKey res = slot.resource();
         Component name = StepNodeCardRenderer.nameOf(res, resolver);
         ContentStack<?, ?> stack = StepNodeCardRenderer.contentStackOf(res, resolver);
         Component roleBadge = switch (slot.role()) {
@@ -728,7 +729,7 @@ public final class DagRichTooltips {
         }
         if (!visuals.catalysts().isEmpty()) {
             List<OreUiRichTooltip.ItemEntry> catRows = new ArrayList<>(visuals.catalysts().size());
-            for (ComponentStackKey cat : visuals.catalysts()) {
+            for (StackKey cat : visuals.catalysts()) {
                 catRows.add(
                     OreUiRichTooltip.ItemEntry.of(
                         StepNodeCardRenderer.contentStackOf(cat, resolver),
@@ -903,6 +904,36 @@ public final class DagRichTooltips {
         return builder.build();
     }
 
+    public static OreUiRichTooltip cardExtensionTooltip(
+        DagNodeBox node,
+        CardExtensionTile tile,
+        CirrusPalette palette
+    ) {
+        int accent = tile.accentColor() != 0 ? tile.accentColor() : palette.focusRing();
+        OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(tile.title())
+                .subtitle(tile.id().toString())
+                .badge(
+                    tile.detail().getString().isEmpty() ? tile.title() : tile.detail(),
+                    accent
+                );
+        if (tile instanceof CardExtensionTile.ContentSlotTile slot) {
+            builder.icon(slot.resource());
+        } else
+            if (tile instanceof CardExtensionTile.TierStepperTile stepper
+                    && stepper.activeIndex() >= 0
+                    && stepper.activeIndex() < stepper.tiers().size()) {
+                        builder.keyValue(
+                            Component.literal("Tier"),
+                            Component.literal(stepper.tiers().get(stepper.activeIndex())),
+                            OreUiRichTooltip.Tone.primary
+                        );
+                    }
+        if (tile.onClick() != null) {
+            builder.footer(Component.literal("Click to run extension action"));
+        }
+        return builder.build();
+    }
+
     /**
      * Builds the dedicated JEI-style interactive machine selector tooltip shown when hovering a
      * CraftStep card's center machine display.
@@ -936,7 +967,7 @@ public final class DagRichTooltips {
         }
         OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(title).badge(badge, badgeTone);
         if (active != null && !active.isEmpty()) {
-            ComponentStackKey key = active.contentKey().orElse(null);
+            StackKey key = active.contentKey().orElse(null);
             if (key != null) {
                 ContentStack<?, ?> stack = StepNodeCardRenderer.contentStackOf(key, resolver);
                 if (stack != null && !stack.isEmpty()) {
@@ -984,7 +1015,7 @@ public final class DagRichTooltips {
         int resolvedActiveIdx = 0;
         MachineEntry active = visuals.machine();
         for (MachineEntry entry : compat) {
-            ComponentStackKey key = entry.contentKey().orElse(null);
+            StackKey key = entry.contentKey().orElse(null);
             ContentStack<?, ?> stack = key == null ? null : StepNodeCardRenderer.contentStackOf(key, resolver);
             if (stack != null && !stack.isEmpty()) {
                 if (entry.equals(active)) {
@@ -1053,7 +1084,7 @@ public final class DagRichTooltips {
         OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(StepNodeCardRenderer.machineNameOf(machine, resolver))
                 .icon(stack)
                 .badge(badge, activeInCard ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.accent);
-        ComponentStackKey key = machine.contentKey().orElse(null);
+        StackKey key = machine.contentKey().orElse(null);
         if (key != null) {
             builder.subtitle(key.displayId());
             builder.keyValue(
@@ -1231,7 +1262,7 @@ public final class DagRichTooltips {
         };
     }
 
-    public static @Nullable ComponentStackKey primaryIconOf(PlanStep step, StepNodeCardRenderer.StepVisuals visuals) {
+    public static @Nullable StackKey primaryIconOf(PlanStep step, StepNodeCardRenderer.StepVisuals visuals) {
         if (visuals.primaryOutput() != null) {
             return visuals.primaryOutput();
         }

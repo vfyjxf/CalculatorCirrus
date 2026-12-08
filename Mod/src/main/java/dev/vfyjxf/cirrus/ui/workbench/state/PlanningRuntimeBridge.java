@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.state;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningContext;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
@@ -118,7 +118,7 @@ final class PlanningRuntimeBridge {
         if (recipeId == null) {
             return null;
         }
-        for (ComponentStackKey res : graph.allProducibleResources()) {
+        for (StackKey res : graph.allProducibleResources()) {
             for (CompiledRecipe recipe : graph.producersOf(res)) {
                 if (recipe.key().explicitRecipeId().filter(recipeId::equals).isPresent()) {
                     return recipe.key();
@@ -138,11 +138,11 @@ final class PlanningRuntimeBridge {
         if (primaryKey == null) {
             return sessionRules;
         }
-        Set<ComponentStackKey> targetResources = new HashSet<>();
+        Set<StackKey> targetResources = new HashSet<>();
         for (TargetDemand td : targets) {
             targetResources.add(td.resource());
         }
-        Set<ComponentStackKey> primaryOutputs = new HashSet<>();
+        Set<StackKey> primaryOutputs = new HashSet<>();
         if (graph != null) {
             Optional<CompiledRecipe> primaryCompiled = graph.recipeByKey(primaryKey);
             if (primaryCompiled.isPresent()) {
@@ -189,7 +189,7 @@ final class PlanningRuntimeBridge {
     private static boolean isCompetingSessionHardPin(
         @Nullable CompiledRecipeGraph graph,
         CompiledRecipeKey primaryKey,
-        Set<ComponentStackKey> primaryOutputs,
+        Set<StackKey> primaryOutputs,
         GuidanceRule rule
     ) {
         if (!(rule instanceof RecipeRule rr)

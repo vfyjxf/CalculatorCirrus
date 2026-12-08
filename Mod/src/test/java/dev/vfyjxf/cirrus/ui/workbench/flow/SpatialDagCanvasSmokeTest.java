@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningBudget;
 import dev.vfyjxf.cirrus.api.planning.context.ProgressionState;
 import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
@@ -95,7 +95,7 @@ class SpatialDagCanvasSmokeTest {
 
     @Test
     void budgetExceededWithNoPlanShowsBudgetBannerInsteadOfSatisfiedByStock() {
-        ComponentStackKey target = SpatialDagFixtures.gem;
+        StackKey target = SpatialDagFixtures.gem;
         PlanningResult emptyBudgetHit = new PlanningResult(
             PlanningStatus.noPlanWithinBudget,
             List.of(),

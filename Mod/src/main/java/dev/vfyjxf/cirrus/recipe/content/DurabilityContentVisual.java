@@ -19,16 +19,15 @@ import java.util.Locale;
 public final class DurabilityContentVisual {
 
     private static final int amberAccent = 0xFFE6A832;
-    private static final int amberWash = 0x22E6A832;
-    private static final int amberBracket = 0xDDE6A832;
+    private static final int amberBracket = 0xB8E6A832;
     private static final int amberText = 0xFFFFD166;
 
     private static final int consumeAllAccent = 0xFFE06452;
-    private static final int consumeAllWash = 0x26E06452;
-    private static final int consumeAllBracket = 0xDDE06452;
+    private static final int consumeAllBracket = 0xB8E06452;
     private static final int consumeAllText = 0xFFFF9B8C;
 
-    private static final int badgePlateBg = 0xDC11151B;
+    private static final int outerInk = 0xE60E1117;
+    private static final int badgePlateBg = 0xE6222834;
     private static final int countText = 0xFFF2F6FC;
 
     private DurabilityContentVisual() {}
@@ -63,19 +62,13 @@ public final class DurabilityContentVisual {
             return;
         }
         boolean whole = content.consumesWholeTool();
-        int wash = RenderOptions.multiplyColor(whole ? consumeAllWash : amberWash, tintColor);
         int bracket = RenderOptions.multiplyColor(whole ? consumeAllBracket : amberBracket, tintColor);
 
-        batch.fill(RenderPass.underlay, x, y, width, height, wash);
-
-        int arm = Math.max(2, Math.min(4, width / 4));
-        // Top-left L-bracket
+        int arm = Math.max(2, Math.min(3, width / 5));
         batch.fill(RenderPass.underlay, x, y, arm, 1, bracket);
         batch.fill(RenderPass.underlay, x, y, 1, arm, bracket);
-        // Top-right L-bracket
         batch.fill(RenderPass.underlay, x + width - arm, y, arm, 1, bracket);
         batch.fill(RenderPass.underlay, x + width - 1, y, 1, arm, bracket);
-        // Bottom-left L-bracket (bottom-right is owned by the -N cost badge)
         batch.fill(RenderPass.underlay, x, y + height - 1, arm, 1, bracket);
         batch.fill(RenderPass.underlay, x, y + height - arm, 1, arm, bracket);
     }
@@ -119,7 +112,11 @@ public final class DurabilityContentVisual {
         int bgBottom = y + height;
 
         if (bgRight > bgX && bgBottom > bgY) {
-            batch.fill(RenderPass.overlay, bgX, bgY, bgRight - bgX, bgBottom - bgY, plate);
+            int borderInk = RenderOptions.multiplyColor(outerInk, tintColor);
+            batch.fill(RenderPass.overlay, bgX, bgY, bgRight - bgX, bgBottom - bgY, borderInk);
+            if (bgRight - bgX > 2 && bgBottom - bgY > 2) {
+                batch.fill(RenderPass.overlay, bgX + 1, bgY + 1, bgRight - bgX - 2, bgBottom - bgY - 2, plate);
+            }
             batch.fill(RenderPass.overlay, bgX, bgBottom - 1, bgRight - bgX, 1, accent);
         }
         batch.textScaled(text, tx, ty, scale, ink, true);

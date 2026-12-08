@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.plan;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledCycleMacroKey;
 
@@ -15,9 +15,9 @@ public record CycleLoopStep(
     List<String> dependsOnStepIds,
     CompiledCycleMacroKey macroKey,
     long iterations,
-    Map<ComponentStackKey, Long> workingSeedAmounts,
+    Map<StackKey, Long> workingSeedAmounts,
     List<CraftStep> singleIterationTemplate,
-    Map<ComponentStackKey, Long> netDeltaPerIteration,
+    Map<StackKey, Long> netDeltaPerIteration,
     CostVector stepCost
 ) implements PlanStep {
 
@@ -35,9 +35,9 @@ public record CycleLoopStep(
         netDeltaPerIteration = sortedResourceMap(netDeltaPerIteration);
     }
 
-    private static Map<ComponentStackKey, Long> sortedResourceMap(Map<ComponentStackKey, Long> source) {
+    private static Map<StackKey, Long> sortedResourceMap(Map<StackKey, Long> source) {
         if (source.isEmpty()) return Map.of();
-        TreeMap<ComponentStackKey, Long> sorted = new TreeMap<>();
+        TreeMap<StackKey, Long> sorted = new TreeMap<>();
         for (var e : source.entrySet()) {
             sorted.put(Objects.requireNonNull(e.getKey()), Objects.requireNonNull(e.getValue()));
         }

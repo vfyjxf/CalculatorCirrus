@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.facilities;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.InputSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.MachineRequirement;
@@ -393,7 +393,7 @@ public class GuidanceRulesStudioPanel extends FacilitiesAndRulesWorkspace.Panel 
             }
             switch (field.type()) {
                 case resource -> {
-                    ComponentStackKey resource = (ComponentStackKey) option.value();
+                    StackKey resource = (StackKey) option.value();
                     if (RuleSentenceBuilder.fieldMember.equals(field.key())) {
                         builder.preferredMember(resource);
                     } else if (RuleSentenceBuilder.fieldTargetResource.equals(field.key())) {
@@ -424,9 +424,9 @@ public class GuidanceRulesStudioPanel extends FacilitiesAndRulesWorkspace.Panel 
         List<Choice> options = new ArrayList<>();
         switch (field.type()) {
             case resource -> {
-                Map<String, ComponentStackKey> resources = new TreeMap<>();
+                Map<String, StackKey> resources = new TreeMap<>();
                 host().graph().ifPresent(graph -> {
-                    for (ComponentStackKey resource : graph.allProducibleResources()) {
+                    for (StackKey resource : graph.allProducibleResources()) {
                         resources.putIfAbsent(resource.canonicalKey(), resource);
                     }
                 });
@@ -437,7 +437,7 @@ public class GuidanceRulesStudioPanel extends FacilitiesAndRulesWorkspace.Panel 
             case recipe -> {
                 Map<String, CompiledRecipeKey> keys = new TreeMap<>();
                 host().graph().ifPresent(graph -> {
-                    for (ComponentStackKey resource : graph.allProducibleResources()) {
+                    for (StackKey resource : graph.allProducibleResources()) {
                         for (CompiledRecipe recipe : graph.producersOf(resource)) {
                             keys.putIfAbsent(recipe.key().shortString(), recipe.key());
                         }
@@ -448,7 +448,7 @@ public class GuidanceRulesStudioPanel extends FacilitiesAndRulesWorkspace.Panel 
             case machine -> {
                 TreeSet<MachineEntry> machines = new TreeSet<>(MachineEntry.comparator);
                 host().graph().ifPresent(graph -> {
-                    for (ComponentStackKey resource : graph.allProducibleResources()) {
+                    for (StackKey resource : graph.allProducibleResources()) {
                         for (CompiledRecipe recipe : graph.producersOf(resource)) {
                             MachineRequirement requirement = recipe.machineRequirement();
                             machines.addAll(requirement.compatibleMachines());
@@ -464,7 +464,7 @@ public class GuidanceRulesStudioPanel extends FacilitiesAndRulesWorkspace.Panel 
             case tag -> {
                 TreeSet<TagKey<?>> tags = new TreeSet<>(PlanningTagKeys.comparator);
                 host().graph().ifPresent(graph -> {
-                    for (ComponentStackKey resource : graph.allProducibleResources()) {
+                    for (StackKey resource : graph.allProducibleResources()) {
                         for (CompiledRecipe recipe : graph.producersOf(resource)) {
                             for (InputSlot slot : recipe.inputs()) {
                                 slot.tagKey().ifPresent(tags::add);
@@ -480,7 +480,7 @@ public class GuidanceRulesStudioPanel extends FacilitiesAndRulesWorkspace.Panel 
             case mod -> {
                 TreeSet<String> mods = new TreeSet<>();
                 host().graph().ifPresent(graph -> {
-                    for (ComponentStackKey resource : graph.allProducibleResources()) {
+                    for (StackKey resource : graph.allProducibleResources()) {
                         String ns = resource.namespace();
                         if (ns != null && !ns.isEmpty()) {
                             mods.add(ns);
@@ -499,7 +499,7 @@ public class GuidanceRulesStudioPanel extends FacilitiesAndRulesWorkspace.Panel 
             return null;
         }
         return switch (field.type()) {
-            case resource -> ((ComponentStackKey) value).canonicalKey();
+            case resource -> ((StackKey) value).canonicalKey();
             case recipe -> ((CompiledRecipeKey) value).shortString();
             case machine -> ((MachineEntry) value).canonicalKey();
             case tag -> PlanningTagKeys.format((TagKey<?>) value);

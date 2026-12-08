@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.copilot;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.graph.InputSlot;
@@ -13,6 +13,7 @@ import dev.vfyjxf.cirrus.api.planning.human.GuidanceRule;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceScope;
 import dev.vfyjxf.cirrus.api.planning.human.HumanFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.MachineRule;
+import dev.vfyjxf.cirrus.api.planning.human.ModNamespaceRule;
 import dev.vfyjxf.cirrus.api.planning.human.OverrideStockFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.PinResourceRecipeFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.ResourceRule;
@@ -110,7 +111,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         Set<String> stepIds,
         @Nullable MachineEntry machine,
         @Nullable CompiledRecipeKey recipeKey,
-        @Nullable ComponentStackKey resource
+        @Nullable StackKey resource
     ) {
         public PreviewSubject {
             stepIds = stepIds == null ? Set.of() : Set.copyOf(stepIds);
@@ -121,7 +122,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         void onPreview(@Nullable PreviewSubject subject);
     }
 
-    public record RecipePreview(List<ComponentStackKey> inputs, List<ComponentStackKey> outputs) {
+    public record RecipePreview(List<StackKey> inputs, List<StackKey> outputs) {
         public RecipePreview {
             inputs = inputs == null ? List.of() : List.copyOf(inputs);
             outputs = outputs == null ? List.of() : List.copyOf(outputs);
@@ -147,7 +148,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
     private @Nullable Rect tagSearchRect;
     private @Nullable Rect tagSearchClearRect;
     private @Nullable Rect tagGridViewportRect;
-    private @Nullable ComponentStackKey pickedTagMember;
+    private @Nullable StackKey pickedTagMember;
     private int ownedMachineCount = 1;
     private long declaredStockAmount = -1L;
     private @Nullable PreviewSubject firedPreview;
@@ -378,7 +379,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         return declaredStockAmount;
     }
 
-    public void pickTagCandidate(ComponentStackKey member) {
+    public void pickTagCandidate(StackKey member) {
         TagKey<?> tag = prompt.tag();
         if (tag == null || member == null) {
             return;
@@ -495,6 +496,12 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
                 PreviewKind pk = resourceRule.treatAsFreeBaseSource() ? PreviewKind.treatFree : PreviewKind.banRecipe;
                 return new PreviewSubject(pk, anchors, null, null, resourceRule.resource());
             }
+            if (rule instanceof ModNamespaceRule modRule) {
+                PreviewKind pk = (modRule.strength() == RuleStrength.hardBan || modRule.strength() == RuleStrength.softPenalize)
+                        ? PreviewKind.banRecipe
+                        : PreviewKind.ownMachine;
+                return new PreviewSubject(pk, anchors, null, null, prompt.primaryResource());
+            }
         }
         if (prompt.recipeKey() != null) {
             return new PreviewSubject(PreviewKind.banRecipe, anchors, null, prompt.recipeKey(), null);
@@ -542,22 +549,22 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
     }
 
     public long gatherTotal() {
-        ComponentStackKey resource = prompt.primaryResource();
+        StackKey resource = prompt.primaryResource();
         Optional<ProductionPlan> plan = host.snapshot().selectedPlan();
         if (resource == null || plan.isEmpty()) {
             return 0L;
         }
         long total = 0L;
         for (PlanStep step : plan.get().steps()) {
-            if (step instanceof AcquireStep acquire && acquire.resource().sameContent(resource)) {
+            if (step instanceof AcquireStep acquire && acquire.resource().sameIdentity(resource)) {
                 total += acquire.amount();
             }
         }
         return total;
     }
 
-    public List<ComponentStackKey> tagCandidates() {
-        Set<ComponentStackKey> candidates = new LinkedHashSet<>();
+    public List<StackKey> tagCandidates() {
+        Set<StackKey> candidates = new LinkedHashSet<>();
         for (ResolvedPromptOption option : prompt.options()) {
             if (option.variantResource() != null) {
                 candidates.add(option.variantResource());
@@ -581,7 +588,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
                 }
             }
             if (!candidates.isEmpty()) {
-                ComponentStackKey seed = candidates.iterator().next();
+                StackKey seed = candidates.iterator().next();
                 for (CompiledRecipe consumer : resolved.consumersOf(seed)) {
                     collectTagSlotCandidates(consumer, tag, candidates);
                 }
@@ -600,7 +607,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         if (currentOpt.isEmpty() || currentOpt.get().outputs().isEmpty()) {
             return List.of();
         }
-        ComponentStackKey primaryOutput = currentOpt.get().outputs().get(0).resource();
+        StackKey primaryOutput = currentOpt.get().outputs().get(0).resource();
         List<CompiledRecipe> alts = new ArrayList<>();
         for (CompiledRecipe producer : resolved.producersOf(primaryOutput)) {
             if (!producer.key().equals(currentKey)) {
@@ -623,11 +630,11 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         if (recipe.isEmpty()) {
             return new RecipePreview(List.of(), List.of());
         }
-        List<ComponentStackKey> inputs = new ArrayList<>();
+        List<StackKey> inputs = new ArrayList<>();
         for (InputSlot slot : recipe.get().inputs()) {
             inputs.add(slot.candidates().get(0));
         }
-        List<ComponentStackKey> outputs = new ArrayList<>();
+        List<StackKey> outputs = new ArrayList<>();
         for (OutputSlot slot : recipe.get().outputs()) {
             outputs.add(slot.resource());
         }
@@ -678,7 +685,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         }
 
         if (kind() == DecisionPromptKind.materialFamilyAnchor) {
-            ComponentStackKey hoveredCandidate = tagCandidateAt(lx, ly);
+            StackKey hoveredCandidate = tagCandidateAt(lx, ly);
             if (hoveredCandidate != null) {
                 String tag = prompt.tag() == null ? "-" : PlanningTagKeys.format(prompt.tag());
                 return OreUiRichTooltip.builder(CoPilotPaint.resourceName(hoveredCandidate))
@@ -693,7 +700,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
             }
         }
 
-        ComponentStackKey subjectIcon = subjectResource();
+        StackKey subjectIcon = subjectResource();
         Component subjectName = subjectDisplayName();
         int optIndex = optionIndexAt(lx, ly);
         if (optIndex >= 0 && optIndex < prompt.options().size()) {
@@ -743,7 +750,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
                 );
             }
             if (!opt.baseMaterialDelta().isEmpty()) {
-                for (Map.Entry<ComponentStackKey, Long> e : opt.baseMaterialDelta().entrySet()) {
+                for (Map.Entry<StackKey, Long> e : opt.baseMaterialDelta().entrySet()) {
                     long d = e.getValue();
                     String sign = d > 0 ? "+" : "";
                     builder.keyValue(
@@ -819,7 +826,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         OreUiPaint.headerBand(canvas, 0, 0, width, headerHeight, palette, false);
         int iconX = pad;
         int iconY = (headerHeight - headerIcon) / 2;
-        ComponentStackKey subjectRes = subjectResource();
+        StackKey subjectRes = subjectResource();
         if (subjectRes != null) {
             CoPilotPaint.renderSlotItem(canvas, CoPilotPaint.stackOf(subjectRes, 1L), iconX, iconY, headerIcon, palette);
         } else {
@@ -956,7 +963,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
     ) {
         int cursor = x;
         int limit = x + width;
-        List<ComponentStackKey> slotItems = !opt.unownedFacilityItems().isEmpty()
+        List<StackKey> slotItems = !opt.unownedFacilityItems().isEmpty()
                 ? opt.unownedFacilityItems()
                 : opt.unpromotedLeafSources();
         boolean hasLeftIcons = !slotItems.isEmpty();
@@ -1002,7 +1009,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
 
         if (!opt.baseMaterialDelta().isEmpty()) {
             int shownDiffs = 0;
-            for (Map.Entry<ComponentStackKey, Long> e : opt.baseMaterialDelta().entrySet()) {
+            for (Map.Entry<StackKey, Long> e : opt.baseMaterialDelta().entrySet()) {
                 if (shownDiffs >= 3) {
                     break;
                 }
@@ -1114,8 +1121,26 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
                 8 + 14 + inlineControlHeight + 4;
             case suspiciousJeiVerify, ruleConflictResolution ->
                 8 + 18 + alternativeRecipes().size() * altRecipeRowHeight + 4;
-            case routeComparison, sourceBoundaryChoice, facilityReadiness -> 24;
+            case routeComparison, sourceBoundaryChoice, facilityReadiness ->
+                clusterSubjectIcons().size() >= 2 ? 44 : 24;
         };
+    }
+
+    private List<StackKey> clusterSubjectIcons() {
+        Set<StackKey> items = new LinkedHashSet<>();
+        for (ResolvedPromptOption opt : prompt.options()) {
+            for (GuidanceRule rule : opt.raw().compiledRules()) {
+                if (rule instanceof ResourceRule rr) {
+                    items.add(rr.resource());
+                } else if (rule instanceof MachineRule mr) {
+                    mr.machine().contentKey().ifPresent(items::add);
+                }
+                if (items.size() >= 6) {
+                    return List.copyOf(items);
+                }
+            }
+        }
+        return List.copyOf(items);
     }
 
     private int legacyOptionTop() {
@@ -1193,8 +1218,29 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
                 renderRecipePreview(canvas, palette, left, contentTop, innerW);
                 renderAlternativeRecipes(canvas, palette, left, contentTop + 18, innerW, mouseX, mouseY);
             }
-            case routeComparison, sourceBoundaryChoice, facilityReadiness ->
+            case routeComparison, sourceBoundaryChoice, facilityReadiness -> {
                 CoPilotPaint.text(canvas, CoPilotPaint.fit(canvas, title(), innerW), left, contentTop, palette.textSecondary());
+                List<StackKey> clusterIcons = clusterSubjectIcons();
+                if (clusterIcons.size() >= 2) {
+                    int iconY = contentTop + 14;
+                    int iconX = left;
+                    int maxIcons = Math.min(6, clusterIcons.size());
+                    for (int ci = 0; ci < maxIcons; ci++) {
+                        if (iconX + 18 > left + innerW) {
+                            break;
+                        }
+                        CoPilotPaint.renderSlotItem(
+                            canvas,
+                            CoPilotPaint.stackOf(clusterIcons.get(ci), 1L),
+                            iconX,
+                            iconY,
+                            18,
+                            palette
+                        );
+                        iconX += 20;
+                    }
+                }
+            }
         }
     }
 
@@ -1294,7 +1340,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         int mouseX,
         int mouseY
     ) {
-        List<ComponentStackKey> candidates = filteredTagCandidates();
+        List<StackKey> candidates = filteredTagCandidates();
         int viewportH = tagGridVisibleRows() * (tagSlotSize + tagSlotGap);
         tagGridViewportRect = new Rect(x, y, maxWidth, viewportH);
         if (candidates.isEmpty()) {
@@ -1319,7 +1365,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
                 if (sy + tagSlotSize < y || sy > y + viewportH) {
                     continue;
                 }
-                ComponentStackKey candidate = candidates.get(index);
+                StackKey candidate = candidates.get(index);
                 boolean hover = mouseX >= sx
                         && mouseX < sx + tagSlotSize
                         && mouseY >= sy
@@ -1449,7 +1495,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         }
         int cursor = x;
         int limit = x + maxWidth;
-        for (ComponentStackKey input : preview.inputs()) {
+        for (StackKey input : preview.inputs()) {
             if (cursor + CoPilotPaint.iconSmall > limit - 28) {
                 break;
             }
@@ -1462,7 +1508,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
             canvas.fill(cursor + 4, y + 5, 1, 5, palette.textMuted());
             cursor += 10;
         }
-        for (ComponentStackKey output : preview.outputs()) {
+        for (StackKey output : preview.outputs()) {
             if (cursor + CoPilotPaint.iconSmall > limit) {
                 break;
             }
@@ -1591,7 +1637,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
                     yield true;
                 }
                 tagSearchFocused = false;
-                ComponentStackKey member = tagCandidateAt(lx, ly);
+                StackKey member = tagCandidateAt(lx, ly);
                 if (member != null) {
                     pickTagCandidate(member);
                     yield true;
@@ -1641,7 +1687,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
                     if (row.contains(lx, ly)) {
                         CompiledRecipe alt = alts.get(index);
                         if (!alt.outputs().isEmpty()) {
-                            ComponentStackKey output = alt.outputs().get(0).resource();
+                            StackKey output = alt.outputs().get(0).resource();
                             answeredOptionId = "pin_alt:" + alt.key().shortString();
                             host.refine(new PinResourceRecipeFeedback(output, alt.key(), persistToWorld), null);
                             yield true;
@@ -1864,7 +1910,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         return Component.translatable(prompt.raw().explanationKey());
     }
 
-    private @Nullable ComponentStackKey subjectResource() {
+    private @Nullable StackKey subjectResource() {
         if (isRouteForkCard()) {
             return routeFork().divergenceResource();
         }
@@ -1872,7 +1918,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
             if (pickedTagMember != null) {
                 return pickedTagMember;
             }
-            List<ComponentStackKey> candidates = tagCandidates();
+            List<StackKey> candidates = tagCandidates();
             if (!candidates.isEmpty()) {
                 return candidates.get(0);
             }
@@ -1906,14 +1952,14 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         return kind() == DecisionPromptKind.materialFamilyAnchor && tagCandidates().size() > tagGridColumns();
     }
 
-    private List<ComponentStackKey> filteredTagCandidates() {
-        List<ComponentStackKey> all = tagCandidates();
+    private List<StackKey> filteredTagCandidates() {
+        List<StackKey> all = tagCandidates();
         if (tagSearchQuery.isBlank()) {
             return all;
         }
         String needle = tagSearchQuery.trim().toLowerCase(Locale.ROOT);
-        List<ComponentStackKey> out = new ArrayList<>();
-        for (ComponentStackKey candidate : all) {
+        List<StackKey> out = new ArrayList<>();
+        for (StackKey candidate : all) {
             String id = candidate.displayId().toLowerCase(Locale.ROOT);
             String name = CoPilotPaint.resourceName(candidate).getString().toLowerCase(Locale.ROOT);
             if (id.contains(needle) || name.contains(needle)) {
@@ -1939,7 +1985,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
     }
 
     private int tagGridMaxScroll() {
-        List<ComponentStackKey> filtered = filteredTagCandidates();
+        List<StackKey> filtered = filteredTagCandidates();
         int cols = tagGridColumns();
         int totalRows = Math.max(1, (filtered.size() + cols - 1) / cols);
         int visibleRows = tagGridVisibleRows();
@@ -1949,7 +1995,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         return (totalRows - visibleRows) * (tagSlotSize + tagSlotGap);
     }
 
-    private @Nullable ComponentStackKey tagCandidateAt(int localX, int localY) {
+    private @Nullable StackKey tagCandidateAt(int localX, int localY) {
         if (kind() != DecisionPromptKind.materialFamilyAnchor) {
             return null;
         }
@@ -1959,7 +2005,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
         if (localY < y || localY >= y + viewportH) {
             return null;
         }
-        List<ComponentStackKey> candidates = filteredTagCandidates();
+        List<StackKey> candidates = filteredTagCandidates();
         int cols = tagGridColumns();
         for (int index = 0; index < candidates.size(); index++) {
             int col = index % cols;
@@ -1976,7 +2022,7 @@ public class PromptCardWidget extends WidgetGroup<Widget> implements OreUiToolti
     private static void collectTagSlotCandidates(
         CompiledRecipe recipe,
         TagKey<?> tag,
-        Set<ComponentStackKey> out
+        Set<StackKey> out
     ) {
         for (InputSlot slot : recipe.inputs()) {
             if (slot.tagKey().isPresent() && tag.equals(slot.tagKey().get())) {

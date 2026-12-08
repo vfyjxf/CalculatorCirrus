@@ -31,30 +31,103 @@ public final class ChromeProfiles {
 
     public static final ResourceLocation balancedPresetId = ResourceLocation
             .fromNamespaceAndPath(CirrusNamespaces.internal, "balanced");
+    public static final ResourceLocation oneOffPresetId = ResourceLocation
+            .fromNamespaceAndPath(CirrusNamespaces.internal, "one_off_handcraft");
+    public static final ResourceLocation fewMachinesPresetId = ResourceLocation
+            .fromNamespaceAndPath(CirrusNamespaces.internal, "minimal_new_machines");
+    public static final ResourceLocation saveMaterialsPresetId = ResourceLocation
+            .fromNamespaceAndPath(CirrusNamespaces.internal, "minimal_raw_resources");
+    public static final ResourceLocation stayAtBasePresetId = ResourceLocation
+            .fromNamespaceAndPath(CirrusNamespaces.internal, "homebound");
+    public static final ResourceLocation fewStepsPresetId = ResourceLocation
+            .fromNamespaceAndPath(CirrusNamespaces.internal, "minimal_steps");
+
     public static final StrategyPreset balancedPreset = new StrategyPreset(
         balancedPresetId,
         PlanningProfile.defaultPresetName,
         StrategyConfig.balanced
     );
+    public static final StrategyPreset oneOffPreset = new StrategyPreset(
+        oneOffPresetId,
+        "One-Off",
+        StrategyConfig.builder()
+                .allowBuildNewChannels(true)
+                .newChannelSetupWeight(4.0)
+                .materialWeight(0.85)
+                .stepWeight(1.4)
+                .build()
+    );
+    public static final StrategyPreset fewMachinesPreset = new StrategyPreset(
+        fewMachinesPresetId,
+        "Few Machines",
+        StrategyConfig.builder()
+                .allowBuildNewChannels(true)
+                .newChannelSetupWeight(2.5)
+                .build()
+    );
+    public static final StrategyPreset saveMaterialsPreset = new StrategyPreset(
+        saveMaterialsPresetId,
+        "Save Materials",
+        StrategyConfig.builder()
+                .allowBuildNewChannels(true)
+                .materialWeight(3.0)
+                .newChannelSetupWeight(0.5)
+                .build()
+    );
+    public static final StrategyPreset stayAtBasePreset = new StrategyPreset(
+        stayAtBasePresetId,
+        "Stay at Base",
+        StrategyConfig.builder()
+                .allowBuildNewChannels(true)
+                .materialWeight(2.5)
+                .unpromotedBareLeafCost(1200.0)
+                .build()
+    );
+    public static final StrategyPreset fewStepsPreset = new StrategyPreset(
+        fewStepsPresetId,
+        "Few Steps",
+        StrategyConfig.builder()
+                .allowBuildNewChannels(true)
+                .stepWeight(3.0)
+                .materialWeight(0.8)
+                .build()
+    );
+
+    private static final List<StrategyPreset> builtInPresets = List.of(
+        balancedPreset,
+        oneOffPreset,
+        fewMachinesPreset,
+        saveMaterialsPreset,
+        stayAtBasePreset,
+        fewStepsPreset
+    );
 
     private ChromeProfiles() {}
 
     /**
-     * Returns the default Balanced preset followed by all user-saved custom strategy presets
+     * Returns the built-in strategy presets followed by all user-saved custom strategy presets
      * from the active {@link WorldPlanningProfileStore}.
      */
     public static List<StrategyPreset> availablePresets() {
-        List<StrategyPreset> out = new ArrayList<>();
-        out.add(balancedPreset);
+        List<StrategyPreset> out = new ArrayList<>(builtInPresets);
         WorldPlanningProfileStore store = resolveProfileStore();
         if (store != null) {
             for (StrategyPreset custom : store.activeProfile().savedStrategyPresets()) {
-                if (!custom.id().equals(balancedPresetId)) {
+                if (!isBuiltInPresetId(custom.id())) {
                     out.add(custom);
                 }
             }
         }
         return List.copyOf(out);
+    }
+
+    private static boolean isBuiltInPresetId(ResourceLocation id) {
+        for (StrategyPreset p : builtInPresets) {
+            if (p.id().equals(id)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public static StrategyPreset findPresetById(@Nullable String presetId) {
@@ -76,8 +149,16 @@ public final class ChromeProfiles {
         Objects.requireNonNull(preset, "preset");
         PlanningProfile base = current == null ? PlanningProfile.defaultBalanced() : current;
         StrategyConfig cfg = preset.config();
+        String profileId;
+        if (preset.id().equals(balancedPresetId)) {
+            profileId = PlanningProfile.defaultPresetId;
+        } else if (isBuiltInPresetId(preset.id())) {
+            profileId = preset.id().getPath();
+        } else {
+            profileId = preset.id().toString();
+        }
         return new PlanningProfile(
-            preset.id().equals(balancedPresetId) ? PlanningProfile.defaultPresetId : preset.id().toString(),
+            profileId,
             preset.displayName(),
             cfg,
             CostWeights.fromStrategy(cfg),

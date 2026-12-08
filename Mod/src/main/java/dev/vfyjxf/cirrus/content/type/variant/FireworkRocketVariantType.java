@@ -39,4 +39,9 @@ public class FireworkRocketVariantType extends BasicVariantType<Item, ItemStack>
     public int hashIdentity(ItemStack stack) {
         return Objects.hashCode(stack.get(DataComponents.FIREWORKS));
     }
+
+    @Override
+    public boolean hasNonIdentityComponents(ItemStack stack) {
+        return hasPatchOtherThan(stack, DataComponents.FIREWORKS);
+    }
 }

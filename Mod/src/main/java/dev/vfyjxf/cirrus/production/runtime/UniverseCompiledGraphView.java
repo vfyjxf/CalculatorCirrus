@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.production.runtime;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CatalystSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledCycleMacro;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
@@ -54,7 +54,7 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
 
     private static final SccTopology trivialSccTopology = new SccTopology() {
         @Override
-        public int sccIdOf(ComponentStackKey resource) {
+        public int sccIdOf(StackKey resource) {
             return -1;
         }
 
@@ -64,12 +64,12 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
         }
 
         @Override
-        public boolean isInNonTrivialScc(ComponentStackKey resource) {
+        public boolean isInNonTrivialScc(StackKey resource) {
             return false;
         }
 
         @Override
-        public Set<ComponentStackKey> membersOfScc(int sccId) {
+        public Set<StackKey> membersOfScc(int sccId) {
             return Set.of();
         }
 
@@ -88,9 +88,9 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
     private final int[] prodStart;
     private final int[] prodCompactIds;
     private final int producibleCount;
-    private final Set<ComponentStackKey> producibleResources;
+    private final Set<StackKey> producibleResources;
     private final AtomicReferenceArray<@Nullable CompiledRecipe> recipeCache;
-    private final AtomicReferenceArray<@Nullable List<ComponentStackKey>> poolKeyCache;
+    private final AtomicReferenceArray<@Nullable List<StackKey>> poolKeyCache;
     private volatile int @Nullable [] consStart;
     private volatile int @Nullable [] consCompactIds;
     private final GraphCompilationStats stats;
@@ -225,7 +225,7 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
     }
 
     @Override
-    public List<CompiledRecipe> producersOf(ComponentStackKey output) {
+    public List<CompiledRecipe> producersOf(StackKey output) {
         int resId = universe.resourceIdOf(output);
         if (resId < 0) {
             return List.of();
@@ -247,7 +247,7 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
     }
 
     @Override
-    public List<CompiledRecipe> consumersOf(ComponentStackKey input) {
+    public List<CompiledRecipe> consumersOf(StackKey input) {
         int resId = universe.resourceIdOf(input);
         if (resId < 0) {
             return List.of();
@@ -328,7 +328,7 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
     }
 
     @Override
-    public List<CompiledCycleMacro> cycleMacrosProducing(ComponentStackKey output) {
+    public List<CompiledCycleMacro> cycleMacrosProducing(StackKey output) {
         return List.of();
     }
 
@@ -351,7 +351,7 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
     }
 
     @Override
-    public Set<ComponentStackKey> allProducibleResources() {
+    public Set<StackKey> allProducibleResources() {
         return producibleResources;
     }
 
@@ -386,16 +386,16 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
         return winner != null ? winner : built;
     }
 
-    private List<ComponentStackKey> poolKeysOf(int poolId) {
-        List<ComponentStackKey> cached = poolKeyCache.get(poolId);
+    private List<StackKey> poolKeysOf(int poolId) {
+        List<StackKey> cached = poolKeyCache.get(poolId);
         if (cached != null) {
             return cached;
         }
-        List<ComponentStackKey> built = toKeys(universe.poolOf(poolId).memberIdsUnsafe(), universe);
+        List<StackKey> built = toKeys(universe.poolOf(poolId).memberIdsUnsafe(), universe);
         if (poolKeyCache.compareAndSet(poolId, null, built)) {
             return built;
         }
-        List<ComponentStackKey> winner = poolKeyCache.get(poolId);
+        List<StackKey> winner = poolKeyCache.get(poolId);
         return winner != null ? winner : built;
     }
 
@@ -405,7 +405,7 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
         for (int i = 0; i < rawIn.size(); i++) {
             ConsumedInputSlot in = rawIn.get(i);
             CandidatePool pool = universe.poolOf(in.poolId());
-            List<ComponentStackKey> cands = poolKeysOf(in.poolId());
+            List<StackKey> cands = poolKeysOf(in.poolId());
             if (cands.isEmpty() && in.predicate().isEmpty()) {
                 continue;
             }
@@ -416,7 +416,7 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
         List<CatalystSlot> catalysts = rawCh.isEmpty() ? List.of() : new ArrayList<>(rawCh.size());
         for (int i = 0; i < rawCh.size(); i++) {
             ChannelRequirement ch = rawCh.get(i);
-            List<ComponentStackKey> cands = poolKeysOf(ch.poolId());
+            List<StackKey> cands = poolKeysOf(ch.poolId());
             if (cands.isEmpty()) {
                 continue;
             }
@@ -476,7 +476,7 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
         );
     }
 
-    private static List<ComponentStackKey> toKeys(int[] ids, RecipeUniverse universe) {
+    private static List<StackKey> toKeys(int[] ids, RecipeUniverse universe) {
         if (ids.length == 0) {
             return List.of();
         }
@@ -484,7 +484,7 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
             int id = ids[0];
             return (id >= 0 && id < universe.resourceCount()) ? List.of(universe.resourceOf(id)) : List.of();
         }
-        List<ComponentStackKey> out = new ArrayList<>(ids.length);
+        List<StackKey> out = new ArrayList<>(ids.length);
         for (int id : ids) {
             if (id >= 0 && id < universe.resourceCount()) {
                 out.add(universe.resourceOf(id));
@@ -493,7 +493,7 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
         return Collections.unmodifiableList(out);
     }
 
-    private final class ProducibleResourceSet extends AbstractSet<ComponentStackKey> {
+    private final class ProducibleResourceSet extends AbstractSet<StackKey> {
 
         @Override
         public int size() {
@@ -502,7 +502,7 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
 
         @Override
         public boolean contains(Object o) {
-            if (!(o instanceof ComponentStackKey key)) {
+            if (!(o instanceof StackKey key)) {
                 return false;
             }
             int resId = universe.resourceIdOf(key);
@@ -510,7 +510,7 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
         }
 
         @Override
-        public Iterator<ComponentStackKey> iterator() {
+        public Iterator<StackKey> iterator() {
             return new Iterator<>() {
                 private int nextRes = advance(0);
 
@@ -530,11 +530,11 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
                 }
 
                 @Override
-                public ComponentStackKey next() {
+                public StackKey next() {
                     if (nextRes < 0) {
                         throw new NoSuchElementException();
                     }
-                    ComponentStackKey res = universe.resourceOf(nextRes);
+                    StackKey res = universe.resourceOf(nextRes);
                     nextRes = advance(nextRes + 1);
                     return res;
                 }

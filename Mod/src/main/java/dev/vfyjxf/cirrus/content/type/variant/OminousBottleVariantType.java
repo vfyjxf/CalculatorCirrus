@@ -6,8 +6,6 @@ import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
-import java.util.Objects;
-
 import static net.minecraft.core.component.DataComponents.OMINOUS_BOTTLE_AMPLIFIER;
 
 public class OminousBottleVariantType extends BasicVariantType<Item, ItemStack> {
@@ -28,11 +26,17 @@ public class OminousBottleVariantType extends BasicVariantType<Item, ItemStack> 
 
     @Override
     public boolean matchesVariantIdentity(ItemStack stack1, ItemStack stack2) {
-        return Objects.equals(stack1.get(OMINOUS_BOTTLE_AMPLIFIER), stack2.get(OMINOUS_BOTTLE_AMPLIFIER));
+        return stack1.getOrDefault(OMINOUS_BOTTLE_AMPLIFIER, 0)
+                .equals(stack2.getOrDefault(OMINOUS_BOTTLE_AMPLIFIER, 0));
     }
 
     @Override
     public int hashIdentity(ItemStack stack) {
-        return Objects.hashCode(stack.get(OMINOUS_BOTTLE_AMPLIFIER));
+        return Integer.hashCode(stack.getOrDefault(OMINOUS_BOTTLE_AMPLIFIER, 0));
+    }
+
+    @Override
+    public boolean hasNonIdentityComponents(ItemStack stack) {
+        return hasPatchOtherThan(stack, OMINOUS_BOTTLE_AMPLIFIER);
     }
 }

@@ -4,7 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
@@ -109,14 +109,20 @@ public final class OfflineUniverseLoader {
     }
 
     private static RecipeUniverse parseRoot(JsonObject root, WorldTruthSnapshot worldTruth) {
+        WorldTruthSnapshot effectiveWorldTruth = worldTruth;
+        if (root.has("worldTruth") && root.get("worldTruth").isJsonObject()) {
+            WorldTruthSnapshot embedded = WorldTruthJsonCodec.fromJson(root.getAsJsonObject("worldTruth"));
+            effectiveWorldTruth = embedded.mergeWith(worldTruth);
+        }
+
         long version = root.has("graphVersion") ? root.get("graphVersion").getAsLong() : 1L;
         RecipeUniverse.Builder builder = RecipeUniverse.builder(version)
-                .worldTruth(worldTruth);
+                .worldTruth(effectiveWorldTruth);
 
         JsonArray resourcesArr = root.getAsJsonArray("resources");
         int resCount = resourcesArr.size();
         int[] exportToResId = new int[resCount];
-        ComponentStackKey[] resourceKeys = new ComponentStackKey[resCount];
+        StackKey[] resourceKeys = new StackKey[resCount];
         for (int i = 0; i < resCount; i++) {
             JsonObject resObj = resourcesArr.get(i).getAsJsonObject();
             int expId = resObj.get("id").getAsInt();
@@ -129,7 +135,7 @@ public final class OfflineUniverseLoader {
                 ctId = OfflineContentTypes.itemContentType;
             }
             ResourceLocation loc = OfflineContentTypes.toSafeLocation(displayId);
-            ComponentStackKey key = hasComp
+            StackKey key = hasComp
                     ? OfflineContentTypes.withCanonicalComponents(ctId, loc, "comp#" + expId)
                     : OfflineContentTypes.bare(ctId, loc);
 
@@ -167,6 +173,15 @@ public final class OfflineUniverseLoader {
 
             Set<Namespace> sTags = parseNamespaceSet(recObj, "sTags");
             Set<Namespace> cTags = parseNamespaceSet(recObj, "cTags");
+            if (recObj.has("adv")) {
+                String adv = recObj.get("adv").getAsString();
+                if ("discouraged".equals(adv) || "lastResort".equals(adv)) {
+                    Set<Namespace> enriched = new LinkedHashSet<>(cTags.size() + 2);
+                    enriched.addAll(cTags);
+                    enriched.add(OfflineContentTypes.parseNamespace("cirrus_adv:" + ("lastResort".equals(adv) ? "last_resort" : "discouraged")));
+                    cTags = enriched;
+                }
+            }
 
             boolean handCraftable = false;
             MachineCapabilityId cap = new MachineCapabilityId(sysId);
@@ -283,7 +298,14 @@ public final class OfflineUniverseLoader {
         }
 
         builder.metadataAvailability(
-            new MetadataAvailability(sawDuration, sawEnergy, sawChance, false, !worldTruth.isEmpty())
+            new MetadataAvailability(
+                sawDuration,
+                sawEnergy,
+                sawChance,
+                false,
+                !effectiveWorldTruth.isEmpty(),
+                effectiveWorldTruth.hasMonteCarloEvidence()
+            )
         );
         return builder.build();
     }

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.engine;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
@@ -220,7 +220,7 @@ public final class ProductionConeBuilder {
             return globalResIds.length;
         }
 
-        public ComponentStackKey keyOf(int localResId) {
+        public StackKey keyOf(int localResId) {
             return world.graph().resourceOf(globalResIds[localResId]);
         }
 
@@ -881,10 +881,10 @@ public final class ProductionConeBuilder {
         return blocked;
     }
 
-    private static int resolveGlobalItemId(PurifiedRecipeGraph graph, ComponentStackKey item) {
+    private static int resolveGlobalItemId(PurifiedRecipeGraph graph, StackKey item) {
         int gid = graph.resourceIdOf(item);
-        if (gid < 0 && item.hasComponents()) {
-            gid = graph.resourceIdOf(item.withoutComponents());
+        if (gid < 0 && item.hasExtraComponents()) {
+            gid = graph.resourceIdOf(item.toIdentity());
         }
         return gid;
     }
@@ -1506,7 +1506,7 @@ public final class ProductionConeBuilder {
         // Check explicit user tag preference so it is always preserved when reachable.
         int preferredGlobal = -1;
         if (slot.tag().isPresent()) {
-            ComponentStackKey prefKey = world.profile().preferredTagMembers().get(slot.tag().get());
+            StackKey prefKey = world.profile().preferredTagMembers().get(slot.tag().get());
             if (prefKey != null) {
                 preferredGlobal = world.graph().resourceIdOf(prefKey);
             }
@@ -1817,7 +1817,7 @@ public final class ProductionConeBuilder {
         if (ids.length == 0) {
             return null;
         }
-        List<ComponentStackKey> cands = new ArrayList<>(ids.length);
+        List<StackKey> cands = new ArrayList<>(ids.length);
         for (int cid : ids) {
             cands.add(graph.resourceOf(cid));
         }

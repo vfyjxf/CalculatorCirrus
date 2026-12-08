@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.integration.common;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.RawIngredientSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawOutputSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawRecipeRecord;
@@ -41,7 +41,7 @@ public final class JeiCategoryNamespaces {
 
     public static boolean hasInputMatching(RawRecipeRecord record, String displayId) {
         for (RawIngredientSlot slot : record.inputs()) {
-            for (ComponentStackKey cand : slot.candidates()) {
+            for (StackKey cand : slot.candidates()) {
                 if (displayId.equals(cand.displayId())) {
                     return true;
                 }
@@ -52,7 +52,7 @@ public final class JeiCategoryNamespaces {
 
     public static boolean hasInputContaining(RawRecipeRecord record, String substring) {
         for (RawIngredientSlot slot : record.inputs()) {
-            for (ComponentStackKey cand : slot.candidates()) {
+            for (StackKey cand : slot.candidates()) {
                 if (cand.displayId().contains(substring)) {
                     return true;
                 }

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.state;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 import dev.vfyjxf.cirrus.api.planning.human.DecisionOption;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
@@ -10,7 +10,7 @@ import java.util.Objects;
 
 public record ResolvedPromptOption(
     DecisionOption raw,
-    @Nullable ComponentStackKey variantResource,
+    @Nullable StackKey variantResource,
     @Nullable MachineEntry machine,
     CostVector delta,
     boolean hasFollowUp

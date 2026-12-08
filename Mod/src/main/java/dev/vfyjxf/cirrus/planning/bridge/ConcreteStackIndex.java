@@ -3,8 +3,8 @@ package dev.vfyjxf.cirrus.planning.bridge;
 import dev.vfyjxf.cirrus.api.content.ContentApi;
 import dev.vfyjxf.cirrus.api.content.type.ContentType;
 import dev.vfyjxf.cirrus.api.content.type.StackType;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.recipe.content.ConcreteCandidateLookup;
 import dev.vfyjxf.cirrus.api.recipe.content.ContentDomain;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
@@ -48,15 +48,15 @@ public final class ConcreteStackIndex implements ConcreteCandidateLookup {
 
     public static final ConcreteStackIndex empty = new Builder().build();
 
-    private record Entry(ComponentStackKey key, ContentStack<?, ?> stack) {}
+    private record Entry(StackKey key, ContentStack<?, ?> stack) {}
 
-    private final Set<ComponentStackKey> seen;
+    private final Set<StackKey> seen;
     private final List<Entry> allEntries;
     private final Map<ContentType<?>, List<Entry>> byType;
     private final Map<ContentType<?>, Map<Object, List<Entry>>> byTypeAndObject;
 
     private ConcreteStackIndex(
-        Set<ComponentStackKey> seen,
+        Set<StackKey> seen,
         List<Entry> allEntries,
         Map<ContentType<?>, List<Entry>> byType,
         Map<ContentType<?>, Map<Object, List<Entry>>> byTypeAndObject
@@ -88,7 +88,7 @@ public final class ConcreteStackIndex implements ConcreteCandidateLookup {
         if (normalized.isEmpty()) {
             return null;
         }
-        ComponentStackKey key = ComponentStackKey.ofNormalized(normalized);
+        StackKey key = normalized.key();
         if (!seen.add(key)) {
             return null;
         }
@@ -240,42 +240,40 @@ public final class ConcreteStackIndex implements ConcreteCandidateLookup {
     }
 
     /**
-     * Polymorphically resolves all concrete {@link ComponentStackKey}s in this index satisfying
+     * Polymorphically resolves all concrete {@link StackKey}s in this index satisfying
      * {@code predicate}, delegating structural decomposition to {@link InputContent#resolveAgainst}.
      */
-    public List<ComponentStackKey> findSatisfying(InputContent predicate) {
+    public List<StackKey> findSatisfying(InputContent predicate) {
         if (predicate == null || predicate.isEmpty() || allEntries.isEmpty()) {
             return List.of();
         }
         // Fast path avoids HashSet/sorting allocations for 0- or 1-match predicates (common for DataComponentContent).
-        ComponentStackKey[] firstHolder = new ComponentStackKey[1];
+        StackKey[] firstHolder = new StackKey[1];
         @SuppressWarnings("unchecked")
-        HashSet<ComponentStackKey>[] setHolder = new HashSet[1];
+        HashSet<StackKey>[] setHolder = new HashSet[1];
         predicate.resolveAgainst(this, stack -> {
             if (stack != null && !stack.isEmpty()) {
-                // Entries stored in ConcreteStackIndex are already normalized (amount == 1),
-                // so stack.componentKey() returns the cached key directly without re-normalizing.
-                ComponentStackKey key = stack.amount() == 1L
-                        ? stack.componentKey()
-                        : ComponentStackKey.ofNormalized(stack);
-                HashSet<ComponentStackKey> set = setHolder[0];
+                // Entries stored in ConcreteStackIndex are already normalized,
+                // so stack.key() returns the cached key directly without re-normalizing.
+                StackKey key = stack.key();
+                HashSet<StackKey> set = setHolder[0];
                 if (set != null) {
                     set.add(key);
                 } else if (firstHolder[0] == null) {
                     firstHolder[0] = key;
                 } else if (!firstHolder[0].equals(key)) {
-                    HashSet<ComponentStackKey> created = new HashSet<>(16);
+                    HashSet<StackKey> created = new HashSet<>(16);
                     created.add(firstHolder[0]);
                     created.add(key);
                     setHolder[0] = created;
                 }
             }
         });
-        HashSet<ComponentStackKey> set = setHolder[0];
+        HashSet<StackKey> set = setHolder[0];
         if (set == null) {
             return firstHolder[0] == null ? List.of() : List.of(firstHolder[0]);
         }
-        ComponentStackKey[] sorted = set.toArray(new ComponentStackKey[0]);
+        StackKey[] sorted = set.toArray(new StackKey[0]);
         Arrays.sort(sorted);
         return List.of(sorted);
     }
@@ -297,7 +295,7 @@ public final class ConcreteStackIndex implements ConcreteCandidateLookup {
 
     public static final class Builder {
 
-        private final Set<ComponentStackKey> seen = new HashSet<>(4096);
+        private final Set<StackKey> seen = new HashSet<>(4096);
         private final List<Entry> entries = new ArrayList<>(4096);
 
         public Builder add(@Nullable ContentStack<?, ?> rawStack) {
@@ -308,7 +306,7 @@ public final class ConcreteStackIndex implements ConcreteCandidateLookup {
             if (normalized.isEmpty()) {
                 return this;
             }
-            ComponentStackKey key = normalized.componentKey();
+            StackKey key = normalized.key();
             if (seen.add(key)) {
                 entries.add(new Entry(key, normalized));
             }
@@ -317,9 +315,9 @@ public final class ConcreteStackIndex implements ConcreteCandidateLookup {
 
         /**
          * Fast-path insertion when caller already normalized the stack and computed its
-         * {@link ComponentStackKey} on a worker thread (avoids re-normalizing 55k+ stacks).
+         * {@link StackKey} on a worker thread (avoids re-normalizing 55k+ stacks).
          */
-        public Builder addNormalized(ComponentStackKey key, ContentStack<?, ?> normalized) {
+        public Builder addNormalized(StackKey key, ContentStack<?, ?> normalized) {
             if (seen.add(key)) {
                 entries.add(new Entry(key, normalized));
             }

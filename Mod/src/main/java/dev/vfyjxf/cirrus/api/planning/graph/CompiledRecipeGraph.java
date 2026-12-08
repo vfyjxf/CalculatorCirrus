@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.graph;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledCycleMacroKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -15,17 +15,17 @@ public interface CompiledRecipeGraph {
 
     SystemAdmission admissionOf(Namespace systemId);
 
-    List<CompiledRecipe> producersOf(ComponentStackKey output);
+    List<CompiledRecipe> producersOf(StackKey output);
 
-    List<CompiledRecipe> consumersOf(ComponentStackKey input);
+    List<CompiledRecipe> consumersOf(StackKey input);
 
-    List<CompiledCycleMacro> cycleMacrosProducing(ComponentStackKey output);
+    List<CompiledCycleMacro> cycleMacrosProducing(StackKey output);
 
     Optional<CompiledRecipe> recipeByCompactId(int compactId);
 
     Optional<CompiledRecipe> recipeByKey(CompiledRecipeKey key);
 
-    Set<ComponentStackKey> allProducibleResources();
+    Set<StackKey> allProducibleResources();
 
     SccTopology sccTopology();
 
@@ -43,7 +43,7 @@ public interface CompiledRecipeGraph {
         return List.of();
     }
 
-    default Set<ComponentStackKey> unresolvedOutputs() {
+    default Set<StackKey> unresolvedOutputs() {
         return Set.of();
     }
 }

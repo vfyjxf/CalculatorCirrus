@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.layout;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -108,9 +108,9 @@ public final class CycleChamberGeometry {
             return List.of();
         }
         List<CycleTopologyModel.BoundaryPort> result = new ArrayList<>();
-        Set<ComponentStackKey> seen = new LinkedHashSet<>();
+        Set<StackKey> seen = new LinkedHashSet<>();
         for (CycleTopologyModel.StepFlowSummary step : analysis.steps()) {
-            for (ComponentStackKey cat : step.catalysts()) {
+            for (StackKey cat : step.catalysts()) {
                 if (cat != null && seen.add(cat)) {
                     result.add(new CycleTopologyModel.BoundaryPort(CycleTopologyModel.PortRole.catalyst, cat, 1L, 1L, step.index()));
                 }

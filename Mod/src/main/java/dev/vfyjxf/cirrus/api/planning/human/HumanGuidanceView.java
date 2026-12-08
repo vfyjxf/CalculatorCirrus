@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.human;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 import dev.vfyjxf.cirrus.api.planning.graph.SystemAdmission;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
@@ -17,7 +17,7 @@ public interface HumanGuidanceView {
 
     boolean isRecipeBanned(CompiledRecipeKey recipeKey);
 
-    boolean isRecipeBannedForTarget(ComponentStackKey target, CompiledRecipeKey recipeKey);
+    boolean isRecipeBannedForTarget(StackKey target, CompiledRecipeKey recipeKey);
 
     boolean isRecipePinned(CompiledRecipeKey recipeKey);
 
@@ -27,21 +27,21 @@ public interface HumanGuidanceView {
 
     boolean isSystemEnabled(Namespace systemId, SystemAdmission admission, boolean unlocked);
 
-    boolean isResourceTreatedAsBase(ComponentStackKey key);
+    boolean isResourceTreatedAsBase(StackKey key);
 
-    boolean isResourceBanned(ComponentStackKey key);
+    boolean isResourceBanned(StackKey key);
 
     boolean isWillingToBuild(MachineEntry machine);
 
-    Optional<ComponentStackKey> preferredTagMember(TagKey<?> tag);
+    Optional<StackKey> preferredTagMember(TagKey<?> tag);
 
-    Optional<CostVector> overriddenUnitCost(ComponentStackKey key);
+    Optional<CostVector> overriddenUnitCost(StackKey key);
 
     double softCostMultiplier(CompiledRecipeKey recipeKey, Optional<MachineEntry> machine);
 
     List<GuidanceRule> hardBanRules();
 
-    default double resourceSoftMultiplier(ComponentStackKey key) {
+    default double resourceSoftMultiplier(StackKey key) {
         return 1.0;
     }
 

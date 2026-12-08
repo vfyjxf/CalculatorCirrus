@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.production.solver;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.production.solver.ProductionQuery.PlanningMode;
 import dev.vfyjxf.cirrus.production.solver.SolvedFlowResult.SolveTelemetry;
@@ -24,19 +24,19 @@ public final class MaterializedProductionPlan {
         CompiledRecipeKey recipeKey,
         Namespace systemId,
         long batches,
-        Map<ComponentStackKey, Long> inputs,
-        Map<ComponentStackKey, Long> outputs,
-        @Nullable ComponentStackKey requiredMachine,
-        List<ComponentStackKey> requiredCatalysts,
+        Map<StackKey, Long> inputs,
+        Map<StackKey, Long> outputs,
+        @Nullable StackKey requiredMachine,
+        List<StackKey> requiredCatalysts,
         boolean internalQuotientConversion
     ) {
         public TransientStep(
             CompiledRecipeKey recipeKey,
             Namespace systemId,
             long batches,
-            Map<ComponentStackKey, Long> inputs,
-            Map<ComponentStackKey, Long> outputs,
-            @Nullable ComponentStackKey requiredMachine,
+            Map<StackKey, Long> inputs,
+            Map<StackKey, Long> outputs,
+            @Nullable StackKey requiredMachine,
             boolean internalQuotientConversion
         ) {
             this(recipeKey, systemId, batches, inputs, outputs, requiredMachine, List.of(), internalQuotientConversion);
@@ -58,9 +58,9 @@ public final class MaterializedProductionPlan {
         CompiledRecipeKey recipeKey,
         Namespace systemId,
         double batchesPerSecond,
-        Map<ComponentStackKey, Double> inputRatesPerSecond,
-        Map<ComponentStackKey, Double> outputRatesPerSecond,
-        @Nullable ComponentStackKey requiredMachine,
+        Map<StackKey, Double> inputRatesPerSecond,
+        Map<StackKey, Double> outputRatesPerSecond,
+        @Nullable StackKey requiredMachine,
         double machineLoad,
         boolean durationUnknown
     ) {
@@ -73,7 +73,7 @@ public final class MaterializedProductionPlan {
     }
 
     public record SteadyMachineRequirement(
-        ComponentStackKey machine,
+        StackKey machine,
         double exactMachinesNeeded,
         int ceilingMachinesNeeded,
         int ownedCount,
@@ -100,7 +100,7 @@ public final class MaterializedProductionPlan {
      */
     public record MaterializedCycleLoop(
         List<Integer> transientStepIndices,
-        Map<ComponentStackKey, Long> workingSeedAmounts
+        Map<StackKey, Long> workingSeedAmounts
     ) {
         public MaterializedCycleLoop {
             transientStepIndices = List.copyOf(transientStepIndices);
@@ -111,15 +111,15 @@ public final class MaterializedProductionPlan {
     private final SolvedFlowResult.Status status;
     private final PlanningMode mode;
     private final List<TransientStep> transientSteps;
-    private final Map<ComponentStackKey, Long> ownedStockUsed;
-    private final Map<ComponentStackKey, Long> worldResourcesAcquired;
-    private final Map<ComponentStackKey, Long> assumedResources;
-    private final Map<ComponentStackKey, Long> transientSurplus;
-    private final List<ComponentStackKey> newFacilitiesToBuild;
+    private final Map<StackKey, Long> ownedStockUsed;
+    private final Map<StackKey, Long> worldResourcesAcquired;
+    private final Map<StackKey, Long> assumedResources;
+    private final Map<StackKey, Long> transientSurplus;
+    private final List<StackKey> newFacilitiesToBuild;
     private final List<SteadyStateStep> steadySteps;
-    private final Map<ComponentStackKey, Double> steadyWorldInputRates;
-    private final Map<ComponentStackKey, Double> steadyAssumedRates;
-    private final Map<ComponentStackKey, Double> steadyByproductRates;
+    private final Map<StackKey, Double> steadyWorldInputRates;
+    private final Map<StackKey, Double> steadyAssumedRates;
+    private final Map<StackKey, Double> steadyByproductRates;
     private final List<SteadyMachineRequirement> steadyMachines;
     private final List<BlockerDecision> blockerDecisions;
     private final ConservationAudit conservationAudit;
@@ -131,15 +131,15 @@ public final class MaterializedProductionPlan {
         SolvedFlowResult.Status status,
         PlanningMode mode,
         List<TransientStep> transientSteps,
-        Map<ComponentStackKey, Long> ownedStockUsed,
-        Map<ComponentStackKey, Long> worldResourcesAcquired,
-        Map<ComponentStackKey, Long> assumedResources,
-        Map<ComponentStackKey, Long> transientSurplus,
-        List<ComponentStackKey> newFacilitiesToBuild,
+        Map<StackKey, Long> ownedStockUsed,
+        Map<StackKey, Long> worldResourcesAcquired,
+        Map<StackKey, Long> assumedResources,
+        Map<StackKey, Long> transientSurplus,
+        List<StackKey> newFacilitiesToBuild,
         List<SteadyStateStep> steadySteps,
-        Map<ComponentStackKey, Double> steadyWorldInputRates,
-        Map<ComponentStackKey, Double> steadyAssumedRates,
-        Map<ComponentStackKey, Double> steadyByproductRates,
+        Map<StackKey, Double> steadyWorldInputRates,
+        Map<StackKey, Double> steadyAssumedRates,
+        Map<StackKey, Double> steadyByproductRates,
         List<SteadyMachineRequirement> steadyMachines,
         List<BlockerDecision> blockerDecisions,
         ConservationAudit conservationAudit,
@@ -172,15 +172,15 @@ public final class MaterializedProductionPlan {
         SolvedFlowResult.Status status,
         PlanningMode mode,
         List<TransientStep> transientSteps,
-        Map<ComponentStackKey, Long> ownedStockUsed,
-        Map<ComponentStackKey, Long> worldResourcesAcquired,
-        Map<ComponentStackKey, Long> assumedResources,
-        Map<ComponentStackKey, Long> transientSurplus,
-        List<ComponentStackKey> newFacilitiesToBuild,
+        Map<StackKey, Long> ownedStockUsed,
+        Map<StackKey, Long> worldResourcesAcquired,
+        Map<StackKey, Long> assumedResources,
+        Map<StackKey, Long> transientSurplus,
+        List<StackKey> newFacilitiesToBuild,
         List<SteadyStateStep> steadySteps,
-        Map<ComponentStackKey, Double> steadyWorldInputRates,
-        Map<ComponentStackKey, Double> steadyAssumedRates,
-        Map<ComponentStackKey, Double> steadyByproductRates,
+        Map<StackKey, Double> steadyWorldInputRates,
+        Map<StackKey, Double> steadyAssumedRates,
+        Map<StackKey, Double> steadyByproductRates,
         List<SteadyMachineRequirement> steadyMachines,
         List<BlockerDecision> blockerDecisions,
         ConservationAudit conservationAudit,
@@ -230,23 +230,23 @@ public final class MaterializedProductionPlan {
         return transientSteps;
     }
 
-    public Map<ComponentStackKey, Long> ownedStockUsed() {
+    public Map<StackKey, Long> ownedStockUsed() {
         return ownedStockUsed;
     }
 
-    public Map<ComponentStackKey, Long> worldResourcesAcquired() {
+    public Map<StackKey, Long> worldResourcesAcquired() {
         return worldResourcesAcquired;
     }
 
-    public Map<ComponentStackKey, Long> assumedResources() {
+    public Map<StackKey, Long> assumedResources() {
         return assumedResources;
     }
 
-    public Map<ComponentStackKey, Long> transientSurplus() {
+    public Map<StackKey, Long> transientSurplus() {
         return transientSurplus;
     }
 
-    public List<ComponentStackKey> newFacilitiesToBuild() {
+    public List<StackKey> newFacilitiesToBuild() {
         return newFacilitiesToBuild;
     }
 
@@ -254,15 +254,15 @@ public final class MaterializedProductionPlan {
         return steadySteps;
     }
 
-    public Map<ComponentStackKey, Double> steadyWorldInputRates() {
+    public Map<StackKey, Double> steadyWorldInputRates() {
         return steadyWorldInputRates;
     }
 
-    public Map<ComponentStackKey, Double> steadyAssumedRates() {
+    public Map<StackKey, Double> steadyAssumedRates() {
         return steadyAssumedRates;
     }
 
-    public Map<ComponentStackKey, Double> steadyByproductRates() {
+    public Map<StackKey, Double> steadyByproductRates() {
         return steadyByproductRates;
     }
 

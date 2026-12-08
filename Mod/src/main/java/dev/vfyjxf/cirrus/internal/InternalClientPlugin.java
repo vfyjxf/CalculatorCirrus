@@ -12,6 +12,8 @@ import dev.vfyjxf.cirrus.api.register.ContentPresentationRegister;
 import dev.vfyjxf.cirrus.api.register.ContentRendererRegister;
 import dev.vfyjxf.cirrus.api.register.ExecutionDriverRegister;
 import dev.vfyjxf.cirrus.api.register.MachineEntryRendererRegister;
+import dev.vfyjxf.cirrus.api.register.StepCardRegister;
+import dev.vfyjxf.cirrus.api.ui.card.StepCardRegistry;
 import dev.vfyjxf.cirrus.content.renderer.FluidStackRenderer;
 import dev.vfyjxf.cirrus.content.renderer.ItemStackRenderer;
 import dev.vfyjxf.cirrus.content.ui.BuiltinContentPresentations;
@@ -53,6 +55,11 @@ public class InternalClientPlugin implements ClientCirrusPlugin, ModPlugin {
         register.registerValueType(CirrusTypes.Contents.time, BuiltinValuePresentations.gaugeMeter());
         register.registerFallbackValueType(BuiltinValuePresentations.gaugeMeter());
         BuiltinContentPresentations.registerAll(register);
+    }
+
+    @Override
+    public void registerStepCard(StepCardRegister register) {
+        StepCardRegistry.registerBuiltinDefaults(register);
     }
 
     @Override

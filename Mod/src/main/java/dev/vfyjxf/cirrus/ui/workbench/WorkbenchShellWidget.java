@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
@@ -488,7 +488,7 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
         return recipeAssistant;
     }
 
-    public void openRecipeAssistant(@Nullable ComponentStackKey resource) {
+    public void openRecipeAssistant(@Nullable StackKey resource) {
         if (resource == null) {
             return;
         }
@@ -748,7 +748,7 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
             return null;
         }
         CompiledRecipeGraph graph = runtime.currentGraph().orElse(null);
-        ComponentStackKey primaryTarget = targets.isEmpty() ? null : targets.get(0).resource();
+        StackKey primaryTarget = targets.isEmpty() ? null : targets.get(0).resource();
         CompiledRecipeKey fallbackKey = null;
         int fallbackBatches = 1;
 

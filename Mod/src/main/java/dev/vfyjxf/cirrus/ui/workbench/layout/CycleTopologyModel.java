@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.layout;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.graph.InputSlot;
@@ -46,7 +46,7 @@ public final class CycleTopologyModel {
     }
 
     public record ResourceFlow(
-        ComponentStackKey resource,
+        StackKey resource,
         long perIterAmount,
         long totalAmount,
         long seedAmount,
@@ -59,11 +59,11 @@ public final class CycleTopologyModel {
         @Nullable MachineEntry machine,
         long batchesPerIter,
         long totalBatches,
-        Map<ComponentStackKey, Long> inputsPerIter,
-        Map<ComponentStackKey, Long> outputsPerIter,
-        List<ComponentStackKey> catalysts
+        Map<StackKey, Long> inputsPerIter,
+        Map<StackKey, Long> outputsPerIter,
+        List<StackKey> catalysts
     ) {
-        public @Nullable ComponentStackKey primaryOutput() {
+        public @Nullable StackKey primaryOutput() {
             return outputsPerIter.isEmpty() ? null : outputsPerIter.keySet().iterator().next();
         }
     }
@@ -71,7 +71,7 @@ public final class CycleTopologyModel {
     public record InternalFlowEdge(
         int fromIndex,
         int toIndex,
-        @Nullable ComponentStackKey resource,
+        @Nullable StackKey resource,
         long perIterAmount,
         long totalAmount,
         boolean returnArc,
@@ -84,7 +84,7 @@ public final class CycleTopologyModel {
 
     public record BoundaryPort(
         PortRole role,
-        ComponentStackKey resource,
+        StackKey resource,
         long perIterAmount,
         long totalAmount,
         int innerStepIndex
@@ -104,7 +104,7 @@ public final class CycleTopologyModel {
         List<BoundaryPort> rightPorts,
         List<MachineEntry> distinctMachines
     ) {
-        public @Nullable ComponentStackKey primaryOutput() {
+        public @Nullable StackKey primaryOutput() {
             if (!netOutputs.isEmpty()) {
                 return netOutputs.get(0).resource();
             }
@@ -133,8 +133,8 @@ public final class CycleTopologyModel {
     public static Analysis analyze(CycleLoopStep loop, @Nullable CompiledRecipeGraph graph) {
         Objects.requireNonNull(loop, "loop");
         long iters = Math.max(1L, loop.iterations());
-        Map<ComponentStackKey, Long> seedMap = loop.workingSeedAmounts();
-        Map<ComponentStackKey, Long> deltaMap = loop.netDeltaPerIteration();
+        Map<StackKey, Long> seedMap = loop.workingSeedAmounts();
+        Map<StackKey, Long> deltaMap = loop.netDeltaPerIteration();
 
         // 1. Decompose net mass balance cleanly into working seeds, net feed-in (<0), and net outputs (>0).
         List<ResourceFlow> workingSeeds = new ArrayList<>(seedMap.size());
@@ -150,7 +150,7 @@ public final class CycleTopologyModel {
         List<ResourceFlow> feedInputs = new ArrayList<>();
         List<ResourceFlow> netOutputs = new ArrayList<>();
         for (var e : deltaMap.entrySet()) {
-            ComponentStackKey res = e.getKey();
+            StackKey res = e.getKey();
             long delta = e.getValue();
             if (delta < 0L) {
                 long needPerIter = delta == Long.MIN_VALUE ? Long.MAX_VALUE : -delta;
@@ -179,10 +179,10 @@ public final class CycleTopologyModel {
             CraftStep craft = template.get(i);
             CompiledRecipe recipe = graph == null ? null : graph.recipeByKey(craft.recipeKey()).orElse(null);
             long b = Math.max(1L, craft.batches());
-            Map<ComponentStackKey, Long> ins = new LinkedHashMap<>();
-            Map<ComponentStackKey, Long> outs = new LinkedHashMap<>();
-            List<ComponentStackKey> cats = new ArrayList<>();
-            for (ComponentStackKey c : craft.catalystBindings().values()) {
+            Map<StackKey, Long> ins = new LinkedHashMap<>();
+            Map<StackKey, Long> outs = new LinkedHashMap<>();
+            List<StackKey> cats = new ArrayList<>();
+            for (StackKey c : craft.catalystBindings().values()) {
                 if (c != null && !cats.contains(c)) {
                     cats.add(c);
                 }
@@ -190,7 +190,7 @@ public final class CycleTopologyModel {
             if (recipe != null) {
                 for (InputSlot slot : recipe.inputs()) {
                     SlotBinding binding = craft.slotBindings().get(slot.slotIndex());
-                    ComponentStackKey res = binding != null
+                    StackKey res = binding != null
                             ? binding.chosenResource()
                             : (slot.candidates().isEmpty() ? null : slot.candidates().get(0));
                     if (res != null) {
@@ -226,8 +226,8 @@ public final class CycleTopologyModel {
         int k = steps.size();
         // Track remaining consumable need per (stepIdx, resource) and remaining producible output per (stepIdx, resource)
         // so flows are conserved rather than double-counted across multi-step chains.
-        List<Map<ComponentStackKey, Long>> remOut = new ArrayList<>(k);
-        List<Map<ComponentStackKey, Long>> remIn = new ArrayList<>(k);
+        List<Map<StackKey, Long>> remOut = new ArrayList<>(k);
+        List<Map<StackKey, Long>> remIn = new ArrayList<>(k);
         for (int i = 0; i < k; i++) {
             remOut.add(new LinkedHashMap<>(steps.get(i).outputsPerIter()));
             remIn.add(new LinkedHashMap<>(steps.get(i).inputsPerIter()));
@@ -235,9 +235,9 @@ public final class CycleTopologyModel {
 
         // Pass A: Forward intra-iteration flows (i -> j where j > i), closest producer first.
         for (int j = 1; j < k; j++) {
-            Map<ComponentStackKey, Long> need = remIn.get(j);
+            Map<StackKey, Long> need = remIn.get(j);
             for (var entry : new ArrayList<>(need.entrySet())) {
-                ComponentStackKey res = entry.getKey();
+                StackKey res = entry.getKey();
                 long wanted = entry.getValue();
                 if (wanted <= 0L) continue;
                 for (int i = j - 1; i >= 0 && wanted > 0L; i--) {
@@ -254,9 +254,9 @@ public final class CycleTopologyModel {
 
         // Pass B: Return / feedback arcs carrying carriers from step i back to step j <= i (including self-loops i == j).
         for (int j = 0; j < k; j++) {
-            Map<ComponentStackKey, Long> need = remIn.get(j);
+            Map<StackKey, Long> need = remIn.get(j);
             for (var entry : new ArrayList<>(need.entrySet())) {
-                ComponentStackKey res = entry.getKey();
+                StackKey res = entry.getKey();
                 long wanted = entry.getValue();
                 if (wanted <= 0L) continue;
                 for (int i = k - 1; i >= j && wanted > 0L; i--) {
@@ -273,7 +273,7 @@ public final class CycleTopologyModel {
 
         // Fallback when recipe graph lacks inner recipe entries (e.g. minimal unit-test fixtures).
         if (rawReturn.isEmpty()) {
-            ComponentStackKey fallbackCarrier = !workingSeeds.isEmpty()
+            StackKey fallbackCarrier = !workingSeeds.isEmpty()
                     ? workingSeeds.get(0).resource()
                     : (!netOutputs.isEmpty() ? netOutputs.get(0).resource() : null);
             long fallbackAmt = !workingSeeds.isEmpty() ? workingSeeds.get(0).seedAmount() : 0L;
@@ -335,7 +335,7 @@ public final class CycleTopologyModel {
                 break;
             }
         }
-        Set<ComponentStackKey> distinctReturnCarriers = new LinkedHashSet<>();
+        Set<StackKey> distinctReturnCarriers = new LinkedHashSet<>();
         for (InternalFlowEdge arc : trackedReturn) {
             if (arc.resource() != null) {
                 distinctReturnCarriers.add(arc.resource());
@@ -393,7 +393,7 @@ public final class CycleTopologyModel {
         );
     }
 
-    private static int firstConsumerIndex(List<StepFlowSummary> steps, ComponentStackKey res) {
+    private static int firstConsumerIndex(List<StepFlowSummary> steps, StackKey res) {
         for (StepFlowSummary st : steps) {
             if (st.inputsPerIter().containsKey(res) || st.catalysts().contains(res)) {
                 return st.index();
@@ -402,7 +402,7 @@ public final class CycleTopologyModel {
         return 0;
     }
 
-    private static int lastProducerIndex(List<StepFlowSummary> steps, ComponentStackKey res) {
+    private static int lastProducerIndex(List<StepFlowSummary> steps, StackKey res) {
         for (int i = steps.size() - 1; i >= 0; i--) {
             if (steps.get(i).outputsPerIter().containsKey(res)) {
                 return i;

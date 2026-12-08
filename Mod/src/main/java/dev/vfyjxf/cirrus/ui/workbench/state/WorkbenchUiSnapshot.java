@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.state;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningBudget;
 import dev.vfyjxf.cirrus.api.planning.context.ProgressionState;
 import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
@@ -36,7 +36,7 @@ public record WorkbenchUiSnapshot(
     @Nullable String comparePlanId,
     Set<String> selectedStepIds,
     @Nullable String hoveredStepId,
-    @Nullable ComponentStackKey hoveredResource,
+    @Nullable StackKey hoveredResource,
     FlowViewMode flowViewMode,
     DagLayoutMode dagLayoutMode,
     Set<String> expandedLoopStepIds,

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.engine;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.planning.plan.PlanStep;
@@ -81,7 +81,7 @@ public final class PlanVerifier {
         Objects.requireNonNull(world, "world");
         Objects.requireNonNull(graph, "graph");
         Objects.requireNonNull(targetDemandsByGlobalRes, "targetDemandsByGlobalRes");
-        Map<ComponentStackKey, Long> byKey = new LinkedHashMap<>(targetDemandsByGlobalRes.size() * 2);
+        Map<StackKey, Long> byKey = new LinkedHashMap<>(targetDemandsByGlobalRes.size() * 2);
         for (Map.Entry<Integer, Long> e : targetDemandsByGlobalRes.entrySet()) {
             if (e.getValue() > 0L) {
                 byKey.merge(world.graph().resourceOf(e.getKey()), e.getValue(), SafeMath::addSaturating);
@@ -94,7 +94,7 @@ public final class PlanVerifier {
         ResolvedWorldView world,
         ExecutionGraph graph,
         List<PlanStep> projectedSteps,
-        Map<ComponentStackKey, Long> targetDemands
+        Map<StackKey, Long> targetDemands
     ) {
         Objects.requireNonNull(world, "world");
         Objects.requireNonNull(graph, "graph");
@@ -106,7 +106,7 @@ public final class PlanVerifier {
     private static VerificationCertificate verifyByKey(
         ResolvedWorldView world,
         ExecutionGraph graph,
-        Map<ComponentStackKey, Long> targetDemands,
+        Map<StackKey, Long> targetDemands,
         @Nullable List<PlanStep> projectedSteps
     ) {
         List<String> violations = new ArrayList<>();
@@ -117,9 +117,9 @@ public final class PlanVerifier {
         boolean surplusConsistent = true;
 
         PlanningMode planningMode = world.strategy().planningMode();
-        Map<ComponentStackKey, Long> simPool = new LinkedHashMap<>();
-        Map<ComponentStackKey, Long> simBaseAcquired = new LinkedHashMap<>();
-        Map<ComponentStackKey, Long> simStockConsumed = new LinkedHashMap<>();
+        Map<StackKey, Long> simPool = new LinkedHashMap<>();
+        Map<StackKey, Long> simBaseAcquired = new LinkedHashMap<>();
+        Map<StackKey, Long> simStockConsumed = new LinkedHashMap<>();
 
         // Build targeted authoritative recipe ground-truth index ONLY for recipe keys referenced in graph.steps().
         Map<CompiledRecipeKey, List<AuthoritativeRecipe>> truthIndex = buildGroundTruthIndex(world, graph.steps());
@@ -193,7 +193,7 @@ public final class PlanVerifier {
                 if (!verifyOverlayAgainstWorldTruth(world, truthIndex, ov, idx, violations)) {
                     massBalanced = false;
                 }
-                for (Map.Entry<ComponentStackKey, Long> in : ov.consumedInputs().entrySet()) {
+                for (Map.Entry<StackKey, Long> in : ov.consumedInputs().entrySet()) {
                     long have = simPool.getOrDefault(in.getKey(), 0L);
                     if (have < in.getValue()) {
                         massBalanced = false;
@@ -204,7 +204,7 @@ public final class PlanVerifier {
                     }
                     simPool.put(in.getKey(), Math.max(0L, have - in.getValue()));
                 }
-                for (Map.Entry<ComponentStackKey, Long> out : ov.producedOutputs().entrySet()) {
+                for (Map.Entry<StackKey, Long> out : ov.producedOutputs().entrySet()) {
                     if (out.getValue() > 0L) {
                         simPool.merge(out.getKey(), out.getValue(), SafeMath::addSaturating);
                     }
@@ -237,7 +237,7 @@ public final class PlanVerifier {
                 )) {
                     facilitiesSatisfied = false;
                 }
-                for (Map.Entry<ComponentStackKey, Long> in : cb.consumedInputs().entrySet()) {
+                for (Map.Entry<StackKey, Long> in : cb.consumedInputs().entrySet()) {
                     long have = simPool.getOrDefault(in.getKey(), 0L);
                     if (have < in.getValue()) {
                         massBalanced = false;
@@ -248,12 +248,12 @@ public final class PlanVerifier {
                     }
                     simPool.put(in.getKey(), Math.max(0L, have - in.getValue()));
                 }
-                for (Map.Entry<ComponentStackKey, Long> out : cb.producedOutputs().entrySet()) {
+                for (Map.Entry<StackKey, Long> out : cb.producedOutputs().entrySet()) {
                     if (out.getValue() > 0L) {
                         simPool.merge(out.getKey(), out.getValue(), SafeMath::addSaturating);
                     }
                 }
-                for (Map.Entry<ComponentStackKey, Long> car : cb.carrierReturnByproducts().entrySet()) {
+                for (Map.Entry<StackKey, Long> car : cb.carrierReturnByproducts().entrySet()) {
                     if (car.getValue() > 0L) {
                         simPool.merge(car.getKey(), car.getValue(), SafeMath::addSaturating);
                     }
@@ -265,7 +265,7 @@ public final class PlanVerifier {
                     continue;
                 }
                 // 1. Verify working seeds + total external inputs exist in simPool BEFORE entering the loop.
-                for (Map.Entry<ComponentStackKey, Long> se : loop.workingSeedAmounts().entrySet()) {
+                for (Map.Entry<StackKey, Long> se : loop.workingSeedAmounts().entrySet()) {
                     long have = simPool.getOrDefault(se.getKey(), 0L);
                     if (have < se.getValue()) {
                         massBalanced = false;
@@ -275,7 +275,7 @@ public final class PlanVerifier {
                         );
                     }
                 }
-                for (Map.Entry<ComponentStackKey, Long> in : loop.externalConsumedInputsPerIteration().entrySet()) {
+                for (Map.Entry<StackKey, Long> in : loop.externalConsumedInputsPerIteration().entrySet()) {
                     long totalNeed = SafeMath.mulSaturating(loop.iterations(), in.getValue());
                     long seedNeed = loop.workingSeedAmounts().getOrDefault(in.getKey(), 0L);
                     long have = simPool.getOrDefault(in.getKey(), 0L);
@@ -289,11 +289,11 @@ public final class PlanVerifier {
                 }
                 // 2. Inductive single-iteration simulation: verify each template CraftBatchStep against world truth,
                 //    causal step-by-step mass balance, durability * iterations, and non-decreasing working seeds!
-                Map<ComponentStackKey, Long> iterPool = new LinkedHashMap<>();
-                for (Map.Entry<ComponentStackKey, Long> se : loop.workingSeedAmounts().entrySet()) {
+                Map<StackKey, Long> iterPool = new LinkedHashMap<>();
+                for (Map.Entry<StackKey, Long> se : loop.workingSeedAmounts().entrySet()) {
                     iterPool.merge(se.getKey(), se.getValue(), SafeMath::addSaturating);
                 }
-                for (Map.Entry<ComponentStackKey, Long> in : loop.externalConsumedInputsPerIteration().entrySet()) {
+                for (Map.Entry<StackKey, Long> in : loop.externalConsumedInputsPerIteration().entrySet()) {
                     iterPool.merge(in.getKey(), in.getValue(), SafeMath::addSaturating);
                 }
                 for (CraftBatchStep ts : loop.singleIterationTemplate()) {
@@ -319,7 +319,7 @@ public final class PlanVerifier {
                     )) {
                         facilitiesSatisfied = false;
                     }
-                    for (Map.Entry<ComponentStackKey, Long> in : ts.consumedInputs().entrySet()) {
+                    for (Map.Entry<StackKey, Long> in : ts.consumedInputs().entrySet()) {
                         long have = iterPool.getOrDefault(in.getKey(), 0L);
                         if (have < in.getValue()) {
                             massBalanced = false;
@@ -330,20 +330,20 @@ public final class PlanVerifier {
                         }
                         iterPool.put(in.getKey(), Math.max(0L, have - in.getValue()));
                     }
-                    for (Map.Entry<ComponentStackKey, Long> out : ts.producedOutputs().entrySet()) {
+                    for (Map.Entry<StackKey, Long> out : ts.producedOutputs().entrySet()) {
                         if (out.getValue() > 0L) {
                             iterPool.merge(out.getKey(), out.getValue(), SafeMath::addSaturating);
                         }
                     }
-                    for (Map.Entry<ComponentStackKey, Long> car : ts.carrierReturnByproducts().entrySet()) {
+                    for (Map.Entry<StackKey, Long> car : ts.carrierReturnByproducts().entrySet()) {
                         if (car.getValue() > 0L) {
                             iterPool.merge(car.getKey(), car.getValue(), SafeMath::addSaturating);
                         }
                     }
                 }
                 // Verify inductive invariant: working seeds are fully restored after 1 iteration, and net outputs match!
-                Map<ComponentStackKey, Long> actualNetOut = new LinkedHashMap<>();
-                for (Map.Entry<ComponentStackKey, Long> se : loop.workingSeedAmounts().entrySet()) {
+                Map<StackKey, Long> actualNetOut = new LinkedHashMap<>();
+                for (Map.Entry<StackKey, Long> se : loop.workingSeedAmounts().entrySet()) {
                     long after = iterPool.getOrDefault(se.getKey(), 0L);
                     if (after < se.getValue()) {
                         massBalanced = false;
@@ -353,15 +353,15 @@ public final class PlanVerifier {
                         );
                     }
                 }
-                for (Map.Entry<ComponentStackKey, Long> pe : iterPool.entrySet()) {
+                for (Map.Entry<StackKey, Long> pe : iterPool.entrySet()) {
                     long seedAmt = loop.workingSeedAmounts().getOrDefault(pe.getKey(), 0L);
                     long net = pe.getValue() - seedAmt;
                     if (net > 0L) {
                         actualNetOut.put(pe.getKey(), net);
                     }
                 }
-                Map<ComponentStackKey, Long> declaredNetOut = new LinkedHashMap<>(loop.externalProducedOutputsPerIteration());
-                for (Map.Entry<ComponentStackKey, Long> ce : loop.carrierReturnByproductsPerIteration().entrySet()) {
+                Map<StackKey, Long> declaredNetOut = new LinkedHashMap<>(loop.externalProducedOutputsPerIteration());
+                for (Map.Entry<StackKey, Long> ce : loop.carrierReturnByproductsPerIteration().entrySet()) {
                     declaredNetOut.merge(ce.getKey(), ce.getValue(), SafeMath::addSaturating);
                 }
                 if (!actualNetOut.equals(declaredNetOut)) {
@@ -369,17 +369,17 @@ public final class PlanVerifier {
                     violations.add("Step " + idx + ": SteadyCycleLoopStep net per-iteration outputs mismatch template simulation");
                 }
                 // 3. Apply all iterations to global simPool.
-                for (Map.Entry<ComponentStackKey, Long> in : loop.externalConsumedInputsPerIteration().entrySet()) {
+                for (Map.Entry<StackKey, Long> in : loop.externalConsumedInputsPerIteration().entrySet()) {
                     long total = SafeMath.mulSaturating(loop.iterations(), in.getValue());
                     long have = simPool.getOrDefault(in.getKey(), 0L);
                     simPool.put(in.getKey(), Math.max(0L, have - total));
                 }
-                for (Map.Entry<ComponentStackKey, Long> out : loop.externalProducedOutputsPerIteration().entrySet()) {
+                for (Map.Entry<StackKey, Long> out : loop.externalProducedOutputsPerIteration().entrySet()) {
                     if (out.getValue() > 0L) {
                         simPool.merge(out.getKey(), SafeMath.mulSaturating(loop.iterations(), out.getValue()), SafeMath::addSaturating);
                     }
                 }
-                for (Map.Entry<ComponentStackKey, Long> car : loop.carrierReturnByproductsPerIteration().entrySet()) {
+                for (Map.Entry<StackKey, Long> car : loop.carrierReturnByproductsPerIteration().entrySet()) {
                     if (car.getValue() > 0L) {
                         simPool.merge(car.getKey(), SafeMath.mulSaturating(loop.iterations(), car.getValue()), SafeMath::addSaturating);
                     }
@@ -412,7 +412,7 @@ public final class PlanVerifier {
         }
 
         // Verify all requested targets are delivered in full.
-        for (Map.Entry<ComponentStackKey, Long> te : targetDemands.entrySet()) {
+        for (Map.Entry<StackKey, Long> te : targetDemands.entrySet()) {
             long need = te.getValue();
             if (need <= 0L) {
                 continue;
@@ -428,8 +428,8 @@ public final class PlanVerifier {
         }
 
         // Verify surplus & ledger consistency against ExecutionGraph summaries.
-        Map<ComponentStackKey, Long> simSurplus = new LinkedHashMap<>();
-        for (Map.Entry<ComponentStackKey, Long> e : simPool.entrySet()) {
+        Map<StackKey, Long> simSurplus = new LinkedHashMap<>();
+        for (Map.Entry<StackKey, Long> e : simPool.entrySet()) {
             if (e.getValue() > 0L) {
                 simSurplus.put(e.getKey(), e.getValue());
             }
@@ -723,19 +723,19 @@ public final class PlanVerifier {
         AuthoritativeRecipe auth,
         long batches,
         List<SlotBindingSpec> bindings,
-        Map<ComponentStackKey, Long> consumedInputs,
-        Map<ComponentStackKey, Long> producedOutputs,
-        Map<ComponentStackKey, Long> carrierReturnByproducts
+        Map<StackKey, Long> consumedInputs,
+        Map<StackKey, Long> producedOutputs,
+        Map<StackKey, Long> carrierReturnByproducts
     ) {
         // 1. Validate outputs & carrier returns using authoritative chance/amount semantics (zero fabricated output!).
-        Map<ComponentStackKey, Long> expectedOut = new LinkedHashMap<>();
-        Map<ComponentStackKey, Long> expectedCarrier = new LinkedHashMap<>();
+        Map<StackKey, Long> expectedOut = new LinkedHashMap<>();
+        Map<StackKey, Long> expectedCarrier = new LinkedHashMap<>();
         for (OutputSlot out : auth.outputs()) {
             long amt = DeterministicPlanScheduler.effectiveBatchOutput(batches, out.amount(), out.chance());
             if (amt <= 0L) {
                 continue;
             }
-            ComponentStackKey key = graph.resourceOf(out.resourceId());
+            StackKey key = graph.resourceOf(out.resourceId());
             if (out.carrierReturnByproduct()) {
                 expectedCarrier.merge(key, amt, SafeMath::addSaturating);
             } else {
@@ -752,7 +752,7 @@ public final class PlanVerifier {
             if (bindings.size() != expectedSlots.size()) {
                 return false;
             }
-            Map<ComponentStackKey, Long> expectedIn = new LinkedHashMap<>();
+            Map<StackKey, Long> expectedIn = new LinkedHashMap<>();
             for (int si = 0; si < expectedSlots.size(); si++) {
                 ConsumedInputSlot slot = expectedSlots.get(si);
                 SlotBindingSpec b = bindings.get(si);
@@ -779,12 +779,12 @@ public final class PlanVerifier {
         if (expectedSlots.isEmpty()) {
             return consumedInputs.isEmpty();
         }
-        Map<ComponentStackKey, Long> remaining = new LinkedHashMap<>(consumedInputs);
+        Map<StackKey, Long> remaining = new LinkedHashMap<>(consumedInputs);
         for (ConsumedInputSlot slot : expectedSlots) {
             long need = SafeMath.mulSaturating(batches, slot.amount());
             boolean matched = false;
             for (int cid : slot.candidateResourceIds()) {
-                ComponentStackKey candKey = graph.resourceOf(cid);
+                StackKey candKey = graph.resourceOf(cid);
                 long avail = remaining.getOrDefault(candKey, 0L);
                 if (avail >= need) {
                     if (avail == need) {
@@ -868,16 +868,16 @@ public final class PlanVerifier {
         return true;
     }
 
-    private static boolean channelAcceptsItem(ReusableChannel ch, ComponentStackKey item) {
-        ComponentStackKey bare = item.hasComponents() ? item.withoutComponents() : item;
-        for (ComponentStackKey cand : ch.candidateItems()) {
-            if (cand.equals(item) || (!cand.hasComponents() && cand.equals(bare))) {
+    private static boolean channelAcceptsItem(ReusableChannel ch, StackKey item) {
+        StackKey identity = item.toIdentity();
+        for (StackKey cand : ch.candidateItems()) {
+            if (cand.equals(item) || (!cand.hasExtraComponents() && cand.equals(identity))) {
                 return true;
             }
         }
         if (ch instanceof MachineChannel mc) {
             for (MachineEntry m : mc.compatibleMachines()) {
-                if (m.contentKey().map(k -> k.equals(item) || (!k.hasComponents() && k.equals(bare))).orElse(false)) {
+                if (m.contentKey().map(k -> k.equals(item) || (!k.hasExtraComponents() && k.equals(identity))).orElse(false)) {
                     return true;
                 }
             }
@@ -986,7 +986,7 @@ public final class PlanVerifier {
         if (candIds.length == 0) {
             return null;
         }
-        List<ComponentStackKey> cands = new ArrayList<>(candIds.length);
+        List<StackKey> cands = new ArrayList<>(candIds.length);
         for (int cid : candIds) {
             cands.add(graph.resourceOf(cid));
         }
@@ -1022,12 +1022,12 @@ public final class PlanVerifier {
     private static boolean verifySlotBindingsConsistent(
         List<SlotBindingSpec> bindings,
         long batches,
-        Map<ComponentStackKey, Long> consumedInputs
+        Map<StackKey, Long> consumedInputs
     ) {
         if (bindings.isEmpty()) {
             return true;
         }
-        Map<ComponentStackKey, Long> fromBindings = new LinkedHashMap<>(bindings.size() * 2);
+        Map<StackKey, Long> fromBindings = new LinkedHashMap<>(bindings.size() * 2);
         for (SlotBindingSpec spec : bindings) {
             if (!spec.candidates().contains(spec.chosenResource())) {
                 return false;

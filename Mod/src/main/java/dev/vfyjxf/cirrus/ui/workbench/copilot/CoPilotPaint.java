@@ -3,8 +3,8 @@ package dev.vfyjxf.cirrus.ui.workbench.copilot;
 import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
 import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
 import dev.vfyjxf.cirrus.api.content.render.StackRenderer;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.machine.WorldInteractionMachineEntry;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
@@ -190,7 +190,7 @@ public final class CoPilotPaint {
         icon(canvas, stack, ox, oy, itemSize, palette);
     }
 
-    public static @Nullable ContentStack<?, ?> stackOf(@Nullable ComponentStackKey resource, long amount) {
+    public static @Nullable ContentStack<?, ?> stackOf(@Nullable StackKey resource, long amount) {
         if (resource == null) {
             return null;
         }
@@ -201,7 +201,7 @@ public final class CoPilotPaint {
         }
     }
 
-    public static Component resourceName(@Nullable ComponentStackKey resource) {
+    public static Component resourceName(@Nullable StackKey resource) {
         if (resource == null) {
             return Component.literal("-");
         }
@@ -261,14 +261,14 @@ public final class CoPilotPaint {
         if (machine instanceof WorldInteractionMachineEntry special) {
             return special.displayName();
         }
-        ComponentStackKey key = machine.contentKey().orElse(null);
+        StackKey key = machine.contentKey().orElse(null);
         if (key != null) {
             return resourceName(key);
         }
         return Component.literal(humanizeId(machine.canonicalKey()));
     }
 
-    public static Component machineName(@Nullable ComponentStackKey iconKey, @Nullable String machineId) {
+    public static Component machineName(@Nullable StackKey iconKey, @Nullable String machineId) {
         if (iconKey != null) {
             return resourceName(iconKey);
         }

@@ -8,8 +8,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.alchemy.PotionContents;
 
-import java.util.Objects;
-
 public class PotionVariantType extends BasicVariantType<Item, ItemStack> {
 
     public static final PotionVariantType instance = new PotionVariantType();
@@ -35,6 +33,11 @@ public class PotionVariantType extends BasicVariantType<Item, ItemStack> {
 
     @Override
     public int hashIdentity(ItemStack stack) {
-        return Objects.hashCode(stack.get(DataComponents.POTION_CONTENTS));
+        return stack.getOrDefault(DataComponents.POTION_CONTENTS, PotionContents.EMPTY).hashCode();
+    }
+
+    @Override
+    public boolean hasNonIdentityComponents(ItemStack stack) {
+        return hasPatchOtherThan(stack, DataComponents.POTION_CONTENTS);
     }
 }

@@ -3,7 +3,7 @@ package dev.vfyjxf.cirrus.internal.integration.jei;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import dev.vfyjxf.cirrus.CirrusConstants;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.planning.bridge.WorldFacilityRegistry;
 import net.minecraft.resources.ResourceLocation;
 
@@ -20,7 +20,7 @@ import java.util.Set;
  */
 public record PlanFlowRecipe(String id, CirrusPlanBookmarkStore.PlanBookmarkEntry snapshot) {
 
-    public static final Codec<ComponentStackKey> resourceKeyCodec = WorldFacilityRegistry.resourceKeyCodec;
+    public static final Codec<StackKey> resourceKeyCodec = WorldFacilityRegistry.resourceKeyCodec;
 
     public static final Codec<CirrusPlanBookmarkStore.MaterialLine> materialLineCodec = RecordCodecBuilder.create(
         instance -> instance.group(
@@ -44,7 +44,10 @@ public record PlanFlowRecipe(String id, CirrusPlanBookmarkStore.PlanBookmarkEntr
             Codec.LONG.fieldOf("amount").forGetter(CirrusPlanBookmarkStore.StepLine::amount),
             Codec.LONG.optionalFieldOf("batches").forGetter(s -> Optional.of(s.batches())),
             WorldFacilityRegistry.machineEntryCodec.optionalFieldOf("machine")
-                    .forGetter(s -> Optional.ofNullable(s.machine())),
+                    .forGetter(
+                        s -> Optional.ofNullable(s.machine())
+                                .filter(m -> !m.isEmpty() && m.contentKey().isPresent())
+                    ),
             Codec.BOOL.optionalFieldOf("auto", false).forGetter(CirrusPlanBookmarkStore.StepLine::auto),
             Codec.DOUBLE.optionalFieldOf("workSeconds", 0.0).forGetter(CirrusPlanBookmarkStore.StepLine::workSeconds),
             Codec.DOUBLE.optionalFieldOf("waitSeconds", 0.0).forGetter(CirrusPlanBookmarkStore.StepLine::waitSeconds),
@@ -53,23 +56,43 @@ public record PlanFlowRecipe(String id, CirrusPlanBookmarkStore.PlanBookmarkEntr
             resourceKeyCodec.listOf().optionalFieldOf("inputs", List.of())
                     .forGetter(CirrusPlanBookmarkStore.StepLine::inputs),
             materialLineCodec.listOf().optionalFieldOf("inputAmounts", List.of())
-                    .forGetter(CirrusPlanBookmarkStore.StepLine::inputAmounts)
+                    .forGetter(CirrusPlanBookmarkStore.StepLine::inputAmounts),
+            materialLineCodec.listOf().optionalFieldOf("outputs", List.of())
+                    .forGetter(CirrusPlanBookmarkStore.StepLine::outputs),
+            Codec.LONG.optionalFieldOf("iterations", 0L)
+                    .forGetter(CirrusPlanBookmarkStore.StepLine::iterations)
         ).apply(
             instance,
-            (stepId, kind, output, amount, batches, machine, auto, workSec, waitSec, dependsOn, inputs, inAmts) -> new CirrusPlanBookmarkStore.StepLine(
+            (
                 stepId,
                 kind,
-                output.orElse(null),
+                output,
                 amount,
-                batches.orElse(amount),
-                machine.orElse(null),
+                batches,
+                machine,
                 auto,
                 workSec,
                 waitSec,
                 dependsOn,
                 inputs,
-                inAmts
-            )
+                inAmts,
+                outAmts,
+                iterations) -> new CirrusPlanBookmarkStore.StepLine(
+                    stepId,
+                    kind,
+                    output.orElse(null),
+                    amount,
+                    batches.orElse(amount),
+                    machine.orElse(null),
+                    auto,
+                    workSec,
+                    waitSec,
+                    dependsOn,
+                    inputs,
+                    inAmts,
+                    outAmts,
+                    iterations
+                )
         )
     );
 
@@ -95,7 +118,9 @@ public record PlanFlowRecipe(String id, CirrusPlanBookmarkStore.PlanBookmarkEntr
             materialLineCodec.listOf().optionalFieldOf("surplusByproducts", List.of())
                     .forGetter(r -> r.latestEntry().surplusByproducts()),
             Codec.STRING.listOf().optionalFieldOf("automatedLines", List.of())
-                    .forGetter(r -> r.latestEntry().automatedLines())
+                    .forGetter(r -> r.latestEntry().automatedLines()),
+            materialLineCodec.listOf().optionalFieldOf("targets", List.of())
+                    .forGetter(r -> r.latestEntry().targets())
         ).apply(instance, PlanFlowRecipe::decode)
     );
 
@@ -110,7 +135,7 @@ public record PlanFlowRecipe(String id, CirrusPlanBookmarkStore.PlanBookmarkEntr
 
     private static PlanFlowRecipe decode(
         String id,
-        ComponentStackKey primaryResource,
+        StackKey primaryResource,
         long primaryAmount,
         String title,
         int totalSteps,
@@ -121,9 +146,10 @@ public record PlanFlowRecipe(String id, CirrusPlanBookmarkStore.PlanBookmarkEntr
         List<CirrusPlanBookmarkStore.StepLine> steps,
         List<String> checkedStepIds,
         List<CirrusPlanBookmarkStore.MachineLine> machinesToProvision,
-        List<ComponentStackKey> catalysts,
+        List<StackKey> catalysts,
         List<CirrusPlanBookmarkStore.MaterialLine> surplusByproducts,
-        List<String> automatedLines
+        List<String> automatedLines,
+        List<CirrusPlanBookmarkStore.MaterialLine> targets
     ) {
         Set<String> checked = new LinkedHashSet<>(checkedStepIds);
         CirrusPlanBookmarkStore.PlanBookmarkEntry entry = new CirrusPlanBookmarkStore.PlanBookmarkEntry(
@@ -142,6 +168,7 @@ public record PlanFlowRecipe(String id, CirrusPlanBookmarkStore.PlanBookmarkEntr
             catalysts,
             surplusByproducts,
             automatedLines,
+            targets,
             null
         );
         CirrusPlanBookmarkStore.put(entry);
@@ -157,19 +184,29 @@ public record PlanFlowRecipe(String id, CirrusPlanBookmarkStore.PlanBookmarkEntr
     public ResourceLocation registryName() {
         StringBuilder slug = new StringBuilder();
         String lower = id.toLowerCase(Locale.ROOT);
-        for (int i = 0; i < lower.length(); i++) {
+        for (int i = 0; i < lower.length() && slug.length() < 36; i++) {
             char c = lower.charAt(i);
             if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.') {
                 slug.append(c);
-            } else {
+            } else if (!slug.isEmpty() && slug.charAt(slug.length() - 1) != '_') {
                 slug.append('_');
             }
         }
-        String safe = slug.length() > 64 ? slug.substring(0, 64) : slug.toString();
-        if (safe.isEmpty()) {
-            safe = "flow_" + Integer.toHexString(id.hashCode());
+        while (!slug.isEmpty() && slug.charAt(slug.length() - 1) == '_') {
+            slug.setLength(slug.length() - 1);
         }
+        String hashHex = String.format(Locale.ROOT, "%016x", fnv64(id));
+        String safe = slug.isEmpty() ? ("flow_" + hashHex) : (slug + "_" + hashHex);
         return ResourceLocation.fromNamespaceAndPath(CirrusConstants.modId, "plan_flow/" + safe);
+    }
+
+    private static long fnv64(String value) {
+        long h = 0xcbf29ce484222325L;
+        for (int i = 0; i < value.length(); i++) {
+            h ^= value.charAt(i);
+            h *= 0x100000001b3L;
+        }
+        return h;
     }
 
     @Override

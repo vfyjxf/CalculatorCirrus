@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.plan;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -13,7 +13,7 @@ public record SetupLineStep(
     List<String> dependsOnStepIds,
     Namespace systemId,
     MachineEntry primaryMachine,
-    ComponentStackKey targetOutput,
+    StackKey targetOutput,
     CostVector stepCost
 ) implements PlanStep {
 

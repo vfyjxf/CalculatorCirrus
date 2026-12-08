@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.api.recipe.machine;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.recipe.content.constraint.MachineConstraint;
 import dev.vfyjxf.cloudlib.util.Checks;
 import net.minecraft.world.item.Item;
@@ -38,26 +38,26 @@ public record StackMachineEntry(ContentStack<?, ?> machineStack, MachineConstrai
     }
 
     @Override
-    public Optional<ComponentStackKey> contentKey() {
+    public Optional<StackKey> contentKey() {
         if (machineStack.isEmpty()) {
             return Optional.empty();
         }
         ContentStack<?, ?> normalized = machineStack.amount() == machineStack.type().quantity()
                 ? machineStack
                 : machineStack.normalize();
-        return Optional.of(normalized.componentKey());
+        return Optional.of(normalized.key());
     }
 
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
         if (!(o instanceof StackMachineEntry that)) return false;
-        return machineStack.componentKey().equals(that.machineStack.componentKey())
+        return machineStack.key().equals(that.machineStack.key())
                 && Objects.equals(constraint, that.constraint);
     }
 
     @Override
     public int hashCode() {
-        return 31 * machineStack.componentKey().hashCode() + Objects.hashCode(constraint);
+        return 31 * machineStack.key().hashCode() + Objects.hashCode(constraint);
     }
 }

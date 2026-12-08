@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.graph.purify.pass;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.planning.graph.purify.GraphPurificationPass;
 import dev.vfyjxf.cirrus.planning.graph.purify.MutableRecipeGraph;
@@ -60,29 +60,29 @@ public final class TerminalComponentUpgradePass implements GraphPurificationPass
             }
             OutputSlot out = r.outputs().get(0);
             int outResId = out.resourceId();
-            ComponentStackKey outKey = graph.resourceOf(outResId);
-            if (!outKey.hasComponents()) {
+            StackKey outKey = graph.resourceOf(outResId);
+            if (!outKey.hasExtraComponents()) {
                 continue;
             }
             if (graph.mainConsumerCount(outResId) > 0) {
                 continue;
             }
-            boolean upgradesSameBaseContent = false;
+            boolean upgradesSameIdentity = false;
             for (ConsumedInputSlot in : r.consumedInputs()) {
                 for (int cid : in.candidateResourceIds()) {
                     if (cid == outResId) {
                         continue;
                     }
-                    if (graph.resourceOf(cid).sameContent(outKey)) {
-                        upgradesSameBaseContent = true;
+                    if (graph.resourceOf(cid).sameIdentity(outKey)) {
+                        upgradesSameIdentity = true;
                         break;
                     }
                 }
-                if (upgradesSameBaseContent) {
+                if (upgradesSameIdentity) {
                     break;
                 }
             }
-            if (!upgradesSameBaseContent) {
+            if (!upgradesSameIdentity) {
                 continue;
             }
 

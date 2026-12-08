@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.ui.workbench.value;
 
 import dev.vfyjxf.cirrus.api.content.type.ValueType;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
@@ -66,7 +66,7 @@ public final class ValueTypeVisualRegistry {
         return typeId == null ? resolve("") : resolve(typeId.toString());
     }
 
-    public static boolean isValueResourceKey(@Nullable ComponentStackKey key) {
+    public static boolean isValueResourceKey(@Nullable StackKey key) {
         if (key == null) {
             return false;
         }

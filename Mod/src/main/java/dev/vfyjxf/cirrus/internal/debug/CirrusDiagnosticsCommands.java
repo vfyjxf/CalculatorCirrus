@@ -5,7 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.mojang.brigadier.Command;
 import com.mojang.brigadier.arguments.StringArgumentType;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.GraphCompilationStats;
 import dev.vfyjxf.cirrus.api.planning.human.HumanGuidanceStore;
 import dev.vfyjxf.cirrus.planning.adapter.DropReason;
@@ -356,7 +356,7 @@ public final class CirrusDiagnosticsCommands {
             return 0;
         }
         var snap = snapOpt.get();
-        ComponentStackKey key = ComponentStackKey.ofItem(item);
+        StackKey key = StackKey.ofItem(item);
         PlanningTraceRecorder.Mode prevMode = PlanningTraceRecorder.mode();
         PlanningTraceRecorder.setMode(PlanningTraceRecorder.Mode.always);
         try {
@@ -460,7 +460,7 @@ public final class CirrusDiagnosticsCommands {
             source.sendFailure(Component.literal("[Cirrus Production] Model is not published yet."));
             return 0;
         }
-        ComponentStackKey key = ComponentStackKey.ofItem(item);
+        StackKey key = StackKey.ofItem(item);
         MaterializedProductionPlan plan = session.solve(ProductionQuery.transientCraft(key, 1L));
         host.recordLatestPlan(plan);
         PlanTelemetryAnalytics tel = PlanTelemetryAnalytics.build(plan);

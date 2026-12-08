@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.copilot;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.human.ConflictDiagnosis;
 import dev.vfyjxf.cirrus.api.planning.human.CostOverrideRule;
 import dev.vfyjxf.cirrus.api.planning.human.CycleBreakRule;
@@ -87,7 +87,7 @@ public class ConflictDiagnosisOverlayWidget extends Widget {
         return diagnostics == null ? null : diagnostics.conflictDiagnosis().orElse(null);
     }
 
-    public @Nullable ComponentStackKey blockedResource() {
+    public @Nullable StackKey blockedResource() {
         ConflictDiagnosis diagnosis = diagnosis();
         return diagnosis == null ? null : diagnosis.blockedResource();
     }
@@ -167,7 +167,7 @@ public class ConflictDiagnosisOverlayWidget extends Widget {
             case RecipeRule r -> r.recipeKey().shortString();
             case SystemRule r -> r.systemId().toString();
             case MachineRule r -> r.machine().contentKey()
-                    .map(ComponentStackKey::displayId)
+                    .map(StackKey::displayId)
                     .orElse(r.machine().canonicalKey());
             case ResourceRule r -> r.resource().displayId();
             case TagDefaultRule r -> PlanningTagKeys.format(r.tag());
@@ -311,7 +311,7 @@ public class ConflictDiagnosisOverlayWidget extends Widget {
     }
 
     private void renderHeader(SceneCanvas canvas, CirrusPalette palette, int width) {
-        ComponentStackKey blocked = blockedResource();
+        StackKey blocked = blockedResource();
         OreUiPaint.slot(canvas, pad, pad, CoPilotPaint.iconMedium, palette);
         CoPilotPaint.icon(
             canvas,

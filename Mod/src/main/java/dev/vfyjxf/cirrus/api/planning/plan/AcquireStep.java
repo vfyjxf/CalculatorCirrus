@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.plan;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 
@@ -10,7 +10,7 @@ import java.util.Objects;
 public record AcquireStep(
     String stepId,
     List<String> dependsOnStepIds,
-    ComponentStackKey resource,
+    StackKey resource,
     long amount,
     AcquisitionKind acquisitionKind,
     CostVector stepCost,
@@ -21,7 +21,7 @@ public record AcquireStep(
     public AcquireStep(
         String stepId,
         List<String> dependsOnStepIds,
-        ComponentStackKey resource,
+        StackKey resource,
         long amount,
         AcquisitionKind acquisitionKind,
         CostVector stepCost

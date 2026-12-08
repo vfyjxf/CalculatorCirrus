@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.state;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningBudget;
 import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.api.planning.human.AnswerPromptFeedback;
@@ -317,7 +317,7 @@ public final class PlannerWorkbenchController implements AutoCloseable {
         publish();
     }
 
-    public void setHoveredResource(@Nullable ComponentStackKey resource) {
+    public void setHoveredResource(@Nullable StackKey resource) {
         synchronized (lock) {
             if (closed.get()) {
                 return;

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.graph;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.planning.model.SlotResourcePredicate;
 import net.minecraft.tags.TagKey;
@@ -11,7 +11,7 @@ import java.util.Optional;
 
 public record RawIngredientSlot(
     Optional<TagKey<?>> tagKey,
-    List<ComponentStackKey> candidates,
+    List<StackKey> candidates,
     long amount,
     SlotMatchMode matchMode,
     int durabilityCostPerBatch,
@@ -21,7 +21,7 @@ public record RawIngredientSlot(
 
     public RawIngredientSlot(
         Optional<TagKey<?>> tagKey,
-        List<ComponentStackKey> candidates,
+        List<StackKey> candidates,
         long amount,
         SlotMatchMode matchMode
     ) {
@@ -30,7 +30,7 @@ public record RawIngredientSlot(
 
     public RawIngredientSlot(
         Optional<TagKey<?>> tagKey,
-        List<ComponentStackKey> candidates,
+        List<StackKey> candidates,
         long amount,
         SlotMatchMode matchMode,
         int durabilityCostPerBatch,

@@ -40,4 +40,9 @@ public class EnchantedBookVariantType extends BasicVariantType<Item, ItemStack> 
         return EnchantmentHelper.getEnchantmentsForCrafting(stack).hashCode();
     }
 
+    @Override
+    public boolean hasNonIdentityComponents(ItemStack stack) {
+        return hasPatchOtherThan(stack, DataComponents.STORED_ENCHANTMENTS);
+    }
+
 }

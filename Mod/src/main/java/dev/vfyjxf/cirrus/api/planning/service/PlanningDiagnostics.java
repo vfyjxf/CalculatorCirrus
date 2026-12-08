@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.service;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.human.ConflictDiagnosis;
 
 import java.util.Collections;
@@ -17,7 +17,7 @@ public record PlanningDiagnostics(
     int coupledComponentsEvaluated,
     boolean truncatedByNodeBudget,
     Optional<ConflictDiagnosis> conflictDiagnosis,
-    Map<ComponentStackKey, String> unmetResources
+    Map<StackKey, String> unmetResources
 ) {
 
     public PlanningDiagnostics(
@@ -47,7 +47,7 @@ public record PlanningDiagnostics(
         if (unmetResources.isEmpty()) {
             unmetResources = Map.of();
         } else {
-            TreeMap<ComponentStackKey, String> sorted = new TreeMap<>();
+            TreeMap<StackKey, String> sorted = new TreeMap<>();
             for (var e : unmetResources.entrySet()) {
                 sorted.put(Objects.requireNonNull(e.getKey()), Objects.requireNonNull(e.getValue()));
             }

@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.ui.workbench.paint;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.OreUiTextures;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
@@ -42,7 +42,7 @@ public final class OreUiSlotAmount {
         return formatScaled(amount, 1_000_000_000_000.0, "T");
     }
 
-    public static String format(@Nullable ComponentStackKey resource, long amount) {
+    public static String format(@Nullable StackKey resource, long amount) {
         if (WorkbenchFormatters.isFluid(resource)) {
             return formatFluid(amount);
         }
@@ -127,7 +127,7 @@ public final class OreUiSlotAmount {
      */
     public static void drawSlot(
         SceneCanvas canvas,
-        @Nullable ComponentStackKey resource,
+        @Nullable StackKey resource,
         long amount,
         int x,
         int y,
@@ -184,7 +184,7 @@ public final class OreUiSlotAmount {
 
     public static void drawInSlot(
         SceneCanvas canvas,
-        @Nullable ComponentStackKey resource,
+        @Nullable StackKey resource,
         int slotX,
         int slotY,
         int slotSize,
@@ -377,7 +377,7 @@ public final class OreUiSlotAmount {
         return tierColor(false, amount, palette);
     }
 
-    public static int tierColor(@Nullable ComponentStackKey resource, long amount, CirrusPalette palette) {
+    public static int tierColor(@Nullable StackKey resource, long amount, CirrusPalette palette) {
         return tierColor(WorkbenchFormatters.isFluid(resource), amount, palette);
     }
 

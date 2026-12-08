@@ -1,5 +1,7 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
+import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
+import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.planning.plan.ProductionPlan;
 import dev.vfyjxf.cirrus.internal.integration.jei.JeiPlanBookmarkBridge;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
@@ -13,6 +15,7 @@ import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeButtons;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeLookup;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.TopCommandDockWidget;
+import dev.vfyjxf.cirrus.ui.workbench.layout.PreparationLedgerModel;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagLayoutMode;
 import dev.vfyjxf.cirrus.ui.workbench.state.FlowViewMode;
@@ -35,6 +38,7 @@ import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
 import java.util.EnumMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -73,6 +77,7 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
     private final SpatialDagCanvasWidget dag;
     private final Map<FlowViewMode, Widget> injectedViews = new EnumMap<>(FlowViewMode.class);
     private @Nullable SpatialDagHost host;
+    private @Nullable CompiledRecipeGraph activeGraph;
     private FlowViewMode currentView = FlowViewMode.spatialDag;
     private Component bannerText = Component.empty();
     private int bannerColor;
@@ -145,7 +150,8 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
         return this;
     }
 
-    public FlowStageWidget graph(dev.vfyjxf.cirrus.api.planning.graph.@Nullable CompiledRecipeGraph graph) {
+    public FlowStageWidget graph(@Nullable CompiledRecipeGraph graph) {
+        this.activeGraph = graph;
         dag.graph(graph);
         return this;
     }
@@ -362,7 +368,13 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
                 if (bookmarkRect != null && bookmarkRect.contains(lx, ly)) {
                     ProductionPlan plan = activeBookmarkablePlan();
                     if (plan != null) {
-                        JeiPlanBookmarkBridge.togglePlanBookmark(plan, null, currentCheckedStepIds());
+                        JeiPlanBookmarkBridge.togglePlanBookmark(
+                            plan,
+                            activeBookmarkTargets(),
+                            activeGraph,
+                            currentLedgerModel(),
+                            currentCheckedStepIds()
+                        );
                         CirrusUiSound.playClickSound();
                     }
                     ctx.consume();
@@ -456,6 +468,18 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
                     .orElse(null);
         }
 
+        private List<TargetDemand> activeBookmarkTargets() {
+            return host == null ? List.of() : host.snapshot().targets();
+        }
+
+        private @Nullable PreparationLedgerModel currentLedgerModel() {
+            Widget view = injectedViews.get(FlowViewMode.preparationLedger);
+            if (view instanceof PreparationLedgerWidget ledgerWidget) {
+                return ledgerWidget.model();
+            }
+            return null;
+        }
+
         private Set<String> currentCheckedStepIds() {
             Widget view = injectedViews.get(FlowViewMode.executionChecklist);
             if (view instanceof ExecutionChecklistWidget checklist) {
@@ -529,7 +553,7 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
             }
             ProductionPlan activePlan = activeBookmarkablePlan();
             if (activePlan != null) {
-                boolean bookmarked = JeiPlanBookmarkBridge.isPlanBookmarked(activePlan);
+                boolean bookmarked = JeiPlanBookmarkBridge.isPlanBookmarked(activePlan, activeBookmarkTargets());
                 boolean compactBm = w < 440;
                 Component bmLbl = bookmarkLabel(bookmarked, compactBm);
                 int bmW = compactBm ? 20 : Math.max(54, measureText(canvas, bmLbl) + 12);
@@ -581,7 +605,8 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
             }
             if (bookmarkRect != null && bookmarkRect.contains(localX, localY)) {
                 ProductionPlan plan = activeBookmarkablePlan();
-                boolean bookmarked = plan != null && JeiPlanBookmarkBridge.isPlanBookmarked(plan);
+                boolean bookmarked = plan != null
+                        && JeiPlanBookmarkBridge.isPlanBookmarked(plan, activeBookmarkTargets());
                 return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.bookmark_tip_title"))
                         .badge(
                             bookmarked ? "\u2605" : "JEI",
@@ -724,7 +749,8 @@ public class FlowStageWidget extends CompositeWidget<Widget> {
 
             if (bookmarkRect != null) {
                 ProductionPlan plan = activeBookmarkablePlan();
-                boolean bookmarked = plan != null && JeiPlanBookmarkBridge.isPlanBookmarked(plan);
+                boolean bookmarked = plan != null
+                        && JeiPlanBookmarkBridge.isPlanBookmarked(plan, activeBookmarkTargets());
                 boolean hov = bookmarkRect.contains(mouseX, mouseY);
                 if (bookmarked) {
                     OreUiPaint.selectedToggle(

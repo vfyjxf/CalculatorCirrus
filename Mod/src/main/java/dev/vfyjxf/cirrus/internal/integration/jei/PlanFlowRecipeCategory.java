@@ -3,7 +3,7 @@ package dev.vfyjxf.cirrus.internal.integration.jei;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.serialization.Codec;
 import dev.vfyjxf.cirrus.CirrusConstants;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.planning.bridge.StorageInventorySnapshotAdapter;
@@ -23,6 +23,7 @@ import dev.vfyjxf.cloudlib.api.ui.texture.ImageTexture;
 import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
 import mezz.jei.api.constants.VanillaTypes;
 import mezz.jei.api.gui.builder.IRecipeLayoutBuilder;
+import mezz.jei.api.gui.builder.IRecipeSlotBuilder;
 import mezz.jei.api.gui.builder.ITooltipBuilder;
 import mezz.jei.api.gui.drawable.IDrawable;
 import mezz.jei.api.gui.ingredient.IRecipeSlotsView;
@@ -33,11 +34,14 @@ import mezz.jei.api.gui.widgets.IRecipeWidget;
 import mezz.jei.api.helpers.ICodecHelper;
 import mezz.jei.api.helpers.IGuiHelper;
 import mezz.jei.api.ingredients.IIngredientRenderer;
+import mezz.jei.api.ingredients.IIngredientType;
+import mezz.jei.api.ingredients.ITypedIngredient;
 import mezz.jei.api.recipe.IFocusGroup;
 import mezz.jei.api.recipe.IRecipeManager;
 import mezz.jei.api.recipe.RecipeIngredientRole;
 import mezz.jei.api.recipe.RecipeType;
 import mezz.jei.api.recipe.category.IRecipeCategory;
+import mezz.jei.api.runtime.IIngredientManager;
 import net.minecraft.ChatFormatting;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
@@ -62,6 +66,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Consumer;
 
@@ -133,11 +138,11 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
     private static final int gridStartX = dockX + 3;
     private static final int gridStartY = dockViewY + 1;
 
-    private static ComponentStackKey craftingTableIcon() {
-        return ComponentStackKey.ofItem(Items.CRAFTING_TABLE);
+    private static StackKey craftingTableIcon() {
+        return StackKey.ofItem(Items.CRAFTING_TABLE);
     }
 
-    private static @Nullable ComponentStackKey stepLeadIcon(CirrusPlanBookmarkStore.StepLine step) {
+    private static @Nullable StackKey stepLeadIcon(CirrusPlanBookmarkStore.StepLine step) {
         if (step.output() != null) {
             return step.output();
         }
@@ -319,23 +324,30 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
     @Override
     public void setRecipe(IRecipeLayoutBuilder builder, PlanFlowRecipe recipe, IFocusGroup focuses) {
         CirrusPlanBookmarkStore.PlanBookmarkEntry entry = recipe.latestEntry();
-        ItemStack outStack = JeiPlanBookmarkBridge.resolveDisplayStack(entry.primaryResource());
-        outStack.setCount(1);
         float catScale = resolvedCategoryScale();
-        var outSlot = builder.addSlot(
+        IRecipeSlotBuilder outSlot = builder.addSlot(
             RecipeIngredientRole.OUTPUT,
             Math.round((targetSlotX + 1) * catScale),
             Math.round((targetSlotY + 1) * catScale)
-        ).addItemStack(outStack);
-        if (catScale < 0.999f) {
-            outSlot.setCustomRenderer(VanillaTypes.ITEM_STACK, new ScaledTargetItemRenderer(catScale));
+        );
+        Optional<ITypedIngredient<?>> primaryTyped = JeiPlanBookmarkBridge.resolveTypedIngredient(entry.primaryResource());
+        if (primaryTyped.isPresent()) {
+            bindScaledTypedSlot(outSlot, primaryTyped.get(), catScale);
+        } else {
+            ItemStack outStack = JeiPlanBookmarkBridge.resolveDisplayStack(entry.primaryResource());
+            outStack.setCount(1);
+            outSlot.addItemStack(outStack);
+            if (catScale < 0.999f) {
+                outSlot.setCustomRenderer(VanillaTypes.ITEM_STACK, new ScaledTargetItemRenderer(catScale));
+            }
         }
         outSlot
                 .addRichTooltipCallback((slotView, tooltip) -> {
-                    tooltip.add(
-                        Component.literal("\u00d7" + WorkbenchFormatters.formatAmount(entry.primaryAmount()))
-                                .withStyle(ChatFormatting.AQUA)
-                    );
+                    String qty = "\u00d7" + WorkbenchFormatters.formatAmount(entry.primaryAmount());
+                    if (entry.targets().size() > 1) {
+                        qty = qty + " (+" + (entry.targets().size() - 1) + ")";
+                    }
+                    tooltip.add(Component.literal(qty).withStyle(ChatFormatting.AQUA));
                     double secs = entry.workSeconds() + entry.waitSeconds();
                     String stepsStr = CirrusLangs.Calculator.Jei.PlanFlow.metaSteps.get(entry.totalSteps()).getString();
                     String timeStr = secs > 0.05
@@ -345,16 +357,47 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                 });
 
         // Register raw materials as invisible JEI ingredients so 'U' uses-lookup discovers bookmarked flows.
-        List<ItemStack> inputStacks = new ArrayList<>();
+        List<ITypedIngredient<?>> typedInputs = new ArrayList<>();
+        List<ItemStack> fallbackInputs = new ArrayList<>();
         for (CirrusPlanBookmarkStore.MaterialLine mat : entry.rawMaterials()) {
-            ItemStack inStack = JeiPlanBookmarkBridge.resolveDisplayStack(mat.resource());
-            if (!inStack.isEmpty()) {
-                inStack.setCount(1);
-                inputStacks.add(inStack);
+            Optional<ITypedIngredient<?>> typedIn = JeiPlanBookmarkBridge.resolveTypedIngredient(mat.resource());
+            if (typedIn.isPresent()) {
+                typedInputs.add(typedIn.get());
+            } else {
+                var content = JeiPlanBookmarkBridge.resolveDisplayContent(mat.resource());
+                if (content != null && content.value() instanceof ItemStack stack && !stack.isEmpty()) {
+                    ItemStack copy = stack.copy();
+                    copy.setCount(1);
+                    fallbackInputs.add(copy);
+                }
             }
         }
-        if (!inputStacks.isEmpty()) {
-            builder.addInvisibleIngredients(RecipeIngredientRole.INPUT).addItemStacks(inputStacks);
+        if (!typedInputs.isEmpty()) {
+            builder.addInvisibleIngredients(RecipeIngredientRole.INPUT).addTypedIngredients(typedInputs);
+        }
+        if (!fallbackInputs.isEmpty()) {
+            builder.addInvisibleIngredients(RecipeIngredientRole.INPUT).addItemStacks(fallbackInputs);
+        }
+    }
+
+    private static <T> void bindScaledTypedSlot(
+        IRecipeSlotBuilder slot,
+        ITypedIngredient<T> typed,
+        float scale
+    ) {
+        IIngredientType<T> type = typed.getType();
+        slot.addIngredient(type, typed.getIngredient());
+        if (scale >= 0.999f) {
+            return;
+        }
+        if (VanillaTypes.ITEM_STACK.equals(type)) {
+            slot.setCustomRenderer(VanillaTypes.ITEM_STACK, new ScaledTargetItemRenderer(scale));
+            return;
+        }
+        IIngredientManager manager = CirrusJeiPlugin.ingredientManagerOrNull();
+        if (manager != null) {
+            IIngredientRenderer<T> base = manager.getIngredientRenderer(type);
+            slot.setCustomRenderer(type, new ScaledIngredientRenderer<>(base, scale));
         }
     }
 
@@ -363,6 +406,41 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
         PlanFlowInteractiveWidget interactive = new PlanFlowInteractiveWidget(recipe);
         builder.addWidget(interactive);
         builder.addInputHandler(interactive);
+    }
+
+    private record ScaledIngredientRenderer<T>(IIngredientRenderer<T> delegate, float scale)
+            implements
+                IIngredientRenderer<T> {
+        @Override
+        public void render(GuiGraphics g, T ingredient) {
+            g.pose().pushPose();
+            g.pose().scale(scale, scale, 1.0f);
+            try {
+                delegate.render(g, ingredient);
+            } finally {
+                g.pose().popPose();
+            }
+        }
+
+        @Override
+        public List<Component> getTooltip(T ingredient, TooltipFlag tooltipFlag) {
+            return delegate.getTooltip(ingredient, tooltipFlag);
+        }
+
+        @Override
+        public void getTooltip(ITooltipBuilder tooltip, T ingredient, TooltipFlag tooltipFlag) {
+            delegate.getTooltip(tooltip, ingredient, tooltipFlag);
+        }
+
+        @Override
+        public int getWidth() {
+            return Math.max(1, Math.round(delegate.getWidth() * scale));
+        }
+
+        @Override
+        public int getHeight() {
+            return Math.max(1, Math.round(delegate.getHeight() * scale));
+        }
     }
 
     private record ScaledTargetItemRenderer(float scale) implements IIngredientRenderer<ItemStack> {
@@ -869,9 +947,6 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                 boolean hov = hit(mouseX, mouseY, tx, tabY, tw, tabH);
                 PlanFlowRenderHelper
                         .drawTab(g, font, tx, tabY, tw, tabH, icons[i], 10, 10, labels[i], sel, hov, theme, p);
-                if (i == 1 && stationsSummary.machinesToBuildTotal() > 0) {
-                    g.fill(tx + tw - 6, tabY + 3, tx + tw - 3, tabY + 6, p.provisionMachineStep().accent());
-                }
                 int idx = i;
                 hits.add(new HitAction(tx, tabY, tw, tabH, () -> activeTab = idx, null));
             }
@@ -1156,7 +1231,17 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                 PlanFlowRenderHelper.drawFooterBand(g, dagAreaX, barY, dagAreaW, dagSelectedBarH, p);
                 boolean done = checked.contains(selectedStep.stepId());
                 int curX = dagAreaX + 4;
-                ComponentStackKey leadIcon = stepLeadIcon(selectedStep);
+                MachineEntry selMach = selectedStep.machine();
+                StackKey leadIcon = stepLeadIcon(selectedStep);
+                if (selMach != null && !selMach.isEmpty()) {
+                    StackKey machKey = selMach.contentKey().orElse(null);
+                    if (machKey != null && !machKey.equals(leadIcon)) {
+                        PlanFlowRenderHelper.renderContent(g, machKey, curX, barY + 4, 11, p, theme);
+                        curX += 13;
+                        PlanFlowRenderHelper.drawPixelChevronRight(g, curX + 1, barY + 9, p.textMuted());
+                        curX += 5;
+                    }
+                }
                 if (leadIcon != null) {
                     PlanFlowRenderHelper.renderContent(g, leadIcon, curX, barY + 4, 12, p, theme);
                     curX += 15;
@@ -1217,7 +1302,7 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                         theme,
                         p
                     );
-                    ComponentStackKey outRes = leadIcon;
+                    StackKey outRes = leadIcon;
                     hits.add(
                         new HitAction(
                             recX,
@@ -1234,10 +1319,17 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                         ? CoPilotPaint.resourceName(leadIcon).getString()
                         : selectedStep.stepId();
                 long scaledAmt = PlanFlowViewModel.scaleAmount(selectedStep.amount(), scaleMultiplier);
-                String info = name + " \u00d7" + WorkbenchFormatters.formatAmount(scaledAmt);
+                double selDur = PlanFlowViewModel
+                        .scaleDuration(selectedStep.workSeconds() + selectedStep.waitSeconds(), scaleMultiplier);
+                StringBuilder info = new StringBuilder(name)
+                        .append(" \u00d7")
+                        .append(WorkbenchFormatters.formatAmount(scaledAmt));
+                if (selDur > 0.05) {
+                    info.append(" \u00b7 ").append(WorkbenchFormatters.formatSeconds(selDur));
+                }
                 g.drawString(
                     font,
-                    PlanFlowRenderHelper.fit(font, info, Math.max(16, rightLimit - curX)),
+                    PlanFlowRenderHelper.fit(font, info.toString(), Math.max(16, rightLimit - curX)),
                     curX,
                     barY + 6,
                     done ? p.costS() : p.textPrimary(),
@@ -1263,7 +1355,6 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
         ) {
             CirrusPlanBookmarkStore.StepLine step = node.step();
             CirrusPalette.StepTint tint = PlanFlowRenderHelper.stepTintFor(step.kind(), p);
-            boolean dark = OreUiPaint.isDark(p);
             int nx = node.worldX();
             int ny = node.worldY();
             int nw = node.w();
@@ -1283,19 +1374,8 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
             boolean isProvisionMachine = "ProvisionMachineStep".equals(kind);
             boolean isSetupLine = "SetupLineStep".equals(kind);
             boolean isMachinePod = isProvisionMachine || isSetupLine;
-            boolean isConvert = "ConvertStep".equals(kind);
             boolean isCycle = "CycleLoopStep".equals(kind);
             int accent = done ? p.costS() : tint.accent();
-
-            if (!"CraftStep".equals(kind)) {
-                g.fill(
-                    nx + 2,
-                    ny + 2,
-                    nx + nw - 2,
-                    ny + nh - 2,
-                    OreUiPaint.withAlpha(accent, dark ? 0.10f : 0.07f)
-                );
-            }
 
             if (tracedUp || tracedDown) {
                 PlanFlowRenderHelper.drawBorder(
@@ -1308,56 +1388,38 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                 );
             } else if (done) {
                 PlanFlowRenderHelper.drawBorder(g, nx, ny, nw, nh, OreUiPaint.withAlpha(p.costS(), 0.85f));
-            } else if (isConvert || isCycle || isLinePull) {
-                PlanFlowRenderHelper.drawBorder(g, nx, ny, nw, nh, OreUiPaint.withAlpha(accent, dark ? 0.60f : 0.50f));
             }
             if (node.finalTarget()) {
                 PlanFlowRenderHelper.drawCornerBrackets(g, nx - 1, ny - 1, nw + 2, nh + 2, 4, p.costH());
             }
 
             long scaledAmt = PlanFlowViewModel.scaleAmount(step.amount(), scale);
-            ComponentStackKey primaryRes = stepLeadIcon(step);
-
-            if (macro) {
-                int slotDim = 22;
-                int sx = nx + (nw - slotDim) / 2;
-                int sy = ny + (nh - slotDim) / 2;
-                if (isMachinePod) {
-                    PlanFlowRenderHelper.drawCornerBrackets(g, nx + 2, ny + 2, nw - 4, nh - 4, 4, accent);
-                }
-                PlanFlowRenderHelper.drawSlotContent(g, primaryRes, sx, sy, slotDim, false, theme, p);
-                PlanFlowRenderHelper.drawSlotCount(g, font, sx, sy, slotDim, scaledAmt, false, p, 205f);
-                if (done) {
-                    drawNodeDoneOverlay(g, nx + nw - 10, ny + 1, theme);
-                }
-                return;
-            }
+            StackKey primaryRes = stepLeadIcon(step);
 
             if (isLeafPod) {
                 int slotDim = 22;
                 int sx = nx + (nw - slotDim) / 2;
-                int sy = ny + 4;
+                int sy = macro ? (ny + (nh - slotDim) / 2) : (ny + 4);
                 PlanFlowRenderHelper.drawSlotContent(g, primaryRes, sx, sy, slotDim, false, theme, p);
                 PlanFlowRenderHelper.drawSlotCount(g, font, sx, sy, slotDim, scaledAmt, false, p, 205f);
-
-                long have = primaryRes != null ? inv.usableAmount(primaryRes) : 0L;
-                double ratio = Math.max(0.0, Math.min(1.0, (double) have / (double) Math.max(1L, scaledAmt)));
-                PlanFlowRenderHelper.drawSplitProgressBar(g, nx + 5, ny + 29, nw - 10, 4, ratio, p);
+                if (!macro) {
+                    long have = primaryRes != null ? inv.usableAmount(primaryRes) : 0L;
+                    double ratio = Math.max(0.0, Math.min(1.0, (double) have / (double) Math.max(1L, scaledAmt)));
+                    PlanFlowRenderHelper.drawSplitProgressBar(g, nx + 5, ny + 29, nw - 10, 4, ratio, p);
+                }
                 if (done) {
                     drawNodeDoneOverlay(g, nx + nw - 10, ny + 1, theme);
                 }
                 return;
             }
 
-            if (isMachinePod || step.inputs().isEmpty()) {
-                PlanFlowRenderHelper.drawCornerBrackets(g, nx + 2, ny + 2, nw - 4, nh - 4, 4, accent);
+            if (isMachinePod) {
                 int slotDim = 22;
                 int sx = nx + (nw - slotDim) / 2;
                 int sy = ny + (nh - slotDim) / 2;
                 PlanFlowRenderHelper.drawSlotContent(g, primaryRes, sx, sy, slotDim, false, theme, p);
-                PlanFlowRenderHelper.drawBorder(g, sx, sy, slotDim, slotDim, OreUiPaint.withAlpha(accent, 0.72f));
                 PlanFlowRenderHelper.drawSlotCount(g, font, sx, sy, slotDim, scaledAmt, false, p, 205f);
-                if (isProvisionMachine && !done) {
+                if (isProvisionMachine && !done && !macro) {
                     g.pose().pushPose();
                     g.pose().translate(0f, 0f, 208f);
                     CirrusThemeIcons.resolve(
@@ -1367,16 +1429,6 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                         theme
                     ).render(g, nx + nw - 7, ny + 2, 5, 6);
                     g.pose().popPose();
-                } else if (!isMachinePod && step.machine() != null && !step.machine().isEmpty()) {
-                    PlanFlowRenderHelper.renderContent(
-                        g,
-                        step.machine().contentKey().orElse(null),
-                        nx + 2,
-                        ny + 2,
-                        10,
-                        p,
-                        theme
-                    );
                 }
                 if (done) {
                     drawNodeDoneOverlay(g, nx + nw - 10, ny + 1, theme);
@@ -1384,66 +1436,133 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                 return;
             }
 
-            List<ComponentStackKey> inputs = step.inputs();
-            int shownCols = Math.min(3, inputs.size());
-            boolean overflow = inputs.size() > 3;
-            int shownItems = overflow ? 2 : shownCols;
-            int inSlotDim = 18;
-            int inStep = 17;
-            int inX = nx + 5;
-            int inY = ny + (nh - inSlotDim) / 2;
-            for (int i = 0; i < shownItems; i++) {
-                ComponentStackKey inKey = inputs.get(i);
-                int sx = inX + i * inStep;
-                PlanFlowRenderHelper.drawSlotContent(g, inKey, sx, inY, inSlotDim, false, theme, p);
-                long inAmt = findScaledInputAmount(step, inKey, scale);
-                if (inAmt > 1L) {
-                    PlanFlowRenderHelper.drawSlotCount(g, font, sx, inY, inSlotDim, inAmt, false, p, 205f);
-                }
-            }
-            if (overflow) {
-                int ox = inX + 2 * inStep;
-                PlanFlowRenderHelper.drawOreSlot(g, ox, inY, inSlotDim, false, theme, p);
-                String more = "+" + (inputs.size() - 2);
-                int mw = font.width(more);
-                float ms = mw <= inSlotDim - 3 ? 0.78f : Math.max(0.55f, (inSlotDim - 3f) / Math.max(1, mw));
-                g.pose().pushPose();
-                g.pose().translate(ox + (inSlotDim - mw * ms) * 0.5f, inY + (inSlotDim - 8f * ms) * 0.5f, 205f);
-                g.pose().scale(ms, ms, 1f);
-                g.drawString(font, more, 0, 0, p.focusRing(), false);
-                g.pose().popPose();
-            }
+            // Swiss Bento Mini Card: Left Machine Spine (calm cardFooter + 1px divider) + Right IO Body
+            int spineX = nx + 1;
+            int spineY = ny + 1;
+            int spineW = Math.min(PlanFlowViewModel.swissSpineWidth, Math.max(16, nw - 26));
+            int spineH = Math.max(2, nh - 2);
+            g.fill(spineX, spineY, spineX + spineW, spineY + spineH, OreUiPaint.cardFooter(p));
+            g.fill(spineX + spineW, spineY, spineX + spineW + 1, spineY + spineH, OreUiPaint.cardDivider(p));
 
-            int inputMatrixW = inSlotDim + (shownCols - 1) * inStep;
-            int bridgeX = inX + inputMatrixW;
-            int bridgeW = 20;
             MachineEntry machine = (step.machine() != null && !step.machine().isEmpty()) ? step.machine() : null;
-            boolean accentArrow = selected || hovered || isConvert || isCycle;
+            StackKey spineIcon = machine != null
+                    ? machine.contentKey().orElse(craftingTableIcon())
+                    : craftingTableIcon();
 
-            if (machine != null) {
+            if (macro) {
+                // Swiss Macro LOD: Machine Spine + Core Primary Output
                 PlanFlowRenderHelper.renderContent(
                     g,
-                    machine.contentKey().orElse(null),
-                    bridgeX + 4,
-                    ny + 4,
-                    12,
+                    spineIcon,
+                    spineX + (spineW - 14) / 2,
+                    spineY + (spineH - 14) / 2,
+                    14,
                     p,
                     theme
                 );
-                PlanFlowRenderHelper.drawRecipeArrow(g, bridgeX + 3, bridgeX + bridgeW - 3, ny + 23, p, accent, accentArrow);
-            } else if ("CraftStep".equals(kind)) {
-                PlanFlowRenderHelper.renderContent(g, craftingTableIcon(), bridgeX + 4, ny + 5, 11, p, theme);
-                PlanFlowRenderHelper.drawRecipeArrow(g, bridgeX + 3, bridgeX + bridgeW - 3, ny + 23, p, accent, accentArrow);
-            } else {
-                PlanFlowRenderHelper.drawRecipeArrow(g, bridgeX + 3, bridgeX + bridgeW - 3, ny + nh / 2, p, accent, accentArrow);
+                int rightX = spineX + spineW + 1;
+                int rightW = Math.max(22, nx + nw - 1 - rightX);
+                int slotDim = 22;
+                int sx = rightX + (rightW - slotDim) / 2;
+                int sy = ny + (nh - slotDim) / 2;
+                PlanFlowRenderHelper.drawSlotContent(g, primaryRes, sx, sy, slotDim, false, theme, p);
+                PlanFlowRenderHelper.drawSlotCount(g, font, sx, sy, slotDim, scaledAmt, false, p, 205f);
+                if (done) {
+                    drawNodeDoneOverlay(g, nx + nw - 10, ny + 1, theme);
+                }
+                return;
             }
 
-            int outDim = 22;
-            int outX = bridgeX + bridgeW;
-            int outY = ny + (nh - outDim) / 2;
-            PlanFlowRenderHelper.drawSlotContent(g, primaryRes, outX, outY, outDim, false, theme, p);
-            PlanFlowRenderHelper.drawBorder(g, outX, outY, outDim, outDim, OreUiPaint.withAlpha(accent, 0.62f));
-            PlanFlowRenderHelper.drawSlotCount(g, font, outX, outY, outDim, scaledAmt, false, p, 205f);
+            // Standard Swiss Spine: Machine Icon + Batch / Cycle Count
+            int iconDim = 14;
+            PlanFlowRenderHelper.renderContent(
+                g,
+                spineIcon,
+                spineX + (spineW - iconDim) / 2,
+                spineY + 4,
+                iconDim,
+                p,
+                theme
+            );
+            long spineCount = isCycle && step.iterations() > 0L
+                    ? PlanFlowViewModel.scaleAmount(step.iterations(), scale)
+                    : PlanFlowViewModel.scaleAmount(step.batches(), scale);
+            String badgeTxt = (isCycle ? "\u27f3" : "\u00d7") + WorkbenchFormatters.formatAmount(spineCount);
+            int bw = Math.max(1, font.width(badgeTxt));
+            float bs = Math.min(0.68f, (spineW - 3f) / bw);
+            g.pose().pushPose();
+            g.pose().translate(spineX + (spineW - bw * bs) * 0.5f, spineY + spineH - 9f, 205f);
+            g.pose().scale(bs, bs, 1f);
+            g.drawString(font, badgeTxt, 0, 0, isCycle ? p.focusRing() : p.textSecondary(), false);
+            g.pose().popPose();
+
+            int bodyLeft = spineX + spineW + 1;
+            int bodyRight = nx + nw - 1;
+            List<CirrusPlanBookmarkStore.MaterialLine> outputs = step.outputs();
+            boolean multiOut = outputs.size() > 1;
+            int outZoneW = multiOut ? 38 : 20;
+            int outX = bodyRight - 4 - outZoneW;
+
+            List<StackKey> inputs = step.inputs();
+            if (!inputs.isEmpty()) {
+                int shownCols = Math.min(3, inputs.size());
+                boolean overflow = inputs.size() > 3;
+                int shownItems = overflow ? 2 : shownCols;
+                int trayX = bodyLeft + 3;
+                int trayW = Math.max(20, outX - PlanFlowViewModel.swissBridgeWidth - trayX);
+                int trayH = 22;
+                int trayY = ny + (nh - trayH) / 2;
+                PlanFlowRenderHelper.drawRecessedTray(g, trayX, trayY, trayW, trayH, p);
+
+                int cellDim = 16;
+                int cellStep = 17;
+                int contentW = shownCols * cellDim + (shownCols - 1);
+                int startX = trayX + Math.max(2, (trayW - contentW) / 2);
+                int itemY = trayY + (trayH - cellDim) / 2;
+                for (int i = 0; i < shownItems; i++) {
+                    StackKey inKey = inputs.get(i);
+                    int ix = startX + i * cellStep;
+                    PlanFlowRenderHelper.renderContent(g, inKey, ix, itemY, cellDim, p, theme);
+                    long inAmt = findScaledInputAmount(step, inKey, scale);
+                    if (inAmt > 1L) {
+                        PlanFlowRenderHelper.drawSlotCount(g, font, ix, itemY, cellDim, inAmt, false, p, 205f);
+                    }
+                }
+                if (overflow) {
+                    int ox = startX + 2 * cellStep;
+                    String more = "+" + (inputs.size() - 2);
+                    int mw = Math.max(1, font.width(more));
+                    float ms = Math.min(0.72f, (cellDim - 1f) / mw);
+                    g.pose().pushPose();
+                    g.pose().translate(ox + (cellDim - mw * ms) * 0.5f, itemY + (cellDim - 8f * ms) * 0.5f, 205f);
+                    g.pose().scale(ms, ms, 1f);
+                    g.drawString(font, more, 0, 0, p.textSecondary(), false);
+                    g.pose().popPose();
+                }
+
+                int chevronCx = trayX + trayW + PlanFlowViewModel.swissBridgeWidth / 2;
+                int chevronColor = (selected || hovered) ? accent : p.textMuted();
+                PlanFlowRenderHelper.drawPixelChevronRight(g, chevronCx, ny + nh / 2, chevronColor);
+            }
+
+            if (multiOut) {
+                int slotDim = 18;
+                int oy = ny + (nh - slotDim) / 2;
+                int shownOuts = Math.min(2, outputs.size());
+                for (int oi = 0; oi < shownOuts; oi++) {
+                    CirrusPlanBookmarkStore.MaterialLine ol = outputs.get(oi);
+                    int ox = outX + oi * (slotDim + 2);
+                    PlanFlowRenderHelper.drawSlotContent(g, ol.resource(), ox, oy, slotDim, false, theme, p);
+                    long oAmt = PlanFlowViewModel.scaleAmount(ol.needed(), scale);
+                    PlanFlowRenderHelper.drawSlotCount(g, font, ox, oy, slotDim, oAmt, false, p, 205f);
+                }
+            } else {
+                int outDim = 20;
+                int oy = ny + (nh - outDim) / 2;
+                int ox = inputs.isEmpty() ? (bodyLeft + (bodyRight - bodyLeft - outDim) / 2) : outX;
+                PlanFlowRenderHelper.drawSlotContent(g, primaryRes, ox, oy, outDim, false, theme, p);
+                PlanFlowRenderHelper.drawSlotCount(g, font, ox, oy, outDim, scaledAmt, false, p, 205f);
+            }
 
             if (done) {
                 drawNodeDoneOverlay(g, nx + nw - 10, ny + 1, theme);
@@ -1459,7 +1578,7 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
 
         private static long findScaledInputAmount(
             CirrusPlanBookmarkStore.StepLine step,
-            ComponentStackKey input,
+            StackKey input,
             int scale
         ) {
             for (CirrusPlanBookmarkStore.MaterialLine line : step.inputAmounts()) {
@@ -1536,20 +1655,12 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                         boolean slotHov = cardHov && hit(mouseX, mouseY, slotX, slotY, 20, 20);
                         PlanFlowRenderHelper.drawSlotContent(g, st.iconResource(), slotX, slotY, 20, slotHov, theme, p);
                         if (st.toBuildCount() > 0) {
-                            PlanFlowRenderHelper.drawBorder(
-                                g,
-                                slotX,
-                                slotY,
-                                20,
-                                20,
-                                OreUiPaint.withAlpha(p.provisionMachineStep().accent(), 0.72f)
-                            );
                             PlanFlowRenderHelper.drawSlotCount(g, font, slotX, slotY, 20, st.toBuildCount(), false, p, 215f);
                         }
                         int hitTop = Math.max(viewY, slotY);
                         int hitBot = Math.min(viewY + viewH, slotY + 20);
                         if (hitBot > hitTop) {
-                            ComponentStackKey machKey = st.iconResource();
+                            StackKey machKey = st.iconResource();
                             hits.add(
                                 new HitAction(
                                     slotX,
@@ -1610,10 +1721,10 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                         }
 
                         int availOutW = Math.max(0, rightEdge - rightMetaW - infoX);
-                        List<ComponentStackKey> outs = st.sampleOutputs();
+                        List<StackKey> outs = st.sampleOutputs();
                         int shown = computeFittedItemCount(font, outs.size(), miniSlotSize, miniGap, availOutW);
                         for (int oi = 0; oi < shown; oi++) {
-                            ComponentStackKey outKey = outs.get(oi);
+                            StackKey outKey = outs.get(oi);
                             int ox = infoX + oi * miniStep;
                             boolean oHov = cardHov && hit(mouseX, mouseY, ox, subY, miniSlotSize, miniSlotSize);
                             PlanFlowRenderHelper.drawSlotContent(g, outKey, ox, subY, miniSlotSize, oHov, theme, p);
@@ -1649,7 +1760,7 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                                 int mTop = Math.max(viewY, subY + 2);
                                 int mBot = Math.min(viewY + viewH, subY + 13);
                                 if (mBot > mTop) {
-                                    List<ComponentStackKey> overflowItems = outs.subList(shown, outs.size());
+                                    List<StackKey> overflowItems = outs.subList(shown, outs.size());
                                     tipHits.add(new TipHit(moreX, mTop, moreW, mBot - mTop, tip -> {
                                         int cap = Math.min(12, overflowItems.size());
                                         for (int k = 0; k < cap; k++) {
@@ -2282,7 +2393,7 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                 int hitBot = Math.min(dockViewY + dockViewH, cy + gridTileH);
                 if (hitBot > hitTop) {
                     String sid = st.stepId();
-                    ComponentStackKey outRes = st.output();
+                    StackKey outRes = st.output();
                     hits.add(
                         new HitAction(
                             cx,
@@ -2361,9 +2472,6 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                         ? CirrusTextures.Workbench.cardHover(theme)
                         : CirrusTextures.Workbench.cardSurface(theme);
                 cardBg.render(g, innerX, ry, innerW, rowH);
-                if (sr.done()) {
-                    g.fill(innerX + 1, ry + 1, innerX + innerW - 1, ry + rowH - 2, OreUiPaint.withAlpha(p.costS(), 0.14f));
-                }
 
                 PlanFlowRenderHelper.drawRegularCheckbox(g, innerX + 4, ry + 6, sr.done(), hov);
                 PlanFlowRenderHelper.drawSlotContent(g, st.output(), innerX + 17, ry + 2, 18, false, theme, p);
@@ -2393,7 +2501,7 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                 int hitBot = Math.min(dockViewY + dockViewH, ry + rowH);
                 if (hitBot > hitTop) {
                     String sid = st.stepId();
-                    ComponentStackKey outRes = st.output();
+                    StackKey outRes = st.output();
                     hits.add(
                         new HitAction(
                             innerX,
@@ -3040,7 +3148,7 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                     if (hitNode.contains(mouseX, mouseY)) {
                         PlanFlowViewModel.DagNodeLayout node = hitNode.node();
                         CirrusPlanBookmarkStore.StepLine s = node.step();
-                        ComponentStackKey displayRes = stepLeadIcon(s);
+                        StackKey displayRes = stepLeadIcon(s);
                         String title = displayRes != null
                                 ? CoPilotPaint.resourceName(displayRes).getString()
                                 : s.stepId();
@@ -3052,6 +3160,25 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
                         tooltip.add(PlanFlowRenderHelper.stepKindLabel(s.kind()).copy().withStyle(ChatFormatting.WHITE));
                         if (s.machine() != null && !s.machine().isEmpty()) {
                             tooltip.add(CoPilotPaint.machineName(s.machine()).copy().withStyle(ChatFormatting.YELLOW));
+                        }
+                        if (s.iterations() > 0L) {
+                            long scaledIters = PlanFlowViewModel.scaleAmount(s.iterations(), scaleMultiplier);
+                            tooltip.add(
+                                Component.literal("\u27f3 \u00d7" + WorkbenchFormatters.formatAmount(scaledIters))
+                                        .withStyle(ChatFormatting.AQUA)
+                            );
+                        }
+                        if (s.outputs().size() > 1) {
+                            for (int oi = 1; oi < Math.min(4, s.outputs().size()); oi++) {
+                                CirrusPlanBookmarkStore.MaterialLine extraOut = s.outputs().get(oi);
+                                long extraAmt = PlanFlowViewModel.scaleAmount(extraOut.needed(), scaleMultiplier);
+                                tooltip.add(
+                                    Component.literal(
+                                        "+ " + CoPilotPaint.resourceName(extraOut.resource()).getString()
+                                                + " \u00d7" + WorkbenchFormatters.formatAmount(extraAmt)
+                                    ).withStyle(ChatFormatting.GREEN)
+                                );
+                            }
                         }
                         double dur = PlanFlowViewModel
                                 .scaleDuration(s.workSeconds() + s.waitSeconds(), scaleMultiplier);

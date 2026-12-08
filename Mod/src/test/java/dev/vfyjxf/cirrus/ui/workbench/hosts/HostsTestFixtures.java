@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.hosts;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionOracle;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
@@ -58,8 +58,8 @@ import java.util.Set;
  */
 final class HostsTestFixtures {
 
-    static final ComponentStackKey ironOre = OfflineContentTypes.item("minecraft:iron_ore");
-    static final ComponentStackKey ironIngot = OfflineContentTypes.item("minecraft:iron_ingot");
+    static final StackKey ironOre = OfflineContentTypes.item("minecraft:iron_ore");
+    static final StackKey ironIngot = OfflineContentTypes.item("minecraft:iron_ingot");
     static final String tabId = "tab-hosts";
     static final String planId = "plan-alpha";
 

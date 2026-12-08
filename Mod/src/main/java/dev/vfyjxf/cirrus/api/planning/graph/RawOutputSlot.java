@@ -1,12 +1,12 @@
 package dev.vfyjxf.cirrus.api.planning.graph;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 
 import java.util.Objects;
 
-public record RawOutputSlot(ComponentStackKey resource, long amount, float chance) {
+public record RawOutputSlot(StackKey resource, long amount, float chance) {
 
-    public RawOutputSlot(ComponentStackKey resource, long amount) {
+    public RawOutputSlot(StackKey resource, long amount) {
         this(resource, amount, 1.0f);
     }
 

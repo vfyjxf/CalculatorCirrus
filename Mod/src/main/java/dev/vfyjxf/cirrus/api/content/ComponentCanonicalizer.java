@@ -1,11 +1,18 @@
 package dev.vfyjxf.cirrus.api.content;
 
 import com.google.common.collect.MapMaker;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import net.minecraft.core.component.DataComponentMap;
+import net.minecraft.core.component.DataComponentPatch;
+import net.minecraft.core.component.DataComponentType;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.ResourceLocation;
 import org.jetbrains.annotations.ApiStatus;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Map;
+import java.util.Optional;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 
@@ -39,11 +46,14 @@ import java.util.concurrent.ConcurrentMap;
 public final class ComponentCanonicalizer {
 
     private static final int poolSoftCap = 1 << 16;
+    private static final int patchDescriptionCacheCap = 1 << 16;
 
     private static final ConcurrentMap<DataComponentMap, DataComponentMap> identityCache = new MapMaker().weakKeys()
             .weakValues().concurrencyLevel(4).makeMap();
 
     private static final ConcurrentHashMap<PoolKey, DataComponentMap> pool = new ConcurrentHashMap<>(1024);
+    private static final ConcurrentHashMap<DataComponentPatch, String> patchDescriptionCache = new ConcurrentHashMap<>(1024);
+    private static final ConcurrentHashMap<DataComponentType<?>, String> componentTypeKeyCache = new ConcurrentHashMap<>(128);
 
     private static volatile long generation;
 
@@ -77,10 +87,80 @@ public final class ComponentCanonicalizer {
         return generation;
     }
 
+    /**
+     * Returns a deterministic canonical description of the non-transient entries in {@code patch},
+     * or {@code null} when the patch has no non-transient entries.
+     */
+    public static @Nullable String describePatch(@Nullable DataComponentPatch patch) {
+        if (patch == null || patch.isEmpty()) {
+            return null;
+        }
+        String cached = patchDescriptionCache.get(patch);
+        if (cached != null) {
+            return cached.isEmpty() ? null : cached;
+        }
+        String computed = computePatchDescription(patch);
+        if (patchDescriptionCache.size() < patchDescriptionCacheCap) {
+            String prev = patchDescriptionCache.putIfAbsent(patch, computed);
+            if (prev != null) {
+                return prev.isEmpty() ? null : prev;
+            }
+        }
+        return computed.isEmpty() ? null : computed;
+    }
+
+    private static String componentTypeKey(DataComponentType<?> compType) {
+        String cached = componentTypeKeyCache.get(compType);
+        if (cached != null) {
+            return cached;
+        }
+        ResourceLocation compLoc = BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(compType);
+        String computed = compLoc != null ? compLoc.toString() : compType.getClass().getName();
+        String prev = componentTypeKeyCache.putIfAbsent(compType, computed);
+        return prev != null ? prev : computed;
+    }
+
+    private static String computePatchDescription(DataComponentPatch patch) {
+        var entries = patch.entrySet();
+        if (entries.size() == 1) {
+            Map.Entry<DataComponentType<?>, Optional<?>> single = entries.iterator().next();
+            DataComponentType<?> compType = single.getKey();
+            if (compType == null || compType.isTransient()) {
+                return "";
+            }
+            String compKey = componentTypeKey(compType);
+            Optional<?> val = single.getValue();
+            return compKey + "=" + val.map(Object::toString).orElse("!<removed>");
+        }
+        TreeMap<String, String> sortedPatch = new TreeMap<>();
+        for (Map.Entry<DataComponentType<?>, Optional<?>> entry : entries) {
+            DataComponentType<?> compType = entry.getKey();
+            if (compType == null || compType.isTransient()) {
+                continue;
+            }
+            String compKey = componentTypeKey(compType);
+            Optional<?> val = entry.getValue();
+            sortedPatch.put(compKey, val.map(Object::toString).orElse("!<removed>"));
+        }
+        if (sortedPatch.isEmpty()) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder(64);
+        boolean first = true;
+        for (var e : sortedPatch.entrySet()) {
+            if (!first) sb.append(',');
+            first = false;
+            sb.append(e.getKey()).append('=').append(e.getValue());
+        }
+        return sb.toString();
+    }
+
     public static void clear() {
         identityCache.clear();
         pool.clear();
-        ComponentStackKey.clearPatchSuffixCache();
+        patchDescriptionCache.clear();
+        componentTypeKeyCache.clear();
+        StackKey.clearCaches();
         generation++;
     }
 

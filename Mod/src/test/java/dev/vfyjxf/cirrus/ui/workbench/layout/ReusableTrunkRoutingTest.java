@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.layout;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
@@ -38,10 +38,10 @@ final class ReusableTrunkRoutingTest {
     @Test
     void reusableMachineEdgesShareSingleSourceTrunkExit() {
         MachineEntry brewer = OfflineContentTypes.machine("minecraft:brewing_stand");
-        ComponentStackKey a = OfflineContentTypes.item("minecraft:glass_bottle");
-        ComponentStackKey b = OfflineContentTypes.item("minecraft:potion");
-        ComponentStackKey c = OfflineContentTypes.item("minecraft:splash_potion");
-        ComponentStackKey d = OfflineContentTypes.item("minecraft:lingering_potion");
+        StackKey a = OfflineContentTypes.item("minecraft:glass_bottle");
+        StackKey b = OfflineContentTypes.item("minecraft:potion");
+        StackKey c = OfflineContentTypes.item("minecraft:splash_potion");
+        StackKey d = OfflineContentTypes.item("minecraft:lingering_potion");
 
         CompiledRecipeKey k1 = new CompiledRecipeKey(Namespace.parse("minecraft:brewing"), Optional.of(ResourceLocation.parse("minecraft:r1")), 1L);
         CompiledRecipeKey k2 = new CompiledRecipeKey(Namespace.parse("minecraft:brewing"), Optional.of(ResourceLocation.parse("minecraft:r2")), 2L);

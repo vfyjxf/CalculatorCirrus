@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.human;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import org.jspecify.annotations.Nullable;
@@ -18,11 +18,11 @@ import java.util.Objects;
  *
  * <p>Eliminates string-parsing heuristics in UI resolvers and lets the decision workbench render
  * compact OreUI facility strips, net material diffs, and accurate DAG beacon anchors directly
- * from typed {@link ComponentStackKey} and {@link CompiledRecipeKey} references.
+ * from typed {@link StackKey} and {@link CompiledRecipeKey} references.
  */
 public record RouteForkDescriptor(
-    ComponentStackKey divergenceResource,
-    ComponentStackKey primaryTarget,
+    StackKey divergenceResource,
+    StackKey primaryTarget,
     boolean blockingPause,
     List<RouteOptionSummary> options
 ) {
@@ -31,10 +31,10 @@ public record RouteForkDescriptor(
         String optionId,
         Namespace systemId,
         CompiledRecipeKey divergenceRecipe,
-        List<ComponentStackKey> unownedFacilityItems,
-        List<ComponentStackKey> allFacilityItems,
-        Map<ComponentStackKey, Long> baseMaterialDelta,
-        List<ComponentStackKey> unpromotedLeafSources,
+        List<StackKey> unownedFacilityItems,
+        List<StackKey> allFacilityItems,
+        Map<StackKey, Long> baseMaterialDelta,
+        List<StackKey> unpromotedLeafSources,
         boolean usesHiddenTimeOrExotic,
         boolean recommended,
         double relativeGapToBest,

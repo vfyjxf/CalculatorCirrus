@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.state;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
@@ -335,8 +335,8 @@ public final class SessionTabManager implements AutoCloseable {
         return normalize(left).equals(normalize(right));
     }
 
-    private static Map<ComponentStackKey, Long> normalize(List<TargetDemand> demands) {
-        TreeMap<ComponentStackKey, Long> merged = new TreeMap<>();
+    private static Map<StackKey, Long> normalize(List<TargetDemand> demands) {
+        TreeMap<StackKey, Long> merged = new TreeMap<>();
         for (TargetDemand demand : demands) {
             merged.merge(demand.resource(), demand.amount(), Math::addExact);
         }

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
@@ -133,10 +133,10 @@ public class SystemInvariantsAndPropertyTest {
 
     @Test
     void inv03_hundredRunDeterminismAndCertifiedPlans() {
-        ComponentStackKey ore = item("minecraft:raw_iron");
-        ComponentStackKey ingot = item("minecraft:iron_ingot");
-        ComponentStackKey plate = item("test:iron_plate");
-        ComponentStackKey gear = item("test:iron_gear");
+        StackKey ore = item("minecraft:raw_iron");
+        StackKey ingot = item("minecraft:iron_ingot");
+        StackKey plate = item("test:iron_plate");
+        StackKey gear = item("test:iron_gear");
 
         CompiledRecipeGraph graph = compile(
             List.of(

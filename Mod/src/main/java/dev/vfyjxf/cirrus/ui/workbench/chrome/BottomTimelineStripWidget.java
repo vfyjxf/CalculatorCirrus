@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.chrome;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.human.CostOverrideRule;
@@ -296,7 +296,7 @@ public class BottomTimelineStripWidget extends Widget implements OreUiTooltipPro
         return Component.translatable(entry.labelKey());
     }
 
-    private @Nullable ComponentStackKey subjectResourceOf(Node node) {
+    private @Nullable StackKey subjectResourceOf(Node node) {
         HistoryEntry entry = node.entry();
         if (entry == null || entry.rules().isEmpty()) {
             return null;
@@ -304,7 +304,7 @@ public class BottomTimelineStripWidget extends Widget implements OreUiTooltipPro
         return subjectResourceOfRule(entry.rules().get(0));
     }
 
-    private @Nullable ComponentStackKey subjectResourceOfRule(GuidanceRule rule) {
+    private @Nullable StackKey subjectResourceOfRule(GuidanceRule rule) {
         if (rule instanceof TagDefaultRule tr) {
             return tr.preferredMember();
         }
@@ -345,7 +345,7 @@ public class BottomTimelineStripWidget extends Widget implements OreUiTooltipPro
             return Component.literal(prefix).append(CoPilotPaint.machineName(mr.machine()));
         }
         if (rule instanceof RecipeRule rec) {
-            ComponentStackKey out = subjectResourceOfRule(rec);
+            StackKey out = subjectResourceOfRule(rec);
             String prefix = rec.strength() == RuleStrength.hardBan ? "\u00d7 " : "\u2605 ";
             Component name = out != null
                     ? CoPilotPaint.resourceName(out)
@@ -513,7 +513,7 @@ public class BottomTimelineStripWidget extends Widget implements OreUiTooltipPro
                     false
                 );
             }
-            ComponentStackKey iconKey = subjectResourceOf(rect.node());
+            StackKey iconKey = subjectResourceOf(rect.node());
             int textX = rect.x() + nodePad;
             if (iconKey != null) {
                 CoPilotPaint.icon(
@@ -611,7 +611,7 @@ public class BottomTimelineStripWidget extends Widget implements OreUiTooltipPro
                         ? OreUiRichTooltip.Tone.muted
                         : isCurrent ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.accent
             );
-            ComponentStackKey iconKey = subjectResourceOf(node);
+            StackKey iconKey = subjectResourceOf(node);
             if (iconKey != null) {
                 builder.icon(iconKey);
             }

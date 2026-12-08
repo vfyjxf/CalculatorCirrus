@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.engine;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.planning.core.lang.Fnv1a64;
@@ -76,10 +76,10 @@ public final class UnreachableBlockerAnalyzer {
 
     public record SourceSccBlocker(
         BlockerKind kind,
-        ComponentStackKey canonicalItem,
+        StackKey canonicalItem,
         @Nullable ReusableChannel canonicalChannel,
         int sccSize,
-        List<ComponentStackKey> sampleMembers,
+        List<StackKey> sampleMembers,
         boolean mandatory,
         int blockedTargetCount,
         int downstreamVertexCount
@@ -131,7 +131,7 @@ public final class UnreachableBlockerAnalyzer {
 
     public static BlockerAnalysis analyze(
         ResolvedWorldView world,
-        Set<ComponentStackKey> unreachableTargets,
+        Set<StackKey> unreachableTargets,
         int maxForks
     ) {
         Objects.requireNonNull(world, "world");
@@ -151,8 +151,8 @@ public final class UnreachableBlockerAnalyzer {
         ArrayDeque<Integer> bfsQueue = new ArrayDeque<>(64);
         IntOpenHashSet targetVertices = new IntOpenHashSet(unreachableTargets.size() * 2);
 
-        ComponentStackKey primaryTargetKey = unreachableTargets.iterator().next();
-        for (ComponentStackKey target : unreachableTargets) {
+        StackKey primaryTargetKey = unreachableTargets.iterator().next();
+        for (StackKey target : unreachableTargets) {
             int gid = graph.resourceIdOf(target);
             if (gid >= 0 && world.resourceStatus(gid).category() == ResourceCategory.unreachable) {
                 int vid = internResVertex(gid, vertices, resToVertex, prodOut, bfsQueue);
@@ -353,7 +353,7 @@ public final class UnreachableBlockerAnalyzer {
         //    Skip emitting a "mark target itself as obtainable in world" fork when the sole resource
         //    blocker IS one of the queried targets (e.g. a target with only an unsatisfied runtime
         //    predicate recipe): promoting the target itself bypasses crafting instead of unlocking it.
-        Set<ComponentStackKey> queriedTargetSet = new LinkedHashSet<>(unreachableTargets);
+        Set<StackKey> queriedTargetSet = new LinkedHashSet<>(unreachableTargets);
         List<SourceSccBlocker> blockers = new ArrayList<>(rankedRoots.size());
         List<DecisionFork> forks = new ArrayList<>(Math.max(1, maxForks));
         for (RawRoot rr : rankedRoots) {
@@ -665,14 +665,14 @@ public final class UnreachableBlockerAnalyzer {
             return;
         }
         PurifiedRecipeGraph graph = world.graph();
-        List<ComponentStackKey> candItems = cv.channel.candidateItems();
+        List<StackKey> candItems = cv.channel.candidateItems();
         int limit = Math.min(candItems.size(), maxChannelCandidatesExpanded);
         IntArrayList itemVids = new IntArrayList(limit);
         for (int i = 0; i < limit; i++) {
-            ComponentStackKey candKey = candItems.get(i);
+            StackKey candKey = candItems.get(i);
             int rid = graph.resourceIdOf(candKey);
-            if (rid < 0 && candKey.hasComponents()) {
-                rid = graph.resourceIdOf(candKey.withoutComponents());
+            if (rid < 0 && candKey.hasExtraComponents()) {
+                rid = graph.resourceIdOf(candKey.toIdentity());
             }
             if (rid >= 0 && world.resourceStatus(rid).category() == ResourceCategory.unreachable) {
                 int rvid = internResVertex(rid, vertices, resToVertex, prodOut, bfsQueue);
@@ -764,7 +764,7 @@ public final class UnreachableBlockerAnalyzer {
             if (cands.length == 0) {
                 continue;
             }
-            List<ComponentStackKey> keys = new ArrayList<>(cands.length);
+            List<StackKey> keys = new ArrayList<>(cands.length);
             for (int cid : cands) {
                 keys.add(graph.resourceOf(cid));
             }
@@ -872,7 +872,7 @@ public final class UnreachableBlockerAnalyzer {
         List<Vertex> vertices,
         int[][] adj,
         List<Integer> members,
-        ComponentStackKey fallbackTarget,
+        StackKey fallbackTarget,
         boolean mandatory,
         int blockedTargets,
         int downstreamCount
@@ -899,7 +899,7 @@ public final class UnreachableBlockerAnalyzer {
         }
 
         if (bestChan != null) {
-            ComponentStackKey item = bestChan.channel.candidateItems().isEmpty()
+            StackKey item = bestChan.channel.candidateItems().isEmpty()
                     ? fallbackTarget
                     : bestChan.channel.candidateItems().get(0);
             BlockerKind kind = switch (bestChan.status.reason()) {
@@ -907,7 +907,7 @@ public final class UnreachableBlockerAnalyzer {
                 case selfOrMutualInterlock -> BlockerKind.facilityInterlock;
                 case unproducibleItem -> BlockerKind.facilityUnproducible;
             };
-            List<ComponentStackKey> sampleMembers = collectSampleMemberKeys(graph, vertices, members, item);
+            List<StackKey> sampleMembers = collectSampleMemberKeys(graph, vertices, members, item);
             return new SourceSccBlocker(
                 kind,
                 item,
@@ -923,12 +923,12 @@ public final class UnreachableBlockerAnalyzer {
         // Pure resource SCC (1-node dead-end or k-node closed cycle): choose highest-fanout canonical root.
         int bestGlobalFanout = -1;
         int bestLocalOutDeg = -1;
-        ComponentStackKey bestKey = null;
+        StackKey bestKey = null;
         for (int m : members) {
             ResVertex rv = (ResVertex) vertices.get(m);
             int globalFanout = graph.mainConsumersOf(rv.globalResId).length;
             int localOutDeg = adj[m].length;
-            ComponentStackKey k = graph.resourceOf(rv.globalResId);
+            StackKey k = graph.resourceOf(rv.globalResId);
             if (bestKey == null
                     || globalFanout > bestGlobalFanout
                     || (globalFanout == bestGlobalFanout
@@ -939,9 +939,9 @@ public final class UnreachableBlockerAnalyzer {
                 bestKey = k;
             }
         }
-        ComponentStackKey canonicalKey = bestKey != null ? bestKey : fallbackTarget;
+        StackKey canonicalKey = bestKey != null ? bestKey : fallbackTarget;
         BlockerKind kind = members.size() >= 2 ? BlockerKind.resourceCycle : BlockerKind.resourceNode;
-        List<ComponentStackKey> sampleMembers = collectSampleMemberKeys(graph, vertices, members, canonicalKey);
+        List<StackKey> sampleMembers = collectSampleMemberKeys(graph, vertices, members, canonicalKey);
         return new SourceSccBlocker(
             kind,
             canonicalKey,
@@ -954,13 +954,13 @@ public final class UnreachableBlockerAnalyzer {
         );
     }
 
-    private static List<ComponentStackKey> collectSampleMemberKeys(
+    private static List<StackKey> collectSampleMemberKeys(
         PurifiedRecipeGraph graph,
         List<Vertex> vertices,
         List<Integer> members,
-        ComponentStackKey primary
+        StackKey primary
     ) {
-        Set<ComponentStackKey> keys = new LinkedHashSet<>(6);
+        Set<StackKey> keys = new LinkedHashSet<>(6);
         keys.add(primary);
         for (int m : members) {
             if (keys.size() >= 6) {
@@ -1076,9 +1076,9 @@ public final class UnreachableBlockerAnalyzer {
 
     private static @Nullable DecisionFork buildDecisionFork(
         SourceSccBlocker blocker,
-        ComponentStackKey primaryTarget,
+        StackKey primaryTarget,
         @Nullable CompiledRecipeKey sampleRecipe,
-        Set<ComponentStackKey> queriedTargetSet
+        Set<StackKey> queriedTargetSet
     ) {
         CompiledRecipeKey repRecipe = sampleRecipe != null
                 ? sampleRecipe

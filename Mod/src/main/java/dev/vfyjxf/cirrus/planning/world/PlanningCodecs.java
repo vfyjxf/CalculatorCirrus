@@ -10,8 +10,8 @@ import com.mojang.serialization.codecs.RecordCodecBuilder;
 import dev.vfyjxf.cirrus.api.CirrusTypes;
 import dev.vfyjxf.cirrus.api.content.ContentApi;
 import dev.vfyjxf.cirrus.api.content.type.StackType;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.model.PlanningTagKeys;
@@ -61,15 +61,15 @@ public final class PlanningCodecs {
 
     public static final Codec<TagKey<?>> tagKeyCodec = PlanningTagKeys.codec;
 
-    public static final Codec<ComponentStackKey> resourceKeyCodec = new Codec<>() {
+    public static final Codec<StackKey> resourceKeyCodec = new Codec<>() {
         @Override
-        public <T> DataResult<T> encode(ComponentStackKey input, DynamicOps<T> ops, T prefix) {
-            return encodeComponentStackKey(input, ops);
+        public <T> DataResult<T> encode(StackKey input, DynamicOps<T> ops, T prefix) {
+            return encodeStackKey(input, ops);
         }
 
         @Override
-        public <T> DataResult<Pair<ComponentStackKey, T>> decode(DynamicOps<T> ops, T input) {
-            return decodeComponentStackKey(ops, input).map(key -> Pair.of(key, ops.empty()));
+        public <T> DataResult<Pair<StackKey, T>> decode(DynamicOps<T> ops, T input) {
+            return decodeStackKey(ops, input).map(key -> Pair.of(key, ops.empty()));
         }
     };
 
@@ -77,10 +77,10 @@ public final class PlanningCodecs {
         key -> DataResult.success(toMachineEntry(key)),
         entry -> entry.contentKey()
                 .map(DataResult::success)
-                .orElseGet(() -> DataResult.error(() -> "MachineEntry has no ComponentStackKey: " + entry))
+                .orElseGet(() -> DataResult.error(() -> "MachineEntry has no StackKey: " + entry))
     );
 
-    private static MachineEntry toMachineEntry(ComponentStackKey key) {
+    private static MachineEntry toMachineEntry(StackKey key) {
         if (key.stackType() instanceof OfflineContentTypes.OfflineStackType) {
             return OfflineContentTypes.machine(key);
         }
@@ -88,7 +88,7 @@ public final class PlanningCodecs {
     }
 
     @SuppressWarnings("unchecked")
-    private static <T, S> DataResult<T> encodeComponentStackKey(ComponentStackKey key, DynamicOps<T> ops) {
+    private static <T, S> DataResult<T> encodeStackKey(StackKey key, DynamicOps<T> ops) {
         StackType<?, S> st = (StackType<?, S>) key.stackType();
         Codec<S> stackCodec = st.stackCodec();
         if (stackCodec != null) {
@@ -111,10 +111,10 @@ public final class PlanningCodecs {
     }
 
     @SuppressWarnings("unchecked")
-    private static <T, C, S> DataResult<ComponentStackKey> decodeComponentStackKey(DynamicOps<T> ops, T input) {
+    private static <T, C, S> DataResult<StackKey> decodeStackKey(DynamicOps<T> ops, T input) {
         DataResult<MapLike<T>> mapRes = ops.getMap(input);
         if (mapRes.error().isPresent()) {
-            return DataResult.error(() -> "Expected object for ComponentStackKey: " + mapRes.error().get().message());
+            return DataResult.error(() -> "Expected object for StackKey: " + mapRes.error().get().message());
         }
         MapLike<T> map = mapRes.result().orElseThrow();
         T stElem = map.get("stackType");
@@ -125,7 +125,7 @@ public final class PlanningCodecs {
         if (stElem != null && stackElem != null) {
             DataResult<String> stStrRes = ops.getStringValue(stElem);
             if (stStrRes.result().isEmpty()) {
-                return DataResult.error(() -> "Invalid stackType string in ComponentStackKey");
+                return DataResult.error(() -> "Invalid stackType string in StackKey");
             }
             Namespace stId;
             try {
@@ -140,7 +140,7 @@ public final class PlanningCodecs {
                 if (rawStackRes.result().isPresent()) {
                     ContentStack<C, S> cs = ContentStack.fromStack(stackType, rawStackRes.result().get());
                     if (!cs.isEmpty()) {
-                        return DataResult.success(ComponentStackKey.ofNormalized(cs));
+                        return DataResult.success(StackKey.of(cs));
                     }
                 }
             }
@@ -153,11 +153,11 @@ public final class PlanningCodecs {
                     ContentStack<OfflineContentTypes.OfflineContent, OfflineContentTypes.OfflineStack> cs = ContentStack
                             .fromStack(offlineSt, offlineRes.result().get());
                     if (!cs.isEmpty()) {
-                        return DataResult.success(ComponentStackKey.ofNormalized(cs));
+                        return DataResult.success(StackKey.of(cs));
                     }
                 }
             }
-            return DataResult.error(() -> "Cannot decode ComponentStackKey for stackType: " + stId);
+            return DataResult.error(() -> "Cannot decode StackKey for stackType: " + stId);
         }
 
         T ctElem = map.get("contentType");
@@ -174,12 +174,12 @@ public final class PlanningCodecs {
                     if ("minecraft:item".equals(ctStr)) {
                         Optional<Item> item = BuiltInRegistries.ITEM.getOptional(loc);
                         if (item.isPresent()) {
-                            return DataResult.success(ComponentStackKey.ofItem(item.get()));
+                            return DataResult.success(StackKey.ofItem(item.get()));
                         }
                     } else if ("minecraft:fluid".equals(ctStr)) {
                         Optional<Fluid> fluid = BuiltInRegistries.FLUID.getOptional(loc);
                         if (fluid.isPresent()) {
-                            return DataResult.success(ComponentStackKey.ofFluid(fluid.get()));
+                            return DataResult.success(StackKey.ofFluid(fluid.get()));
                         }
                     }
                 } catch (RuntimeException | LinkageError ignored) {}
@@ -191,7 +191,7 @@ public final class PlanningCodecs {
             return DataResult.success(OfflineContentTypes.bare(ctNs, loc));
         }
 
-        return DataResult.error(() -> "ComponentStackKey requires (stackType, stack) or (contentType, id)");
+        return DataResult.error(() -> "StackKey requires (stackType, stack) or (contentType, id)");
     }
 
     private static @Nullable StackType<?, ?> resolveStackType(Namespace typeId, boolean preferOffline) {

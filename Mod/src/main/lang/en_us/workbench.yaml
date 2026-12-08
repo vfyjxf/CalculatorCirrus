@@ -72,6 +72,12 @@ cirrus:
         inputs_label: Inputs
         leverage: Impact
         machine_label: Machine
+        mod_preferences: Mod Preferences
+        mod_preferences_hint: 'Click a mod to cycle: Default / Prefer / Avoid / Off'
+        mod_stance_avoid: Avoid
+        mod_stance_ban: Off
+        mod_stance_open: Default
+        mod_stance_prefer: Prefer
         need_gather_line: 'Need to gather: %s'
         no_alternatives: No other recipes produce this item
         output_label: Output
@@ -129,7 +135,7 @@ cirrus:
         drop_add_target: Drop to add a target
         drop_ban_resource: Drop to ban the resource
         drop_compare_plan: Drop to compare this plan
-        drop_free_source: Drop to declare a free source
+        drop_free_source: Drop to mark as base supply
         drop_invalid: This item cannot be dropped here
         drop_override_stock: Drop to set stock
         drop_own_machine: Drop to declare machine ownership

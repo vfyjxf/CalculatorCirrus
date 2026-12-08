@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.ui.workbench.facilities;
 
 import com.google.gson.JsonElement;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AutomatedLine;
 import dev.vfyjxf.cirrus.api.planning.context.AutomatedRecipeCapability;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
@@ -43,7 +43,7 @@ class FacilitiesCrudTest {
     private static final MachineCapabilityId crafting = MachineCapabilityGroups.capabilityOf(craftingSystem);
     private static final MachineEntry furnace = OfflineContentTypes.machine("minecraft:furnace");
     private static final MachineEntry craftingTable = OfflineContentTypes.machine("minecraft:crafting_table");
-    private static final ComponentStackKey ironIngot = OfflineContentTypes.item("minecraft:iron_ingot");
+    private static final StackKey ironIngot = OfflineContentTypes.item("minecraft:iron_ingot");
     private static final CompiledRecipeKey packIron = new CompiledRecipeKey(
         craftingSystem,
         Optional.of(ResourceLocation.parse("minecraft:iron_block")),
@@ -173,7 +173,7 @@ class FacilitiesCrudTest {
             List.of(
                 new AutomatedLine(
                     "line:iron",
-                    ComponentStackKey.ofItem(Items.IRON_INGOT),
+                    StackKey.ofItem(Items.IRON_INGOT),
                     60.0,
                     2.0,
                     128L,

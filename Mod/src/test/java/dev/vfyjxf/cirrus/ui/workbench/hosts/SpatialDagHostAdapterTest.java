@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.hosts;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
@@ -194,7 +194,7 @@ class SpatialDagHostAdapterTest {
     void hostsWithoutAnActiveControllerStaySilent() {
         HostsTestFixtures.FakeShellContext context = new HostsTestFixtures.FakeShellContext(null);
         ShellSpatialDagHost host = new ShellSpatialDagHost(context);
-        ComponentStackKey resource = HostsTestFixtures.ironOre;
+        StackKey resource = HostsTestFixtures.ironOre;
 
         assertDoesNotThrow(() -> {
             host.onSelectSteps(Set.of("s001"));

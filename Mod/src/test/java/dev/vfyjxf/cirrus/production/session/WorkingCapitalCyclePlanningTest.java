@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.production.session;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningBudget;
@@ -64,13 +64,13 @@ class WorkingCapitalCyclePlanningTest {
     private static final Namespace sysSynth = OfflineContentTypes.parseNamespace("cirrus_testmod:lp_synthesizer");
     private static final Namespace sysReactor = OfflineContentTypes.parseNamespace("cirrus_testmod:lp_reactor");
 
-    private record Amt(ComponentStackKey key, long count) {}
+    private record Amt(StackKey key, long count) {}
 
-    private static ComponentStackKey item(String name) {
+    private static StackKey item(String name) {
         return OfflineContentTypes.item(ResourceLocation.parse("cirrus_testmod:" + name));
     }
 
-    private static Amt amt(ComponentStackKey key, long count) {
+    private static Amt amt(StackKey key, long count) {
         return new Amt(key, count);
     }
 
@@ -111,7 +111,7 @@ class WorkingCapitalCyclePlanningTest {
 
     private static void addReactor(
         RecipeUniverse.Builder ub,
-        ComponentStackKey reactor,
+        StackKey reactor,
         String id,
         List<Amt> inputs,
         List<Amt> outputs
@@ -147,7 +147,7 @@ class WorkingCapitalCyclePlanningTest {
 
     private static PlanningResult plan(
         AnalyzedProductionModel model,
-        ComponentStackKey target,
+        StackKey target,
         long amount,
         InventorySnapshot inventory
     ) {
@@ -194,9 +194,9 @@ class WorkingCapitalCyclePlanningTest {
 
     @Test
     void selfAmplifyingLoopBootstrapsSeedAndEmitsCycleLoopStep() {
-        ComponentStackKey rawShard = item("lp_raw_shard");
-        ComponentStackKey ampDust = item("lp_amp_dust");
-        ComponentStackKey gem = item("lp_self_amp_gem");
+        StackKey rawShard = item("lp_raw_shard");
+        StackKey ampDust = item("lp_amp_dust");
+        StackKey gem = item("lp_self_amp_gem");
 
         RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
                 .worldTruth(
@@ -268,15 +268,15 @@ class WorkingCapitalCyclePlanningTest {
 
     @Test
     void fiveStepRegenerativeCatalystLoopDiscoveredViaPricingAndFoldedToCycleLoopStep() {
-        ComponentStackKey rawShard = item("lp_raw_shard");
-        ComponentStackKey rawOre = item("lp_raw_ore");
-        ComponentStackKey fluxPowder = item("lp_flux_powder");
-        ComponentStackKey c0 = item("lp_cat_stage0");
-        ComponentStackKey c1 = item("lp_cat_stage1");
-        ComponentStackKey c2 = item("lp_cat_stage2");
-        ComponentStackKey c3 = item("lp_cat_stage3");
-        ComponentStackKey c4 = item("lp_cat_stage4");
-        ComponentStackKey alloy = item("lp_refined_alloy");
+        StackKey rawShard = item("lp_raw_shard");
+        StackKey rawOre = item("lp_raw_ore");
+        StackKey fluxPowder = item("lp_flux_powder");
+        StackKey c0 = item("lp_cat_stage0");
+        StackKey c1 = item("lp_cat_stage1");
+        StackKey c2 = item("lp_cat_stage2");
+        StackKey c3 = item("lp_cat_stage3");
+        StackKey c4 = item("lp_cat_stage4");
+        StackKey alloy = item("lp_refined_alloy");
 
         RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
                 .worldTruth(
@@ -328,23 +328,23 @@ class WorkingCapitalCyclePlanningTest {
 
     @Test
     void coupledThreeAcidChemicalChainBootstrapsAllThreeSeedsAndWiresReactor() {
-        ComponentStackKey rawShard = item("lp_raw_shard");
-        ComponentStackKey rawOre = item("lp_raw_ore");
-        ComponentStackKey platOre = item("lp_plat_ore");
-        ComponentStackKey water = item("lp_water_cell");
-        ComponentStackKey hydrogen = item("lp_hydrogen_cell");
-        ComponentStackKey brine = item("lp_brine_cell");
-        ComponentStackKey reactor = item("lp_chemical_reactor");
-        ComponentStackKey hcl = item("lp_acid_hcl");
-        ComponentStackKey hno3 = item("lp_acid_hno3");
-        ComponentStackKey nh4cl = item("lp_salt_nh4cl");
-        ComponentStackKey aquaRegia = item("lp_aqua_regia_mix");
-        ComponentStackKey sludge = item("lp_plat_sludge");
-        ComponentStackKey nitrous = item("lp_nitrous_gas");
-        ComponentStackKey spentCl = item("lp_spent_chlorine");
-        ComponentStackKey spentNh3 = item("lp_spent_ammonia");
-        ComponentStackKey slag = item("lp_slag_byproduct");
-        ComponentStackKey platinum = item("lp_platinum_ingot");
+        StackKey rawShard = item("lp_raw_shard");
+        StackKey rawOre = item("lp_raw_ore");
+        StackKey platOre = item("lp_plat_ore");
+        StackKey water = item("lp_water_cell");
+        StackKey hydrogen = item("lp_hydrogen_cell");
+        StackKey brine = item("lp_brine_cell");
+        StackKey reactor = item("lp_chemical_reactor");
+        StackKey hcl = item("lp_acid_hcl");
+        StackKey hno3 = item("lp_acid_hno3");
+        StackKey nh4cl = item("lp_salt_nh4cl");
+        StackKey aquaRegia = item("lp_aqua_regia_mix");
+        StackKey sludge = item("lp_plat_sludge");
+        StackKey nitrous = item("lp_nitrous_gas");
+        StackKey spentCl = item("lp_spent_chlorine");
+        StackKey spentNh3 = item("lp_spent_ammonia");
+        StackKey slag = item("lp_slag_byproduct");
+        StackKey platinum = item("lp_platinum_ingot");
 
         RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
                 .worldTruth(
@@ -408,12 +408,12 @@ class WorkingCapitalCyclePlanningTest {
 
     @Test
     void multiCandidateFuelSlotInsideRegenerativeCycleChoosesCheapFuel() {
-        ComponentStackKey rawShard = item("lp_raw_shard");
-        ComponentStackKey catA = item("lp_tag_cat_a");
-        ComponentStackKey catB = item("lp_tag_cat_b");
-        ComponentStackKey cheapFuel = item("lp_cheap_fuel");
-        ComponentStackKey expensiveFuel = item("lp_expensive_fuel");
-        ComponentStackKey product = item("lp_tagged_catalyst_product");
+        StackKey rawShard = item("lp_raw_shard");
+        StackKey catA = item("lp_tag_cat_a");
+        StackKey catB = item("lp_tag_cat_b");
+        StackKey cheapFuel = item("lp_cheap_fuel");
+        StackKey expensiveFuel = item("lp_expensive_fuel");
+        StackKey product = item("lp_tagged_catalyst_product");
 
         RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
                 .worldTruth(
@@ -477,14 +477,14 @@ class WorkingCapitalCyclePlanningTest {
 
     @Test
     void perpetualMotionDupeTrapAndSourcelessDeadCycleRemainStrictlyBlocked() {
-        ComponentStackKey rawShard = item("lp_raw_shard");
-        ComponentStackKey rawOre = item("lp_raw_ore");
-        ComponentStackKey dupeA = item("lp_dupe_a");
-        ComponentStackKey dupeB = item("lp_dupe_b");
-        ComponentStackKey deadX = item("lp_dead_x");
-        ComponentStackKey deadY = item("lp_dead_y");
-        ComponentStackKey guardedCrystal = item("lp_guarded_crystal");
-        ComponentStackKey impossibleRelic = item("lp_impossible_cycle_relic");
+        StackKey rawShard = item("lp_raw_shard");
+        StackKey rawOre = item("lp_raw_ore");
+        StackKey dupeA = item("lp_dupe_a");
+        StackKey dupeB = item("lp_dupe_b");
+        StackKey deadX = item("lp_dead_x");
+        StackKey deadY = item("lp_dead_y");
+        StackKey guardedCrystal = item("lp_guarded_crystal");
+        StackKey impossibleRelic = item("lp_impossible_cycle_relic");
 
         RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
                 .worldTruth(

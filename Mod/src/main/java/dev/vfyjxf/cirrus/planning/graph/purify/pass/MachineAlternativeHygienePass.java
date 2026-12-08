@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.graph.purify.pass;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.planning.graph.purify.GraphPurificationPass;
@@ -23,7 +23,7 @@ import java.util.Set;
 /**
  * Layer 1 Pass P8: Cleans redundant uncraftable / creative machine alternatives from a recipe's
  * {@code compatibleMachines} list ONLY when at least one craftable alternative exists for the same
- * recipe (with {@code withoutComponents()} fallback matching so component-bearing machines like
+ * recipe (with {@code toIdentity()} fallback matching so component-bearing machines like
  * {@code encased_fan} are never falsely flagged, and multiblock machines with zero JEI craft
  * recipes are never dropped when no craftable alternative exists).
  */
@@ -115,19 +115,19 @@ public final class MachineAlternativeHygienePass implements GraphPurificationPas
     }
 
     private static boolean hasProducerInMain(MutableRecipeGraph graph, MachineEntry machine) {
-        Optional<ComponentStackKey> keyOpt = machine.contentKey();
+        Optional<StackKey> keyOpt = machine.contentKey();
         if (keyOpt.isEmpty()) {
             return false;
         }
-        ComponentStackKey key = keyOpt.get();
+        StackKey key = keyOpt.get();
         int exactId = graph.resourceIdOf(key);
         if (exactId >= 0 && graph.mainProducerCount(exactId) > 0) {
             return true;
         }
-        if (key.hasComponents()) {
-            ComponentStackKey bare = key.withoutComponents();
-            int bareId = graph.resourceIdOf(bare);
-            return bareId >= 0 && graph.mainProducerCount(bareId) > 0;
+        if (key.hasExtraComponents()) {
+            StackKey identity = key.toIdentity();
+            int identityId = graph.resourceIdOf(identity);
+            return identityId >= 0 && graph.mainProducerCount(identityId) > 0;
         }
         return false;
     }

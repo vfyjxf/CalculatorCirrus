@@ -5,7 +5,7 @@ import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.OwnedMachineGroup;
@@ -407,7 +407,7 @@ public final class OfflinePlanBench {
         if (cfg.perPackMode() != null && !cfg.perPackMode().isBlank()) {
             return sampleTargets(cfg.perPackMode(), graph);
         }
-        Set<ComponentStackKey> producible = graph.allProducibleResources();
+        Set<StackKey> producible = graph.allProducibleResources();
         List<TargetDemand> chosen = new ArrayList<>();
         for (TargetDemand td : defaultTargets) {
             if ("minecraft".equals(td.resource().namespace()) || producible.contains(td.resource())) {
@@ -418,7 +418,7 @@ public final class OfflinePlanBench {
     }
 
     private static List<TargetDemand> sampleTargets(String mode, CompiledRecipeGraph graph) {
-        List<ComponentStackKey> all = new ArrayList<>(graph.allProducibleResources());
+        List<StackKey> all = new ArrayList<>(graph.allProducibleResources());
         Collections.sort(all);
         if (all.isEmpty()) {
             return List.of();
@@ -439,14 +439,14 @@ public final class OfflinePlanBench {
             return all.stream().map(k -> new TargetDemand(k, 1L)).toList();
         }
         SplittableRandom rng = new SplittableRandom(seed);
-        List<ComponentStackKey> shuffled = new ArrayList<>(all);
+        List<StackKey> shuffled = new ArrayList<>(all);
         for (int i = shuffled.size() - 1; i > 0; i--) {
             int j = rng.nextInt(i + 1);
-            ComponentStackKey tmp = shuffled.get(i);
+            StackKey tmp = shuffled.get(i);
             shuffled.set(i, shuffled.get(j));
             shuffled.set(j, tmp);
         }
-        List<ComponentStackKey> picked = new ArrayList<>(shuffled.subList(0, limit));
+        List<StackKey> picked = new ArrayList<>(shuffled.subList(0, limit));
         Collections.sort(picked);
         return picked.stream().map(k -> new TargetDemand(k, 1L)).toList();
     }

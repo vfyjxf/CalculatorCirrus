@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.graph;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.planning.model.SlotResourcePredicate;
 import net.minecraft.tags.TagKey;
@@ -13,7 +13,7 @@ public record InputSlot(
     int slotIndex,
     long amountPerBatch,
     Optional<TagKey<?>> tagKey,
-    List<ComponentStackKey> candidates,
+    List<StackKey> candidates,
     SlotMatchMode matchMode,
     Optional<SlotResourcePredicate> predicate
 ) {
@@ -22,7 +22,7 @@ public record InputSlot(
         int slotIndex,
         long amountPerBatch,
         Optional<TagKey<?>> tagKey,
-        List<ComponentStackKey> candidates,
+        List<StackKey> candidates,
         SlotMatchMode matchMode
     ) {
         this(slotIndex, amountPerBatch, tagKey, candidates, matchMode, Optional.empty());
@@ -45,8 +45,13 @@ public record InputSlot(
         }
     }
 
-    public boolean matchesResource(ComponentStackKey resource) {
+    public boolean matchesResource(StackKey resource) {
         if (candidates.contains(resource)) {
+            return true;
+        }
+        if (matchMode == SlotMatchMode.identity
+                && resource.hasExtraComponents()
+                && candidates.contains(resource.toIdentity())) {
             return true;
         }
         return predicate.isPresent() && predicate.get().matches(resource);

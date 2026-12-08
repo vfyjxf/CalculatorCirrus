@@ -14,8 +14,8 @@ import dev.vfyjxf.cirrus.api.CirrusTypes;
 import dev.vfyjxf.cirrus.api.content.ContentApi;
 import dev.vfyjxf.cirrus.api.content.MatchStrategy;
 import dev.vfyjxf.cirrus.api.content.type.StackType;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AutomatedLine;
 import dev.vfyjxf.cirrus.api.planning.context.AutomatedRecipeCapability;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
@@ -126,26 +126,26 @@ public final class WorldFacilityRegistry extends SavedData {
         }
     }, Namespace::toString);
 
-    public static final Codec<ComponentStackKey> resourceKeyCodec = new Codec<>() {
+    public static final Codec<StackKey> resourceKeyCodec = new Codec<>() {
         @Override
-        public <T> DataResult<T> encode(ComponentStackKey input, DynamicOps<T> ops, T prefix) {
-            return encodeComponentStackKey(input, ops);
+        public <T> DataResult<T> encode(StackKey input, DynamicOps<T> ops, T prefix) {
+            return encodeStackKey(input, ops);
         }
 
         @Override
-        public <T> DataResult<Pair<ComponentStackKey, T>> decode(DynamicOps<T> ops, T input) {
-            return decodeComponentStackKey(ops, input).map(key -> Pair.of(key, ops.empty()));
+        public <T> DataResult<Pair<StackKey, T>> decode(DynamicOps<T> ops, T input) {
+            return decodeStackKey(ops, input).map(key -> Pair.of(key, ops.empty()));
         }
     };
 
     public static final Codec<MachineEntry> machineEntryCodec = new Codec<>() {
         @Override
         public <T> DataResult<T> encode(MachineEntry input, DynamicOps<T> ops, T prefix) {
-            Optional<ComponentStackKey> keyOpt = input.contentKey();
+            Optional<StackKey> keyOpt = input.contentKey();
             if (keyOpt.isEmpty()) {
                 return DataResult.error(() -> "Cannot encode empty or non-content MachineEntry: " + input);
             }
-            return encodeComponentStackKey(keyOpt.get(), ops);
+            return encodeStackKey(keyOpt.get(), ops);
         }
 
         @Override
@@ -162,7 +162,7 @@ public final class WorldFacilityRegistry extends SavedData {
                     }
                 }
             }
-            return decodeComponentStackKey(ops, input).map(key -> Pair.of(MachineEntry.fromKey(key), ops.empty()));
+            return decodeStackKey(ops, input).map(key -> Pair.of(MachineEntry.fromKey(key), ops.empty()));
         }
     };
 
@@ -527,7 +527,7 @@ public final class WorldFacilityRegistry extends SavedData {
     }
 
     @SuppressWarnings("unchecked")
-    private static <T, S> DataResult<T> encodeComponentStackKey(ComponentStackKey key, DynamicOps<T> ops) {
+    private static <T, S> DataResult<T> encodeStackKey(StackKey key, DynamicOps<T> ops) {
         StackType<?, S> st = (StackType<?, S>) key.stackType();
         Codec<S> stackCodec = st.stackCodec();
         if (stackCodec != null) {
@@ -546,10 +546,10 @@ public final class WorldFacilityRegistry extends SavedData {
     }
 
     @SuppressWarnings("unchecked")
-    private static <T, C, S> DataResult<ComponentStackKey> decodeComponentStackKey(DynamicOps<T> ops, T input) {
+    private static <T, C, S> DataResult<StackKey> decodeStackKey(DynamicOps<T> ops, T input) {
         DataResult<MapLike<T>> mapRes = ops.getMap(input);
         if (mapRes.error().isPresent()) {
-            return DataResult.error(() -> "Expected map for ComponentStackKey: " + mapRes.error().get().message());
+            return DataResult.error(() -> "Expected map for StackKey: " + mapRes.error().get().message());
         }
         MapLike<T> map = mapRes.result().orElseThrow();
         T stElem = map.get("stackType");
@@ -557,7 +557,7 @@ public final class WorldFacilityRegistry extends SavedData {
         if (stElem != null && stackElem != null) {
             DataResult<String> stStrRes = ops.getStringValue(stElem);
             if (stStrRes.result().isEmpty()) {
-                return DataResult.error(() -> "Invalid stackType string in ComponentStackKey");
+                return DataResult.error(() -> "Invalid stackType string in StackKey");
             }
             Namespace stId;
             try {
@@ -575,7 +575,7 @@ public final class WorldFacilityRegistry extends SavedData {
                 if (cs.isEmpty()) {
                     return DataResult.error(() -> "Decoded empty stack for StackType: " + stId);
                 }
-                return DataResult.success(ComponentStackKey.ofNormalized(cs));
+                return DataResult.success(StackKey.of(cs));
             });
         }
 
@@ -590,18 +590,18 @@ public final class WorldFacilityRegistry extends SavedData {
                 if ("minecraft:item".equals(ctStr)) {
                     Optional<Item> item = BuiltInRegistries.ITEM.getOptional(loc);
                     if (item.isPresent()) {
-                        return DataResult.success(ComponentStackKey.ofItem(item.get()));
+                        return DataResult.success(StackKey.ofItem(item.get()));
                     }
                 } else if ("minecraft:fluid".equals(ctStr)) {
                     Optional<Fluid> fluid = BuiltInRegistries.FLUID.getOptional(loc);
                     if (fluid.isPresent()) {
-                        return DataResult.success(ComponentStackKey.ofFluid(fluid.get()));
+                        return DataResult.success(StackKey.ofFluid(fluid.get()));
                     }
                 }
             }
             return DataResult.error(() -> "Cannot resolve legacy resource key: " + ctStr + " / " + idStr);
         }
-        return DataResult.error(() -> "ComponentStackKey requires (stackType, stack) or legacy (contentType, id)");
+        return DataResult.error(() -> "StackKey requires (stackType, stack) or legacy (contentType, id)");
     }
 
     private static @Nullable StackType<?, ?> resolveStackType(Namespace typeId) {

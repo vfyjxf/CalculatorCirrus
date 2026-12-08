@@ -3,8 +3,8 @@ package dev.vfyjxf.cirrus.ui.workbench.flow;
 import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
 import dev.vfyjxf.cirrus.api.content.render.RenderOptions;
 import dev.vfyjxf.cirrus.api.content.render.RenderPass;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
@@ -115,7 +115,7 @@ public final class DagRenderBatch {
         int slotX,
         int slotY,
         int slotSize,
-        @Nullable ComponentStackKey resource,
+        @Nullable StackKey resource,
         long amount,
         CirrusPalette palette
     ) {

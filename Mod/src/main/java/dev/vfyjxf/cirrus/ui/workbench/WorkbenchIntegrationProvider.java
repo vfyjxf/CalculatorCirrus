@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.ui.workbench;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.human.HumanFeedback;
@@ -305,12 +305,12 @@ public final class WorkbenchIntegrationProvider implements WorkspaceProvider {
         instance;
 
         private static final int maxCacheEntries = 4096;
-        private final ConcurrentHashMap<ComponentStackKey, Optional<ContentStack<?, ?>>> unitStackCache = new ConcurrentHashMap<>();
-        private final ConcurrentHashMap<ComponentStackKey, Component> nameCache = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<StackKey, Optional<ContentStack<?, ?>>> unitStackCache = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<StackKey, Component> nameCache = new ConcurrentHashMap<>();
         private final ConcurrentHashMap<MachineEntry, Component> machineNameCache = new ConcurrentHashMap<>();
 
         @Override
-        public @Nullable ContentStack<?, ?> stackOf(ComponentStackKey resource, long amount) {
+        public @Nullable ContentStack<?, ?> stackOf(StackKey resource, long amount) {
             if (resource == null || amount <= 0L) {
                 return null;
             }
@@ -329,7 +329,7 @@ public final class WorkbenchIntegrationProvider implements WorkspaceProvider {
             return resolveStackUncached(resource, amount);
         }
 
-        private static @Nullable ContentStack<?, ?> resolveStackUncached(ComponentStackKey resource, long amount) {
+        private static @Nullable ContentStack<?, ?> resolveStackUncached(StackKey resource, long amount) {
             try {
                 return resource.toStack(amount);
             } catch (RuntimeException | LinkageError failure) {
@@ -338,7 +338,7 @@ public final class WorkbenchIntegrationProvider implements WorkspaceProvider {
         }
 
         @Override
-        public Component nameOf(ComponentStackKey resource) {
+        public Component nameOf(StackKey resource) {
             if (resource == null) {
                 return Component.empty();
             }

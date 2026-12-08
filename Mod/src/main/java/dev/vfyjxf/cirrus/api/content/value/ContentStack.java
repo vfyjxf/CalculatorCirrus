@@ -215,13 +215,21 @@ public sealed interface ContentStack<T, S> extends ContentVariant, ContentResour
     }
 
     /**
-     * A component-aware map key for this stack (equality = identity plus components, independent
-     * of amount), cached by the implementation.
+     * An immutable, amount-independent resource key for this stack preserving exact components
+     * ({@link MatchStrategy#identityAndComponent}), cached by the implementation.
      *
-     * @see ComponentStackKey
+     * @see StackKey
      */
-    default ComponentStackKey componentKey() {
-        return ComponentStackKey.of(this);
+    default StackKey key() {
+        return StackKey.create(amount() == type().quantity() ? this : normalize());
+    }
+
+    /**
+     * An immutable, amount-independent identity key for this stack preserving {@link VariantType}
+     * identity while stripping non-identity instance components ({@link MatchStrategy#identity}).
+     */
+    default StackKey identityKey() {
+        return key().toIdentity();
     }
 
     default DataComponentPatch componentsPatch() {
@@ -318,6 +326,20 @@ public sealed interface ContentStack<T, S> extends ContentVariant, ContentResour
     default ContentStack<T, S> wildcard() {
         if (isEmpty()) return empty();
         return fromStack(type(), type().wildcard(value()), type().quantity());
+    }
+
+    /**
+     * Returns a normalized stack preserving {@link VariantType} identity while stripping any
+     * non-identity instance components.
+     */
+    default ContentStack<T, S> withIdentityOnly() {
+        if (isEmpty()) return empty();
+        if (!variantType().hasNonIdentityComponents(value())) {
+            return amount() == type().quantity() ? this : normalize();
+        }
+        S identityValue = variantType().copyWithIdentity(value());
+        if (type().isEmpty(identityValue)) return empty();
+        return fromStack(type(), identityValue, type().quantity());
     }
 
     //endregion

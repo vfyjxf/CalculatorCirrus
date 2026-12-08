@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionEstimate;
 import dev.vfyjxf.cirrus.api.planning.context.BaseBoundarySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.ContextAttributeView;
@@ -72,10 +72,10 @@ class PlanningTelemetryAndExtensionTest {
 
     @Test
     void layer0GovernanceApplierPatchesRecordsAndFeedsLayer1Purification() {
-        ComponentStackKey ore = item("test:ore");
-        ComponentStackKey ingot = item("test:ingot");
-        ComponentStackKey catalyst = item("test:press_mold");
-        ComponentStackKey plate = item("test:plate");
+        StackKey ore = item("test:ore");
+        StackKey ingot = item("test:ingot");
+        StackKey catalyst = item("test:press_mold");
+        StackKey plate = item("test:plate");
 
         RawRecipeRecord nativeSmelt = new RawRecipeRecord(
             ns("minecraft:smelting"), "vanilla", Optional.of(ResourceLocation.parse("vanilla:smelt_ingot")),
@@ -181,7 +181,7 @@ class PlanningTelemetryAndExtensionTest {
                 }
             });
 
-            ComponentStackKey gear = item("test:gear");
+            StackKey gear = item("test:gear");
             for (int i = 0; i < 4; i++) {
                 bus.publish(
                     new PlanningTelemetryEvent.PlanInteractionEvent(
@@ -243,8 +243,8 @@ class PlanningTelemetryAndExtensionTest {
 
     @Test
     void spiRegistryAndDomainProfileProviderAreComposableAndDeterministic() {
-        ComponentStackKey ore = item("test:ore");
-        ComponentStackKey gear = item("test:gear");
+        StackKey ore = item("test:ore");
+        StackKey gear = item("test:gear");
         CompiledRecipeGraph graph = compile(
             List.of(rec("minecraft:crafting", "test:gear", List.of("minecraft:crafting_table"), List.of(slot(ore, 1)), List.of(out(gear, 1))))
         );
@@ -293,7 +293,7 @@ class PlanningTelemetryAndExtensionTest {
             }
 
             @Override
-            public Optional<AcquisitionEstimate> estimate(ComponentStackKey resource, long quantity, PlanningContext context) {
+            public Optional<AcquisitionEstimate> estimate(StackKey resource, long quantity, PlanningContext context) {
                 return Optional.empty();
             }
         });
@@ -320,7 +320,7 @@ class PlanningTelemetryAndExtensionTest {
             }
 
             @Override
-            public double resourceSoftBiasSeconds(ComponentStackKey resource, PlanningContext context) {
+            public double resourceSoftBiasSeconds(StackKey resource, PlanningContext context) {
                 return 2.0;
             }
         };
@@ -363,8 +363,8 @@ class PlanningTelemetryAndExtensionTest {
         assertEquals(2.0, scoring.resourceSoftBiasSeconds(ore, baseCtx), 1e-12);
 
         BaseBoundarySnapshot defaultMc = DefaultDomainProfileProvider.instance.provide(graph, baseCtx);
-        assertTrue(defaultMc.isProtectedRare(ComponentStackKey.ofItem(Items.DIAMOND)));
-        assertTrue(defaultMc.isCertifiedNatural(ComponentStackKey.ofItem(Items.COBBLESTONE)));
+        assertTrue(defaultMc.isProtectedRare(StackKey.ofItem(Items.DIAMOND)));
+        assertTrue(defaultMc.isCertifiedNatural(StackKey.ofItem(Items.COBBLESTONE)));
         assertFalse(defaultMc.pricePartialOrders().isEmpty());
         assertEquals(3, defaultMc.pricePartialOrders().size());
     }

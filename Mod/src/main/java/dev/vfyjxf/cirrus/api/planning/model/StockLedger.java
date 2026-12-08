@@ -1,13 +1,13 @@
 package dev.vfyjxf.cirrus.api.planning.model;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 
 import java.util.Collections;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
 
-public record StockLedger(Map<ComponentStackKey, Long> entries) {
+public record StockLedger(Map<StackKey, Long> entries) {
 
     public static final StockLedger empty = new StockLedger(Map.of());
 
@@ -16,9 +16,9 @@ public record StockLedger(Map<ComponentStackKey, Long> entries) {
         if (entries.isEmpty()) {
             entries = Map.of();
         } else {
-            TreeMap<ComponentStackKey, Long> sorted = new TreeMap<>();
+            TreeMap<StackKey, Long> sorted = new TreeMap<>();
             for (var entry : entries.entrySet()) {
-                ComponentStackKey key = Objects.requireNonNull(entry.getKey(), "stock key");
+                StackKey key = Objects.requireNonNull(entry.getKey(), "stock key");
                 Long value = Objects.requireNonNull(entry.getValue(), "stock value");
                 if (value < 0L) {
                     throw new IllegalArgumentException("stock amount must be >= 0 for " + key + ", got " + value);
@@ -31,7 +31,7 @@ public record StockLedger(Map<ComponentStackKey, Long> entries) {
         }
     }
 
-    public long amountOf(ComponentStackKey key) {
+    public long amountOf(StackKey key) {
         return entries.getOrDefault(key, 0L);
     }
 

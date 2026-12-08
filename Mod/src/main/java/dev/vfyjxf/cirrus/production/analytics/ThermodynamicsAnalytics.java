@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.production.analytics;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.production.algebra.AnalyzedProductionModel;
 import dev.vfyjxf.cirrus.production.algebra.ConservationAnomalyAnalyzer;
@@ -51,7 +51,7 @@ public record ThermodynamicsAnalytics(
         double dualSurplusBeforeCut,
         double internalNetGain,
         String reason,
-        List<ComponentStackKey> outputs
+        List<StackKey> outputs
     ) {}
 
     public record SalvageEntry(
@@ -59,7 +59,7 @@ public record ThermodynamicsAnalytics(
         CompiledRecipeKey recipeKey,
         Namespace systemId,
         double retentionRatio,
-        List<ComponentStackKey> outputs
+        List<StackKey> outputs
     ) {}
 
     public record BreederSccEntry(
@@ -67,7 +67,7 @@ public record ThermodynamicsAnalytics(
         int classCount,
         int recipeCount,
         double residualSurplus,
-        List<ComponentStackKey> sampleClasses
+        List<StackKey> sampleClasses
     ) {}
 
     public static ThermodynamicsAnalytics from(AnalyzedProductionModel model, int topLimit) {
@@ -133,7 +133,7 @@ public record ThermodynamicsAnalytics(
 
         List<BreederSccEntry> breeders = new ArrayList<>(cons.mandatoryBreederSccs().size());
         for (MandatoryBreederScc b : cons.mandatoryBreederSccs()) {
-            List<ComponentStackKey> sample = new ArrayList<>(Math.min(6, b.classIds().length));
+            List<StackKey> sample = new ArrayList<>(Math.min(6, b.classIds().length));
             for (int i = 0; i < Math.min(6, b.classIds().length); i++) {
                 sample.add(u.resourceOf(qg.classOf(b.classIds()[i]).canonicalResourceId()));
             }
@@ -169,8 +169,8 @@ public record ThermodynamicsAnalytics(
         );
     }
 
-    private static List<ComponentStackKey> sampleOutputs(QuotientGraph qg, RecipeUniverse u, QuotientRecipe qr) {
-        List<ComponentStackKey> out = new ArrayList<>(Math.min(4, qr.outputs().size()));
+    private static List<StackKey> sampleOutputs(QuotientGraph qg, RecipeUniverse u, QuotientRecipe qr) {
+        List<StackKey> out = new ArrayList<>(Math.min(4, qr.outputs().size()));
         for (int i = 0; i < Math.min(4, qr.outputs().size()); i++) {
             out.add(u.resourceOf(qg.classOf(qr.outputs().get(i).classId()).canonicalResourceId()));
         }

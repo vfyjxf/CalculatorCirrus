@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.planning.bridge;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.graph.RawIngredientSlot;
@@ -357,7 +357,7 @@ public final class CirrusCatalogAdapter {
         List<RawRecipeRecord> records = new ArrayList<>(estimatedKept);
         List<RecipeEntry<?>> entriesByRef = new ArrayList<>(estimatedKept);
         Map<Long, RecipeUsePolicy> systemHintPolicies = new HashMap<>();
-        Set<ComponentStackKey> unresolvedOutputs = new TreeSet<>();
+        Set<StackKey> unresolvedOutputs = new TreeSet<>();
         EnumMap<DropReason, Integer> drops = new EnumMap<>(DropReason.class);
         List<DeferredAdapted> deferredRecipes = null;
 
@@ -1086,7 +1086,7 @@ public final class CirrusCatalogAdapter {
         );
     }
 
-    private static void recordVanillaUnresolvedOutput(Object rawRecipe, Set<ComponentStackKey> unresolvedOutputs) {
+    private static void recordVanillaUnresolvedOutput(Object rawRecipe, Set<StackKey> unresolvedOutputs) {
         if (!(rawRecipe instanceof RecipeHolder<?> holder)) {
             return;
         }
@@ -1360,8 +1360,8 @@ public final class CirrusCatalogAdapter {
     }
 
     private static final class ObservedStackSink {
-        private final HashSet<ComponentStackKey> seen = new HashSet<>(1024);
-        private final ArrayList<ComponentStackKey> keys = new ArrayList<>(1024);
+        private final HashSet<StackKey> seen = new HashSet<>(1024);
+        private final ArrayList<StackKey> keys = new ArrayList<>(1024);
         private final ArrayList<ContentStack<?, ?>> unique = new ArrayList<>(1024);
 
         void add(@Nullable ContentStack<?, ?> rawStack) {
@@ -1372,7 +1372,7 @@ public final class CirrusCatalogAdapter {
             if (normalized.isEmpty()) {
                 return;
             }
-            ComponentStackKey key = normalized.componentKey();
+            StackKey key = normalized.key();
             if (seen.add(key)) {
                 keys.add(key);
                 unique.add(normalized);
@@ -1398,7 +1398,7 @@ public final class CirrusCatalogAdapter {
         int count = task.to - task.from;
         ArrayList<KeptAdapted> kept = new ArrayList<>(Math.min(count, 256));
         ArrayList<DeferredAdapted> deferred = null;
-        Set<ComponentStackKey> unresolvedOutputs = null;
+        Set<StackKey> unresolvedOutputs = null;
         EnumMap<DropReason, Integer> drops = null;
         int recipesVisited = 0;
         int recipesResolveFailed = 0;
@@ -1517,7 +1517,7 @@ public final class CirrusCatalogAdapter {
     private record CaptureChunkResult(
         List<KeptAdapted> kept,
         @Nullable List<DeferredAdapted> deferred,
-        @Nullable Set<ComponentStackKey> unresolvedOutputs,
+        @Nullable Set<StackKey> unresolvedOutputs,
         @Nullable EnumMap<DropReason, Integer> drops,
         int recipesVisited,
         int recipesResolveFailed,

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.engine;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.planning.world.ReusableChannel;
@@ -23,9 +23,9 @@ import java.util.Optional;
 public record ExecutionGraph(
     List<ScheduledStep> steps,
     List<ChannelProvisionPlan> provisionedChannels,
-    Map<ComponentStackKey, Long> totalBaseAcquisitions,
-    Map<ComponentStackKey, Long> totalStockConsumed,
-    Map<ComponentStackKey, Long> totalSurplusByproducts
+    Map<StackKey, Long> totalBaseAcquisitions,
+    Map<StackKey, Long> totalStockConsumed,
+    Map<StackKey, Long> totalSurplusByproducts
 ) {
 
     public enum ExecutionPhase {
@@ -37,7 +37,7 @@ public record ExecutionGraph(
 
     public record ChannelProvisionPlan(
         ReusableChannel channel,
-        ComponentStackKey itemBuilt,
+        StackKey itemBuilt,
         long quantityToBuild,
         int bootstrapTier,
         List<ReusableChannel> additionalUnlockedChannels,
@@ -45,7 +45,7 @@ public record ExecutionGraph(
     ) {
         public ChannelProvisionPlan(
             ReusableChannel channel,
-            ComponentStackKey itemBuilt,
+            StackKey itemBuilt,
             long quantityToBuild,
             int bootstrapTier
         ) {
@@ -54,7 +54,7 @@ public record ExecutionGraph(
 
         public ChannelProvisionPlan(
             ReusableChannel channel,
-            ComponentStackKey itemBuilt,
+            StackKey itemBuilt,
             long quantityToBuild,
             int bootstrapTier,
             List<ReusableChannel> additionalUnlockedChannels
@@ -87,7 +87,7 @@ public record ExecutionGraph(
     public record AcquireBaseStep(
         int stepIndex,
         ExecutionPhase phase,
-        ComponentStackKey resource,
+        StackKey resource,
         long amount
     ) implements ScheduledStep {
         public AcquireBaseStep {
@@ -102,7 +102,7 @@ public record ExecutionGraph(
     public record ConsumeStockStep(
         int stepIndex,
         ExecutionPhase phase,
-        ComponentStackKey resource,
+        StackKey resource,
         long amount
     ) implements ScheduledStep {
         public ConsumeStockStep {
@@ -122,9 +122,9 @@ public record ExecutionGraph(
 
     public record SlotBindingSpec(
         int slotIndex,
-        ComponentStackKey chosenResource,
+        StackKey chosenResource,
         long amountPerBatch,
-        List<ComponentStackKey> candidates
+        List<StackKey> candidates
     ) {
         public SlotBindingSpec {
             Objects.requireNonNull(chosenResource, "chosenResource");
@@ -146,8 +146,8 @@ public record ExecutionGraph(
         CompiledRecipeKey recipeKey,
         Namespace systemId,
         long batches,
-        Map<ComponentStackKey, Long> consumedInputs,
-        Map<ComponentStackKey, Long> producedOutputs,
+        Map<StackKey, Long> consumedInputs,
+        Map<StackKey, Long> producedOutputs,
         List<SlotBindingSpec> slotBindings
     ) implements ScheduledStep {
         public StockOverlayStep(
@@ -157,8 +157,8 @@ public record ExecutionGraph(
             CompiledRecipeKey recipeKey,
             Namespace systemId,
             long batches,
-            Map<ComponentStackKey, Long> consumedInputs,
-            Map<ComponentStackKey, Long> producedOutputs
+            Map<StackKey, Long> consumedInputs,
+            Map<StackKey, Long> producedOutputs
         ) {
             this(stepIndex, phase, overlayKind, recipeKey, systemId, batches, consumedInputs, producedOutputs, List.of());
         }
@@ -187,7 +187,7 @@ public record ExecutionGraph(
     public record ResolvedChannelBinding(
         ReusableChannel channel,
         Optional<MachineEntry> boundMachine,
-        Optional<ComponentStackKey> boundItem
+        Optional<StackKey> boundItem
     ) {
         public ResolvedChannelBinding {
             Objects.requireNonNull(channel, "channel");
@@ -202,9 +202,9 @@ public record ExecutionGraph(
         CompiledRecipeKey recipeKey,
         Namespace systemId,
         long batches,
-        Map<ComponentStackKey, Long> consumedInputs,
-        Map<ComponentStackKey, Long> producedOutputs,
-        Map<ComponentStackKey, Long> carrierReturnByproducts,
+        Map<StackKey, Long> consumedInputs,
+        Map<StackKey, Long> producedOutputs,
+        Map<StackKey, Long> carrierReturnByproducts,
         List<ReusableChannel> requiredChannels,
         long durationTicksPerBatch,
         long energyFePerBatch,
@@ -217,9 +217,9 @@ public record ExecutionGraph(
             CompiledRecipeKey recipeKey,
             Namespace systemId,
             long batches,
-            Map<ComponentStackKey, Long> consumedInputs,
-            Map<ComponentStackKey, Long> producedOutputs,
-            Map<ComponentStackKey, Long> carrierReturnByproducts,
+            Map<StackKey, Long> consumedInputs,
+            Map<StackKey, Long> producedOutputs,
+            Map<StackKey, Long> carrierReturnByproducts,
             List<ReusableChannel> requiredChannels,
             long durationTicksPerBatch,
             long energyFePerBatch
@@ -247,9 +247,9 @@ public record ExecutionGraph(
             CompiledRecipeKey recipeKey,
             Namespace systemId,
             long batches,
-            Map<ComponentStackKey, Long> consumedInputs,
-            Map<ComponentStackKey, Long> producedOutputs,
-            Map<ComponentStackKey, Long> carrierReturnByproducts,
+            Map<StackKey, Long> consumedInputs,
+            Map<StackKey, Long> producedOutputs,
+            Map<StackKey, Long> carrierReturnByproducts,
             List<ReusableChannel> requiredChannels,
             long durationTicksPerBatch,
             long energyFePerBatch,
@@ -303,11 +303,11 @@ public record ExecutionGraph(
         int stepIndex,
         ExecutionPhase phase,
         long iterations,
-        Map<ComponentStackKey, Long> workingSeedAmounts,
+        Map<StackKey, Long> workingSeedAmounts,
         List<CraftBatchStep> singleIterationTemplate,
-        Map<ComponentStackKey, Long> externalConsumedInputsPerIteration,
-        Map<ComponentStackKey, Long> externalProducedOutputsPerIteration,
-        Map<ComponentStackKey, Long> carrierReturnByproductsPerIteration
+        Map<StackKey, Long> externalConsumedInputsPerIteration,
+        Map<StackKey, Long> externalProducedOutputsPerIteration,
+        Map<StackKey, Long> carrierReturnByproductsPerIteration
     ) implements ScheduledStep {
         public SteadyCycleLoopStep {
             Objects.requireNonNull(phase, "phase");
@@ -339,7 +339,7 @@ public record ExecutionGraph(
     public record ProvisionChannelStep(
         int stepIndex,
         ReusableChannel channel,
-        ComponentStackKey itemConsumed,
+        StackKey itemConsumed,
         long count,
         int bootstrapTier,
         List<ReusableChannel> additionalUnlockedChannels,
@@ -348,7 +348,7 @@ public record ExecutionGraph(
         public ProvisionChannelStep(
             int stepIndex,
             ReusableChannel channel,
-            ComponentStackKey itemConsumed,
+            StackKey itemConsumed,
             long count,
             int bootstrapTier
         ) {
@@ -358,7 +358,7 @@ public record ExecutionGraph(
         public ProvisionChannelStep(
             int stepIndex,
             ReusableChannel channel,
-            ComponentStackKey itemConsumed,
+            StackKey itemConsumed,
             long count,
             int bootstrapTier,
             List<ReusableChannel> additionalUnlockedChannels

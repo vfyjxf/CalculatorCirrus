@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.telemetry;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.human.DecisionPromptKind;
 import dev.vfyjxf.cirrus.api.planning.human.GuidanceScope;
 import dev.vfyjxf.cirrus.api.planning.tag.CanonicalRecipeTag;
@@ -35,7 +35,7 @@ public sealed interface PlanningTelemetryEvent permits
         long timestampEpochMs,
         String worldFingerprint,
         String packFingerprint,
-        ComponentStackKey primaryTarget,
+        StackKey primaryTarget,
         long targetAmount,
         String strategyPresetId,
         String chosenPlanId,

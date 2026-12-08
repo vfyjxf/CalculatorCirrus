@@ -1,10 +1,10 @@
 package dev.vfyjxf.cirrus.api.planning.plan;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 
 import java.util.Objects;
 
-public record ByproductEntry(ComponentStackKey resource, long amount, String producedByStepId) {
+public record ByproductEntry(StackKey resource, long amount, String producedByStepId) {
 
     public ByproductEntry {
         Objects.requireNonNull(resource, "resource");

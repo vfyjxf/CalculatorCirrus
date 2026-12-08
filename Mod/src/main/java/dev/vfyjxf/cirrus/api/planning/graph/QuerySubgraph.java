@@ -1,16 +1,16 @@
 package dev.vfyjxf.cirrus.api.planning.graph;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 
 import java.util.List;
 
 public interface QuerySubgraph {
 
-    List<ComponentStackKey> activeNodes();
+    List<StackKey> activeNodes();
 
     List<CompiledRecipe> activeRecipes();
 
-    int acquisitionTierOf(ComponentStackKey resource);
+    int acquisitionTierOf(StackKey resource);
 
     List<EquivalenceClass> reducedCandidates(int recipeCompactId, int slotIndex);
 

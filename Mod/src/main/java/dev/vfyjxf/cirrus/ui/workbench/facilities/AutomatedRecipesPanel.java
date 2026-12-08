@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.facilities;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AutomatedRecipeCapability;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
@@ -92,8 +92,8 @@ public class AutomatedRecipesPanel extends FacilitiesAndRulesWorkspace.Panel {
     private Widget preview(CompiledRecipeKey key) {
         WidgetGroup<Widget> preview = new WidgetGroup<>();
         preview.useStyle(flexRow(), alignItemsCenter(), gap(2), minWidth(0));
-        List<ComponentStackKey> inputs = new ArrayList<>();
-        List<ComponentStackKey> outputs = new ArrayList<>();
+        List<StackKey> inputs = new ArrayList<>();
+        List<StackKey> outputs = new ArrayList<>();
         Optional<CompiledRecipe> recipe = host().graph().flatMap(graph -> graph.recipeByKey(key));
         recipe.ifPresent(found -> {
             for (InputSlot slot : found.inputs()) {

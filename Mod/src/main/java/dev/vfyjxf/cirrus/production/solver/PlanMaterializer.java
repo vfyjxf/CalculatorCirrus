@@ -1,6 +1,7 @@
 package dev.vfyjxf.cirrus.production.solver;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
+import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.production.algebra.AnalyzedProductionModel;
 import dev.vfyjxf.cirrus.production.algebra.QuotientGraph;
@@ -36,8 +37,10 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -50,7 +53,7 @@ import java.util.Set;
  * Exact bottom-up integer materializer, intra-class quotient lattice expander, and independent
  * conservation verifier.
  *
- * <p>Guarantees that every concrete {@link ComponentStackKey} in a materialized transient plan
+ * <p>Guarantees that every concrete {@link StackKey} in a materialized transient plan
  * satisfies exact integer conservation ({@code maxTransientError == 0L}) and every resource in a
  * materialized steady-state plan satisfies continuous rate conservation ({@code <= 1e-5}).
  */
@@ -94,12 +97,13 @@ public final class PlanMaterializer {
 
         QuotientGraph graph = model.quotientGraph();
         RecipeUniverse universe = model.universe();
+        ProductionBeliefSnapshot effectiveBelief = projectBeliefToUniverse(universe, belief);
 
         // 1. Materialize steady-state layer first so coupled mode knows exact integer machine ceilings!
         List<SteadyStateStep> steadySteps = new ArrayList<>();
-        Map<ComponentStackKey, Double> steadyWorldRates = new LinkedHashMap<>();
-        Map<ComponentStackKey, Double> steadyAssumedRates = new LinkedHashMap<>();
-        Map<ComponentStackKey, Double> steadyByproductRates = new LinkedHashMap<>();
+        Map<StackKey, Double> steadyWorldRates = new LinkedHashMap<>();
+        Map<StackKey, Double> steadyAssumedRates = new LinkedHashMap<>();
+        Map<StackKey, Double> steadyByproductRates = new LinkedHashMap<>();
         List<SteadyMachineRequirement> steadyMachines = new ArrayList<>();
         Map<Integer, Integer> coupledExtraMachineDemands = new LinkedHashMap<>();
 
@@ -107,7 +111,7 @@ public final class PlanMaterializer {
             materializeSteadyLayer(
                 graph,
                 universe,
-                belief,
+                effectiveBelief,
                 query,
                 flow,
                 steadySteps,
@@ -121,18 +125,18 @@ public final class PlanMaterializer {
 
         // 2. Materialize transient layer (exact bottom-up integer rounding + intra-class conversion expansion).
         List<TransientStep> transientSteps = new ArrayList<>();
-        Map<ComponentStackKey, Long> ownedStockUsed = new LinkedHashMap<>();
-        Map<ComponentStackKey, Long> worldAcquired = new LinkedHashMap<>();
-        Map<ComponentStackKey, Long> assumedResources = new LinkedHashMap<>();
-        Map<ComponentStackKey, Long> transientSurplus = new LinkedHashMap<>();
-        List<ComponentStackKey> newFacilitiesToBuild = new ArrayList<>();
+        Map<StackKey, Long> ownedStockUsed = new LinkedHashMap<>();
+        Map<StackKey, Long> worldAcquired = new LinkedHashMap<>();
+        Map<StackKey, Long> assumedResources = new LinkedHashMap<>();
+        Map<StackKey, Long> transientSurplus = new LinkedHashMap<>();
+        List<StackKey> newFacilitiesToBuild = new ArrayList<>();
         List<MaterializedCycleLoop> cycleLoops = new ArrayList<>();
 
         if (query.hasTransient()) {
             materializeTransientLayer(
                 graph,
                 universe,
-                belief,
+                effectiveBelief,
                 query,
                 flow,
                 coupledExtraMachineDemands,
@@ -191,9 +195,9 @@ public final class PlanMaterializer {
         ProductionQuery query,
         SolvedFlowResult flow,
         List<SteadyStateStep> steadySteps,
-        Map<ComponentStackKey, Double> steadyWorldRates,
-        Map<ComponentStackKey, Double> steadyAssumedRates,
-        Map<ComponentStackKey, Double> steadyByproductRates,
+        Map<StackKey, Double> steadyWorldRates,
+        Map<StackKey, Double> steadyAssumedRates,
+        Map<StackKey, Double> steadyByproductRates,
         List<SteadyMachineRequirement> steadyMachines,
         Map<Integer, Integer> coupledExtraMachineDemands
     ) {
@@ -204,8 +208,8 @@ public final class PlanMaterializer {
                     .merge(e.getKey().memberClassId(), e.getValue(), Double::sum);
         }
 
-        Map<ComponentStackKey, Double> netBalance = new LinkedHashMap<>();
-        for (Map.Entry<ComponentStackKey, Double> d : query.steadyStateRatesPerSecond().entrySet()) {
+        Map<StackKey, Double> netBalance = new LinkedHashMap<>();
+        for (Map.Entry<StackKey, Double> d : query.steadyStateRatesPerSecond().entrySet()) {
             netBalance.merge(d.getKey(), -d.getValue(), Double::sum);
         }
 
@@ -222,8 +226,8 @@ public final class PlanMaterializer {
             QuotientBranch br = qr.branches().get(bk.branchIndex());
             UniverseRecipe ur = universe.recipeOf(br.universeRecipeId());
 
-            Map<ComponentStackKey, Double> inRates = new LinkedHashMap<>();
-            Map<ComponentStackKey, Double> outRates = new LinkedHashMap<>();
+            Map<StackKey, Double> inRates = new LinkedHashMap<>();
+            Map<StackKey, Double> outRates = new LinkedHashMap<>();
 
             for (ConsumedInputSlot slot : ur.consumedInputs()) {
                 CandidatePool pool = universe.poolOf(slot.poolId());
@@ -231,25 +235,25 @@ public final class PlanMaterializer {
                     continue;
                 }
                 int chosenRes = chooseConcreteResourceForSlot(graph, universe, pool, hubWeights);
-                ComponentStackKey key = universe.resourceOf(chosenRes);
+                StackKey key = universe.resourceOf(chosenRes);
                 double amt = (double) slot.amount() * rate;
                 inRates.merge(key, amt, Double::sum);
                 netBalance.merge(key, -amt, Double::sum);
             }
             for (ProducedOutputSlot out : ur.outputs()) {
-                ComponentStackKey key = universe.resourceOf(out.resourceId());
+                StackKey key = universe.resourceOf(out.resourceId());
                 double amt = (double) out.amount() * rate;
                 outRates.merge(key, amt, Double::sum);
                 netBalance.merge(key, amt, Double::sum);
             }
             for (ContainerReturnSlot ret : ur.containerReturns()) {
-                ComponentStackKey key = universe.resourceOf(ret.resourceId());
+                StackKey key = universe.resourceOf(ret.resourceId());
                 double amt = (double) ret.amount() * rate;
                 outRates.merge(key, amt, Double::sum);
                 netBalance.merge(key, amt, Double::sum);
             }
 
-            ComponentStackKey reqMachine = resolvePrimaryMachineKey(
+            StackKey reqMachine = resolvePrimaryMachineKey(
                 graph,
                 universe,
                 belief,
@@ -284,14 +288,14 @@ public final class PlanMaterializer {
         }
 
         // Resolve intra-class steady-state quotient conversions if multiple resources share a class.
-        Map<Integer, List<ComponentStackKey>> touchedByClass = new LinkedHashMap<>();
-        for (ComponentStackKey key : netBalance.keySet()) {
+        Map<Integer, List<StackKey>> touchedByClass = new LinkedHashMap<>();
+        for (StackKey key : netBalance.keySet()) {
             int resId = universe.resourceIdOf(key);
             if (resId >= 0) {
                 touchedByClass.computeIfAbsent(graph.classIdOfResource(resId), k -> new ArrayList<>(2)).add(key);
             }
         }
-        for (Map.Entry<Integer, List<ComponentStackKey>> ce : touchedByClass.entrySet()) {
+        for (Map.Entry<Integer, List<StackKey>> ce : touchedByClass.entrySet()) {
             int cid = ce.getKey();
             QuotientClass qc = graph.classOf(cid);
             if (qc.memberCount() <= 1 || ce.getValue().size() <= 1) {
@@ -301,8 +305,8 @@ public final class PlanMaterializer {
         }
 
         // Assign positive deficits to steadyWorldRates / steadyAssumedRates and positive excesses to byproducts.
-        for (Map.Entry<ComponentStackKey, Double> e : netBalance.entrySet()) {
-            ComponentStackKey key = e.getKey();
+        for (Map.Entry<StackKey, Double> e : netBalance.entrySet()) {
+            StackKey key = e.getKey();
             double bal = e.getValue();
             if (bal < -1e-7) {
                 int resId = universe.resourceIdOf(key);
@@ -327,7 +331,7 @@ public final class PlanMaterializer {
             if (exact <= 1e-7) {
                 continue;
             }
-            ComponentStackKey mKey = universe.resourceOf(graph.classOf(mCid).canonicalResourceId());
+            StackKey mKey = universe.resourceOf(graph.classOf(mCid).canonicalResourceId());
             int ceilCount = Math.max(1, (int) Math.ceil(exact - 1e-7));
             int owned = belief.ownedFacilityCount(mKey);
             int toBuild = Math.max(0, ceilCount - owned);
@@ -355,17 +359,17 @@ public final class PlanMaterializer {
         SolvedFlowResult flow,
         Map<Integer, Integer> coupledExtraMachineDemands,
         List<TransientStep> transientSteps,
-        Map<ComponentStackKey, Long> ownedStockUsed,
-        Map<ComponentStackKey, Long> worldAcquired,
-        Map<ComponentStackKey, Long> assumedResources,
-        Map<ComponentStackKey, Long> transientSurplus,
-        List<ComponentStackKey> newFacilitiesToBuild,
+        Map<StackKey, Long> ownedStockUsed,
+        Map<StackKey, Long> worldAcquired,
+        Map<StackKey, Long> assumedResources,
+        Map<StackKey, Long> transientSurplus,
+        List<StackKey> newFacilitiesToBuild,
         List<MaterializedCycleLoop> cycleLoops
     ) {
         // 1. Collect total quotient-class lattice demands (query + unowned transient facilities + coupled machines).
         Int2LongOpenHashMap needLattice = new Int2LongOpenHashMap();
         IntOpenHashSet directQueryClasses = new IntOpenHashSet(query.transientDemands().size() * 2 + 2);
-        for (Map.Entry<ComponentStackKey, Long> e : query.transientDemands().entrySet()) {
+        for (Map.Entry<StackKey, Long> e : query.transientDemands().entrySet()) {
             int resId = universe.resourceIdOf(e.getKey());
             if (resId < 0) {
                 continue;
@@ -378,10 +382,19 @@ public final class PlanMaterializer {
 
         // Budget retained working-capital seeds for non-amplifying cycle carriers (e.g. catalyst / acid seeds)
         // and track amplifying cycle seed classes so external bootstrap recipes always run >= seedLattice!
+        // Also track non-amplifying cycle branches per class so net deficits of lossy/conserved working
+        // carriers (e.g. sulfuric_acid in manganese electrolysis) route strictly to external producers
+        // instead of bouncing around the lossy cycle and diverging!
         Int2LongOpenHashMap ampSeedMinByClass = new Int2LongOpenHashMap();
         Set<BranchKey> allCycleBranches = new LinkedHashSet<>();
+        Map<Integer, Set<BranchKey>> nonAmpCycleBranchesByClass = new HashMap<>();
         for (WorkingCapitalCycle wc : flow.workingCapitalCycles()) {
             allCycleBranches.addAll(wc.orderedBranches());
+            for (int wcCid : wc.classIds()) {
+                if (!wc.amplifyingClasses().contains(wcCid)) {
+                    nonAmpCycleBranchesByClass.computeIfAbsent(wcCid, k -> new HashSet<>()).addAll(wc.orderedBranches());
+                }
+            }
             for (Map.Entry<Integer, Long> se : wc.seedLatticeByClass().entrySet()) {
                 int sc = se.getKey();
                 long seedLat = se.getValue();
@@ -390,8 +403,11 @@ public final class PlanMaterializer {
                 }
                 if (wc.amplifyingClasses().contains(sc)) {
                     ampSeedMinByClass.merge(sc, seedLat, Math::max);
-                } else if (!directQueryClasses.contains(sc)) {
-                    needLattice.addTo(sc, seedLat);
+                } else {
+                    ampSeedMinByClass.merge(sc, seedLat, Math::max);
+                    if (!directQueryClasses.contains(sc)) {
+                        needLattice.addTo(sc, seedLat);
+                    }
                 }
             }
         }
@@ -400,12 +416,12 @@ public final class PlanMaterializer {
         // (either as primary machine or reusable catalyst) so unused facilities never float as sinks.
         IntOpenHashSet usedTransientFacClasses = new IntOpenHashSet(flow.builtFacilityClasses().size() + 4);
         for (Map.Entry<BranchKey, Integer> e : flow.branchPrimaryFacilityClasses().entrySet()) {
-            if (flow.transientBranchBatches().getOrDefault(e.getKey(), 0.0) > 1e-6 && e.getValue() >= 0) {
+            if (flow.transientBranchBatches().getOrDefault(e.getKey(), 0.0) > 1e-12 && e.getValue() >= 0) {
                 usedTransientFacClasses.add(e.getValue().intValue());
             }
         }
         for (Map.Entry<BranchKey, List<Integer>> e : flow.branchCatalystClasses().entrySet()) {
-            if (flow.transientBranchBatches().getOrDefault(e.getKey(), 0.0) > 1e-6) {
+            if (flow.transientBranchBatches().getOrDefault(e.getKey(), 0.0) > 1e-12) {
                 for (int cc : e.getValue()) {
                     usedTransientFacClasses.add(cc);
                 }
@@ -421,17 +437,17 @@ public final class PlanMaterializer {
             if (hasExactFacMap && !usedTransientFacClasses.contains(facClass)) {
                 continue;
             }
-            ComponentStackKey fKey = universe.resourceOf(graph.classOf(facClass).canonicalResourceId());
+            StackKey fKey = universe.resourceOf(graph.classOf(facClass).canonicalResourceId());
             if (belief.ownedFacilityCount(fKey) > 0 || belief.ownedStockAmount(fKey) > 0L) {
                 continue;
             }
             newFacilitiesToBuild.add(fKey);
-            long mult = graph.classOf(facClass).memberLatticeMultipliersUnsafe()[0];
+            long mult = graph.latticeMultiplierOfResource(graph.classOf(facClass).canonicalResourceId());
             needLattice.addTo(facClass, mult);
         }
         for (Map.Entry<Integer, Integer> e : coupledExtraMachineDemands.entrySet()) {
             int facClass = e.getKey();
-            long mult = graph.classOf(facClass).memberLatticeMultipliersUnsafe()[0];
+            long mult = graph.latticeMultiplierOfResource(graph.classOf(facClass).canonicalResourceId());
             needLattice.addTo(facClass, Math.multiplyExact((long) e.getValue(), mult));
         }
 
@@ -445,7 +461,9 @@ public final class PlanMaterializer {
         for (BranchKey bk : flow.transientBranchBatches().keySet()) {
             QuotientRecipe qr = graph.recipeOf(bk.quotientRecipeId());
             for (QuotientOutputSlot out : qr.outputs()) {
-                activeProducersByClass.computeIfAbsent(out.classId(), k -> new ArrayList<>(2)).add(bk);
+                if (!flow.isByproductOutputExcluded(bk.quotientRecipeId(), out.classId())) {
+                    activeProducersByClass.computeIfAbsent(out.classId(), k -> new ArrayList<>(2)).add(bk);
+                }
             }
         }
         // Only register container-return recipes as fallback producers for a class when no primary
@@ -455,7 +473,8 @@ public final class PlanMaterializer {
             QuotientRecipe qr = graph.recipeOf(bk.quotientRecipeId());
             for (ContainerReturnSlot ret : qr.containerReturns()) {
                 int rCid = graph.classIdOfResource(ret.resourceId());
-                if (!activeProducersByClass.containsKey(rCid)) {
+                if (!flow.isByproductOutputExcluded(bk.quotientRecipeId(), rCid)
+                        && !activeProducersByClass.containsKey(rCid)) {
                     activeProducersByClass.computeIfAbsent(rCid, k -> new ArrayList<>(2)).add(bk);
                 }
             }
@@ -463,7 +482,7 @@ public final class PlanMaterializer {
 
         // Remaining owned stock in lattice units per class.
         Int2LongOpenHashMap remainingStockLattice = new Int2LongOpenHashMap();
-        for (Map.Entry<ComponentStackKey, Long> e : belief.ownedStock().entrySet()) {
+        for (Map.Entry<StackKey, Long> e : belief.ownedStock().entrySet()) {
             if (e.getValue() <= 0L) {
                 continue;
             }
@@ -485,10 +504,10 @@ public final class PlanMaterializer {
         Int2LongOpenHashMap worldLattice = new Int2LongOpenHashMap();
         Int2LongOpenHashMap assumedLattice = new Int2LongOpenHashMap();
 
-        // Bottom-up exact integer rounding (up to 16 sweeps for deep machine-bootstrap & feedback chains;
-        // terminates immediately on !anyChange so DAGs finish in 1-2 sweeps without prematurely dumping
-        // craftable targets or intermediates into world/assumed deficits).
-        final int maxRoundingSweeps = 16;
+        // Bottom-up exact integer rounding (up to 48 sweeps for deep endgame chains like atm_star;
+        // terminates immediately on !anyChange so normal DAGs still finish in 1-2 sweeps without
+        // prematurely dumping craftable intermediates into world/assumed deficits).
+        final int maxRoundingSweeps = 48;
         for (int sweep = 0; sweep < maxRoundingSweeps; sweep++) {
             boolean anyChange = false;
             for (int idx = topoOrder.size() - 1; idx >= 0; idx--) {
@@ -519,9 +538,36 @@ public final class PlanMaterializer {
                 double lpWorld = flow.transientWorldAcquired().getOrDefault(cid, 0.0);
                 double lpAssume = flow.transientAssumed().getOrDefault(cid, 0.0);
                 double scale = Math.max(
-                    1.0, (double) graph.classOf(cid).memberLatticeMultipliersUnsafe()[0]
+                    1.0, (double) graph.latticeMultiplierOfResource(graph.classOf(cid).canonicalResourceId())
                             * graph.classOf(cid).unitDivisor()
                 );
+
+                // For a non-amplifying (conserved or lossy) carrier inside a working-capital cycle,
+                // allow cycle branches to realize their LP-planned regeneration batches first, but once
+                // every cycle branch has already met its LP batch count, route any residual net-loss
+                // rounding deficit strictly to external non-cycle producers/world/assumed supply so the
+                // deficit never bounces around a lossy cycle and diverges past ceil(lpB).
+                Set<BranchKey> nonAmpCycleBks = nonAmpCycleBranchesByClass.get(cid);
+                if (nonAmpCycleBks != null && prods != null && !prods.isEmpty()) {
+                    boolean anyCycleBranchHasRemLp = false;
+                    List<BranchKey> externalProds = null;
+                    for (BranchKey bk : prods) {
+                        if (nonAmpCycleBks.contains(bk)) {
+                            double lpB = flow.transientBranchBatches().getOrDefault(bk, 0.0);
+                            if (lpB - (double) intBatches.getOrDefault(bk, 0L) > 1e-6) {
+                                anyCycleBranchHasRemLp = true;
+                            }
+                        } else {
+                            if (externalProds == null) {
+                                externalProds = new ArrayList<>(prods.size());
+                            }
+                            externalProds.add(bk);
+                        }
+                    }
+                    if (!anyCycleBranchHasRemLp && (externalProds != null || lpWorld > 1e-9 || lpAssume > 1e-9)) {
+                        prods = externalProds;
+                    }
+                }
 
                 double lpProdLattice = 0.0;
                 if (prods != null) {
@@ -568,6 +614,7 @@ public final class PlanMaterializer {
                                 intBatches.merge(bk, addBatches, Math::addExact);
                                 applyBatchEffects(
                                     graph,
+                                    flow,
                                     bk,
                                     addBatches,
                                     hubWeights,
@@ -610,9 +657,22 @@ public final class PlanMaterializer {
                             continue;
                         }
                         long addBatches = Math.ceilDiv(share, effPerBatch);
-                        intBatches.merge(bk, addBatches, Math::addExact);
+                        long prevBatches = intBatches.getOrDefault(bk, 0L);
+                        // Guard against runaway divergence if an unresolved non-amplifying cycle bounces
+                        // deficits across sweeps, while still scaling with legitimate large LP demand
+                        // (e.g. 9x compressed logs or 200B mB endgame fluid trees).
+                        long scaledLpCap = Math.min(
+                            1_000_000_000_000L,
+                            Math.max(64L, (long) Math.ceil(Math.max(0.0, lpB) * 16.0) + 64L)
+                        );
+                        long cycleCap = sweep >= 12 ? scaledLpCap : Math.max(50_000_000L, scaledLpCap);
+                        if (addBatches <= 0L || prevBatches >= cycleCap || addBatches > cycleCap - prevBatches) {
+                            continue;
+                        }
+                        intBatches.put(bk, prevBatches + addBatches);
                         applyBatchEffects(
                             graph,
+                            flow,
                             bk,
                             addBatches,
                             hubWeights,
@@ -654,15 +714,15 @@ public final class PlanMaterializer {
         }
 
         // 2. Concrete resource-level materialization & intra-class quotient lattice expansion.
-        Map<ComponentStackKey, Long> concreteNet = new LinkedHashMap<>();
-        for (Map.Entry<ComponentStackKey, Long> d : query.transientDemands().entrySet()) {
+        Map<StackKey, Long> concreteNet = new LinkedHashMap<>();
+        for (Map.Entry<StackKey, Long> d : query.transientDemands().entrySet()) {
             concreteNet.merge(d.getKey(), -d.getValue(), Math::addExact);
         }
-        for (ComponentStackKey fac : newFacilitiesToBuild) {
+        for (StackKey fac : newFacilitiesToBuild) {
             concreteNet.merge(fac, -1L, Math::addExact);
         }
         for (Map.Entry<Integer, Integer> e : coupledExtraMachineDemands.entrySet()) {
-            ComponentStackKey fKey = universe.resourceOf(graph.classOf(e.getKey()).canonicalResourceId());
+            StackKey fKey = universe.resourceOf(graph.classOf(e.getKey()).canonicalResourceId());
             concreteNet.merge(fKey, -(long) e.getValue(), Math::addExact);
         }
 
@@ -678,8 +738,8 @@ public final class PlanMaterializer {
             QuotientBranch br = qr.branches().get(bk.branchIndex());
             UniverseRecipe ur = universe.recipeOf(br.universeRecipeId());
 
-            Map<ComponentStackKey, Long> inMap = new LinkedHashMap<>();
-            Map<ComponentStackKey, Long> outMap = new LinkedHashMap<>();
+            Map<StackKey, Long> inMap = new LinkedHashMap<>();
+            Map<StackKey, Long> outMap = new LinkedHashMap<>();
             Map<Integer, Integer> hubClassChoices = chosenHubMemberByBranchHub.getOrDefault(bk, Map.of());
 
             List<ConsumedInputSlot> uInputs = ur.consumedInputs();
@@ -691,25 +751,25 @@ public final class PlanMaterializer {
                 }
                 int targetClass = resolveTargetClassForInputPool(graph, qr, pool, hubClassChoices);
                 int chosenRes = chooseConcreteResourceInClass(graph, pool, targetClass, belief);
-                ComponentStackKey key = universe.resourceOf(chosenRes);
+                StackKey key = universe.resourceOf(chosenRes);
                 long amt = Math.multiplyExact(slot.amount(), batches);
                 inMap.merge(key, amt, Math::addExact);
                 concreteNet.merge(key, -amt, Math::addExact);
             }
             for (ProducedOutputSlot out : ur.outputs()) {
-                ComponentStackKey key = universe.resourceOf(out.resourceId());
+                StackKey key = universe.resourceOf(out.resourceId());
                 long amt = Math.multiplyExact(out.amount(), batches);
                 outMap.merge(key, amt, Math::addExact);
                 concreteNet.merge(key, amt, Math::addExact);
             }
             for (ContainerReturnSlot ret : ur.containerReturns()) {
-                ComponentStackKey key = universe.resourceOf(ret.resourceId());
+                StackKey key = universe.resourceOf(ret.resourceId());
                 long amt = Math.multiplyExact(ret.amount(), batches);
                 outMap.merge(key, amt, Math::addExact);
                 concreteNet.merge(key, amt, Math::addExact);
             }
 
-            ComponentStackKey reqMach = resolvePrimaryMachineKey(
+            StackKey reqMach = resolvePrimaryMachineKey(
                 graph,
                 universe,
                 belief,
@@ -717,16 +777,14 @@ public final class PlanMaterializer {
                 flow.branchPrimaryFacilityClasses().get(bk),
                 br
             );
-            List<Integer> catClasses = flow.branchCatalystClasses().get(bk);
-            List<ComponentStackKey> reqCats;
-            if (catClasses == null || catClasses.isEmpty()) {
-                reqCats = List.of();
-            } else {
-                reqCats = new ArrayList<>(catClasses.size());
-                for (int cc : catClasses) {
-                    reqCats.add(universe.resourceOf(graph.classOf(cc).canonicalResourceId()));
-                }
-            }
+            List<StackKey> reqCats = resolveRequiredCatalysts(
+                graph,
+                universe,
+                belief,
+                flow.builtFacilityClasses(),
+                flow.branchCatalystClasses().get(bk),
+                ur
+            );
             stepIdxByBranch.put(bk, transientSteps.size());
             transientSteps.add(
                 new TransientStep(br.key(), br.systemId(), batches, inMap, outMap, reqMach, reqCats, false)
@@ -734,21 +792,23 @@ public final class PlanMaterializer {
         }
 
         // Preserve concrete materialized working-capital cycle loops (in Petri-Net causal firing order).
+        // Even if one auxiliary branch of a detected cycle dropped to 0 flow during MIP/rounding, keep
+        // any remaining active subset that still forms a concrete item cycle (e.g. sulfuric_acid <-> water+oxygen).
         for (WorkingCapitalCycle wc : flow.workingCapitalCycles()) {
             List<Integer> stepIndices = new ArrayList<>(wc.orderedBranches().size());
-            boolean complete = !wc.orderedBranches().isEmpty();
             for (BranchKey bk : wc.orderedBranches()) {
                 Integer idx = stepIdxByBranch.get(bk);
-                if (idx == null) {
-                    complete = false;
-                    break;
+                if (idx != null && !stepIndices.contains(idx)) {
+                    stepIndices.add(idx);
                 }
-                stepIndices.add(idx);
             }
-            if (!complete) {
+            if (stepIndices.isEmpty()) {
                 continue;
             }
-            Map<ComponentStackKey, Long> concreteSeeds = new LinkedHashMap<>(wc.seedLatticeByClass().size() * 2);
+            if (stepIndices.size() < wc.orderedBranches().size() && !hasInternalConcreteCycle(transientSteps, stepIndices)) {
+                continue;
+            }
+            Map<StackKey, Long> concreteSeeds = new LinkedHashMap<>(wc.seedLatticeByClass().size() * 2);
             for (Map.Entry<Integer, Long> se : wc.seedLatticeByClass().entrySet()) {
                 int sc = se.getKey();
                 long seedLat = se.getValue();
@@ -757,7 +817,7 @@ public final class PlanMaterializer {
                 }
                 int chosenResId = -1;
                 for (int sIdx : stepIndices) {
-                    for (ComponentStackKey inKey : transientSteps.get(sIdx).inputs().keySet()) {
+                    for (StackKey inKey : transientSteps.get(sIdx).inputs().keySet()) {
                         int rid = universe.resourceIdOf(inKey);
                         if (rid >= 0 && graph.classIdOfResource(rid) == sc) {
                             chosenResId = rid;
@@ -782,7 +842,7 @@ public final class PlanMaterializer {
 
         // 3. Apply concrete owned stock and expand intra-class quotient conversions (exact conservation!).
         Map<Integer, Set<Integer>> touchedResourcesByClass = new LinkedHashMap<>();
-        for (ComponentStackKey key : concreteNet.keySet()) {
+        for (StackKey key : concreteNet.keySet()) {
             int resId = universe.resourceIdOf(key);
             if (resId >= 0) {
                 touchedResourcesByClass.computeIfAbsent(graph.classIdOfResource(resId), k -> new LinkedHashSet<>())
@@ -790,7 +850,7 @@ public final class PlanMaterializer {
             }
         }
         // Also include owned stock items belonging to any touched class (so e.g. iron_block stock can satisfy iron_ingot!).
-        for (Map.Entry<ComponentStackKey, Long> st : belief.ownedStock().entrySet()) {
+        for (Map.Entry<StackKey, Long> st : belief.ownedStock().entrySet()) {
             if (st.getValue() <= 0L) {
                 continue;
             }
@@ -808,7 +868,7 @@ public final class PlanMaterializer {
             QuotientClass qc = graph.classOf(cid);
             // First consume concrete owned stock directly matching concrete deficits.
             for (int resId : ce.getValue()) {
-                ComponentStackKey key = universe.resourceOf(resId);
+                StackKey key = universe.resourceOf(resId);
                 long bal = concreteNet.getOrDefault(key, 0L);
                 long stock = belief.ownedStockAmount(key);
                 if (bal < 0L && stock > 0L) {
@@ -821,7 +881,7 @@ public final class PlanMaterializer {
                 // If class still has concrete deficits, check if other owned-stock members in this class can cover them.
                 long classDeficitLattice = 0L;
                 for (int resId : ce.getValue()) {
-                    ComponentStackKey key = universe.resourceOf(resId);
+                    StackKey key = universe.resourceOf(resId);
                     long bal = concreteNet.getOrDefault(key, 0L);
                     if (bal < 0L) {
                         classDeficitLattice += (-bal) * graph.latticeMultiplierOfResource(resId);
@@ -835,7 +895,7 @@ public final class PlanMaterializer {
                         if (classDeficitLattice <= 0L) {
                             break;
                         }
-                        ComponentStackKey key = universe.resourceOf(resId);
+                        StackKey key = universe.resourceOf(resId);
                         long alreadyUsed = ownedStockUsed.getOrDefault(key, 0L);
                         long avail = belief.ownedStockAmount(key) - alreadyUsed;
                         if (avail <= 0L) {
@@ -848,36 +908,40 @@ public final class PlanMaterializer {
                         classDeficitLattice -= take * mult;
                     }
                 }
-                // Expand exact intra-class hand-craftable conversions (unpack blocks -> ingots -> nuggets, pack upward).
-                expandTransientIntraClassConversions(qc, graph, universe, concreteNet, transientSteps);
+                // Expand exact intra-class hand-craftable conversions (unpack blocks -> ingots -> nuggets, pack upward,
+                // plus multi-input conversions like 3 planks -> 6 slabs and routing non-world deficits to world sources).
+                expandTransientIntraClassConversions(qc, graph, universe, belief, concreteNet, transientSteps);
             }
         }
 
-        // 4. Prune any newFacilitiesToBuild that ended up unused by all emitted TransientSteps
-        //    (e.g. when a tiny fractional LP branch rounded to 0 batches), shifting its 1 unit into
-        //    transientSurplus so exact integer conservation (maxTransientError == 0) is preserved
-        //    with ZERO floating ProvisionMachineStep sinks!
-        if (!newFacilitiesToBuild.isEmpty()) {
-            Set<ComponentStackKey> usedInEmittedSteps = new LinkedHashSet<>(transientSteps.size());
-            for (TransientStep ts : transientSteps) {
-                if (ts.requiredMachine() != null) {
-                    usedInEmittedSteps.add(ts.requiredMachine());
-                }
-                usedInEmittedSteps.addAll(ts.requiredCatalysts());
-            }
-            newFacilitiesToBuild.removeIf(fac -> {
-                if (usedInEmittedSteps.contains(fac)) {
-                    return false;
-                }
-                concreteNet.merge(fac, 1L, Math::addExact);
-                return true;
-            });
-        }
+        // 4. Fixed-point pruning of unused built facilities, reverse-unreachable dead steps,
+        //    and excess over-batched non-loop steps BEFORE final concrete settlement!
+        pruneDeadStepsAndUnusedFacilities(
+            graph,
+            universe,
+            query,
+            coupledExtraMachineDemands,
+            concreteNet,
+            transientSteps,
+            newFacilitiesToBuild,
+            cycleLoops
+        );
+        trimExcessBatchesBackward(graph, universe, belief, flow, ownedStockUsed, concreteNet, transientSteps, cycleLoops);
+        pruneDeadStepsAndUnusedFacilities(
+            graph,
+            universe,
+            query,
+            coupledExtraMachineDemands,
+            concreteNet,
+            transientSteps,
+            newFacilitiesToBuild,
+            cycleLoops
+        );
 
         // 5. Final concrete settlement: any remaining negative balance is world-acquired (or assumed);
         // any remaining positive balance is exact integer surplus!
-        for (Map.Entry<ComponentStackKey, Long> e : concreteNet.entrySet()) {
-            ComponentStackKey key = e.getKey();
+        for (Map.Entry<StackKey, Long> e : concreteNet.entrySet()) {
+            StackKey key = e.getKey();
             long bal = e.getValue();
             if (bal < 0L) {
                 int resId = universe.resourceIdOf(key);
@@ -891,6 +955,1096 @@ public final class PlanMaterializer {
                 transientSurplus.merge(key, bal, Math::addExact);
             }
         }
+
+        // 5b. Consolidate overlapping cycle loops and attach any concrete 2-step cycles created
+        //     between an active step and an expanded intra-class conversion (e.g. sawmill <-> slab->planks).
+        consolidateConcreteCycleLoops(transientSteps, cycleLoops);
+
+        // 6. Concrete causal scheduling over ALL steps (main steps + intra-class conversions + machines/catalysts)
+        //    so every producer, conversion, machine build, and catalyst precedes its consumers!
+        orderTransientStepsCausally(
+            graph,
+            universe,
+            belief,
+            coupledExtraMachineDemands,
+            ownedStockUsed,
+            worldAcquired,
+            assumedResources,
+            newFacilitiesToBuild,
+            transientSteps,
+            cycleLoops
+        );
+    }
+
+    private static List<StackKey> resolveRequiredCatalysts(
+        QuotientGraph graph,
+        RecipeUniverse universe,
+        ProductionBeliefSnapshot belief,
+        Set<Integer> builtFacilityClasses,
+        @Nullable List<Integer> solverCatClasses,
+        UniverseRecipe ur
+    ) {
+        List<StackKey> reqCats = new ArrayList<>(
+            (solverCatClasses != null ? solverCatClasses.size() : 0) + ur.channelRequirements().size()
+        );
+        Set<StackKey> seenKeys = new LinkedHashSet<>();
+        IntOpenHashSet seenClasses = new IntOpenHashSet();
+        if (solverCatClasses != null) {
+            for (int cc : solverCatClasses) {
+                StackKey k = universe.resourceOf(graph.classOf(cc).canonicalResourceId());
+                if (seenKeys.add(k)) {
+                    reqCats.add(k);
+                    seenClasses.add(cc);
+                }
+            }
+        }
+        for (var req : ur.channelRequirements()) {
+            if (req.durabilityCostPerBatch() > 0 && req.maxDurability() > 0) {
+                continue;
+            }
+            CandidatePool pool = universe.poolOf(req.poolId());
+            if (pool.isEmpty()) {
+                continue;
+            }
+            boolean alreadyCovered = false;
+            for (int rid : pool.memberIdsUnsafe()) {
+                StackKey cand = universe.resourceOf(rid);
+                if (seenKeys.contains(cand) || seenClasses.contains(graph.classIdOfResource(rid))) {
+                    alreadyCovered = true;
+                    break;
+                }
+            }
+            if (alreadyCovered) {
+                continue;
+            }
+            StackKey chosen = null;
+            for (int rid : pool.memberIdsUnsafe()) {
+                StackKey cand = universe.resourceOf(rid);
+                if (belief.ownsFacility(cand)
+                        || belief.ownedStockAmount(cand) > 0L
+                        || universe.worldTruth().inWorldFacilities().contains(cand)) {
+                    chosen = cand;
+                    break;
+                }
+            }
+            if (chosen == null && !builtFacilityClasses.isEmpty()) {
+                for (int rid : pool.memberIdsUnsafe()) {
+                    int cid = graph.classIdOfResource(rid);
+                    if (builtFacilityClasses.contains(cid)) {
+                        chosen = universe.resourceOf(graph.classOf(cid).canonicalResourceId());
+                        break;
+                    }
+                }
+            }
+            if (chosen == null) {
+                chosen = universe.resourceOf(pool.memberIdsUnsafe()[0]);
+            }
+            if (seenKeys.add(chosen)) {
+                reqCats.add(chosen);
+                int rid = universe.resourceIdOf(chosen);
+                if (rid >= 0) {
+                    seenClasses.add(graph.classIdOfResource(rid));
+                }
+            }
+        }
+        return reqCats.isEmpty() ? List.of() : List.copyOf(reqCats);
+    }
+
+    private static void pruneDeadStepsAndUnusedFacilities(
+        QuotientGraph graph,
+        RecipeUniverse universe,
+        ProductionQuery query,
+        Map<Integer, Integer> coupledExtraMachineDemands,
+        Map<StackKey, Long> concreteNet,
+        List<TransientStep> transientSteps,
+        List<StackKey> newFacilitiesToBuild,
+        List<MaterializedCycleLoop> cycleLoops
+    ) {
+        for (int pass = 0; pass < 8; pass++) {
+            boolean changed = false;
+
+            // 1. Prune newFacilitiesToBuild not referenced by any current step.
+            if (!newFacilitiesToBuild.isEmpty()) {
+                Set<StackKey> usedInSteps = new LinkedHashSet<>(transientSteps.size());
+                for (TransientStep ts : transientSteps) {
+                    if (ts.requiredMachine() != null) {
+                        usedInSteps.add(ts.requiredMachine());
+                    }
+                    usedInSteps.addAll(ts.requiredCatalysts());
+                }
+                boolean removedFac = newFacilitiesToBuild.removeIf(fac -> {
+                    if (usedInSteps.contains(fac)) {
+                        return false;
+                    }
+                    concreteNet.merge(fac, 1L, Math::addExact);
+                    return true;
+                });
+                if (removedFac) {
+                    changed = true;
+                }
+            }
+
+            if (transientSteps.isEmpty()) {
+                break;
+            }
+
+            // 2. Compute backward dependency closure from query targets + coupled steady machines.
+            Set<StackKey> needed = new LinkedHashSet<>(query.transientDemands().keySet());
+            for (int fc : coupledExtraMachineDemands.keySet()) {
+                needed.add(universe.resourceOf(graph.classOf(fc).canonicalResourceId()));
+            }
+            Map<Integer, MaterializedCycleLoop> loopByStep = new HashMap<>();
+            for (MaterializedCycleLoop loop : cycleLoops) {
+                for (int idx : loop.transientStepIndices()) {
+                    loopByStep.put(idx, loop);
+                }
+            }
+            int sz = transientSteps.size();
+            boolean[] active = new boolean[sz];
+            boolean closureChanged = true;
+            while (closureChanged) {
+                closureChanged = false;
+                for (int i = sz - 1; i >= 0; i--) {
+                    if (active[i]) {
+                        continue;
+                    }
+                    TransientStep s = transientSteps.get(i);
+                    boolean hit = false;
+                    for (StackKey out : s.outputs().keySet()) {
+                        if (needed.contains(out)) {
+                            hit = true;
+                            break;
+                        }
+                    }
+                    if (!hit) {
+                        continue;
+                    }
+                    active[i] = true;
+                    closureChanged = true;
+                    needed.addAll(s.inputs().keySet());
+                    if (s.requiredMachine() != null) {
+                        needed.add(s.requiredMachine());
+                    }
+                    needed.addAll(s.requiredCatalysts());
+                    MaterializedCycleLoop loop = loopByStep.get(i);
+                    if (loop != null) {
+                        needed.addAll(loop.workingSeedAmounts().keySet());
+                        for (int li : loop.transientStepIndices()) {
+                            if (li >= 0 && li < sz && !active[li]) {
+                                active[li] = true;
+                                TransientStep ls = transientSteps.get(li);
+                                needed.addAll(ls.inputs().keySet());
+                                if (ls.requiredMachine() != null) {
+                                    needed.add(ls.requiredMachine());
+                                }
+                                needed.addAll(ls.requiredCatalysts());
+                            }
+                        }
+                    }
+                }
+            }
+
+            int deadCount = 0;
+            for (int i = 0; i < sz; i++) {
+                if (!active[i]) {
+                    deadCount++;
+                }
+            }
+            if (deadCount > 0) {
+                int[] remap = new int[sz];
+                Arrays.fill(remap, -1);
+                List<TransientStep> kept = new ArrayList<>(sz - deadCount);
+                for (int i = 0; i < sz; i++) {
+                    TransientStep s = transientSteps.get(i);
+                    if (active[i]) {
+                        remap[i] = kept.size();
+                        kept.add(s);
+                    } else {
+                        for (Map.Entry<StackKey, Long> ie : s.inputs().entrySet()) {
+                            concreteNet.merge(ie.getKey(), ie.getValue(), Math::addExact);
+                        }
+                        for (Map.Entry<StackKey, Long> oe : s.outputs().entrySet()) {
+                            concreteNet.merge(oe.getKey(), -oe.getValue(), Math::addExact);
+                        }
+                    }
+                }
+                transientSteps.clear();
+                transientSteps.addAll(kept);
+                remapCycleLoops(cycleLoops, remap);
+                changed = true;
+            }
+            if (!changed) {
+                break;
+            }
+        }
+    }
+
+    private static void trimExcessBatchesBackward(
+        QuotientGraph graph,
+        RecipeUniverse universe,
+        ProductionBeliefSnapshot belief,
+        SolvedFlowResult flow,
+        Map<StackKey, Long> ownedStockUsed,
+        Map<StackKey, Long> concreteNet,
+        List<TransientStep> transientSteps,
+        List<MaterializedCycleLoop> cycleLoops
+    ) {
+        if (transientSteps.isEmpty()) {
+            return;
+        }
+        Set<Integer> loopSteps = new HashSet<>();
+        Map<StackKey, Long> cycleSeedReserve = new HashMap<>();
+        Map<StackKey, Long> netReserve = new HashMap<>();
+        for (MaterializedCycleLoop loop : cycleLoops) {
+            loopSteps.addAll(loop.transientStepIndices());
+            for (Map.Entry<StackKey, Long> se : loop.workingSeedAmounts().entrySet()) {
+                cycleSeedReserve.merge(se.getKey(), se.getValue(), Math::max);
+                netReserve.merge(se.getKey(), se.getValue(), Math::max);
+            }
+        }
+        // Track strictly external (non-loop) supply for every working-capital seed so an amplifying
+        // cycle's own post-start output (e.g. oil/water producing +10000 mB water) NEVER justifies
+        // trimming the external bootstrap producer (e.g. biomass_pellet x5 = 250 mB) below seed!
+        Map<StackKey, Long> externalSeedSupply = new HashMap<>();
+        if (!cycleSeedReserve.isEmpty()) {
+            for (StackKey sk : cycleSeedReserve.keySet()) {
+                long ext = Math.max(ownedStockUsed.getOrDefault(sk, 0L), belief.ownedStockAmount(sk));
+                long net = concreteNet.getOrDefault(sk, 0L);
+                if (net < 0L) {
+                    ext = Math.addExact(ext, -net);
+                }
+                externalSeedSupply.put(sk, ext);
+            }
+            for (int i = 0; i < transientSteps.size(); i++) {
+                if (loopSteps.contains(i)) {
+                    continue;
+                }
+                for (Map.Entry<StackKey, Long> oe : transientSteps.get(i).outputs().entrySet()) {
+                    if (cycleSeedReserve.containsKey(oe.getKey())) {
+                        externalSeedSupply.merge(oe.getKey(), oe.getValue(), Math::addExact);
+                    }
+                }
+            }
+        }
+        // Do not let causally-excluded post-machine byproduct outputs justify trimming an upstream
+        // producer whose output is needed before the machine exists (e.g. bucket before fluid_laser_base).
+        if (!flow.excludedByproductOutputs().isEmpty()) {
+            Map<CompiledRecipeKey, IntOpenHashSet> excludedByKey = new HashMap<>(flow.excludedByproductOutputs().size() * 2 + 2);
+            for (long pair : flow.excludedByproductOutputs()) {
+                int qrid = (int) (pair >>> 32);
+                int oc = (int) pair;
+                if (qrid >= 0 && qrid < graph.recipeCount()) {
+                    for (QuotientBranch br : graph.recipeOf(qrid).branches()) {
+                        excludedByKey.computeIfAbsent(br.key(), k -> new IntOpenHashSet(2)).add(oc);
+                    }
+                }
+            }
+            for (TransientStep s : transientSteps) {
+                IntOpenHashSet exCls = excludedByKey.get(s.recipeKey());
+                if (exCls == null) {
+                    continue;
+                }
+                for (Map.Entry<StackKey, Long> oe : s.outputs().entrySet()) {
+                    int rid = universe.resourceIdOf(oe.getKey());
+                    if (rid >= 0 && exCls.contains(graph.classIdOfResource(rid))) {
+                        netReserve.merge(oe.getKey(), oe.getValue(), Math::addExact);
+                    }
+                }
+            }
+        }
+        for (int sweep = 0; sweep < 4; sweep++) {
+            boolean anyTrimmed = false;
+            for (int i = transientSteps.size() - 1; i >= 0; i--) {
+                if (loopSteps.contains(i)) {
+                    continue;
+                }
+                TransientStep s = transientSteps.get(i);
+                long oldB = s.batches();
+                if (oldB <= 1L || s.outputs().isEmpty()) {
+                    continue;
+                }
+                long reducible = oldB - 1L;
+                for (Map.Entry<StackKey, Long> oe : s.outputs().entrySet()) {
+                    long totalOut = oe.getValue();
+                    if (totalOut % oldB != 0L) {
+                        reducible = 0L;
+                        break;
+                    }
+                    long perBatch = totalOut / oldB;
+                    if (perBatch <= 0L) {
+                        reducible = 0L;
+                        break;
+                    }
+                    long reserve = netReserve.getOrDefault(oe.getKey(), 0L);
+                    long excess = concreteNet.getOrDefault(oe.getKey(), 0L) - reserve;
+                    long cycleSeed = cycleSeedReserve.getOrDefault(oe.getKey(), 0L);
+                    if (cycleSeed > 0L) {
+                        long extExcess = externalSeedSupply.getOrDefault(oe.getKey(), 0L) - cycleSeed;
+                        excess = Math.min(excess, extExcess);
+                    }
+                    if (excess < perBatch) {
+                        reducible = 0L;
+                        break;
+                    }
+                    reducible = Math.min(reducible, excess / perBatch);
+                }
+                if (reducible <= 0L) {
+                    continue;
+                }
+                boolean inputsExact = true;
+                for (long totalIn : s.inputs().values()) {
+                    if (totalIn % oldB != 0L) {
+                        inputsExact = false;
+                        break;
+                    }
+                }
+                if (!inputsExact) {
+                    continue;
+                }
+                long newB = oldB - reducible;
+                Map<StackKey, Long> newIns = new LinkedHashMap<>(s.inputs().size() * 2);
+                for (Map.Entry<StackKey, Long> ie : s.inputs().entrySet()) {
+                    long perB = ie.getValue() / oldB;
+                    long newAmt = Math.multiplyExact(perB, newB);
+                    long delta = ie.getValue() - newAmt;
+                    newIns.put(ie.getKey(), newAmt);
+                    concreteNet.merge(ie.getKey(), delta, Math::addExact);
+                }
+                Map<StackKey, Long> newOuts = new LinkedHashMap<>(s.outputs().size() * 2);
+                for (Map.Entry<StackKey, Long> oe : s.outputs().entrySet()) {
+                    long perB = oe.getValue() / oldB;
+                    long newAmt = Math.multiplyExact(perB, newB);
+                    long delta = oe.getValue() - newAmt;
+                    newOuts.put(oe.getKey(), newAmt);
+                    concreteNet.merge(oe.getKey(), -delta, Math::addExact);
+                    if (cycleSeedReserve.containsKey(oe.getKey())) {
+                        externalSeedSupply.merge(oe.getKey(), -delta, Math::addExact);
+                    }
+                }
+                transientSteps.set(
+                    i,
+                    new TransientStep(
+                        s.recipeKey(),
+                        s.systemId(),
+                        newB,
+                        newIns,
+                        newOuts,
+                        s.requiredMachine(),
+                        s.requiredCatalysts(),
+                        s.internalQuotientConversion()
+                    )
+                );
+                anyTrimmed = true;
+            }
+            if (!anyTrimmed) {
+                break;
+            }
+        }
+    }
+
+    private static void remapCycleLoops(List<MaterializedCycleLoop> cycleLoops, int[] remap) {
+        if (cycleLoops.isEmpty()) {
+            return;
+        }
+        List<MaterializedCycleLoop> updated = new ArrayList<>(cycleLoops.size());
+        for (MaterializedCycleLoop loop : cycleLoops) {
+            List<Integer> newIdxs = new ArrayList<>(loop.transientStepIndices().size());
+            boolean complete = !loop.transientStepIndices().isEmpty();
+            for (int oldIdx : loop.transientStepIndices()) {
+                if (oldIdx < 0 || oldIdx >= remap.length || remap[oldIdx] < 0) {
+                    complete = false;
+                    break;
+                }
+                newIdxs.add(remap[oldIdx]);
+            }
+            if (complete) {
+                updated.add(new MaterializedCycleLoop(newIdxs, loop.workingSeedAmounts()));
+            }
+        }
+        cycleLoops.clear();
+        cycleLoops.addAll(updated);
+    }
+
+    private static boolean hasInternalConcreteCycle(List<TransientStep> steps, List<Integer> idxs) {
+        if (idxs.size() == 1) {
+            TransientStep s = steps.get(idxs.getFirst());
+            for (StackKey inK : s.inputs().keySet()) {
+                if (s.outputs().containsKey(inK)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        for (int a : idxs) {
+            TransientStep sa = steps.get(a);
+            boolean feedsOther = false;
+            boolean fedByOther = false;
+            for (int b : idxs) {
+                if (a == b) {
+                    continue;
+                }
+                TransientStep sb = steps.get(b);
+                for (StackKey outK : sa.outputs().keySet()) {
+                    if (sb.inputs().containsKey(outK)) {
+                        feedsOther = true;
+                        break;
+                    }
+                }
+                for (StackKey inK : sa.inputs().keySet()) {
+                    if (sb.outputs().containsKey(inK)) {
+                        fedByOther = true;
+                        break;
+                    }
+                }
+            }
+            if (feedsOther && fedByOther) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void consolidateConcreteCycleLoops(
+        List<TransientStep> steps,
+        List<MaterializedCycleLoop> cycleLoops
+    ) {
+        int n = steps.size();
+        if (n <= 1) {
+            return;
+        }
+        // 1. Attach any concrete 2-step recycling cycles formed after intra-class conversion expansion
+        //    (e.g. non-conv step consumes X & outputs Y, conv=true step consumes Y & outputs X).
+        for (int cIdx = 0; cIdx < n; cIdx++) {
+            TransientStep conv = steps.get(cIdx);
+            if (!conv.internalQuotientConversion() || conv.inputs().isEmpty() || conv.outputs().isEmpty()) {
+                continue;
+            }
+            for (int pIdx = 0; pIdx < n; pIdx++) {
+                if (pIdx == cIdx) {
+                    continue;
+                }
+                TransientStep prod = steps.get(pIdx);
+                if (prod.internalQuotientConversion()) {
+                    continue;
+                }
+                StackKey sharedOutFromConv = null;
+                for (StackKey outC : conv.outputs().keySet()) {
+                    if (prod.inputs().containsKey(outC)) {
+                        sharedOutFromConv = outC;
+                        break;
+                    }
+                }
+                if (sharedOutFromConv == null) {
+                    continue;
+                }
+                boolean prodFeedsConv = false;
+                for (StackKey outP : prod.outputs().keySet()) {
+                    if (conv.inputs().containsKey(outP)) {
+                        prodFeedsConv = true;
+                        break;
+                    }
+                }
+                if (!prodFeedsConv) {
+                    continue;
+                }
+                long perBatchSeed = Math.max(1L, prod.inputs().getOrDefault(sharedOutFromConv, 1L) / Math.max(1L, prod.batches()));
+                Map<StackKey, Long> seeds = new LinkedHashMap<>(2);
+                seeds.put(sharedOutFromConv, perBatchSeed);
+                cycleLoops.add(new MaterializedCycleLoop(List.of(pIdx, cIdx), seeds));
+            }
+        }
+
+        if (cycleLoops.size() <= 1) {
+            return;
+        }
+        // 2. Merge any overlapping MaterializedCycleLoops via Union-Find so no step belongs to two loops.
+        int m = cycleLoops.size();
+        int[] parent = new int[m];
+        for (int i = 0; i < m; i++) {
+            parent[i] = i;
+        }
+        int[] ownerByStep = new int[n];
+        Arrays.fill(ownerByStep, -1);
+        for (int li = 0; li < m; li++) {
+            for (int sIdx : cycleLoops.get(li).transientStepIndices()) {
+                if (sIdx < 0 || sIdx >= n) {
+                    continue;
+                }
+                int prev = ownerByStep[sIdx];
+                if (prev < 0) {
+                    ownerByStep[sIdx] = li;
+                } else {
+                    int ra = findRoot(parent, prev);
+                    int rb = findRoot(parent, li);
+                    if (ra != rb) {
+                        parent[rb] = ra;
+                    }
+                }
+            }
+        }
+        Map<Integer, List<Integer>> mergedStepsByRoot = new LinkedHashMap<>();
+        Map<Integer, Map<StackKey, Long>> mergedSeedsByRoot = new LinkedHashMap<>();
+        for (int li = 0; li < m; li++) {
+            int root = findRoot(parent, li);
+            List<Integer> accSteps = mergedStepsByRoot.computeIfAbsent(root, k -> new ArrayList<>());
+            for (int sIdx : cycleLoops.get(li).transientStepIndices()) {
+                if (sIdx >= 0 && sIdx < n && !accSteps.contains(sIdx)) {
+                    accSteps.add(sIdx);
+                }
+            }
+            Map<StackKey, Long> accSeeds = mergedSeedsByRoot.computeIfAbsent(root, k -> new LinkedHashMap<>());
+            for (Map.Entry<StackKey, Long> se : cycleLoops.get(li).workingSeedAmounts().entrySet()) {
+                accSeeds.merge(se.getKey(), se.getValue(), Math::max);
+            }
+        }
+        List<MaterializedCycleLoop> merged = new ArrayList<>(mergedStepsByRoot.size());
+        for (Map.Entry<Integer, List<Integer>> e : mergedStepsByRoot.entrySet()) {
+            if (!e.getValue().isEmpty()) {
+                Map<StackKey, Long> seeds = mergedSeedsByRoot.get(e.getKey());
+                merged.add(new MaterializedCycleLoop(e.getValue(), seeds != null ? seeds : Map.of()));
+            }
+        }
+        cycleLoops.clear();
+        cycleLoops.addAll(merged);
+    }
+
+    private static int findRoot(int[] parent, int x) {
+        int r = x;
+        while (parent[r] != r) {
+            r = parent[r];
+        }
+        while (parent[x] != r) {
+            int next = parent[x];
+            parent[x] = r;
+            x = next;
+        }
+        return r;
+    }
+
+    private static void orderTransientStepsCausally(
+        QuotientGraph graph,
+        RecipeUniverse universe,
+        ProductionBeliefSnapshot belief,
+        Map<Integer, Integer> coupledExtraMachineDemands,
+        Map<StackKey, Long> ownedStockUsed,
+        Map<StackKey, Long> worldAcquired,
+        Map<StackKey, Long> assumedResources,
+        List<StackKey> newFacilitiesToBuild,
+        List<TransientStep> transientSteps,
+        List<MaterializedCycleLoop> cycleLoops
+    ) {
+        int n = transientSteps.size();
+        if (n <= 1) {
+            return;
+        }
+
+        // Group steps: each cycle loop moves as one ordered unit; every other step is a singleton unit.
+        List<int[]> units = new ArrayList<>(n);
+        List<@Nullable Map<StackKey, Long>> unitSeeds = new ArrayList<>(n);
+        boolean[] inLoop = new boolean[n];
+        Map<Integer, MaterializedCycleLoop> loopAtFirst = new HashMap<>();
+        for (MaterializedCycleLoop loop : cycleLoops) {
+            int first = Integer.MAX_VALUE;
+            boolean ok = !loop.transientStepIndices().isEmpty();
+            for (int idx : loop.transientStepIndices()) {
+                if (idx < 0 || idx >= n || inLoop[idx]) {
+                    ok = false;
+                    break;
+                }
+                if (idx < first) {
+                    first = idx;
+                }
+            }
+            if (ok && first < n) {
+                for (int idx : loop.transientStepIndices()) {
+                    inLoop[idx] = true;
+                }
+                loopAtFirst.put(first, loop);
+            }
+        }
+        for (int i = 0; i < n; i++) {
+            MaterializedCycleLoop loop = loopAtFirst.get(i);
+            if (loop != null) {
+                int[] arr = new int[loop.transientStepIndices().size()];
+                for (int k = 0; k < arr.length; k++) {
+                    arr[k] = loop.transientStepIndices().get(k);
+                }
+                units.add(arr);
+                unitSeeds.add(loop.workingSeedAmounts());
+            } else if (!inLoop[i]) {
+                units.add(new int[]{i});
+                unitSeeds.add(null);
+            }
+        }
+
+        Map<StackKey, Long> simInv = new LinkedHashMap<>();
+        ownedStockUsed.forEach((k, v) -> simInv.merge(k, v, Math::addExact));
+        worldAcquired.forEach((k, v) -> simInv.merge(k, v, Math::addExact));
+        assumedResources.forEach((k, v) -> simInv.merge(k, v, Math::addExact));
+        for (MaterializedCycleLoop loop : cycleLoops) {
+            for (Map.Entry<StackKey, Long> se : loop.workingSeedAmounts().entrySet()) {
+                long need = se.getValue();
+                if (need <= 0L) {
+                    continue;
+                }
+                StackKey sk = se.getKey();
+                long freeStock = Math.max(0L, belief.ownedStockAmount(sk) - ownedStockUsed.getOrDefault(sk, 0L));
+                long loan = Math.min(freeStock, need);
+                if (loan > 0L) {
+                    long cur = simInv.getOrDefault(sk, 0L);
+                    long want = Math.addExact(ownedStockUsed.getOrDefault(sk, 0L), loan);
+                    if (cur < want) {
+                        simInv.put(sk, want);
+                    }
+                }
+            }
+        }
+
+        Set<StackKey> readyFacs = new HashSet<>(belief.ownedFacilities());
+        IntOpenHashSet readyFacClasses = new IntOpenHashSet();
+        for (StackKey fk : belief.ownedFacilities()) {
+            int rid = universe.resourceIdOf(fk);
+            if (rid >= 0) {
+                readyFacClasses.add(graph.classIdOfResource(rid));
+            }
+        }
+        for (Map.Entry<StackKey, Long> se : belief.ownedStock().entrySet()) {
+            if (se.getValue() > 0L) {
+                readyFacs.add(se.getKey());
+                int rid = universe.resourceIdOf(se.getKey());
+                if (rid >= 0) {
+                    readyFacClasses.add(graph.classIdOfResource(rid));
+                }
+            }
+        }
+        for (StackKey iwf : universe.worldTruth().inWorldFacilities()) {
+            readyFacs.add(iwf);
+            int rid = universe.resourceIdOf(iwf);
+            if (rid >= 0) {
+                readyFacClasses.add(graph.classIdOfResource(rid));
+            }
+        }
+
+        Map<StackKey, Long> unplacedFacs = new LinkedHashMap<>();
+        for (StackKey fk : newFacilitiesToBuild) {
+            unplacedFacs.merge(fk, 1L, Long::sum);
+        }
+        for (Map.Entry<Integer, Integer> ce : coupledExtraMachineDemands.entrySet()) {
+            if (ce.getValue() > 0) {
+                StackKey fk = universe.resourceOf(graph.classOf(ce.getKey()).canonicalResourceId());
+                unplacedFacs.merge(fk, (long) ce.getValue(), Long::sum);
+            }
+        }
+
+        int uCount = units.size();
+        boolean[] scheduled = new boolean[uCount];
+        List<TransientStep> ordered = new ArrayList<>(n);
+        int[] remap = new int[n];
+        Arrays.fill(remap, -1);
+
+        for (int placed = 0; placed < uCount; placed++) {
+            // Compute active seed reserve required by still-unscheduled working-capital cycle loops.
+            Map<StackKey, Long> activeSeedReserve = null;
+            for (int ui = 0; ui < uCount; ui++) {
+                if (scheduled[ui]) {
+                    continue;
+                }
+                Map<StackKey, Long> seeds = unitSeeds.get(ui);
+                if (seeds != null && !seeds.isEmpty()) {
+                    if (activeSeedReserve == null) {
+                        activeSeedReserve = new HashMap<>(4);
+                    }
+                    for (Map.Entry<StackKey, Long> se : seeds.entrySet()) {
+                        activeSeedReserve.merge(se.getKey(), se.getValue(), Math::max);
+                    }
+                }
+            }
+
+            int chosenU = -1;
+            // Pass 1: prioritize any ready working-capital cycle loop immediately so downstream consumers
+            // never steal its bootstrap seed before the cycle amplifies/fires!
+            for (int ui = 0; ui < uCount; ui++) {
+                if (scheduled[ui] || unitSeeds.get(ui) == null) {
+                    continue;
+                }
+                if (isUnitCausallyReady(
+                    graph,
+                    universe,
+                    transientSteps,
+                    units.get(ui),
+                    true,
+                    simInv,
+                    readyFacs,
+                    readyFacClasses,
+                    unplacedFacs
+                )) {
+                    chosenU = ui;
+                    break;
+                }
+            }
+            // Pass 2: schedule ready non-loop units that do not eat below any unscheduled cycle's seed reserve.
+            if (chosenU < 0) {
+                for (int ui = 0; ui < uCount; ui++) {
+                    if (scheduled[ui] || unitSeeds.get(ui) != null) {
+                        continue;
+                    }
+                    if (isUnitCausallyReady(
+                        graph,
+                        universe,
+                        transientSteps,
+                        units.get(ui),
+                        false,
+                        simInv,
+                        readyFacs,
+                        readyFacClasses,
+                        unplacedFacs
+                    ) && preservesCycleSeedReserve(transientSteps.get(units.get(ui)[0]), simInv, activeSeedReserve)) {
+                        chosenU = ui;
+                        break;
+                    }
+                }
+            }
+            // Pass 3: relax seed reserve if no seed-preserving non-loop unit was ready.
+            if (chosenU < 0 && activeSeedReserve != null) {
+                for (int ui = 0; ui < uCount; ui++) {
+                    if (scheduled[ui] || unitSeeds.get(ui) != null) {
+                        continue;
+                    }
+                    if (isUnitCausallyReady(
+                        graph,
+                        universe,
+                        transientSteps,
+                        units.get(ui),
+                        false,
+                        simInv,
+                        readyFacs,
+                        readyFacClasses,
+                        unplacedFacs
+                    )) {
+                        chosenU = ui;
+                        break;
+                    }
+                }
+            }
+            if (chosenU < 0) {
+                // Fallback when a partial deficit or unbootstrapped cycle exists: always prefer an
+                // unscheduled unit with the fewest unscheduled upstream producers of its missing
+                // inputs/facilities first, then minimum shortfall — preserving topological producer order!
+                Set<StackKey> unscheduledProduced = new HashSet<>();
+                for (int ui = 0; ui < uCount; ui++) {
+                    if (scheduled[ui]) {
+                        continue;
+                    }
+                    for (int idx : units.get(ui)) {
+                        unscheduledProduced.addAll(transientSteps.get(idx).outputs().keySet());
+                    }
+                }
+                long bestPenalty = Long.MAX_VALUE;
+                for (int ui = 0; ui < uCount; ui++) {
+                    if (scheduled[ui]) {
+                        continue;
+                    }
+                    long pen = estimateUnitShortfall(
+                        graph,
+                        universe,
+                        transientSteps,
+                        units.get(ui),
+                        simInv,
+                        readyFacs,
+                        readyFacClasses,
+                        unplacedFacs,
+                        unscheduledProduced
+                    );
+                    if (pen < bestPenalty) {
+                        bestPenalty = pen;
+                        chosenU = ui;
+                    }
+                }
+            }
+            scheduled[chosenU] = true;
+            for (int oldIdx : units.get(chosenU)) {
+                TransientStep step = transientSteps.get(oldIdx);
+                placeRequiredFacilities(graph, universe, step, simInv, readyFacs, readyFacClasses, unplacedFacs);
+                for (Map.Entry<StackKey, Long> ie : step.inputs().entrySet()) {
+                    simInv.merge(ie.getKey(), -ie.getValue(), Long::sum);
+                }
+                for (Map.Entry<StackKey, Long> oe : step.outputs().entrySet()) {
+                    simInv.merge(oe.getKey(), oe.getValue(), Long::sum);
+                }
+                remap[oldIdx] = ordered.size();
+                ordered.add(step);
+            }
+        }
+
+        transientSteps.clear();
+        transientSteps.addAll(ordered);
+        remapCycleLoops(cycleLoops, remap);
+    }
+
+    private static boolean preservesCycleSeedReserve(
+        TransientStep step,
+        Map<StackKey, Long> simInv,
+        @Nullable Map<StackKey, Long> activeSeedReserve
+    ) {
+        if (activeSeedReserve == null || activeSeedReserve.isEmpty()) {
+            return true;
+        }
+        for (Map.Entry<StackKey, Long> ie : step.inputs().entrySet()) {
+            long reserve = activeSeedReserve.getOrDefault(ie.getKey(), 0L);
+            if (reserve <= 0L) {
+                continue;
+            }
+            long outAmt = step.outputs().getOrDefault(ie.getKey(), 0L);
+            if (outAmt >= ie.getValue()) {
+                continue;
+            }
+            long after = simInv.getOrDefault(ie.getKey(), 0L) - ie.getValue() + outAmt;
+            if (after < reserve) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isUnitCausallyReady(
+        QuotientGraph graph,
+        RecipeUniverse universe,
+        List<TransientStep> steps,
+        int[] unit,
+        boolean isLoopUnit,
+        Map<StackKey, Long> simInv,
+        Set<StackKey> readyFacs,
+        IntOpenHashSet readyFacClasses,
+        Map<StackKey, Long> unplacedFacs
+    ) {
+        if (!isLoopUnit && unit.length == 1) {
+            TransientStep s = steps.get(unit[0]);
+            Map<StackKey, Long> facConsumed = new HashMap<>(4);
+            Set<StackKey> newlyReadyInUnit = new HashSet<>(4);
+            if (!canSatisfyFacility(graph, universe, s.requiredMachine(), simInv, readyFacs, readyFacClasses, unplacedFacs, facConsumed, newlyReadyInUnit)) {
+                return false;
+            }
+            for (StackKey cat : s.requiredCatalysts()) {
+                if (!canSatisfyFacility(graph, universe, cat, simInv, readyFacs, readyFacClasses, unplacedFacs, facConsumed, newlyReadyInUnit)) {
+                    return false;
+                }
+            }
+            for (Map.Entry<StackKey, Long> ie : s.inputs().entrySet()) {
+                long avail = simInv.getOrDefault(ie.getKey(), 0L) - facConsumed.getOrDefault(ie.getKey(), 0L);
+                if (avail < ie.getValue()) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        // Multi-step working-capital cycle: check all facilities ready AND at least one firing round can start.
+        Map<StackKey, Long> facConsumed = new HashMap<>(4);
+        Set<StackKey> newlyReadyInUnit = new HashSet<>(4);
+        for (int idx : unit) {
+            TransientStep s = steps.get(idx);
+            if (!canSatisfyFacility(graph, universe, s.requiredMachine(), simInv, readyFacs, readyFacClasses, unplacedFacs, facConsumed, newlyReadyInUnit)) {
+                return false;
+            }
+            for (StackKey cat : s.requiredCatalysts()) {
+                if (!canSatisfyFacility(graph, universe, cat, simInv, readyFacs, readyFacClasses, unplacedFacs, facConsumed, newlyReadyInUnit)) {
+                    return false;
+                }
+            }
+        }
+        // Simulate on scratch inventory to confirm the cycle can fire to completion.
+        Map<StackKey, Long> scratchInv = new HashMap<>(simInv);
+        for (Map.Entry<StackKey, Long> fc : facConsumed.entrySet()) {
+            scratchInv.merge(fc.getKey(), -fc.getValue(), Long::sum);
+        }
+        long[] rem = new long[unit.length];
+        for (int k = 0; k < unit.length; k++) {
+            rem[k] = steps.get(unit[k]).batches();
+        }
+        for (int round = 0; round < 512; round++) {
+            boolean anyRem = false;
+            boolean progress = false;
+            for (int k = 0; k < unit.length; k++) {
+                if (rem[k] <= 0L) {
+                    continue;
+                }
+                anyRem = true;
+                TransientStep s = steps.get(unit[k]);
+                long fire = rem[k];
+                for (Map.Entry<StackKey, Long> ie : s.inputs().entrySet()) {
+                    long perB = Math.max(1L, ie.getValue() / s.batches());
+                    long have = Math.max(0L, scratchInv.getOrDefault(ie.getKey(), 0L));
+                    fire = Math.min(fire, have / perB);
+                    if (fire <= 0L) {
+                        break;
+                    }
+                }
+                if (fire > 0L) {
+                    for (Map.Entry<StackKey, Long> ie : s.inputs().entrySet()) {
+                        scratchInv.merge(ie.getKey(), -(ie.getValue() / s.batches()) * fire, Long::sum);
+                    }
+                    for (Map.Entry<StackKey, Long> oe : s.outputs().entrySet()) {
+                        scratchInv.merge(oe.getKey(), (oe.getValue() / s.batches()) * fire, Long::sum);
+                    }
+                    rem[k] -= fire;
+                    progress = true;
+                }
+            }
+            if (!anyRem) {
+                return true;
+            }
+            if (!progress) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    private static boolean canSatisfyFacility(
+        QuotientGraph graph,
+        RecipeUniverse universe,
+        @Nullable StackKey fac,
+        Map<StackKey, Long> simInv,
+        Set<StackKey> readyFacs,
+        IntOpenHashSet readyFacClasses,
+        Map<StackKey, Long> unplacedFacs,
+        Map<StackKey, Long> facConsumed,
+        Set<StackKey> newlyReadyInUnit
+    ) {
+        if (fac == null || readyFacs.contains(fac) || newlyReadyInUnit.contains(fac)) {
+            return true;
+        }
+        int rid = universe.resourceIdOf(fac);
+        int cid = rid >= 0 ? graph.classIdOfResource(rid) : -1;
+        if (cid >= 0 && readyFacClasses.contains(cid)) {
+            return true;
+        }
+        long used = facConsumed.getOrDefault(fac, 0L);
+        if (unplacedFacs.getOrDefault(fac, 0L) > used && simInv.getOrDefault(fac, 0L) > used) {
+            facConsumed.put(fac, used + 1L);
+            newlyReadyInUnit.add(fac);
+            return true;
+        }
+        if (cid >= 0) {
+            for (int memRid : graph.classOf(cid).memberResourceIdsUnsafe()) {
+                StackKey sib = universe.resourceOf(memRid);
+                if (newlyReadyInUnit.contains(sib)) {
+                    return true;
+                }
+                long sibUsed = facConsumed.getOrDefault(sib, 0L);
+                if (unplacedFacs.getOrDefault(sib, 0L) > sibUsed && simInv.getOrDefault(sib, 0L) > sibUsed) {
+                    facConsumed.put(sib, sibUsed + 1L);
+                    newlyReadyInUnit.add(sib);
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static void placeRequiredFacilities(
+        QuotientGraph graph,
+        RecipeUniverse universe,
+        TransientStep step,
+        Map<StackKey, Long> simInv,
+        Set<StackKey> readyFacs,
+        IntOpenHashSet readyFacClasses,
+        Map<StackKey, Long> unplacedFacs
+    ) {
+        placeSingleFacility(graph, universe, step.requiredMachine(), simInv, readyFacs, readyFacClasses, unplacedFacs);
+        for (StackKey cat : step.requiredCatalysts()) {
+            placeSingleFacility(graph, universe, cat, simInv, readyFacs, readyFacClasses, unplacedFacs);
+        }
+    }
+
+    private static void placeSingleFacility(
+        QuotientGraph graph,
+        RecipeUniverse universe,
+        @Nullable StackKey fac,
+        Map<StackKey, Long> simInv,
+        Set<StackKey> readyFacs,
+        IntOpenHashSet readyFacClasses,
+        Map<StackKey, Long> unplacedFacs
+    ) {
+        if (fac == null || readyFacs.contains(fac)) {
+            return;
+        }
+        int rid = universe.resourceIdOf(fac);
+        int cid = rid >= 0 ? graph.classIdOfResource(rid) : -1;
+        if (cid >= 0 && readyFacClasses.contains(cid)) {
+            return;
+        }
+        long unplaced = unplacedFacs.getOrDefault(fac, 0L);
+        if (unplaced > 0L && simInv.getOrDefault(fac, 0L) > 0L) {
+            simInv.merge(fac, -1L, Long::sum);
+            if (unplaced == 1L) {
+                unplacedFacs.remove(fac);
+            } else {
+                unplacedFacs.put(fac, unplaced - 1L);
+            }
+            readyFacs.add(fac);
+            if (cid >= 0) {
+                readyFacClasses.add(cid);
+            }
+            return;
+        }
+        if (cid >= 0) {
+            for (int memRid : graph.classOf(cid).memberResourceIdsUnsafe()) {
+                StackKey sib = universe.resourceOf(memRid);
+                long sibUnplaced = unplacedFacs.getOrDefault(sib, 0L);
+                if (sibUnplaced > 0L && simInv.getOrDefault(sib, 0L) > 0L) {
+                    simInv.merge(sib, -1L, Long::sum);
+                    if (sibUnplaced == 1L) {
+                        unplacedFacs.remove(sib);
+                    } else {
+                        unplacedFacs.put(sib, sibUnplaced - 1L);
+                    }
+                    readyFacs.add(sib);
+                    readyFacClasses.add(cid);
+                    return;
+                }
+            }
+        }
+    }
+
+    private static long estimateUnitShortfall(
+        QuotientGraph graph,
+        RecipeUniverse universe,
+        List<TransientStep> steps,
+        int[] unit,
+        Map<StackKey, Long> simInv,
+        Set<StackKey> readyFacs,
+        IntOpenHashSet readyFacClasses,
+        Map<StackKey, Long> unplacedFacs,
+        Set<StackKey> unscheduledProduced
+    ) {
+        long pen = 0L;
+        Map<StackKey, Long> dummy = new HashMap<>(4);
+        Set<StackKey> newlyReady = new HashSet<>(4);
+        Set<StackKey> unitProduced = new HashSet<>(4);
+        for (int idx : unit) {
+            unitProduced.addAll(steps.get(idx).outputs().keySet());
+        }
+        for (int idx : unit) {
+            TransientStep s = steps.get(idx);
+            if (!canSatisfyFacility(graph, universe, s.requiredMachine(), simInv, readyFacs, readyFacClasses, unplacedFacs, dummy, newlyReady)) {
+                pen += (s.requiredMachine() != null && unscheduledProduced.contains(s.requiredMachine())) ? 10_000_000L : 100_000L;
+            }
+            for (StackKey cat : s.requiredCatalysts()) {
+                if (!canSatisfyFacility(graph, universe, cat, simInv, readyFacs, readyFacClasses, unplacedFacs, dummy, newlyReady)) {
+                    pen += unscheduledProduced.contains(cat) ? 10_000_000L : 100_000L;
+                }
+            }
+            for (Map.Entry<StackKey, Long> ie : s.inputs().entrySet()) {
+                long miss = ie.getValue() - simInv.getOrDefault(ie.getKey(), 0L);
+                if (miss > 0L) {
+                    if (unscheduledProduced.contains(ie.getKey()) && !unitProduced.contains(ie.getKey())) {
+                        pen += 1_000_000L;
+                    }
+                    pen += Math.min(100_000L, miss);
+                }
+            }
+        }
+        return pen;
     }
 
     /**
@@ -901,7 +2055,8 @@ public final class PlanMaterializer {
         QuotientClass qc,
         QuotientGraph graph,
         RecipeUniverse universe,
-        Map<ComponentStackKey, Long> concreteNet,
+        ProductionBeliefSnapshot belief,
+        Map<StackKey, Long> concreteNet,
         List<TransientStep> transientSteps
     ) {
         List<InternalConversion> convs = qc.internalConversions();
@@ -917,7 +2072,7 @@ public final class PlanMaterializer {
         // Iteratively route surplus members toward deficit members along shortest conversion paths.
         // Satisfy larger-multiplier deficits first (e.g. ingots before nuggets) so unpacking a block
         // leaves exact intermediate ingots intact rather than over-shredding the entire block to nuggets.
-        for (int iter = 0; iter < 16; iter++) {
+        for (int iter = 0; iter < 32; iter++) {
             int deficitRes = -1;
             long bestDeficitMult = -1L;
             int surplusRes = -1;
@@ -933,44 +2088,121 @@ public final class PlanMaterializer {
                     surplusRes = r;
                 }
             }
-            if (deficitRes < 0 || surplusRes < 0) {
+            if (deficitRes < 0) {
                 break;
             }
-            List<InternalConversion> path = shortestConversionPath(surplusRes, deficitRes, outgoing);
-            if (path.isEmpty()) {
-                break;
-            }
-            // Execute path one step at a time, only converting as much as needed to satisfy deficitRes.
-            long neededAtEnd = -concreteNet.getOrDefault(universe.resourceOf(deficitRes), 0L);
-            long availAtStart = concreteNet.getOrDefault(universe.resourceOf(surplusRes), 0L);
-            long multStart = graph.latticeMultiplierOfResource(surplusRes);
-            long multEnd = graph.latticeMultiplierOfResource(deficitRes);
-            long neededLattice = Math.multiplyExact(neededAtEnd, multEnd);
-            long maxStartToUse = Math.min(availAtStart, Math.ceilDiv(neededLattice, multStart));
-            if (maxStartToUse <= 0L) {
-                break;
-            }
-            long curFlow = maxStartToUse;
             boolean moved = false;
-            for (InternalConversion step : path) {
-                long toMult = graph.latticeMultiplierOfResource(step.toResourceId());
-                long stepOutNeeded = Math.ceilDiv(neededLattice, toMult);
-                long batchesByNeed = Math.ceilDiv(stepOutNeeded, step.toAmount());
-                long batchesByAvail = curFlow / step.fromAmount();
-                long batches = Math.min(batchesByAvail, batchesByNeed);
-                if (batches <= 0L) {
+            if (surplusRes >= 0) {
+                List<InternalConversion> path = shortestConversionPath(surplusRes, deficitRes, outgoing);
+                if (!path.isEmpty()) {
+                    long neededAtEnd = -concreteNet.getOrDefault(universe.resourceOf(deficitRes), 0L);
+                    long availAtStart = concreteNet.getOrDefault(universe.resourceOf(surplusRes), 0L);
+                    long multStart = graph.latticeMultiplierOfResource(surplusRes);
+                    long multEnd = graph.latticeMultiplierOfResource(deficitRes);
+                    long neededLattice = Math.multiplyExact(neededAtEnd, multEnd);
+                    long maxStartToUse = Math.min(availAtStart, Math.ceilDiv(neededLattice, multStart));
+                    if (maxStartToUse > 0L) {
+                        long curFlow = maxStartToUse;
+                        for (InternalConversion step : path) {
+                            long toMult = graph.latticeMultiplierOfResource(step.toResourceId());
+                            long stepOutNeeded = Math.ceilDiv(neededLattice, toMult);
+                            long batchesByNeed = Math.ceilDiv(stepOutNeeded, step.toAmount());
+                            long batchesByAvail = curFlow / step.fromAmount();
+                            long batches = Math.min(batchesByAvail, batchesByNeed);
+                            if (batches <= 0L) {
+                                break;
+                            }
+                            StackKey fromKey = universe.resourceOf(step.fromResourceId());
+                            StackKey toKey = universe.resourceOf(step.toResourceId());
+                            long inAmt = Math.multiplyExact(batches, step.fromAmount());
+                            long outAmt = Math.multiplyExact(batches, step.toAmount());
+                            concreteNet.merge(fromKey, -inAmt, Math::addExact);
+                            concreteNet.merge(toKey, outAmt, Math::addExact);
+                            UniverseRecipe ur = universe.recipeOf(step.universeRecipeId());
+                            transientSteps.add(
+                                new TransientStep(
+                                    step.key(),
+                                    ur.systemId(),
+                                    batches,
+                                    Map.of(fromKey, inAmt),
+                                    Map.of(toKey, outAmt),
+                                    null,
+                                    true
+                                )
+                            );
+                            curFlow = outAmt;
+                            moved = true;
+                        }
+                    }
+                }
+            }
+            if (moved) {
+                continue;
+            }
+            // Fallback for multi-input conversions (e.g. 3 oak_planks -> 6 oak_slab when only 0..2 planks are in surplus)
+            // or non-world-source deficits (e.g. oak_slab deficit when oak_planks is produced or a world source):
+            // route from an actively produced member (topping up its producer chain cleanly) or a legitimate world source.
+            StackKey deficitKey = universe.resourceOf(deficitRes);
+            int chosenSrc = -1;
+            List<InternalConversion> chosenPath = List.of();
+            boolean srcIsWorld = false;
+            for (int r : qc.memberResourceIdsUnsafe()) {
+                if (r == deficitRes) {
+                    continue;
+                }
+                List<InternalConversion> p = shortestConversionPath(r, deficitRes, outgoing);
+                if (p.isEmpty()) {
+                    continue;
+                }
+                StackKey rk = universe.resourceOf(r);
+                int pIdx = findNonConversionProducerStep(transientSteps, rk);
+                if (pIdx >= 0) {
+                    chosenSrc = r;
+                    chosenPath = p;
+                    srcIsWorld = false;
                     break;
                 }
-                ComponentStackKey fromKey = universe.resourceOf(step.fromResourceId());
-                ComponentStackKey toKey = universe.resourceOf(step.toResourceId());
-                long inAmt = Math.multiplyExact(batches, step.fromAmount());
-                long outAmt = Math.multiplyExact(batches, step.toAmount());
+                if (!isDirectWorldSourceMember(universe, belief, deficitKey)
+                        && isDirectWorldSourceMember(universe, belief, rk)
+                        && chosenSrc < 0) {
+                    chosenSrc = r;
+                    chosenPath = p;
+                    srcIsWorld = true;
+                }
+            }
+            if (chosenSrc < 0 || chosenPath.isEmpty()) {
+                break;
+            }
+            long needEnd = -concreteNet.getOrDefault(deficitKey, 0L);
+            long[] pathBatches = new long[chosenPath.size()];
+            long needStart = needEnd;
+            for (int pi = chosenPath.size() - 1; pi >= 0; pi--) {
+                InternalConversion st = chosenPath.get(pi);
+                long b = Math.ceilDiv(needStart, st.toAmount());
+                pathBatches[pi] = b;
+                needStart = Math.multiplyExact(b, st.fromAmount());
+            }
+            StackKey srcKey = universe.resourceOf(chosenSrc);
+            long availSrc = Math.max(0L, concreteNet.getOrDefault(srcKey, 0L));
+            long extraNeeded = Math.max(0L, needStart - availSrc);
+            if (!srcIsWorld && extraNeeded > 0L) {
+                if (!tryTopUpProducerChain(universe, belief, srcKey, extraNeeded, concreteNet, transientSteps, 0, new HashSet<>())) {
+                    break;
+                }
+            }
+            for (int pi = 0; pi < chosenPath.size(); pi++) {
+                InternalConversion st = chosenPath.get(pi);
+                long batches = pathBatches[pi];
+                StackKey fromKey = universe.resourceOf(st.fromResourceId());
+                StackKey toKey = universe.resourceOf(st.toResourceId());
+                long inAmt = Math.multiplyExact(batches, st.fromAmount());
+                long outAmt = Math.multiplyExact(batches, st.toAmount());
                 concreteNet.merge(fromKey, -inAmt, Math::addExact);
                 concreteNet.merge(toKey, outAmt, Math::addExact);
-                UniverseRecipe ur = universe.recipeOf(step.universeRecipeId());
+                UniverseRecipe ur = universe.recipeOf(st.universeRecipeId());
                 transientSteps.add(
                     new TransientStep(
-                        step.key(),
+                        st.key(),
                         ur.systemId(),
                         batches,
                         Map.of(fromKey, inAmt),
@@ -979,7 +2211,6 @@ public final class PlanMaterializer {
                         true
                     )
                 );
-                curFlow = outAmt;
                 moved = true;
             }
             if (!moved) {
@@ -988,11 +2219,117 @@ public final class PlanMaterializer {
         }
     }
 
+    private static boolean isDirectWorldSourceMember(
+        RecipeUniverse universe,
+        ProductionBeliefSnapshot belief,
+        StackKey key
+    ) {
+        if (belief.bannedResources().contains(key) || belief.blockedWorldSources().contains(key)) {
+            return false;
+        }
+        if (belief.confirmedWorldSources().contains(key) || belief.isBaseSupply(key)) {
+            return true;
+        }
+        return universe.worldTruth().worldSources().containsKey(key);
+    }
+
+    private static int findNonConversionProducerStep(List<TransientStep> steps, StackKey target) {
+        for (int i = 0; i < steps.size(); i++) {
+            TransientStep s = steps.get(i);
+            if (!s.internalQuotientConversion() && s.outputs().getOrDefault(target, 0L) > 0L && s.batches() > 0L) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private static boolean tryTopUpProducerChain(
+        RecipeUniverse universe,
+        ProductionBeliefSnapshot belief,
+        StackKey target,
+        long extraAmount,
+        Map<StackKey, Long> concreteNet,
+        List<TransientStep> steps,
+        int depth,
+        Set<StackKey> visiting
+    ) {
+        if (extraAmount <= 0L) {
+            return true;
+        }
+        if (depth > 6 || !visiting.add(target)) {
+            return false;
+        }
+        int pIdx = findNonConversionProducerStep(steps, target);
+        if (pIdx < 0) {
+            visiting.remove(target);
+            return isDirectWorldSourceMember(universe, belief, target);
+        }
+        TransientStep s = steps.get(pIdx);
+        long oldB = s.batches();
+        long totalOut = s.outputs().getOrDefault(target, 0L);
+        if (totalOut <= 0L || totalOut % oldB != 0L) {
+            visiting.remove(target);
+            return false;
+        }
+        long perBatchOut = totalOut / oldB;
+        long addB = Math.ceilDiv(extraAmount, perBatchOut);
+        // Verify inputs divide cleanly by oldB and can be satisfied cleanly (either surplus, world source, or recursive top-up).
+        for (Map.Entry<StackKey, Long> ie : s.inputs().entrySet()) {
+            if (ie.getValue() % oldB != 0L) {
+                visiting.remove(target);
+                return false;
+            }
+            long perIn = ie.getValue() / oldB;
+            long needIn = Math.multiplyExact(perIn, addB);
+            long haveIn = Math.max(0L, concreteNet.getOrDefault(ie.getKey(), 0L));
+            long missIn = needIn - haveIn;
+            if (missIn > 0L && !isDirectWorldSourceMember(universe, belief, ie.getKey())) {
+                if (!tryTopUpProducerChain(universe, belief, ie.getKey(), missIn, concreteNet, steps, depth + 1, visiting)) {
+                    visiting.remove(target);
+                    return false;
+                }
+            }
+        }
+        // Re-fetch step in case recursive top-up updated another index (pIdx stays valid because list only replaces in-place).
+        s = steps.get(pIdx);
+        long curB = s.batches();
+        long newB = Math.addExact(curB, addB);
+        Map<StackKey, Long> newIns = new LinkedHashMap<>(s.inputs().size() * 2);
+        for (Map.Entry<StackKey, Long> ie : s.inputs().entrySet()) {
+            long perIn = ie.getValue() / curB;
+            long delta = Math.multiplyExact(perIn, addB);
+            newIns.put(ie.getKey(), Math.addExact(ie.getValue(), delta));
+            concreteNet.merge(ie.getKey(), -delta, Math::addExact);
+        }
+        Map<StackKey, Long> newOuts = new LinkedHashMap<>(s.outputs().size() * 2);
+        for (Map.Entry<StackKey, Long> oe : s.outputs().entrySet()) {
+            long perOut = oe.getValue() / curB;
+            long delta = Math.multiplyExact(perOut, addB);
+            newOuts.put(oe.getKey(), Math.addExact(oe.getValue(), delta));
+            concreteNet.merge(oe.getKey(), delta, Math::addExact);
+        }
+        steps.set(
+            pIdx,
+            new TransientStep(
+                s.recipeKey(),
+                s.systemId(),
+                newB,
+                newIns,
+                newOuts,
+                s.requiredMachine(),
+                s.requiredCatalysts(),
+                s.internalQuotientConversion()
+            )
+        );
+        visiting.remove(target);
+        return true;
+    }
+
     private static void expandSteadyIntraClassConversions(
         QuotientClass qc,
         QuotientGraph graph,
         RecipeUniverse universe,
-        Map<ComponentStackKey, Double> netBalance,
+        Map<StackKey, Double> netBalance,
         List<SteadyStateStep> steadySteps
     ) {
         List<InternalConversion> convs = qc.internalConversions();
@@ -1003,7 +2340,7 @@ public final class PlanMaterializer {
         for (InternalConversion ic : convs) {
             outgoing.computeIfAbsent(ic.fromResourceId(), k -> new ArrayList<>(2)).add(ic);
         }
-        for (int iter = 0; iter < 16; iter++) {
+        for (int iter = 0; iter < 32; iter++) {
             int deficitRes = -1;
             int surplusRes = -1;
             for (int r : qc.memberResourceIdsUnsafe()) {
@@ -1034,8 +2371,8 @@ public final class PlanMaterializer {
                 double batchesPerSec = curFlow / (double) step.fromAmount();
                 double inRate = batchesPerSec * (double) step.fromAmount();
                 double outRate = batchesPerSec * (double) step.toAmount();
-                ComponentStackKey fromKey = universe.resourceOf(step.fromResourceId());
-                ComponentStackKey toKey = universe.resourceOf(step.toResourceId());
+                StackKey fromKey = universe.resourceOf(step.fromResourceId());
+                StackKey toKey = universe.resourceOf(step.toResourceId());
                 netBalance.merge(fromKey, -inRate, Double::sum);
                 netBalance.merge(toKey, outRate, Double::sum);
                 UniverseRecipe ur = universe.recipeOf(step.universeRecipeId());
@@ -1097,6 +2434,7 @@ public final class PlanMaterializer {
 
     private static void applyBatchEffects(
         QuotientGraph graph,
+        SolvedFlowResult flow,
         BranchKey bk,
         long addBatches,
         Map<Integer, Map<Integer, Double>> hubWeights,
@@ -1106,12 +2444,16 @@ public final class PlanMaterializer {
     ) {
         QuotientRecipe qr = graph.recipeOf(bk.quotientRecipeId());
         for (QuotientOutputSlot out : qr.outputs()) {
-            producedLattice.addTo(out.classId(), Math.multiplyExact(addBatches, out.latticeAmount()));
+            if (!flow.isByproductOutputExcluded(bk.quotientRecipeId(), out.classId())) {
+                producedLattice.addTo(out.classId(), Math.multiplyExact(addBatches, out.latticeAmount()));
+            }
         }
         for (ContainerReturnSlot ret : qr.containerReturns()) {
             int rCid = graph.classIdOfResource(ret.resourceId());
-            long rLat = Math.multiplyExact(ret.amount(), graph.latticeMultiplierOfResource(ret.resourceId()));
-            producedLattice.addTo(rCid, Math.multiplyExact(addBatches, rLat));
+            if (!flow.isByproductOutputExcluded(bk.quotientRecipeId(), rCid)) {
+                long rLat = Math.multiplyExact(ret.amount(), graph.latticeMultiplierOfResource(ret.resourceId()));
+                producedLattice.addTo(rCid, Math.multiplyExact(addBatches, rLat));
+            }
         }
         Map<Integer, Integer> hubChoices = null;
         List<QuotientInputSlot> inputs = qr.inputs();
@@ -1210,7 +2552,7 @@ public final class PlanMaterializer {
                     }
                 }
             }
-            ComponentStackKey machKey = resolvePrimaryMachineKey(
+            StackKey machKey = resolvePrimaryMachineKey(
                 graph,
                 universe,
                 belief,
@@ -1443,6 +2785,64 @@ public final class PlanMaterializer {
         return bestRes;
     }
 
+    private static ProductionBeliefSnapshot projectBeliefToUniverse(
+        RecipeUniverse universe,
+        ProductionBeliefSnapshot belief
+    ) {
+        boolean needsProjection = false;
+        for (StackKey key : belief.ownedStock().keySet()) {
+            if (universe.resourceIdOf(key) < 0
+                    && key.hasExtraComponents()
+                    && universe.resourceIdOf(key.toIdentity()) >= 0) {
+                needsProjection = true;
+                break;
+            }
+        }
+        if (!needsProjection) {
+            for (StackKey key : belief.ownedFacilityCounts().keySet()) {
+                if (universe.resourceIdOf(key) < 0
+                        && key.hasExtraComponents()
+                        && universe.resourceIdOf(key.toIdentity()) >= 0) {
+                    needsProjection = true;
+                    break;
+                }
+            }
+        }
+        if (!needsProjection) {
+            return belief;
+        }
+        ProductionBeliefSnapshot.Builder builder = belief.toBuilder();
+        for (Map.Entry<StackKey, Long> e : belief.ownedStock().entrySet()) {
+            StackKey key = e.getKey();
+            long amount = e.getValue();
+            if (amount <= 0L) {
+                continue;
+            }
+            if (universe.resourceIdOf(key) < 0 && key.hasExtraComponents()) {
+                int idResId = universe.resourceIdOf(key.toIdentity());
+                if (idResId >= 0) {
+                    builder.addOwnedStock(universe.resourceOf(idResId), amount);
+                }
+            }
+        }
+        for (Map.Entry<StackKey, Integer> e : belief.ownedFacilityCounts().entrySet()) {
+            StackKey key = e.getKey();
+            int count = e.getValue();
+            if (count <= 0) {
+                continue;
+            }
+            if (universe.resourceIdOf(key) < 0 && key.hasExtraComponents()) {
+                int idResId = universe.resourceIdOf(key.toIdentity());
+                if (idResId >= 0) {
+                    StackKey identity = universe.resourceOf(idResId);
+                    int merged = Math.max(belief.ownedFacilityCount(identity), count);
+                    builder.putOwnedFacilityCount(identity, merged);
+                }
+            }
+        }
+        return builder.build();
+    }
+
     /**
      * Resolves the concrete workstation for {@code branch}, prioritizing:
      * <ol>
@@ -1452,7 +2852,7 @@ public final class PlanMaterializer {
      *     <li>First compatible machine as deterministic fallback.</li>
      * </ol>
      */
-    private static @Nullable ComponentStackKey resolvePrimaryMachineKey(
+    private static @Nullable StackKey resolvePrimaryMachineKey(
         QuotientGraph graph,
         RecipeUniverse universe,
         ProductionBeliefSnapshot belief,
@@ -1462,7 +2862,7 @@ public final class PlanMaterializer {
         return resolvePrimaryMachineKey(graph, universe, belief, builtFacilityClasses, null, branch);
     }
 
-    private static @Nullable ComponentStackKey resolvePrimaryMachineKey(
+    private static @Nullable StackKey resolvePrimaryMachineKey(
         QuotientGraph graph,
         RecipeUniverse universe,
         ProductionBeliefSnapshot belief,
@@ -1474,7 +2874,7 @@ public final class PlanMaterializer {
             return null;
         }
         if (solverChosenFacilityClass != null && solverChosenFacilityClass >= 0) {
-            ComponentStackKey exactKey = universe.resourceOf(
+            StackKey exactKey = universe.resourceOf(
                 graph.classOf(solverChosenFacilityClass).canonicalResourceId()
             );
             if (belief.ownsFacility(exactKey)
@@ -1483,14 +2883,14 @@ public final class PlanMaterializer {
                 return exactKey;
             }
         }
-        ComponentStackKey firstBuilt = null;
-        ComponentStackKey first = null;
+        StackKey firstBuilt = null;
+        StackKey first = null;
         for (MachineEntry entry : branch.compatibleMachines()) {
-            Optional<ComponentStackKey> opt = entry.contentKey();
+            Optional<StackKey> opt = entry.contentKey();
             if (opt.isEmpty()) {
                 continue;
             }
-            ComponentStackKey k = opt.get();
+            StackKey k = opt.get();
             if (belief.ownsFacility(k) || belief.ownedStockAmount(k) > 0L) {
                 return k;
             }
@@ -1513,18 +2913,18 @@ public final class PlanMaterializer {
     private static ConservationAudit verifyConservation(
         ProductionQuery query,
         List<TransientStep> transientSteps,
-        Map<ComponentStackKey, Long> ownedStockUsed,
-        Map<ComponentStackKey, Long> worldAcquired,
-        Map<ComponentStackKey, Long> assumedResources,
-        Map<ComponentStackKey, Long> transientSurplus,
-        List<ComponentStackKey> newFacilitiesToBuild,
+        Map<StackKey, Long> ownedStockUsed,
+        Map<StackKey, Long> worldAcquired,
+        Map<StackKey, Long> assumedResources,
+        Map<StackKey, Long> transientSurplus,
+        List<StackKey> newFacilitiesToBuild,
         List<SteadyMachineRequirement> steadyMachines,
         List<SteadyStateStep> steadySteps,
-        Map<ComponentStackKey, Double> steadyWorldRates,
-        Map<ComponentStackKey, Double> steadyAssumedRates,
-        Map<ComponentStackKey, Double> steadyByproductRates
+        Map<StackKey, Double> steadyWorldRates,
+        Map<StackKey, Double> steadyAssumedRates,
+        Map<StackKey, Double> steadyByproductRates
     ) {
-        Map<ComponentStackKey, Long> transCheck = new LinkedHashMap<>();
+        Map<StackKey, Long> transCheck = new LinkedHashMap<>();
         ownedStockUsed.forEach((k, v) -> transCheck.merge(k, v, Math::addExact));
         worldAcquired.forEach((k, v) -> transCheck.merge(k, v, Math::addExact));
         assumedResources.forEach((k, v) -> transCheck.merge(k, v, Math::addExact));
@@ -1533,7 +2933,7 @@ public final class PlanMaterializer {
             s.inputs().forEach((k, v) -> transCheck.merge(k, -v, Math::addExact));
         }
         query.transientDemands().forEach((k, v) -> transCheck.merge(k, -v, Math::addExact));
-        for (ComponentStackKey fac : newFacilitiesToBuild) {
+        for (StackKey fac : newFacilitiesToBuild) {
             transCheck.merge(fac, -1L, Math::addExact);
         }
         if (query.hasTransient() && query.hasSteadyState()) {
@@ -1550,7 +2950,7 @@ public final class PlanMaterializer {
             maxTransErr = Math.max(maxTransErr, Math.abs(err));
         }
 
-        Map<ComponentStackKey, Double> steadyCheck = new LinkedHashMap<>();
+        Map<StackKey, Double> steadyCheck = new LinkedHashMap<>();
         steadyWorldRates.forEach((k, v) -> steadyCheck.merge(k, v, Double::sum));
         steadyAssumedRates.forEach((k, v) -> steadyCheck.merge(k, v, Double::sum));
         for (SteadyStateStep s : steadySteps) {

@@ -1,8 +1,8 @@
 package dev.vfyjxf.cirrus.api.recipe;
 
 import dev.vfyjxf.cirrus.api.CirrusTypes;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.BaseBoundarySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
@@ -137,8 +137,8 @@ class ComplexPredicateResolutionTest {
         assertEquals(SlotMatchMode.identityAndComponent, resolved.slot().matchMode());
         assertTrue(resolved.slot().predicate().isPresent());
 
-        ComponentStackKey relicKey = ComponentStackKey.fromItemStack(relicDiamond).orElseThrow();
-        ComponentStackKey relicUnbreakableKey = ComponentStackKey.fromItemStack(relicUnbreakableDiamond).orElseThrow();
+        StackKey relicKey = StackKey.fromItemStack(relicDiamond).orElseThrow();
+        StackKey relicUnbreakableKey = StackKey.fromItemStack(relicUnbreakableDiamond).orElseThrow();
         assertEquals(Set.of(relicKey, relicUnbreakableKey), Set.copyOf(resolved.slot().candidates()));
 
         // Strict DataComponentIngredient matches ONLY exact component patch
@@ -201,7 +201,7 @@ class ComplexPredicateResolutionTest {
         assertNotNull(mapped.slot());
         assertEquals(3L, mapped.slot().amount());
         assertEquals(
-            List.of(ComponentStackKey.fromItemStack(unbreakableGold).orElseThrow()),
+            List.of(StackKey.fromItemStack(unbreakableGold).orElseThrow()),
             mapped.slot().candidates()
         );
     }
@@ -231,7 +231,7 @@ class ComplexPredicateResolutionTest {
         assertTrue(predSlot.candidates().isEmpty(), "Static catalog candidates must stay empty");
         assertTrue(predSlot.predicate().isPresent(), "Slot must retain runtime predicate");
 
-        ComponentStackKey outputKey = ComponentStackKey.ofItem(Items.NETHER_STAR);
+        StackKey outputKey = StackKey.ofItem(Items.NETHER_STAR);
         RawRecipeRecord recipe = new RawRecipeRecord(
             Namespace.of("minecraft", "crafting"),
             "vanilla",
@@ -301,7 +301,7 @@ class ComplexPredicateResolutionTest {
         playerLootSword.set(DataComponents.UNBREAKABLE, new Unbreakable(true));
         playerLootSword.set(DataComponents.CUSTOM_NAME, Component.literal("Excalibur"));
         playerLootSword.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
-        ComponentStackKey playerSwordKey = ComponentStackKey.fromItemStack(playerLootSword).orElseThrow();
+        StackKey playerSwordKey = StackKey.fromItemStack(playerLootSword).orElseThrow();
 
         InventorySnapshot stock = new InventorySnapshot(new StockLedger(Map.of(playerSwordKey, 1L)), StockLedger.empty);
         PlanningContext withStockCtx = new PlanningContext(
@@ -412,7 +412,7 @@ class ComplexPredicateResolutionTest {
                 .add(ContentStack.fromStack(new ItemStack(Items.COBBLESTONE)))
                 .build();
 
-        List<ComponentStackKey> compoundMatches = index.findSatisfying(compound);
+        List<StackKey> compoundMatches = index.findSatisfying(compound);
         assertEquals(3, compoundMatches.size(), "CompoundContent must match all 3 valid concrete stacks and reject cobblestone");
 
         // 3. IntersectionContent(swordPred ∩ unbounded customName) tightens domain to DIAMOND_SWORD!
@@ -449,10 +449,10 @@ class ComplexPredicateResolutionTest {
 
         ItemStack namedSword = unbreakableSword.copy();
         namedSword.set(DataComponents.CUSTOM_NAME, Component.literal("Dawnbreaker"));
-        ComponentStackKey namedSwordKey = ComponentStackKey.fromItemStack(namedSword).orElseThrow();
-        ComponentStackKey unbreakableSwordKey = ComponentStackKey.fromItemStack(unbreakableSword).orElseThrow();
+        StackKey namedSwordKey = StackKey.fromItemStack(namedSword).orElseThrow();
+        StackKey unbreakableSwordKey = StackKey.fromItemStack(unbreakableSword).orElseThrow();
         index.addIncremental(ContentStack.fromStack(namedSword));
-        List<ComponentStackKey> interMatches = index.findSatisfying(namedUnbreakableSword);
+        List<StackKey> interMatches = index.findSatisfying(namedUnbreakableSword);
         assertEquals(List.of(namedSwordKey), interMatches);
 
         // 4. DifferenceComponent(swordPred \ anyNamed) must exclude namedSword and keep unnamed unbreakableSword.
@@ -462,7 +462,7 @@ class ComplexPredicateResolutionTest {
             1L,
             RecipeContent.MAX_CHANCE
         );
-        List<ComponentStackKey> diffMatches = index.findSatisfying(unnamedUnbreakableSword);
+        List<StackKey> diffMatches = index.findSatisfying(unnamedUnbreakableSword);
         assertEquals(List.of(unbreakableSwordKey), diffMatches);
     }
 
@@ -550,7 +550,7 @@ class ComplexPredicateResolutionTest {
         ItemStack midSword = new ItemStack(Items.DIAMOND_SWORD);
         midSword.set(DataComponents.UNBREAKABLE, new Unbreakable(true));
         midSword.set(DataComponents.ENCHANTMENT_GLINT_OVERRIDE, true);
-        ComponentStackKey midKey = ComponentStackKey.fromItemStack(midSword).orElseThrow();
+        StackKey midKey = StackKey.fromItemStack(midSword).orElseThrow();
 
         ItemStack diamondReq = new ItemStack(Items.DIAMOND_SWORD);
         diamondReq.set(DataComponents.UNBREAKABLE, new Unbreakable(true));
@@ -563,7 +563,7 @@ class ComplexPredicateResolutionTest {
         assertTrue(slot1.candidates().isEmpty() && slot1.predicate().isPresent());
         assertTrue(slot2.candidates().isEmpty() && slot2.predicate().isPresent());
 
-        ComponentStackKey starKey = ComponentStackKey.ofItem(Items.NETHER_STAR);
+        StackKey starKey = StackKey.ofItem(Items.NETHER_STAR);
         RawRecipeRecord r1 = new RawRecipeRecord(
             Namespace.of("minecraft", "crafting"),
             "vanilla",
@@ -610,7 +610,7 @@ class ComplexPredicateResolutionTest {
         // ConeExtractor must propagate R1 -> midKey -> R2 -> starKey!
         ItemStack playerIron = ironReq.copy();
         playerIron.set(DataComponents.CUSTOM_NAME, Component.literal("Heirloom Blade"));
-        ComponentStackKey playerIronKey = ComponentStackKey.fromItemStack(playerIron).orElseThrow();
+        StackKey playerIronKey = StackKey.fromItemStack(playerIron).orElseThrow();
 
         FacilitySnapshot ownedTable = new FacilitySnapshot(
             List.of(

@@ -2,7 +2,7 @@ package dev.vfyjxf.cirrus.ui.workbench;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningBudget;
 import dev.vfyjxf.cirrus.api.planning.context.ProgressionState;
@@ -94,9 +94,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class WorkbenchLayoutAndMotionContractTest {
 
-    private static final ComponentStackKey ironOre = OfflineContentTypes.item("minecraft:iron_ore");
-    private static final ComponentStackKey ironIngot = OfflineContentTypes.item("minecraft:iron_ingot");
-    private static final ComponentStackKey coal = OfflineContentTypes.item("minecraft:coal");
+    private static final StackKey ironOre = OfflineContentTypes.item("minecraft:iron_ore");
+    private static final StackKey ironIngot = OfflineContentTypes.item("minecraft:iron_ingot");
+    private static final StackKey coal = OfflineContentTypes.item("minecraft:coal");
 
     @Test
     void settingsAndDiagnosticsUsesTwoColumnFullHeightLayoutAndSizedNumberInputs() {
@@ -515,8 +515,8 @@ class WorkbenchLayoutAndMotionContractTest {
         );
     }
 
-    private static CompiledRecipeGraph minimalGraph(ComponentStackKey... producible) {
-        Set<ComponentStackKey> resources = Set.of(producible);
+    private static CompiledRecipeGraph minimalGraph(StackKey... producible) {
+        Set<StackKey> resources = Set.of(producible);
         return new CompiledRecipeGraph() {
             @Override
             public long catalogVersion() {
@@ -529,17 +529,17 @@ class WorkbenchLayoutAndMotionContractTest {
             }
 
             @Override
-            public List<CompiledRecipe> producersOf(ComponentStackKey output) {
+            public List<CompiledRecipe> producersOf(StackKey output) {
                 return List.of();
             }
 
             @Override
-            public List<CompiledRecipe> consumersOf(ComponentStackKey input) {
+            public List<CompiledRecipe> consumersOf(StackKey input) {
                 return List.of();
             }
 
             @Override
-            public List<CompiledCycleMacro> cycleMacrosProducing(ComponentStackKey output) {
+            public List<CompiledCycleMacro> cycleMacrosProducing(StackKey output) {
                 return List.of();
             }
 
@@ -554,7 +554,7 @@ class WorkbenchLayoutAndMotionContractTest {
             }
 
             @Override
-            public Set<ComponentStackKey> allProducibleResources() {
+            public Set<StackKey> allProducibleResources() {
                 return resources;
             }
 
@@ -562,7 +562,7 @@ class WorkbenchLayoutAndMotionContractTest {
             public SccTopology sccTopology() {
                 return new SccTopology() {
                     @Override
-                    public int sccIdOf(ComponentStackKey resource) {
+                    public int sccIdOf(StackKey resource) {
                         return 0;
                     }
 
@@ -572,12 +572,12 @@ class WorkbenchLayoutAndMotionContractTest {
                     }
 
                     @Override
-                    public boolean isInNonTrivialScc(ComponentStackKey resource) {
+                    public boolean isInNonTrivialScc(StackKey resource) {
                         return false;
                     }
 
                     @Override
-                    public Set<ComponentStackKey> membersOfScc(int sccId) {
+                    public Set<StackKey> membersOfScc(int sccId) {
                         return Set.of();
                     }
 
@@ -754,7 +754,7 @@ class WorkbenchLayoutAndMotionContractTest {
         public void onHoverEdge(
             @Nullable String fromStepId,
             @Nullable String toStepId,
-            @Nullable ComponentStackKey resource
+            @Nullable StackKey resource
         ) {}
 
         @Override

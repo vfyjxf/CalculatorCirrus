@@ -1,25 +1,31 @@
 package dev.vfyjxf.cirrus.production.session;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.production.algebra.AnalyzedProductionModel;
 import dev.vfyjxf.cirrus.production.analytics.BeliefLedgerAnalytics;
 import dev.vfyjxf.cirrus.production.analytics.PlanTelemetryAnalytics;
 import dev.vfyjxf.cirrus.production.belief.BeliefProvenance;
 import dev.vfyjxf.cirrus.production.belief.ProductionBeliefSnapshot;
+import dev.vfyjxf.cirrus.production.belief.ProductionBeliefSnapshot.EcosystemStance;
+import dev.vfyjxf.cirrus.production.belief.ProductionBeliefSnapshot.WorldDomainKey;
 import dev.vfyjxf.cirrus.production.belief.ProductionBeliefStore;
 import dev.vfyjxf.cirrus.production.belief.ProductionBeliefStore.Memento;
 import dev.vfyjxf.cirrus.production.belief.ScanCandidateBatch;
 import dev.vfyjxf.cirrus.production.belief.ScanCandidateExtractor;
 import dev.vfyjxf.cirrus.production.belief.ScanObservation;
+import dev.vfyjxf.cirrus.production.decision.StrategicDecision;
+import dev.vfyjxf.cirrus.production.decision.StrategicDecisionEngine;
 import dev.vfyjxf.cirrus.production.solver.BeliefReachabilityIndex;
 import dev.vfyjxf.cirrus.production.solver.BlockerDecision;
 import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan;
 import dev.vfyjxf.cirrus.production.solver.PlanMaterializer;
 import dev.vfyjxf.cirrus.production.solver.ProductionQuery;
+import dev.vfyjxf.cirrus.production.solver.ProductionQuery.ObjectiveProfile;
 import dev.vfyjxf.cirrus.production.solver.PureJavaMipBackend;
 import dev.vfyjxf.cirrus.production.solver.SolvedFlowResult;
 import dev.vfyjxf.cirrus.production.solver.SolverBackend;
+import dev.vfyjxf.cirrus.production.solver.SolverCheckpoint;
 import dev.vfyjxf.cirrus.production.solver.UnifiedProductionSolver;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import org.jspecify.annotations.Nullable;
@@ -48,6 +54,7 @@ public final class ProductionSession {
     private final SolverBackend backend;
     private final ScanCandidateExtractor scanExtractor;
     private final ProductionAnalyticsHub analyticsHub;
+    private final StrategicDecisionEngine decisionEngine;
 
     private final Deque<Memento> undoStack = new ArrayDeque<>(maxUndoHistory);
     private @Nullable BeliefReachabilityIndex cachedReachability;
@@ -57,6 +64,7 @@ public final class ProductionSession {
     private @Nullable ProductionQuery activeQuery;
     private @Nullable MaterializedProductionPlan latestPlan;
     private @Nullable ScanCandidateBatch latestScanBatch;
+    private @Nullable SolverCheckpoint latestCheckpoint;
 
     public ProductionSession(AnalyzedProductionModel model) {
         this(model, new ProductionBeliefStore(), new PureJavaMipBackend());
@@ -74,6 +82,7 @@ public final class ProductionSession {
         this.materializer = new PlanMaterializer();
         this.scanExtractor = new ScanCandidateExtractor();
         this.analyticsHub = new ProductionAnalyticsHub(model);
+        this.decisionEngine = new StrategicDecisionEngine(this.solver);
     }
 
     public AnalyzedProductionModel model() {
@@ -94,6 +103,24 @@ public final class ProductionSession {
 
     public @Nullable MaterializedProductionPlan latestPlan() {
         return latestPlan;
+    }
+
+    public @Nullable SolverCheckpoint latestCheckpoint() {
+        return latestCheckpoint;
+    }
+
+    /**
+     * Computes VoI-ranked strategic decisions (Tier 1 hard blockers + Tier 2 counterfactual forks,
+     * base-supply suggestions, and Pareto intent pivots) for the latest solved plan.
+     */
+    public List<StrategicDecision> strategicDecisions() {
+        MaterializedProductionPlan plan = latestPlan;
+        ProductionQuery query = activeQuery;
+        BeliefReachabilityIndex index = cachedReachability;
+        if (plan == null || query == null || index == null) {
+            return List.of();
+        }
+        return decisionEngine.analyze(model, index, query, plan, latestCheckpoint, backend);
     }
 
     public @Nullable ScanCandidateBatch latestScanBatch() {
@@ -143,27 +170,40 @@ public final class ProductionSession {
     public @Nullable MaterializedProductionPlan applyAction(DecisionAction action) {
         Objects.requireNonNull(action, "action");
         pushUndoMemento();
+        applyActionMutation(action);
+        return replan();
+    }
+
+    private void applyActionMutation(DecisionAction action) {
         switch (action.kind()) {
             case confirmWorldSource -> {
-                ComponentStackKey key = Objects.requireNonNull(action.resource(), "resource");
+                StackKey key = Objects.requireNonNull(action.resource(), "resource");
                 beliefStore.confirmWorldSource(key, BeliefProvenance.playerConfirmed, action.note());
             }
             case blockWorldSource -> {
-                ComponentStackKey key = Objects.requireNonNull(action.resource(), "resource");
+                StackKey key = Objects.requireNonNull(action.resource(), "resource");
                 beliefStore.blockWorldSource(key, BeliefProvenance.playerConfirmed, action.note());
             }
             case banResource -> {
-                ComponentStackKey key = Objects.requireNonNull(action.resource(), "resource");
+                StackKey key = Objects.requireNonNull(action.resource(), "resource");
                 beliefStore.banResource(key, BeliefProvenance.playerConfirmed, action.note());
             }
             case setOwnedStock -> {
-                ComponentStackKey key = Objects.requireNonNull(action.resource(), "resource");
+                StackKey key = Objects.requireNonNull(action.resource(), "resource");
                 beliefStore.setOwnedStock(key, action.quantity(), BeliefProvenance.playerConfirmed, action.note());
             }
             case confirmOwnedFacility -> {
-                ComponentStackKey key = Objects.requireNonNull(action.resource(), "resource");
+                StackKey key = Objects.requireNonNull(action.resource(), "resource");
                 int count = (int) Math.min(Integer.MAX_VALUE, Math.max(1L, action.quantity()));
                 beliefStore.confirmOwnedFacility(key, count, BeliefProvenance.playerConfirmed, action.note());
+            }
+            case setBaseSupply -> {
+                StackKey key = Objects.requireNonNull(action.resource(), "resource");
+                beliefStore.setBaseSupply(key, true, BeliefProvenance.playerConfirmed, action.note());
+            }
+            case removeBaseSupply -> {
+                StackKey key = Objects.requireNonNull(action.resource(), "resource");
+                beliefStore.setBaseSupply(key, false, BeliefProvenance.playerConfirmed, action.note());
             }
             case enableWormhole -> {
                 String whId = Objects.requireNonNull(action.targetId(), "targetId");
@@ -181,6 +221,41 @@ public final class ProductionSession {
                 Namespace sys = Objects.requireNonNull(action.systemId(), "systemId");
                 beliefStore.avoidSystem(sys, BeliefProvenance.playerConfirmed, action.note());
             }
+            case setEcosystemStance -> {
+                String encoded = Objects.requireNonNull(action.targetId(), "targetId");
+                int eq = encoded.indexOf('=');
+                String ns = eq > 0 ? encoded.substring(0, eq) : encoded;
+                EcosystemStance stance = eq > 0
+                        ? EcosystemStance.valueOf(encoded.substring(eq + 1))
+                        : EcosystemStance.values()[(int) Math.clamp(action.quantity(), 0, EcosystemStance.values().length - 1)];
+                beliefStore.setEcosystemStance(ns, stance, BeliefProvenance.playerConfirmed, action.note());
+            }
+            case setWorldDomainAccess -> {
+                String encoded = Objects.requireNonNull(action.targetId(), "targetId");
+                WorldDomainKey domKey = WorldDomainKey.parseEncoded(encoded);
+                beliefStore.setWorldDomainAccess(domKey, action.quantity() > 0L, BeliefProvenance.playerConfirmed, action.note());
+            }
+            case preferResource -> {
+                StackKey key = Objects.requireNonNull(action.resource(), "resource");
+                beliefStore.preferResource(key, BeliefProvenance.playerConfirmed, action.note());
+            }
+            case setObjectiveProfile -> {
+                ProductionQuery cur = activeQuery;
+                if (cur != null) {
+                    ObjectiveProfile profile = action.targetId() != null
+                            ? ObjectiveProfile.valueOf(action.targetId())
+                            : ObjectiveProfile.values()[(int) Math.clamp(action.quantity(), 0, ObjectiveProfile.values().length - 1)];
+                    ProductionQuery.Builder qb = ProductionQuery.builder()
+                            .objectiveProfile(profile)
+                            .limits(cur.limits());
+                    cur.transientDemands().forEach(qb::addTransientDemand);
+                    cur.steadyStateRatesPerSecond().forEach(qb::addSteadyStateRate);
+                    if (cur.mode() == ProductionQuery.PlanningMode.coupledBootstrapAndSteady) {
+                        qb.coupleFactoryBootstrap(true);
+                    }
+                    this.activeQuery = qb.build();
+                }
+            }
             case pinRecipe -> {
                 CompiledRecipeKey rk = Objects.requireNonNull(action.recipeKey(), "recipeKey");
                 beliefStore.pinRecipe(rk, BeliefProvenance.playerConfirmed, action.note());
@@ -193,8 +268,12 @@ public final class ProductionSession {
                 String entryId = Objects.requireNonNull(action.targetId(), "targetId");
                 beliefStore.removeByEntryId(entryId);
             }
+            case batch -> {
+                for (DecisionAction sub : action.subActions()) {
+                    applyActionMutation(sub);
+                }
+            }
         }
-        return replan();
     }
 
     /**
@@ -261,13 +340,14 @@ public final class ProductionSession {
         BeliefReachabilityIndex index = cachedReachability;
         if (index == null || cachedBeliefVersion != ver || cachedAllowSalvage != allowSalvage) {
             ProductionBeliefSnapshot snap = beliefStore.snapshot();
-            index = new BeliefReachabilityIndex(model, snap, allowSalvage);
+            index = BeliefReachabilityIndex.applyBeliefDelta(index, model, snap, allowSalvage);
             cachedReachability = index;
             cachedBeliefVersion = ver;
             cachedAllowSalvage = allowSalvage;
         }
 
-        SolvedFlowResult flow = solver.solve(index, query, backend);
+        SolvedFlowResult flow = solver.resumeFromCheckpoint(latestCheckpoint, index, query, backend);
+        this.latestCheckpoint = flow.checkpoint();
         MaterializedProductionPlan plan = materializer.materialize(model, index.belief(), query, flow);
         this.latestPlan = plan;
         return plan;

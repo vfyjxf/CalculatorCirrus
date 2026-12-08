@@ -14,7 +14,6 @@ import dev.vfyjxf.cirrus.api.register.ProjectionContextOptionRegister;
 import dev.vfyjxf.cirrus.api.register.ProjectionEffectRegister;
 import dev.vfyjxf.cirrus.api.register.ProjectionPluginRegister;
 import dev.vfyjxf.cirrus.api.register.RecipeContentRendererRegister;
-import dev.vfyjxf.cirrus.api.register.RecipeFilterRegister;
 import dev.vfyjxf.cirrus.api.register.RecipeSystemRegister;
 import dev.vfyjxf.cirrus.api.register.RecipeSystemTagRegister;
 import dev.vfyjxf.cirrus.api.register.StorageTypeRegister;
@@ -118,11 +117,6 @@ public abstract class IntegrationPlugin implements CirrusPlugin, ModPlugin, HasI
     @Override
     public final void registerProjectionContextOption(ProjectionContextOptionRegister register) {
         dispatch(r -> r.registerProjectionContextOption(register));
-    }
-
-    @Override
-    public final void registerRecipeFilter(RecipeFilterRegister register) {
-        dispatch(r -> r.registerRecipeFilter(register));
     }
 
     @Override

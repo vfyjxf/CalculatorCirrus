@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.facilities;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
@@ -93,9 +93,9 @@ public class OptInSystemsPanel extends FacilitiesAndRulesWorkspace.Panel {
 
     private Map<Namespace, Integer> recipeCountsBySystem() {
         Map<Namespace, Integer> counts = new HashMap<>();
-        Set<ComponentStackKey> visited = new HashSet<>();
+        Set<StackKey> visited = new HashSet<>();
         host().graph().ifPresent(graph -> {
-            for (ComponentStackKey resource : graph.allProducibleResources()) {
+            for (StackKey resource : graph.allProducibleResources()) {
                 if (!visited.add(resource)) {
                     continue;
                 }

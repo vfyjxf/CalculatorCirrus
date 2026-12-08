@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.chrome;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
@@ -520,7 +520,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
         };
     }
 
-    public boolean applyTarget(ComponentStackKey resource, boolean addToBasket) {
+    public boolean applyTarget(StackKey resource, boolean addToBasket) {
         if (resource == null) {
             return false;
         }
@@ -752,7 +752,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
         return query.isEmpty() && !listModeOverride && width() >= 360;
     }
 
-    private @Nullable ComponentStackKey highlightedResource() {
+    private @Nullable StackKey highlightedResource() {
         PaletteItem item = highlightedItem();
         if (item == null) {
             return null;
@@ -901,7 +901,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
         int mouseX,
         int mouseY
     ) {
-        ComponentStackKey previewRes = highlightedResource();
+        StackKey previewRes = highlightedResource();
         boolean showPreview = previewRes != null && width >= 460 && height >= headerHeight + footerHeight + 70;
         int listW = showPreview ? listPaneWidth() : width;
         List<Row> rows = rows();
@@ -939,7 +939,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
             boolean cobaltRow = highlighted || OreUiPaint.isInvertedHover(palette, hovered);
             int tint = categoryTint(palette, item.categoryKey());
             int textX = pad + 4;
-            ComponentStackKey iconRes = item.iconResource();
+            StackKey iconRes = item.iconResource();
             if (iconRes != null) {
                 ChromeButtons.drawMiniItem(canvas, iconRes, palette, textX, y + Math.max(1, (rowH - 12) / 2), 12);
                 textX += 16;
@@ -1302,7 +1302,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
     private void renderResourcePreview(
         SceneCanvas canvas,
         CirrusPalette palette,
-        ComponentStackKey resource,
+        StackKey resource,
         int x,
         int y,
         int w,

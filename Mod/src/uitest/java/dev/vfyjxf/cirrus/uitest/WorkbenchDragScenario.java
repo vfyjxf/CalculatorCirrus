@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.uitest;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
 import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorScreen;
@@ -82,7 +82,7 @@ public final class WorkbenchDragScenario {
                             .action(
                                 "ask the workbench to plan four crafting tables",
                                 context -> sh().setTargets(
-                                    List.of(new TargetDemand(ComponentStackKey.ofItem(Items.CRAFTING_TABLE), 4)),
+                                    List.of(new TargetDemand(StackKey.ofItem(Items.CRAFTING_TABLE), 4)),
                                     null
                                 )
                             )

@@ -1,8 +1,8 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
 import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
@@ -49,7 +49,7 @@ public final class DagEdgeRenderer {
     private static final String keyProduced = "cirrus.ui.workbench.flow.edge.produced";
     private static final String keyConsumed = "cirrus.ui.workbench.flow.edge.consumed";
     private static final int maxHueCacheEntries = 4096;
-    private static final ConcurrentHashMap<ComponentStackKey, Integer> hueBucketCache = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<StackKey, Integer> hueBucketCache = new ConcurrentHashMap<>();
 
     private DagEdgeRenderer() {}
 
@@ -127,7 +127,7 @@ public final class DagEdgeRenderer {
             return build(edge.resource(), pts, trim);
         }
 
-        private static PrecomputedPolyline build(@Nullable ComponentStackKey resource, float[] pts, float trim) {
+        private static PrecomputedPolyline build(@Nullable StackKey resource, float[] pts, float trim) {
             float minX = Float.POSITIVE_INFINITY;
             float maxX = Float.NEGATIVE_INFINITY;
             float minY = Float.POSITIVE_INFINITY;
@@ -1004,12 +1004,12 @@ public final class DagEdgeRenderer {
         };
     }
 
-    public static int resourceConduitColor(@Nullable ComponentStackKey resource, CirrusPalette palette) {
+    public static int resourceConduitColor(@Nullable StackKey resource, CirrusPalette palette) {
         int bucket = hueBucketOf(resource);
         return bucket < 0 ? palette.edgeMaterial() : paletteHue(bucket, palette);
     }
 
-    private static int hueBucketOf(@Nullable ComponentStackKey resource) {
+    private static int hueBucketOf(@Nullable StackKey resource) {
         if (resource == null) {
             return -1;
         }
@@ -1576,7 +1576,7 @@ public final class DagEdgeRenderer {
         String label = edge.amountFlow() > 0L
                 ? WorkbenchFormatters.formatResourceFlow(edge.resource(), edge.amountFlow())
                 : "";
-        ComponentStackKey carrier = edge.resource();
+        StackKey carrier = edge.resource();
         boolean hasIcon = carrier != null;
         int iconW = hasIcon ? 12 : 0;
         int loopGlyphW = 10;
@@ -1621,7 +1621,7 @@ public final class DagEdgeRenderer {
     private static @Nullable PendingPill collectFlowPill(
         SceneCanvas canvas,
         float[] pts,
-        @Nullable ComponentStackKey resource,
+        @Nullable StackKey resource,
         long amount,
         CirrusPalette palette,
         int accent,
@@ -2576,7 +2576,7 @@ public final class DagEdgeRenderer {
     private static void drawFlowPill(
         SceneCanvas canvas,
         float[] pts,
-        @Nullable ComponentStackKey resource,
+        @Nullable StackKey resource,
         long amount,
         CirrusPalette palette,
         int accent,

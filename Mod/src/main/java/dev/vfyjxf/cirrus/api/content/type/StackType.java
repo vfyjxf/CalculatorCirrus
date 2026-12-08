@@ -2,9 +2,9 @@ package dev.vfyjxf.cirrus.api.content.type;
 
 import com.mojang.serialization.Codec;
 import dev.vfyjxf.cirrus.api.content.ComponentCanonicalizer;
-import dev.vfyjxf.cirrus.api.content.ContentApi;
 import dev.vfyjxf.cirrus.api.content.MatchStrategy;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.content.ContentApiImpl;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponentPatch;
@@ -86,20 +86,44 @@ public interface StackType<T, S> {
     }
 
     /**
-     * Checks whether this stack carries any non-default data components (including offline/custom
-     * component payloads that do not use vanilla {@link DataComponentPatch}).
+     * Checks whether this stack carries any non-default data components (including custom/offline
+     * component payloads).
      */
     default boolean hasComponents(S stack) {
         return !getComponentsPatch(stack).isEmpty();
     }
 
     /**
-     * Optional canonical component discriminator for custom/offline stack types whose components
-     * are not represented via vanilla {@link DataComponentPatch}. Returns {@code null} for bare
-     * stacks or standard Minecraft component-backed stacks.
+     * Resolves the {@link VariantType} governing stack-level identity for {@code content}.
+     * Defaults to consulting {@link ContentApiImpl} and falls back to {@link VariantType#fallback(StackType)}
+     * when {@code ContentApi} is not initialized or no custom variant is registered.
      */
-    default @Nullable String customComponentsKey(S stack) {
-        return null;
+    default VariantType<T, S> resolveVariantType(T content) {
+        var api = ContentApiImpl.instance();
+        return api != null ? api.findVariantType(this, content) : VariantType.fallback(this);
+    }
+
+    /**
+     * Checks whether two stacks carry equal component payloads (independent of amount).
+     */
+    default boolean matchesComponents(S stack1, S stack2) {
+        return Objects.equals(getComponents(stack1), getComponents(stack2));
+    }
+
+    /**
+     * Computes a hash code for this stack's component payload, consistent with {@link #matchesComponents}.
+     */
+    default int hashComponents(S stack) {
+        DataComponentMap components = getComponents(stack);
+        return components == null ? 0 : components.hashCode();
+    }
+
+    /**
+     * Returns a deterministic canonical string describing this stack's non-default components for
+     * structural hashing, sorting, and diagnostics, or {@code null} if it has no non-default components.
+     */
+    default @Nullable String describeComponents(S stack) {
+        return ComponentCanonicalizer.describePatch(getComponentsPatch(stack));
     }
 
     /**
@@ -182,7 +206,7 @@ public interface StackType<T, S> {
     default boolean matchesIdentity(S stack1, S stack2) {
         // Equal identities imply equal identity bases, hence equal variant types.
         var identityBase = getContent(stack1);
-        var variantType = ContentApi.instance().findVariantType(this, identityBase);
+        var variantType = resolveVariantType(identityBase);
         return matchesIdentity(stack1, stack2, variantType);
     }
 
@@ -209,7 +233,7 @@ public interface StackType<T, S> {
      */
     default boolean matches(S stack1, S stack2, MatchStrategy strategy) {
         var identityBase = getContent(stack1);
-        var variantType = ContentApi.instance().findVariantType(this, identityBase);
+        var variantType = resolveVariantType(identityBase);
         return matches(stack1, stack2, variantType, strategy);
     }
 
@@ -218,7 +242,7 @@ public interface StackType<T, S> {
      */
     default boolean matches(S stack1, S stack2) {
         var identityBase = getContent(stack1);
-        var variantType = ContentApi.instance().findVariantType(this, identityBase);
+        var variantType = resolveVariantType(identityBase);
         return matches(stack1, stack2, variantType, MatchStrategy.all);
     }
 

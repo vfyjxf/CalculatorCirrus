@@ -72,6 +72,12 @@ cirrus:
         inputs_label: 输入材料
         leverage: 影响度
         machine_label: 设备
+        mod_preferences: 模组偏好
+        mod_preferences_hint: 点击模组切换：默认 / 常用 / 少用 / 禁用
+        mod_stance_avoid: 少用
+        mod_stance_ban: 禁用
+        mod_stance_open: 默认
+        mod_stance_prefer: 常用
         need_gather_line: 当前需获取：%s
         no_alternatives: 暂无其他可生产此物品的配方
         output_label: 产出
@@ -129,7 +135,7 @@ cirrus:
         drop_add_target: 拖放以添加目标
         drop_ban_resource: 拖放以禁用资源
         drop_compare_plan: 拖放以对比此方案
-        drop_free_source: 拖放以声明免费基源
+        drop_free_source: 拖放以设为常备材料
         drop_invalid: 此物品不能拖放到这里
         drop_override_stock: 松手设置已有库存
         drop_own_machine: 拖放以声明已拥有机器

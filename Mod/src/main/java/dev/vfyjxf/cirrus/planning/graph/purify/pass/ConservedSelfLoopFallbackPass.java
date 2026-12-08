@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.graph.purify.pass;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
 import dev.vfyjxf.cirrus.planning.graph.purify.GraphPurificationPass;
@@ -203,8 +203,8 @@ public final class ConservedSelfLoopFallbackPass implements GraphPurificationPas
                     if (!block) {
                         var cit = conservedIds.iterator();
                         while (cit.hasNext()) {
-                            ComponentStackKey key = graph.resourceOf(cit.nextInt());
-                            if (key.hasComponents()) {
+                            StackKey key = graph.resourceOf(cit.nextInt());
+                            if (key.hasExtraComponents()) {
                                 block = true;
                                 break;
                             }

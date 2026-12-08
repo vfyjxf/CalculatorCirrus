@@ -8,8 +8,6 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.component.SuspiciousStewEffects;
 
-import java.util.Objects;
-
 public class SuspiciousStewVariantType extends BasicVariantType<Item, ItemStack> {
 
     public static final SuspiciousStewVariantType instance = new SuspiciousStewVariantType();
@@ -37,6 +35,11 @@ public class SuspiciousStewVariantType extends BasicVariantType<Item, ItemStack>
 
     @Override
     public int hashIdentity(ItemStack stack) {
-        return Objects.hashCode(stack.get(DataComponents.SUSPICIOUS_STEW_EFFECTS));
+        return stack.getOrDefault(DataComponents.SUSPICIOUS_STEW_EFFECTS, SuspiciousStewEffects.EMPTY).hashCode();
+    }
+
+    @Override
+    public boolean hasNonIdentityComponents(ItemStack stack) {
+        return hasPatchOtherThan(stack, DataComponents.SUSPICIOUS_STEW_EFFECTS);
     }
 }

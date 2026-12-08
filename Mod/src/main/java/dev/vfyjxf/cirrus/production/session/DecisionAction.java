@@ -1,8 +1,11 @@
 package dev.vfyjxf.cirrus.production.session;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
+import dev.vfyjxf.cirrus.production.belief.ProductionBeliefSnapshot.EcosystemStance;
+import dev.vfyjxf.cirrus.production.belief.ProductionBeliefSnapshot.WorldDomainKey;
 import dev.vfyjxf.cirrus.production.solver.BlockerDecision;
+import dev.vfyjxf.cirrus.production.solver.ProductionQuery.ObjectiveProfile;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import org.jspecify.annotations.Nullable;
 
@@ -13,18 +16,20 @@ import java.util.Objects;
 /**
  * Explicit, auditable one-click action applied to a {@link ProductionSession}'s belief ledger.
  *
- * <p>Every UI decision card button, wormhole toggle, facility confirmation, and ledger revert button
- * maps 1:1 to a {@link DecisionAction}.
+ * <p>Every UI decision card button, wormhole toggle, facility confirmation, ecosystem stance,
+ * base supply boundary, world-domain gate, atomic batch cluster confirmation, and ledger revert
+ * button maps 1:1 to a {@link DecisionAction}.
  */
 public record DecisionAction(
     ActionKind kind,
     String label,
-    @Nullable ComponentStackKey resource,
+    @Nullable StackKey resource,
     @Nullable String targetId,
     @Nullable Namespace systemId,
     @Nullable CompiledRecipeKey recipeKey,
     long quantity,
-    String note
+    String note,
+    List<DecisionAction> subActions
 ) {
 
     public enum ActionKind {
@@ -33,22 +38,43 @@ public record DecisionAction(
         banResource,
         setOwnedStock,
         confirmOwnedFacility,
+        setBaseSupply,
+        removeBaseSupply,
         enableWormhole,
         disableWormhole,
         preferSystem,
         avoidSystem,
+        setEcosystemStance,
+        setWorldDomainAccess,
+        preferResource,
+        setObjectiveProfile,
         pinRecipe,
         banRecipe,
-        removeBeliefEntry
+        removeBeliefEntry,
+        batch
+    }
+
+    public DecisionAction(
+        ActionKind kind,
+        String label,
+        @Nullable StackKey resource,
+        @Nullable String targetId,
+        @Nullable Namespace systemId,
+        @Nullable CompiledRecipeKey recipeKey,
+        long quantity,
+        String note
+    ) {
+        this(kind, label, resource, targetId, systemId, recipeKey, quantity, note, List.of());
     }
 
     public DecisionAction {
         Objects.requireNonNull(kind, "kind");
         Objects.requireNonNull(label, "label");
         Objects.requireNonNull(note, "note");
+        subActions = subActions == null ? List.of() : List.copyOf(subActions);
     }
 
-    public static DecisionAction confirmWorldSource(ComponentStackKey resource, String note) {
+    public static DecisionAction confirmWorldSource(StackKey resource, String note) {
         Objects.requireNonNull(resource, "resource");
         return new DecisionAction(
             ActionKind.confirmWorldSource,
@@ -62,7 +88,7 @@ public record DecisionAction(
         );
     }
 
-    public static DecisionAction banResource(ComponentStackKey resource, String note) {
+    public static DecisionAction banResource(StackKey resource, String note) {
         Objects.requireNonNull(resource, "resource");
         return new DecisionAction(
             ActionKind.banResource,
@@ -76,7 +102,7 @@ public record DecisionAction(
         );
     }
 
-    public static DecisionAction setOwnedStock(ComponentStackKey resource, long quantity, String note) {
+    public static DecisionAction setOwnedStock(StackKey resource, long quantity, String note) {
         Objects.requireNonNull(resource, "resource");
         return new DecisionAction(
             ActionKind.setOwnedStock,
@@ -90,7 +116,7 @@ public record DecisionAction(
         );
     }
 
-    public static DecisionAction confirmOwnedFacility(ComponentStackKey facility, int count, String note) {
+    public static DecisionAction confirmOwnedFacility(StackKey facility, int count, String note) {
         Objects.requireNonNull(facility, "facility");
         return new DecisionAction(
             ActionKind.confirmOwnedFacility,
@@ -202,6 +228,107 @@ public record DecisionAction(
         );
     }
 
+    public static DecisionAction setBaseSupply(StackKey resource, String note) {
+        Objects.requireNonNull(resource, "resource");
+        return new DecisionAction(
+            ActionKind.setBaseSupply,
+            "Base supply (unlimited): " + resource.displayId(),
+            resource,
+            null,
+            null,
+            null,
+            1L,
+            note
+        );
+    }
+
+    public static DecisionAction removeBaseSupply(StackKey resource, String note) {
+        Objects.requireNonNull(resource, "resource");
+        return new DecisionAction(
+            ActionKind.removeBaseSupply,
+            "Remove base supply: " + resource.displayId(),
+            resource,
+            null,
+            null,
+            null,
+            0L,
+            note
+        );
+    }
+
+    public static DecisionAction setEcosystemStance(String modNamespace, EcosystemStance stance, String note) {
+        Objects.requireNonNull(modNamespace, "modNamespace");
+        Objects.requireNonNull(stance, "stance");
+        return new DecisionAction(
+            ActionKind.setEcosystemStance,
+            "Ecosystem " + modNamespace + " -> " + stance.name(),
+            null,
+            modNamespace + "=" + stance.name(),
+            null,
+            null,
+            stance.ordinal(),
+            note
+        );
+    }
+
+    public static DecisionAction setWorldDomainAccess(WorldDomainKey domainKey, boolean allowed, String note) {
+        Objects.requireNonNull(domainKey, "domainKey");
+        return new DecisionAction(
+            ActionKind.setWorldDomainAccess,
+            (allowed ? "Unlock world domain: " : "Block world domain: ") + domainKey.encodedId(),
+            null,
+            domainKey.encodedId(),
+            null,
+            null,
+            allowed ? 1L : 0L,
+            note
+        );
+    }
+
+    public static DecisionAction preferResource(StackKey resource, String note) {
+        Objects.requireNonNull(resource, "resource");
+        return new DecisionAction(
+            ActionKind.preferResource,
+            "Prefer material family: " + resource.displayId(),
+            resource,
+            null,
+            null,
+            null,
+            1L,
+            note
+        );
+    }
+
+    public static DecisionAction setObjectiveProfile(ObjectiveProfile profile, String note) {
+        Objects.requireNonNull(profile, "profile");
+        return new DecisionAction(
+            ActionKind.setObjectiveProfile,
+            "Switch intent: " + profile.name(),
+            null,
+            profile.name(),
+            null,
+            null,
+            profile.ordinal(),
+            note
+        );
+    }
+
+    public static DecisionAction batch(String label, List<DecisionAction> actions, String note) {
+        Objects.requireNonNull(label, "label");
+        Objects.requireNonNull(actions, "actions");
+        return new DecisionAction(
+            ActionKind.batch,
+            label,
+            null,
+            null,
+            null,
+            null,
+            actions.size(),
+            note,
+            List.copyOf(actions)
+        );
+    }
+
     /**
      * Generates clean one-click player confirmation options for any solver {@link BlockerDecision}.
      */
@@ -221,7 +348,7 @@ public record DecisionAction(
             }
             case unownedFacilityChain -> {
                 if (!blocker.involvedResources().isEmpty()) {
-                    ComponentStackKey fac = blocker.involvedResources().getFirst();
+                    StackKey fac = blocker.involvedResources().getFirst();
                     options.add(
                         confirmOwnedFacility(
                             fac,
@@ -245,7 +372,7 @@ public record DecisionAction(
             }
             case unreachableSourceScc -> {
                 if (!blocker.involvedResources().isEmpty()) {
-                    ComponentStackKey rep = blocker.involvedResources().getFirst();
+                    StackKey rep = blocker.involvedResources().getFirst();
                     long suggestedQty = Math.max(1L, Math.round(Math.ceil(blocker.assumedMacroAmount())));
                     options.add(
                         confirmWorldSource(
@@ -270,7 +397,7 @@ public record DecisionAction(
             }
             case mandatoryBreederSeed -> {
                 if (!blocker.involvedResources().isEmpty()) {
-                    ComponentStackKey seed = blocker.involvedResources().getFirst();
+                    StackKey seed = blocker.involvedResources().getFirst();
                     options.add(
                         setOwnedStock(
                             seed,
@@ -288,6 +415,82 @@ public record DecisionAction(
                         banResource(
                             seed,
                             "Excluded breeder cycle from blocker card: " + blocker.decisionId()
+                        )
+                    );
+                }
+            }
+            case coRequiredCluster -> {
+                List<StackKey> members = blocker.involvedResources();
+                if (!members.isEmpty()) {
+                    boolean facCluster = blocker.decisionId().startsWith("cluster_fac:");
+                    List<DecisionAction> confirmAll = new ArrayList<>(members.size());
+                    List<DecisionAction> banAll = new ArrayList<>(members.size());
+                    for (StackKey key : members) {
+                        if (facCluster) {
+                            confirmAll.add(confirmOwnedFacility(key, 1, "Cluster confirm: " + blocker.decisionId()));
+                        } else {
+                            confirmAll.add(confirmWorldSource(key, "Cluster confirm: " + blocker.decisionId()));
+                        }
+                        banAll.add(banResource(key, "Cluster exclude: " + blocker.decisionId()));
+                    }
+                    String lead = members.getFirst().displayId();
+                    options.add(
+                        batch(
+                            (facCluster ? "I own all " : "Mark all ") + members.size()
+                                    + (facCluster ? " facilities (" : " sources (") + lead + ", ...)",
+                            confirmAll,
+                            "Atomic cluster confirmation: " + blocker.decisionId()
+                        )
+                    );
+                    if (facCluster) {
+                        options.add(
+                            confirmOwnedFacility(
+                                members.getFirst(),
+                                1,
+                                "Confirm lead facility: " + blocker.decisionId()
+                            )
+                        );
+                    } else {
+                        options.add(
+                            confirmWorldSource(
+                                members.getFirst(),
+                                "Confirm lead source: " + blocker.decisionId()
+                            )
+                        );
+                    }
+                    options.add(
+                        batch(
+                            "Don't use cluster (" + members.size() + " items)",
+                            banAll,
+                            "Atomic cluster exclusion: " + blocker.decisionId()
+                        )
+                    );
+                }
+            }
+            case worldDomainGate -> {
+                if (blocker.wormholeId() != null) {
+                    WorldDomainKey domKey = WorldDomainKey.parseEncoded(blocker.wormholeId());
+                    options.add(
+                        setWorldDomainAccess(
+                            domKey,
+                            true,
+                            "Unlocked world domain from gate: " + blocker.decisionId()
+                        )
+                    );
+                    options.add(
+                        setWorldDomainAccess(
+                            domKey,
+                            false,
+                            "Blocked world domain from gate: " + blocker.decisionId()
+                        )
+                    );
+                }
+                if (!blocker.involvedResources().isEmpty()) {
+                    StackKey rep = blocker.involvedResources().getFirst();
+                    options.add(
+                        confirmWorldSource(
+                            rep,
+                            "Confirmed specific source from gate: " + blocker.decisionId()
                         )
                     );
                 }

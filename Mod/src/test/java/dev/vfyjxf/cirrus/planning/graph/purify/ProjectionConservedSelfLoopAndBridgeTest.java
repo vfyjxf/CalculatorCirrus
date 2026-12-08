@@ -2,8 +2,8 @@ package dev.vfyjxf.cirrus.planning.graph.purify;
 
 import com.mojang.serialization.JsonOps;
 import dev.vfyjxf.cirrus.api.content.MatchStrategy;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.RawOutputSlot;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
@@ -125,19 +125,21 @@ class ProjectionConservedSelfLoopAndBridgeTest {
 
     @Test
     void offlineTypedContentPreservesLocationComponentsWildcardAndCodecRoundTrip() {
-        ComponentStackKey bare = OfflineContentTypes.item(darkTankId);
-        ComponentStackKey filledA = OfflineContentTypes.itemWithComponents(darkTankId, "{\"fluid\":\"minecraft:water\"}");
-        ComponentStackKey filledB = OfflineContentTypes.itemWithComponents(darkTankId, "{\"fluid\":\"minecraft:lava\"}");
+        StackKey bare = OfflineContentTypes.item(darkTankId);
+        StackKey filledA = OfflineContentTypes.itemWithComponents(darkTankId, "{\"fluid\":\"minecraft:water\"}");
+        StackKey filledB = OfflineContentTypes.itemWithComponents(darkTankId, "{\"fluid\":\"minecraft:lava\"}");
 
         assertEquals(darkTankId, bare.location());
         assertEquals(darkTankId, filledA.location());
-        assertFalse(bare.hasComponents());
-        assertTrue(filledA.hasComponents());
+        assertFalse(bare.hasExtraComponents());
+        assertTrue(filledA.hasExtraComponents());
         assertNotEquals(bare, filledA);
         assertNotEquals(filledA, filledB);
-        assertEquals(bare, filledA.withoutComponents());
-        assertTrue(bare.sameContent(filledA));
-        assertTrue(filledA.sameContent(filledB));
+        assertEquals(bare, filledA.toIdentity());
+        assertTrue(bare.sameIdentity(filledA));
+        assertTrue(filledA.sameIdentity(filledB));
+        assertTrue(bare.sameKind(filledA));
+        assertTrue(filledA.sameKind(filledB));
 
         ContentStack<?, ?> sBare = bare.toStack(1L);
         ContentStack<?, ?> sFilledA = filledA.toStack(1L);
@@ -149,7 +151,7 @@ class ProjectionConservedSelfLoopAndBridgeTest {
         var encoded = PlanningCodecs.resourceKeyCodec.encodeStart(JsonOps.INSTANCE, filledA).getOrThrow();
         var decoded = PlanningCodecs.resourceKeyCodec.parse(JsonOps.INSTANCE, encoded).getOrThrow();
         assertEquals(filledA, decoded);
-        assertTrue(decoded.hasComponents());
+        assertTrue(decoded.hasExtraComponents());
         assertEquals(darkTankId, decoded.location());
     }
 
@@ -228,7 +230,7 @@ class ProjectionConservedSelfLoopAndBridgeTest {
 
         // 2. JEI draining component-bearing tank (1 dark_tank[water] -> 1 dark_tank[water] + 1000 water) must NOT fold into 0-input!
         SyntheticSystem jeiDrain = new SyntheticSystem(jeiDrainingSystemId);
-        ComponentStackKey filledTank = OfflineContentTypes.itemWithComponents(darkTankId, "{\"fluid\":\"minecraft:water\"}");
+        StackKey filledTank = OfflineContentTypes.itemWithComponents(darkTankId, "{\"fluid\":\"minecraft:water\"}");
         SyntheticRecipe drainRec = new SyntheticRecipe(
             ResourceLocation.fromNamespaceAndPath("create", "draining/dark_tank"),
             List.of(OfflineContentTypes.inputStack(filledTank, 1L)),

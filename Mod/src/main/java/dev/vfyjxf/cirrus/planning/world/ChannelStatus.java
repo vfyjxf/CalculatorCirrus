@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.world;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.planning.world.ReusableChannel.ChannelKey;
 
 import java.util.Objects;
@@ -48,14 +48,14 @@ public sealed interface ChannelStatus
         int bootstrapTier,
         Set<ChannelKey> prerequisiteChannels,
         double estimatedSetupCost,
-        ComponentStackKey cheapestItem,
+        StackKey cheapestItem,
         boolean worldConstructible
     ) implements ChannelStatus {
         public Provisionable(
             int bootstrapTier,
             Set<ChannelKey> prerequisiteChannels,
             double estimatedSetupCost,
-            ComponentStackKey cheapestItem
+            StackKey cheapestItem
         ) {
             this(bootstrapTier, prerequisiteChannels, estimatedSetupCost, cheapestItem, false);
         }

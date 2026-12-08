@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.graph.purify;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.RawIngredientSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawOutputSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawRecipeCatalogSnapshot;
@@ -38,7 +38,7 @@ import java.util.Set;
  *
  * <p>Preserves 100% of upstream materialized {@code ComplexContent} / {@code DataComponentContent}
  * candidate sets, first-class non-consumed catalysts, exact output probabilities ({@code chance}),
- * processing duration / energy metadata, and strongly-typed {@link ComponentStackKey} /
+ * processing duration / energy metadata, and strongly-typed {@link StackKey} /
  * {@link MachineEntry} / {@link TagKey} identities with zero player-state dependency.
  */
 public final class RawRecipeGraph {
@@ -205,17 +205,17 @@ public final class RawRecipeGraph {
     }
 
     private final long catalogVersion;
-    private final List<ComponentStackKey> resources;
-    private final Object2IntOpenHashMap<ComponentStackKey> resourceToId;
+    private final List<StackKey> resources;
+    private final Object2IntOpenHashMap<StackKey> resourceToId;
     private final List<RawRecipe> recipes;
-    private final Set<ComponentStackKey> unresolvedOutputs;
+    private final Set<StackKey> unresolvedOutputs;
 
     private RawRecipeGraph(
         long catalogVersion,
-        List<ComponentStackKey> resources,
-        Object2IntOpenHashMap<ComponentStackKey> resourceToId,
+        List<StackKey> resources,
+        Object2IntOpenHashMap<StackKey> resourceToId,
         List<RawRecipe> recipes,
-        Set<ComponentStackKey> unresolvedOutputs
+        Set<StackKey> unresolvedOutputs
     ) {
         this.catalogVersion = catalogVersion;
         this.resources = Collections.unmodifiableList(resources);
@@ -232,15 +232,15 @@ public final class RawRecipeGraph {
         return resources.size();
     }
 
-    public List<ComponentStackKey> resources() {
+    public List<StackKey> resources() {
         return resources;
     }
 
-    public ComponentStackKey resourceOf(int resourceId) {
+    public StackKey resourceOf(int resourceId) {
         return resources.get(resourceId);
     }
 
-    public int resourceIdOf(ComponentStackKey key) {
+    public int resourceIdOf(StackKey key) {
         return resourceToId.getOrDefault(key, -1);
     }
 
@@ -252,7 +252,7 @@ public final class RawRecipeGraph {
         return recipes.get(recipeId);
     }
 
-    public Set<ComponentStackKey> unresolvedOutputs() {
+    public Set<StackKey> unresolvedOutputs() {
         return unresolvedOutputs;
     }
 
@@ -422,7 +422,7 @@ public final class RawRecipeGraph {
 
     public static long computeStructuralHash(
         Namespace systemId,
-        List<ComponentStackKey> dictionary,
+        List<StackKey> dictionary,
         List<ConsumedInputSlot> consumedInputs,
         List<ChannelSlot> channelSlots,
         List<OutputSlot> outputs
@@ -465,21 +465,21 @@ public final class RawRecipeGraph {
 
     public static final class Builder {
         private final long catalogVersion;
-        private final List<ComponentStackKey> resources = new ArrayList<>(1024);
-        private final Object2IntOpenHashMap<ComponentStackKey> resourceToId = new Object2IntOpenHashMap<>(1024);
+        private final List<StackKey> resources = new ArrayList<>(1024);
+        private final Object2IntOpenHashMap<StackKey> resourceToId = new Object2IntOpenHashMap<>(1024);
         private final List<RawRecipe> recipes = new ArrayList<>(2048);
-        private final Set<ComponentStackKey> unresolvedOutputs = new LinkedHashSet<>();
+        private final Set<StackKey> unresolvedOutputs = new LinkedHashSet<>();
 
         private Builder(long catalogVersion) {
             this.catalogVersion = catalogVersion;
             this.resourceToId.defaultReturnValue(-1);
         }
 
-        public ComponentStackKey resourceOf(int id) {
+        public StackKey resourceOf(int id) {
             return resources.get(id);
         }
 
-        public int internResource(ComponentStackKey key) {
+        public int internResource(StackKey key) {
             Objects.requireNonNull(key, "key");
             int existing = resourceToId.getInt(key);
             if (existing >= 0) {
@@ -491,7 +491,7 @@ public final class RawRecipeGraph {
             return id;
         }
 
-        public int[] internCandidates(List<ComponentStackKey> candidates) {
+        public int[] internCandidates(List<StackKey> candidates) {
             int n = candidates.size();
             if (n == 0) {
                 return new int[0];
@@ -513,7 +513,7 @@ public final class RawRecipeGraph {
             return unique == n ? raw : Arrays.copyOf(raw, unique);
         }
 
-        public Builder addUnresolvedOutputs(Set<ComponentStackKey> unresolved) {
+        public Builder addUnresolvedOutputs(Set<StackKey> unresolved) {
             unresolvedOutputs.addAll(unresolved);
             return this;
         }
@@ -573,24 +573,24 @@ public final class RawRecipeGraph {
     }
 
     /**
-     * Convenience helper for building a recipe using strongly-typed {@link ComponentStackKey}s.
+     * Convenience helper for building a recipe using strongly-typed {@link StackKey}s.
      */
-    public static ConsumedInputSlot singleInput(Builder builder, ComponentStackKey resource, long amount) {
+    public static ConsumedInputSlot singleInput(Builder builder, StackKey resource, long amount) {
         int id = builder.internResource(resource);
-        SlotMatchMode mode = resource.hasComponents() ? SlotMatchMode.identityAndComponent : SlotMatchMode.identity;
+        SlotMatchMode mode = resource.hasExtraComponents() ? SlotMatchMode.identityAndComponent : SlotMatchMode.identity;
         return new ConsumedInputSlot(Optional.empty(), new int[]{id}, amount, mode, Optional.empty());
     }
 
     public static ConsumedInputSlot poolInput(
         Builder builder,
         Optional<TagKey<?>> tag,
-        List<ComponentStackKey> candidates,
+        List<StackKey> candidates,
         long amount
     ) {
         int[] ids = builder.internCandidates(candidates);
         SlotMatchMode mode = SlotMatchMode.identity;
-        for (ComponentStackKey c : candidates) {
-            if (c.hasComponents()) {
+        for (StackKey c : candidates) {
+            if (c.hasExtraComponents()) {
                 mode = SlotMatchMode.identityAndComponent;
                 break;
             }
@@ -598,8 +598,8 @@ public final class RawRecipeGraph {
         return new ConsumedInputSlot(tag, ids, amount, mode, Optional.empty());
     }
 
-    public static ChannelSlot catalystInput(Builder builder, ComponentStackKey resource, long requiredCount) {
-        SlotMatchMode mode = resource.hasComponents() ? SlotMatchMode.identityAndComponent : SlotMatchMode.identity;
+    public static ChannelSlot catalystInput(Builder builder, StackKey resource, long requiredCount) {
+        SlotMatchMode mode = resource.hasExtraComponents() ? SlotMatchMode.identityAndComponent : SlotMatchMode.identity;
         return new ChannelSlot(
             ChannelSlotKind.catalyst,
             Optional.empty(),
@@ -612,11 +612,11 @@ public final class RawRecipeGraph {
         );
     }
 
-    public static OutputSlot output(Builder builder, ComponentStackKey resource, long amount) {
+    public static OutputSlot output(Builder builder, StackKey resource, long amount) {
         return new OutputSlot(builder.internResource(resource), amount, 1.0f);
     }
 
-    public static OutputSlot output(Builder builder, ComponentStackKey resource, long amount, float chance) {
+    public static OutputSlot output(Builder builder, StackKey resource, long amount, float chance) {
         return new OutputSlot(builder.internResource(resource), amount, chance);
     }
 }

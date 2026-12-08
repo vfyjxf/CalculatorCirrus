@@ -5,8 +5,8 @@ import dev.vfyjxf.cirrus.api.content.ContentApi;
 import dev.vfyjxf.cirrus.api.content.MatchStrategy;
 import dev.vfyjxf.cirrus.api.content.type.ContentType;
 import dev.vfyjxf.cirrus.api.content.type.StackType;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
@@ -1152,7 +1152,7 @@ public final class BuiltinProjectionEffects {
                     }
                 }
             } else {
-                ResourceLocation loc = stackContent.content().componentKey().location();
+                ResourceLocation loc = stackContent.content().key().location();
                 if (loc != null) {
                     ProjectionRuleOverride itemRule = overrides.findItem(loc);
                     if (itemRule != null) {
@@ -1178,9 +1178,9 @@ public final class BuiltinProjectionEffects {
             return;
         }
 
-        // Index deterministic StackContent outputs by exact ComponentStackKey (identity + components).
-        Map<ComponentStackKey, Long> outTotals = new LinkedHashMap<>();
-        Map<ComponentStackKey, List<ProjectionSlot<OutputContent>>> outSlotsByKey = new LinkedHashMap<>();
+        // Index deterministic StackContent outputs by exact StackKey (identity + components).
+        Map<StackKey, Long> outTotals = new LinkedHashMap<>();
+        Map<StackKey, List<ProjectionSlot<OutputContent>>> outSlotsByKey = new LinkedHashMap<>();
         for (ProjectionSlot<OutputContent> outSlot : outputs) {
             OutputContent outContent = outSlot.content();
             if (outContent.isEmpty() || !outSlot.constantly() || outSlot.amount() <= 0L) {
@@ -1194,7 +1194,7 @@ public final class BuiltinProjectionEffects {
             if (!(outContent instanceof StackContent<?, ?> outStack) || outStack.content().isEmpty()) {
                 continue;
             }
-            ComponentStackKey outKey = ComponentStackKey.ofNormalized(outStack.content());
+            StackKey outKey = StackKey.of(outStack.content());
             outTotals.merge(outKey, outSlot.amount(), BuiltinProjectionEffects::safeAdd);
             outSlotsByKey.computeIfAbsent(outKey, k -> new ArrayList<>(1)).add(outSlot);
         }
@@ -1207,8 +1207,8 @@ public final class BuiltinProjectionEffects {
         ResourceLocation recipeId = safeRecipeId(tx.recipe());
 
         int totalConsumedMaterialInputs = 0;
-        Map<ComponentStackKey, Long> inTotals = new LinkedHashMap<>();
-        Map<ComponentStackKey, List<ProjectionSlot<InputContent>>> inSlotsByKey = new LinkedHashMap<>();
+        Map<StackKey, Long> inTotals = new LinkedHashMap<>();
+        Map<StackKey, List<ProjectionSlot<InputContent>>> inSlotsByKey = new LinkedHashMap<>();
         for (ProjectionSlot<InputContent> inSlot : inputs) {
             InputContent inContent = inSlot.content();
             if (inContent.isEmpty() || inContent instanceof ValueContent<?> || inContent.notConsumed()) {
@@ -1232,7 +1232,7 @@ public final class BuiltinProjectionEffects {
             if (explicitRule != null && explicitRule.action() != ProjectionRuleOverride.Action.catalyst) {
                 continue;
             }
-            ComponentStackKey inKey = extractConservedInputKey(inContent);
+            StackKey inKey = extractConservedInputKey(inContent);
             if (inKey == null || !outTotals.containsKey(inKey)) {
                 continue;
             }
@@ -1244,11 +1244,11 @@ public final class BuiltinProjectionEffects {
             return;
         }
 
-        List<ComponentStackKey> matchedKeys = new ArrayList<>();
+        List<StackKey> matchedKeys = new ArrayList<>();
         int matchedInputSlots = 0;
         int matchedOutputSlots = 0;
-        for (Map.Entry<ComponentStackKey, Long> e : inTotals.entrySet()) {
-            ComponentStackKey key = e.getKey();
+        for (Map.Entry<StackKey, Long> e : inTotals.entrySet()) {
+            StackKey key = e.getKey();
             Long outAmt = outTotals.get(key);
             List<ProjectionSlot<InputContent>> inList = inSlotsByKey.get(key);
             List<ProjectionSlot<OutputContent>> outList = outSlotsByKey.get(key);
@@ -1280,14 +1280,14 @@ public final class BuiltinProjectionEffects {
             if (matchedKeys.size() < 2) {
                 return;
             }
-            for (ComponentStackKey key : matchedKeys) {
-                if (key.hasComponents()) {
+            for (StackKey key : matchedKeys) {
+                if (key.hasExtraComponents()) {
                     return;
                 }
             }
         }
 
-        for (ComponentStackKey key : matchedKeys) {
+        for (StackKey key : matchedKeys) {
             List<ProjectionSlot<InputContent>> inList = inSlotsByKey.get(key);
             if (inList != null) {
                 for (ProjectionSlot<InputContent> inSlot : inList) {
@@ -1305,7 +1305,7 @@ public final class BuiltinProjectionEffects {
         }
     }
 
-    private static @Nullable ComponentStackKey extractConservedInputKey(InputContent content) {
+    private static @Nullable StackKey extractConservedInputKey(InputContent content) {
         if (content instanceof StackContent<?, ?> inStack) {
             ContentStack<?, ?> stack = inStack.content();
             if (stack.isEmpty()) {
@@ -1323,7 +1323,7 @@ public final class BuiltinProjectionEffects {
                     return null;
                 }
             }
-            return ComponentStackKey.ofNormalized(stack);
+            return StackKey.of(stack);
         }
         if (content instanceof TagStackContent<?> tagContent) {
             return extractSingletonTagKey(tagContent);
@@ -1332,7 +1332,7 @@ public final class BuiltinProjectionEffects {
     }
 
     @SuppressWarnings("unchecked")
-    private static <T, S> @Nullable ComponentStackKey extractSingletonTagKey(TagStackContent<T> tagContent) {
+    private static <T, S> @Nullable StackKey extractSingletonTagKey(TagStackContent<T> tagContent) {
         var values = tagContent.values();
         if (values.size() != 1) {
             return null;
@@ -1349,10 +1349,10 @@ public final class BuiltinProjectionEffects {
             if (raw.getMaxDamage() > 0 && !raw.has(DataComponents.UNBREAKABLE)) {
                 return null;
             }
-            return ComponentStackKey.ofItem(item);
+            return StackKey.ofItem(item);
         }
         if (only instanceof Fluid fluid) {
-            return ComponentStackKey.ofFluid(fluid);
+            return StackKey.ofFluid(fluid);
         }
         try {
             ContentApi api = ContentApi.instance();
@@ -1360,7 +1360,7 @@ public final class BuiltinProjectionEffects {
             if (api.hasStackType(ct)) {
                 StackType<T, S> st = (StackType<T, S>) api.getStackType(ct);
                 ContentStack<T, S> cs = ContentStack.fromContent(st, only, st.quantity());
-                return cs.isEmpty() ? null : ComponentStackKey.ofNormalized(cs);
+                return cs.isEmpty() ? null : StackKey.of(cs);
             }
         } catch (RuntimeException | LinkageError ignored) {}
         return null;

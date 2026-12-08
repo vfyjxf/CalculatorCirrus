@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.production.runtime;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot;
 import dev.vfyjxf.cirrus.production.universe.WorldTruthSnapshot.WorldSourceKind;
 import net.minecraft.core.Holder;
@@ -263,10 +263,10 @@ public final class RuntimeLootTruthExtractor {
                 if (fluidLoc == null) {
                     continue;
                 }
-                ComponentStackKey fluidKey = ComponentStackKey.ofFluid(fluid);
+                StackKey fluidKey = StackKey.ofFluid(fluid);
                 Item bucket = fluid.getBucket();
                 if (bucket != Items.AIR) {
-                    ComponentStackKey.fromItemStack(new ItemStack(bucket))
+                    StackKey.fromItemStack(new ItemStack(bucket))
                             .ifPresent(bucketKey -> builder.containerFluidLink(bucketKey, fluidKey));
                 }
                 if (includeNaturalFluids
@@ -303,6 +303,15 @@ public final class RuntimeLootTruthExtractor {
         } catch (RuntimeException | LinkageError ignored) {
             // Safe fallback if a modded FeatureConfiguration throws during inspection.
         }
+    }
+
+    /**
+     * Extracts world-gen blocks from a single {@link ConfiguredFeature} into {@code worldGenBlocks}.
+     * Package-visible helper shared with {@link MonteCarloWorldTruthSimulator}.
+     */
+    static void collectConfiguredFeatureBlocks(ConfiguredFeature<?, ?> feature, Set<Block> worldGenBlocks) {
+        WorldTruthSnapshot.Builder noop = WorldTruthSnapshot.builder();
+        extractSingleFeatureConfig(feature.config(), worldGenBlocks, noop);
     }
 
     private static void extractSingleFeatureConfig(
@@ -351,7 +360,7 @@ public final class RuntimeLootTruthExtractor {
                 Fluid f = spring.state.getType();
                 if (f != Fluids.EMPTY) {
                     builder.worldSource(
-                        ComponentStackKey.ofFluid(f),
+                        StackKey.ofFluid(f),
                         WorldSourceKind.naturalFluid,
                         0.5,
                         false
@@ -440,7 +449,7 @@ public final class RuntimeLootTruthExtractor {
                     Fluid f = defFluid.getFluidState().getType();
                     if (f != Fluids.EMPTY) {
                         builder.worldSource(
-                            ComponentStackKey.ofFluid(f),
+                            StackKey.ofFluid(f),
                             WorldSourceKind.naturalFluid,
                             0.4,
                             false
@@ -572,7 +581,7 @@ public final class RuntimeLootTruthExtractor {
             return;
         }
         try {
-            ComponentStackKey.fromItemStack(new ItemStack(item))
+            StackKey.fromItemStack(new ItemStack(item))
                     .ifPresent(key -> builder.worldSource(key, kind, difficulty, false));
         } catch (RuntimeException | LinkageError ignored) {
             // Skip items whose stack construction fails outside a live world.

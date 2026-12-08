@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.plan.AcquireStep;
 import dev.vfyjxf.cirrus.api.planning.plan.PlanStep;
@@ -119,10 +119,10 @@ class DagLocatorAndRichTooltipTest {
 
     @Test
     void resourceConduitPaletteDistinguishesKeyMaterialsInBothThemes() {
-        ComponentStackKey coal = OfflineContentTypes.item("minecraft:coal");
-        ComponentStackKey iron = OfflineContentTypes.item("minecraft:iron_ore");
-        ComponentStackKey redstone = OfflineContentTypes.item("minecraft:redstone");
-        ComponentStackKey planks = OfflineContentTypes.item("minecraft:oak_planks");
+        StackKey coal = OfflineContentTypes.item("minecraft:coal");
+        StackKey iron = OfflineContentTypes.item("minecraft:iron_ore");
+        StackKey redstone = OfflineContentTypes.item("minecraft:redstone");
+        StackKey planks = OfflineContentTypes.item("minecraft:oak_planks");
         for (CirrusPalette palette : List.of(CirrusPalette.obsidianBlueprint, CirrusPalette.atelierStone)) {
             int cCoal = DagEdgeRenderer.resourceConduitColor(coal, palette);
             int cIron = DagEdgeRenderer.resourceConduitColor(iron, palette);

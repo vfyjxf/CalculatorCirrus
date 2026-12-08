@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.chrome;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionOracle;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
@@ -73,10 +73,10 @@ import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.sizeFull;
  */
 final class ChromeTestContext implements WorkbenchShellContext {
 
-    static final ComponentStackKey ironIngot = OfflineContentTypes.item("minecraft:iron_ingot");
-    static final ComponentStackKey coal = OfflineContentTypes.item("minecraft:coal");
-    static final ComponentStackKey ironOre = OfflineContentTypes.item("minecraft:iron_ore");
-    static final ComponentStackKey goldIngot = OfflineContentTypes.item("minecraft:gold_ingot");
+    static final StackKey ironIngot = OfflineContentTypes.item("minecraft:iron_ingot");
+    static final StackKey coal = OfflineContentTypes.item("minecraft:coal");
+    static final StackKey ironOre = OfflineContentTypes.item("minecraft:iron_ore");
+    static final StackKey goldIngot = OfflineContentTypes.item("minecraft:gold_ingot");
 
     record TargetCall(List<TargetDemand> targets, @Nullable RecipeEntry<?> primaryRecipe) {}
 
@@ -133,7 +133,7 @@ final class ChromeTestContext implements WorkbenchShellContext {
 
     //region fixtures
 
-    static TargetDemand demand(ComponentStackKey resource, long amount) {
+    static TargetDemand demand(StackKey resource, long amount) {
         return new TargetDemand(resource, amount);
     }
 
@@ -584,10 +584,10 @@ final class ChromeTestContext implements WorkbenchShellContext {
 
     static final class FakeGraph implements CompiledRecipeGraph {
 
-        private final Set<ComponentStackKey> producible = new TreeSet<>();
+        private final Set<StackKey> producible = new TreeSet<>();
         private final List<CompiledRecipe> recipes = new ArrayList<>();
 
-        FakeGraph add(ComponentStackKey... resources) {
+        FakeGraph add(StackKey... resources) {
             producible.addAll(List.of(resources));
             return this;
         }
@@ -611,7 +611,7 @@ final class ChromeTestContext implements WorkbenchShellContext {
         }
 
         @Override
-        public List<CompiledRecipe> producersOf(ComponentStackKey output) {
+        public List<CompiledRecipe> producersOf(StackKey output) {
             List<CompiledRecipe> out = new ArrayList<>();
             for (CompiledRecipe recipe : recipes) {
                 for (OutputSlot slot : recipe.outputs()) {
@@ -625,12 +625,12 @@ final class ChromeTestContext implements WorkbenchShellContext {
         }
 
         @Override
-        public List<CompiledRecipe> consumersOf(ComponentStackKey input) {
+        public List<CompiledRecipe> consumersOf(StackKey input) {
             return List.of();
         }
 
         @Override
-        public List<CompiledCycleMacro> cycleMacrosProducing(ComponentStackKey output) {
+        public List<CompiledCycleMacro> cycleMacrosProducing(StackKey output) {
             return List.of();
         }
 
@@ -645,7 +645,7 @@ final class ChromeTestContext implements WorkbenchShellContext {
         }
 
         @Override
-        public Set<ComponentStackKey> allProducibleResources() {
+        public Set<StackKey> allProducibleResources() {
             return Set.copyOf(producible);
         }
 
@@ -653,7 +653,7 @@ final class ChromeTestContext implements WorkbenchShellContext {
         public SccTopology sccTopology() {
             return new SccTopology() {
                 @Override
-                public int sccIdOf(ComponentStackKey resource) {
+                public int sccIdOf(StackKey resource) {
                     return 0;
                 }
 
@@ -663,12 +663,12 @@ final class ChromeTestContext implements WorkbenchShellContext {
                 }
 
                 @Override
-                public boolean isInNonTrivialScc(ComponentStackKey resource) {
+                public boolean isInNonTrivialScc(StackKey resource) {
                     return false;
                 }
 
                 @Override
-                public Set<ComponentStackKey> membersOfScc(int sccId) {
+                public Set<StackKey> membersOfScc(int sccId) {
                     return Set.of();
                 }
 

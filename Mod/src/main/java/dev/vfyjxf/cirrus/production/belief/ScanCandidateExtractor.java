@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.production.belief;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.production.algebra.AnalyzedProductionModel;
 import dev.vfyjxf.cirrus.production.algebra.QuotientGraph;
@@ -64,16 +64,16 @@ public final class ScanCandidateExtractor {
         Int2IntOpenHashMap facilityRecipeCounts = collectFacilityRecipeCounts(graph, universe);
 
         // 2. Aggregate observations by resource key, keeping nearby-block facility counts separate from stock.
-        Map<ComponentStackKey, Long> stockTotals = new LinkedHashMap<>();
-        Map<ComponentStackKey, ScanSourceKind> stockPrimarySource = new LinkedHashMap<>();
-        Map<ComponentStackKey, String> stockSourceLabel = new LinkedHashMap<>();
+        Map<StackKey, Long> stockTotals = new LinkedHashMap<>();
+        Map<StackKey, ScanSourceKind> stockPrimarySource = new LinkedHashMap<>();
+        Map<StackKey, String> stockSourceLabel = new LinkedHashMap<>();
 
-        Map<ComponentStackKey, Long> nearbyFacilityTotals = new LinkedHashMap<>();
-        Map<ComponentStackKey, String> nearbySourceLabel = new LinkedHashMap<>();
+        Map<StackKey, Long> nearbyFacilityTotals = new LinkedHashMap<>();
+        Map<StackKey, String> nearbySourceLabel = new LinkedHashMap<>();
 
-        Map<ComponentStackKey, Long> carriedFacilityTotals = new LinkedHashMap<>();
-        Map<ComponentStackKey, ScanSourceKind> carriedFacilitySource = new LinkedHashMap<>();
-        Map<ComponentStackKey, String> carriedFacilityLabel = new LinkedHashMap<>();
+        Map<StackKey, Long> carriedFacilityTotals = new LinkedHashMap<>();
+        Map<StackKey, ScanSourceKind> carriedFacilitySource = new LinkedHashMap<>();
+        Map<StackKey, String> carriedFacilityLabel = new LinkedHashMap<>();
 
         IntOpenHashSet observedClasses = new IntOpenHashSet(observations.size() + 8);
         int validObservations = 0;
@@ -83,7 +83,7 @@ public final class ScanCandidateExtractor {
                 continue;
             }
             validObservations++;
-            ComponentStackKey key = obs.resource();
+            StackKey key = obs.resource();
             int resId = universe.resourceIdOf(key);
             int cid = resId >= 0 ? graph.classIdOfResource(resId) : -1;
             if (cid >= 0) {
@@ -116,9 +116,9 @@ public final class ScanCandidateExtractor {
         int skippedAlreadyConfirmed = 0;
 
         // 3. Emit facility candidates (placed nearby blocks first, then carried/stored machines).
-        Set<ComponentStackKey> seenFacilityKeys = new LinkedHashSet<>();
-        for (Map.Entry<ComponentStackKey, Long> e : nearbyFacilityTotals.entrySet()) {
-            ComponentStackKey key = e.getKey();
+        Set<StackKey> seenFacilityKeys = new LinkedHashSet<>();
+        for (Map.Entry<StackKey, Long> e : nearbyFacilityTotals.entrySet()) {
+            StackKey key = e.getKey();
             int resId = universe.resourceIdOf(key);
             if (resId < 0) {
                 continue;
@@ -151,8 +151,8 @@ public final class ScanCandidateExtractor {
             );
         }
 
-        for (Map.Entry<ComponentStackKey, Long> e : carriedFacilityTotals.entrySet()) {
-            ComponentStackKey key = e.getKey();
+        for (Map.Entry<StackKey, Long> e : carriedFacilityTotals.entrySet()) {
+            StackKey key = e.getKey();
             if (seenFacilityKeys.contains(key)) {
                 continue;
             }
@@ -189,8 +189,8 @@ public final class ScanCandidateExtractor {
         }
 
         // 4. Emit owned stock candidates for inventory/storage items known to the universe.
-        for (Map.Entry<ComponentStackKey, Long> e : stockTotals.entrySet()) {
-            ComponentStackKey key = e.getKey();
+        for (Map.Entry<StackKey, Long> e : stockTotals.entrySet()) {
+            StackKey key = e.getKey();
             if (universe.resourceIdOf(key) < 0) {
                 continue;
             }
@@ -271,7 +271,7 @@ public final class ScanCandidateExtractor {
             }
             switch (candidate.suggestedKind()) {
                 case ownedFacility -> {
-                    ComponentStackKey key = Objects.requireNonNull(candidate.resource());
+                    StackKey key = Objects.requireNonNull(candidate.resource());
                     store.confirmOwnedFacility(
                         key,
                         clampToInt(candidate.quantity()),
@@ -281,7 +281,7 @@ public final class ScanCandidateExtractor {
                     applied++;
                 }
                 case ownedStock -> {
-                    ComponentStackKey key = Objects.requireNonNull(candidate.resource());
+                    StackKey key = Objects.requireNonNull(candidate.resource());
                     store.setOwnedStock(
                         key,
                         candidate.quantity(),
@@ -291,7 +291,7 @@ public final class ScanCandidateExtractor {
                     applied++;
                 }
                 case confirmedWorldSource -> {
-                    ComponentStackKey key = Objects.requireNonNull(candidate.resource());
+                    StackKey key = Objects.requireNonNull(candidate.resource());
                     store.confirmWorldSource(key, BeliefProvenance.scannedCandidate, candidate.reason());
                     applied++;
                 }
@@ -316,7 +316,7 @@ public final class ScanCandidateExtractor {
             IntOpenHashSet countedForRecipe = new IntOpenHashSet(4);
             for (QuotientBranch br : qr.branches()) {
                 for (MachineEntry machine : br.compatibleMachines()) {
-                    Optional<ComponentStackKey> optKey = machine.contentKey();
+                    Optional<StackKey> optKey = machine.contentKey();
                     if (optKey.isEmpty()) {
                         continue;
                     }
@@ -378,7 +378,7 @@ public final class ScanCandidateExtractor {
             for (String whId : matchingWhIds) {
                 for (QuotientBranch br : qr.branches()) {
                     for (MachineEntry machine : br.compatibleMachines()) {
-                        Optional<ComponentStackKey> optKey = machine.contentKey();
+                        Optional<StackKey> optKey = machine.contentKey();
                         if (optKey.isEmpty()) {
                             continue;
                         }
@@ -456,7 +456,7 @@ public final class ScanCandidateExtractor {
             QuotientPoolHub hub = graph.poolHubOf(in.hubId());
             for (int mc : hub.memberClassIdsUnsafe()) {
                 int canonicalRes = graph.classOf(mc).canonicalResourceId();
-                ComponentStackKey key = universe.resourceOf(canonicalRes);
+                StackKey key = universe.resourceOf(canonicalRes);
                 if (key.location() == null) {
                     continue;
                 }

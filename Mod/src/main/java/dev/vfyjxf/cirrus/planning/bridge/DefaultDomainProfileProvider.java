@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.bridge;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.BaseBoundarySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.BaseContract;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningContext;
@@ -79,207 +79,207 @@ public final class DefaultDomainProfileProvider implements BaseBoundaryProvider 
 
     private static WorldKnowledgeSnapshot buildDefaultWorldKnowledge() {
         return WorldKnowledgeSnapshot.builder()
-                .naturalFluid(ComponentStackKey.ofFluid(Fluids.WATER))
-                .naturalFluid(ComponentStackKey.ofFluid(Fluids.LAVA))
-                .containerFluidEquivalent(ComponentStackKey.ofItem(Items.WATER_BUCKET), ComponentStackKey.ofFluid(Fluids.WATER))
-                .containerFluidEquivalent(ComponentStackKey.ofItem(Items.LAVA_BUCKET), ComponentStackKey.ofFluid(Fluids.LAVA))
+                .naturalFluid(StackKey.ofFluid(Fluids.WATER))
+                .naturalFluid(StackKey.ofFluid(Fluids.LAVA))
+                .containerFluidEquivalent(StackKey.ofItem(Items.WATER_BUCKET), StackKey.ofFluid(Fluids.WATER))
+                .containerFluidEquivalent(StackKey.ofItem(Items.LAVA_BUCKET), StackKey.ofFluid(Fluids.LAVA))
                 // Vanilla structure / archaeology loot templates (self-cloning once found)
-                .worldLoot(ComponentStackKey.ofItem(Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.SENTRY_ARMOR_TRIM_SMITHING_TEMPLATE), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.DUNE_ARMOR_TRIM_SMITHING_TEMPLATE), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.COAST_ARMOR_TRIM_SMITHING_TEMPLATE), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.WILD_ARMOR_TRIM_SMITHING_TEMPLATE), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.WARD_ARMOR_TRIM_SMITHING_TEMPLATE), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.EYE_ARMOR_TRIM_SMITHING_TEMPLATE), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.VEX_ARMOR_TRIM_SMITHING_TEMPLATE), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.TIDE_ARMOR_TRIM_SMITHING_TEMPLATE), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.SNOUT_ARMOR_TRIM_SMITHING_TEMPLATE), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.RIB_ARMOR_TRIM_SMITHING_TEMPLATE), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.SPIRE_ARMOR_TRIM_SMITHING_TEMPLATE), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.WAYFINDER_ARMOR_TRIM_SMITHING_TEMPLATE), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.SHAPER_ARMOR_TRIM_SMITHING_TEMPLATE), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.SILENCE_ARMOR_TRIM_SMITHING_TEMPLATE), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.RAISER_ARMOR_TRIM_SMITHING_TEMPLATE), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.HOST_ARMOR_TRIM_SMITHING_TEMPLATE), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.FLOW_ARMOR_TRIM_SMITHING_TEMPLATE), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.BOLT_ARMOR_TRIM_SMITHING_TEMPLATE), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.HEART_OF_THE_SEA), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.HEAVY_CORE), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.ECHO_SHARD), false)
-                .worldLoot(ComponentStackKey.ofItem(Items.ELYTRA), false)
+                .worldLoot(StackKey.ofItem(Items.NETHERITE_UPGRADE_SMITHING_TEMPLATE), false)
+                .worldLoot(StackKey.ofItem(Items.SENTRY_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(StackKey.ofItem(Items.DUNE_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(StackKey.ofItem(Items.COAST_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(StackKey.ofItem(Items.WILD_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(StackKey.ofItem(Items.WARD_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(StackKey.ofItem(Items.EYE_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(StackKey.ofItem(Items.VEX_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(StackKey.ofItem(Items.TIDE_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(StackKey.ofItem(Items.SNOUT_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(StackKey.ofItem(Items.RIB_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(StackKey.ofItem(Items.SPIRE_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(StackKey.ofItem(Items.WAYFINDER_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(StackKey.ofItem(Items.SHAPER_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(StackKey.ofItem(Items.SILENCE_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(StackKey.ofItem(Items.RAISER_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(StackKey.ofItem(Items.HOST_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(StackKey.ofItem(Items.FLOW_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(StackKey.ofItem(Items.BOLT_ARMOR_TRIM_SMITHING_TEMPLATE), false)
+                .worldLoot(StackKey.ofItem(Items.HEART_OF_THE_SEA), false)
+                .worldLoot(StackKey.ofItem(Items.HEAVY_CORE), false)
+                .worldLoot(StackKey.ofItem(Items.ECHO_SHARD), false)
+                .worldLoot(StackKey.ofItem(Items.ELYTRA), false)
                 // Vanilla combat / mob-farm / boss drops
-                .mobDrop(ComponentStackKey.ofItem(Items.ZOMBIE_HEAD))
-                .mobDrop(ComponentStackKey.ofItem(Items.SKELETON_SKULL))
-                .mobDrop(ComponentStackKey.ofItem(Items.WITHER_SKELETON_SKULL))
-                .mobDrop(ComponentStackKey.ofItem(Items.CREEPER_HEAD))
-                .mobDrop(ComponentStackKey.ofItem(Items.PIGLIN_HEAD))
-                .mobDrop(ComponentStackKey.ofItem(Items.DRAGON_HEAD))
-                .mobDrop(ComponentStackKey.ofItem(Items.DRAGON_BREATH))
-                .mobDrop(ComponentStackKey.ofItem(Items.NETHER_STAR))
-                .mobDrop(ComponentStackKey.ofItem(Items.TOTEM_OF_UNDYING))
-                .mobDrop(ComponentStackKey.ofItem(Items.SHULKER_SHELL))
-                .mobDrop(ComponentStackKey.ofItem(Items.BLAZE_ROD))
-                .mobDrop(ComponentStackKey.ofItem(Items.BREEZE_ROD))
-                .mobDrop(ComponentStackKey.ofItem(Items.ENDER_PEARL))
-                .mobDrop(ComponentStackKey.ofItem(Items.GHAST_TEAR))
-                .mobDrop(ComponentStackKey.ofItem(Items.PHANTOM_MEMBRANE))
-                .mobDrop(ComponentStackKey.ofItem(Items.NAUTILUS_SHELL))
+                .mobDrop(StackKey.ofItem(Items.ZOMBIE_HEAD))
+                .mobDrop(StackKey.ofItem(Items.SKELETON_SKULL))
+                .mobDrop(StackKey.ofItem(Items.WITHER_SKELETON_SKULL))
+                .mobDrop(StackKey.ofItem(Items.CREEPER_HEAD))
+                .mobDrop(StackKey.ofItem(Items.PIGLIN_HEAD))
+                .mobDrop(StackKey.ofItem(Items.DRAGON_HEAD))
+                .mobDrop(StackKey.ofItem(Items.DRAGON_BREATH))
+                .mobDrop(StackKey.ofItem(Items.NETHER_STAR))
+                .mobDrop(StackKey.ofItem(Items.TOTEM_OF_UNDYING))
+                .mobDrop(StackKey.ofItem(Items.SHULKER_SHELL))
+                .mobDrop(StackKey.ofItem(Items.BLAZE_ROD))
+                .mobDrop(StackKey.ofItem(Items.BREEZE_ROD))
+                .mobDrop(StackKey.ofItem(Items.ENDER_PEARL))
+                .mobDrop(StackKey.ofItem(Items.GHAST_TEAR))
+                .mobDrop(StackKey.ofItem(Items.PHANTOM_MEMBRANE))
+                .mobDrop(StackKey.ofItem(Items.NAUTILUS_SHELL))
                 .build();
     }
 
     private static BaseBoundarySnapshot buildDefaultSnapshot() {
-        Set<ComponentStackKey> protectedRare = Set.of(
-            ComponentStackKey.ofItem(Items.DIAMOND),
-            ComponentStackKey.ofItem(Items.EMERALD),
-            ComponentStackKey.ofItem(Items.ANCIENT_DEBRIS),
-            ComponentStackKey.ofItem(Items.NETHERITE_SCRAP),
-            ComponentStackKey.ofItem(Items.NETHERITE_INGOT),
-            ComponentStackKey.ofItem(Items.NETHER_STAR),
-            ComponentStackKey.ofItem(Items.DRAGON_EGG),
-            ComponentStackKey.ofItem(Items.ELYTRA),
-            ComponentStackKey.ofItem(Items.TOTEM_OF_UNDYING),
-            ComponentStackKey.ofItem(Items.HEART_OF_THE_SEA),
-            ComponentStackKey.ofItem(Items.HEAVY_CORE),
-            ComponentStackKey.ofItem(Items.SHULKER_SHELL),
-            ComponentStackKey.ofItem(Items.ECHO_SHARD),
-            ComponentStackKey.ofItem(Items.BLAZE_ROD),
-            ComponentStackKey.ofItem(Items.ENDER_PEARL),
-            ComponentStackKey.ofItem(Items.GHAST_TEAR),
+        Set<StackKey> protectedRare = Set.of(
+            StackKey.ofItem(Items.DIAMOND),
+            StackKey.ofItem(Items.EMERALD),
+            StackKey.ofItem(Items.ANCIENT_DEBRIS),
+            StackKey.ofItem(Items.NETHERITE_SCRAP),
+            StackKey.ofItem(Items.NETHERITE_INGOT),
+            StackKey.ofItem(Items.NETHER_STAR),
+            StackKey.ofItem(Items.DRAGON_EGG),
+            StackKey.ofItem(Items.ELYTRA),
+            StackKey.ofItem(Items.TOTEM_OF_UNDYING),
+            StackKey.ofItem(Items.HEART_OF_THE_SEA),
+            StackKey.ofItem(Items.HEAVY_CORE),
+            StackKey.ofItem(Items.SHULKER_SHELL),
+            StackKey.ofItem(Items.ECHO_SHARD),
+            StackKey.ofItem(Items.BLAZE_ROD),
+            StackKey.ofItem(Items.ENDER_PEARL),
+            StackKey.ofItem(Items.GHAST_TEAR),
             // Unobtainable operator / creative / technical blocks (not in certifiedNatural => strictly unacquirable)
-            ComponentStackKey.ofItem(Items.BARRIER),
-            ComponentStackKey.ofItem(Items.STRUCTURE_VOID),
-            ComponentStackKey.ofItem(Items.STRUCTURE_BLOCK),
-            ComponentStackKey.ofItem(Items.JIGSAW),
-            ComponentStackKey.ofItem(Items.COMMAND_BLOCK),
-            ComponentStackKey.ofItem(Items.CHAIN_COMMAND_BLOCK),
-            ComponentStackKey.ofItem(Items.REPEATING_COMMAND_BLOCK),
-            ComponentStackKey.ofItem(Items.COMMAND_BLOCK_MINECART),
-            ComponentStackKey.ofItem(Items.LIGHT),
-            ComponentStackKey.ofItem(Items.DEBUG_STICK),
-            ComponentStackKey.ofItem(Items.BEDROCK),
-            ComponentStackKey.ofItem(Items.SPAWNER),
-            ComponentStackKey.ofItem(Items.TRIAL_SPAWNER),
-            ComponentStackKey.ofItem(Items.VAULT),
-            ComponentStackKey.ofItem(Items.REINFORCED_DEEPSLATE),
-            ComponentStackKey.ofItem(Items.KNOWLEDGE_BOOK),
-            ComponentStackKey.ofItem(Items.END_PORTAL_FRAME),
-            ComponentStackKey.ofItem(Items.BUDDING_AMETHYST)
+            StackKey.ofItem(Items.BARRIER),
+            StackKey.ofItem(Items.STRUCTURE_VOID),
+            StackKey.ofItem(Items.STRUCTURE_BLOCK),
+            StackKey.ofItem(Items.JIGSAW),
+            StackKey.ofItem(Items.COMMAND_BLOCK),
+            StackKey.ofItem(Items.CHAIN_COMMAND_BLOCK),
+            StackKey.ofItem(Items.REPEATING_COMMAND_BLOCK),
+            StackKey.ofItem(Items.COMMAND_BLOCK_MINECART),
+            StackKey.ofItem(Items.LIGHT),
+            StackKey.ofItem(Items.DEBUG_STICK),
+            StackKey.ofItem(Items.BEDROCK),
+            StackKey.ofItem(Items.SPAWNER),
+            StackKey.ofItem(Items.TRIAL_SPAWNER),
+            StackKey.ofItem(Items.VAULT),
+            StackKey.ofItem(Items.REINFORCED_DEEPSLATE),
+            StackKey.ofItem(Items.KNOWLEDGE_BOOK),
+            StackKey.ofItem(Items.END_PORTAL_FRAME),
+            StackKey.ofItem(Items.BUDDING_AMETHYST)
         );
 
-        Set<ComponentStackKey> certifiedNatural = Set.of(
-            ComponentStackKey.ofItem(Items.COBBLESTONE),
-            ComponentStackKey.ofItem(Items.COBBLED_DEEPSLATE),
-            ComponentStackKey.ofItem(Items.DIRT),
-            ComponentStackKey.ofItem(Items.SAND),
-            ComponentStackKey.ofItem(Items.RED_SAND),
-            ComponentStackKey.ofItem(Items.GRAVEL),
-            ComponentStackKey.ofItem(Items.CLAY_BALL),
-            ComponentStackKey.ofItem(Items.NETHERRACK),
-            ComponentStackKey.ofItem(Items.BLACKSTONE),
-            ComponentStackKey.ofItem(Items.BASALT),
-            ComponentStackKey.ofItem(Items.SMOOTH_BASALT),
-            ComponentStackKey.ofItem(Items.SOUL_SAND),
-            ComponentStackKey.ofItem(Items.SOUL_SOIL),
-            ComponentStackKey.ofItem(Items.MAGMA_BLOCK),
-            ComponentStackKey.ofItem(Items.TUFF),
-            ComponentStackKey.ofItem(Items.CALCITE),
-            ComponentStackKey.ofItem(Items.DRIPSTONE_BLOCK),
-            ComponentStackKey.ofItem(Items.POINTED_DRIPSTONE),
-            ComponentStackKey.ofItem(Items.MOSS_BLOCK),
-            ComponentStackKey.ofItem(Items.TERRACOTTA),
-            ComponentStackKey.ofItem(Items.PACKED_ICE),
-            ComponentStackKey.ofItem(Items.BLUE_ICE),
-            ComponentStackKey.ofItem(Items.END_STONE),
-            ComponentStackKey.ofItem(Items.OAK_LOG),
-            ComponentStackKey.ofItem(Items.SPRUCE_LOG),
-            ComponentStackKey.ofItem(Items.BIRCH_LOG),
-            ComponentStackKey.ofItem(Items.JUNGLE_LOG),
-            ComponentStackKey.ofItem(Items.ACACIA_LOG),
-            ComponentStackKey.ofItem(Items.DARK_OAK_LOG),
-            ComponentStackKey.ofItem(Items.MANGROVE_LOG),
-            ComponentStackKey.ofItem(Items.CHERRY_LOG),
-            ComponentStackKey.ofItem(Items.CRIMSON_STEM),
-            ComponentStackKey.ofItem(Items.WARPED_STEM),
-            ComponentStackKey.ofItem(Items.BAMBOO),
-            ComponentStackKey.ofItem(Items.SUGAR_CANE),
-            ComponentStackKey.ofItem(Items.WHEAT),
-            ComponentStackKey.ofItem(Items.CACTUS),
-            ComponentStackKey.ofItem(Items.KELP),
-            ComponentStackKey.ofItem(Items.OBSIDIAN),
-            ComponentStackKey.ofItem(Items.CRYING_OBSIDIAN),
-            ComponentStackKey.ofItem(Items.AMETHYST_SHARD),
-            ComponentStackKey.ofItem(Items.COAL),
-            ComponentStackKey.ofItem(Items.RAW_COPPER),
-            ComponentStackKey.ofItem(Items.RAW_IRON),
-            ComponentStackKey.ofItem(Items.RAW_GOLD),
-            ComponentStackKey.ofItem(Items.REDSTONE),
-            ComponentStackKey.ofItem(Items.LAPIS_LAZULI),
-            ComponentStackKey.ofItem(Items.QUARTZ),
-            ComponentStackKey.ofItem(Items.DIAMOND),
-            ComponentStackKey.ofItem(Items.EMERALD),
-            ComponentStackKey.ofItem(Items.ANCIENT_DEBRIS),
-            ComponentStackKey.ofItem(Items.NETHER_STAR),
-            ComponentStackKey.ofItem(Items.DRAGON_EGG),
-            ComponentStackKey.ofItem(Items.ELYTRA),
-            ComponentStackKey.ofItem(Items.TOTEM_OF_UNDYING),
-            ComponentStackKey.ofItem(Items.HEART_OF_THE_SEA),
-            ComponentStackKey.ofItem(Items.HEAVY_CORE),
-            ComponentStackKey.ofItem(Items.SHULKER_SHELL),
-            ComponentStackKey.ofItem(Items.ECHO_SHARD),
-            ComponentStackKey.ofItem(Items.BLAZE_ROD),
-            ComponentStackKey.ofItem(Items.ENDER_PEARL),
-            ComponentStackKey.ofItem(Items.GHAST_TEAR),
-            ComponentStackKey.ofItem(Items.POISONOUS_POTATO),
-            ComponentStackKey.ofItem(Items.STRING),
-            ComponentStackKey.ofItem(Items.LEATHER),
-            ComponentStackKey.ofItem(Items.FEATHER),
-            ComponentStackKey.ofItem(Items.FLINT),
-            ComponentStackKey.ofItem(Items.BONE),
-            ComponentStackKey.ofItem(Items.GUNPOWDER),
-            ComponentStackKey.ofItem(Items.SLIME_BALL),
-            ComponentStackKey.ofItem(Items.GLOWSTONE_DUST),
-            ComponentStackKey.ofItem(Items.NETHER_WART),
-            ComponentStackKey.ofItem(Items.HONEYCOMB),
-            ComponentStackKey.ofItem(Items.HONEY_BOTTLE),
-            ComponentStackKey.ofItem(Items.INK_SAC),
-            ComponentStackKey.ofItem(Items.GLOW_INK_SAC),
-            ComponentStackKey.ofItem(Items.EGG),
-            ComponentStackKey.ofItem(Items.MILK_BUCKET),
-            ComponentStackKey.ofItem(Items.SNOWBALL),
-            ComponentStackKey.ofItem(Items.ICE),
-            ComponentStackKey.ofItem(Items.SPIDER_EYE),
-            ComponentStackKey.ofItem(Items.ROTTEN_FLESH),
-            ComponentStackKey.ofItem(Items.PHANTOM_MEMBRANE),
-            ComponentStackKey.ofItem(Items.PRISMARINE_SHARD),
-            ComponentStackKey.ofItem(Items.PRISMARINE_CRYSTALS),
-            ComponentStackKey.ofItem(Items.NAUTILUS_SHELL),
-            ComponentStackKey.ofItem(Items.BREEZE_ROD),
-            ComponentStackKey.ofItem(Items.CHORUS_FRUIT),
-            ComponentStackKey.ofItem(Items.WATER_BUCKET),
-            ComponentStackKey.ofItem(Items.LAVA_BUCKET),
-            ComponentStackKey.ofFluid(Fluids.WATER),
-            ComponentStackKey.ofFluid(Fluids.LAVA)
+        Set<StackKey> certifiedNatural = Set.of(
+            StackKey.ofItem(Items.COBBLESTONE),
+            StackKey.ofItem(Items.COBBLED_DEEPSLATE),
+            StackKey.ofItem(Items.DIRT),
+            StackKey.ofItem(Items.SAND),
+            StackKey.ofItem(Items.RED_SAND),
+            StackKey.ofItem(Items.GRAVEL),
+            StackKey.ofItem(Items.CLAY_BALL),
+            StackKey.ofItem(Items.NETHERRACK),
+            StackKey.ofItem(Items.BLACKSTONE),
+            StackKey.ofItem(Items.BASALT),
+            StackKey.ofItem(Items.SMOOTH_BASALT),
+            StackKey.ofItem(Items.SOUL_SAND),
+            StackKey.ofItem(Items.SOUL_SOIL),
+            StackKey.ofItem(Items.MAGMA_BLOCK),
+            StackKey.ofItem(Items.TUFF),
+            StackKey.ofItem(Items.CALCITE),
+            StackKey.ofItem(Items.DRIPSTONE_BLOCK),
+            StackKey.ofItem(Items.POINTED_DRIPSTONE),
+            StackKey.ofItem(Items.MOSS_BLOCK),
+            StackKey.ofItem(Items.TERRACOTTA),
+            StackKey.ofItem(Items.PACKED_ICE),
+            StackKey.ofItem(Items.BLUE_ICE),
+            StackKey.ofItem(Items.END_STONE),
+            StackKey.ofItem(Items.OAK_LOG),
+            StackKey.ofItem(Items.SPRUCE_LOG),
+            StackKey.ofItem(Items.BIRCH_LOG),
+            StackKey.ofItem(Items.JUNGLE_LOG),
+            StackKey.ofItem(Items.ACACIA_LOG),
+            StackKey.ofItem(Items.DARK_OAK_LOG),
+            StackKey.ofItem(Items.MANGROVE_LOG),
+            StackKey.ofItem(Items.CHERRY_LOG),
+            StackKey.ofItem(Items.CRIMSON_STEM),
+            StackKey.ofItem(Items.WARPED_STEM),
+            StackKey.ofItem(Items.BAMBOO),
+            StackKey.ofItem(Items.SUGAR_CANE),
+            StackKey.ofItem(Items.WHEAT),
+            StackKey.ofItem(Items.CACTUS),
+            StackKey.ofItem(Items.KELP),
+            StackKey.ofItem(Items.OBSIDIAN),
+            StackKey.ofItem(Items.CRYING_OBSIDIAN),
+            StackKey.ofItem(Items.AMETHYST_SHARD),
+            StackKey.ofItem(Items.COAL),
+            StackKey.ofItem(Items.RAW_COPPER),
+            StackKey.ofItem(Items.RAW_IRON),
+            StackKey.ofItem(Items.RAW_GOLD),
+            StackKey.ofItem(Items.REDSTONE),
+            StackKey.ofItem(Items.LAPIS_LAZULI),
+            StackKey.ofItem(Items.QUARTZ),
+            StackKey.ofItem(Items.DIAMOND),
+            StackKey.ofItem(Items.EMERALD),
+            StackKey.ofItem(Items.ANCIENT_DEBRIS),
+            StackKey.ofItem(Items.NETHER_STAR),
+            StackKey.ofItem(Items.DRAGON_EGG),
+            StackKey.ofItem(Items.ELYTRA),
+            StackKey.ofItem(Items.TOTEM_OF_UNDYING),
+            StackKey.ofItem(Items.HEART_OF_THE_SEA),
+            StackKey.ofItem(Items.HEAVY_CORE),
+            StackKey.ofItem(Items.SHULKER_SHELL),
+            StackKey.ofItem(Items.ECHO_SHARD),
+            StackKey.ofItem(Items.BLAZE_ROD),
+            StackKey.ofItem(Items.ENDER_PEARL),
+            StackKey.ofItem(Items.GHAST_TEAR),
+            StackKey.ofItem(Items.POISONOUS_POTATO),
+            StackKey.ofItem(Items.STRING),
+            StackKey.ofItem(Items.LEATHER),
+            StackKey.ofItem(Items.FEATHER),
+            StackKey.ofItem(Items.FLINT),
+            StackKey.ofItem(Items.BONE),
+            StackKey.ofItem(Items.GUNPOWDER),
+            StackKey.ofItem(Items.SLIME_BALL),
+            StackKey.ofItem(Items.GLOWSTONE_DUST),
+            StackKey.ofItem(Items.NETHER_WART),
+            StackKey.ofItem(Items.HONEYCOMB),
+            StackKey.ofItem(Items.HONEY_BOTTLE),
+            StackKey.ofItem(Items.INK_SAC),
+            StackKey.ofItem(Items.GLOW_INK_SAC),
+            StackKey.ofItem(Items.EGG),
+            StackKey.ofItem(Items.MILK_BUCKET),
+            StackKey.ofItem(Items.SNOWBALL),
+            StackKey.ofItem(Items.ICE),
+            StackKey.ofItem(Items.SPIDER_EYE),
+            StackKey.ofItem(Items.ROTTEN_FLESH),
+            StackKey.ofItem(Items.PHANTOM_MEMBRANE),
+            StackKey.ofItem(Items.PRISMARINE_SHARD),
+            StackKey.ofItem(Items.PRISMARINE_CRYSTALS),
+            StackKey.ofItem(Items.NAUTILUS_SHELL),
+            StackKey.ofItem(Items.BREEZE_ROD),
+            StackKey.ofItem(Items.CHORUS_FRUIT),
+            StackKey.ofItem(Items.WATER_BUCKET),
+            StackKey.ofItem(Items.LAVA_BUCKET),
+            StackKey.ofFluid(Fluids.WATER),
+            StackKey.ofFluid(Fluids.LAVA)
         );
 
-        TreeMap<ComponentStackKey, BaseContract> contracts = new TreeMap<>();
-        putBase(contracts, ComponentStackKey.ofItem(Items.COBBLESTONE), 0.5, 0.2, 0.1, 1.0);
-        putBase(contracts, ComponentStackKey.ofItem(Items.OAK_LOG), 1.0, 0.5, 0.2, 1.5);
-        putBase(contracts, ComponentStackKey.ofFluid(Fluids.WATER), 1e-5, 0.0, 0.0, 0.2);
+        TreeMap<StackKey, BaseContract> contracts = new TreeMap<>();
+        putBase(contracts, StackKey.ofItem(Items.COBBLESTONE), 0.5, 0.2, 0.1, 1.0);
+        putBase(contracts, StackKey.ofItem(Items.OAK_LOG), 1.0, 0.5, 0.2, 1.5);
+        putBase(contracts, StackKey.ofFluid(Fluids.WATER), 1e-5, 0.0, 0.0, 0.2);
 
         List<BaseBoundarySnapshot.PartialOrderConstraint> orders = List.of(
             new BaseBoundarySnapshot.PartialOrderConstraint(
-                ComponentStackKey.ofItem(Items.COBBLESTONE),
-                ComponentStackKey.ofItem(Items.IRON_INGOT),
+                StackKey.ofItem(Items.COBBLESTONE),
+                StackKey.ofItem(Items.IRON_INGOT),
                 4.0
             ),
             new BaseBoundarySnapshot.PartialOrderConstraint(
-                ComponentStackKey.ofItem(Items.IRON_INGOT),
-                ComponentStackKey.ofItem(Items.GOLD_INGOT),
+                StackKey.ofItem(Items.IRON_INGOT),
+                StackKey.ofItem(Items.GOLD_INGOT),
                 4.0
             ),
             new BaseBoundarySnapshot.PartialOrderConstraint(
-                ComponentStackKey.ofItem(Items.GOLD_INGOT),
-                ComponentStackKey.ofItem(Items.DIAMOND),
+                StackKey.ofItem(Items.GOLD_INGOT),
+                StackKey.ofItem(Items.DIAMOND),
                 12.0
             )
         );
@@ -293,8 +293,8 @@ public final class DefaultDomainProfileProvider implements BaseBoundaryProvider 
     }
 
     private static void putBase(
-        Map<ComponentStackKey, BaseContract> map,
-        ComponentStackKey key,
+        Map<StackKey, BaseContract> map,
+        StackKey key,
         double unitSec,
         double floorSec,
         double scarcity,

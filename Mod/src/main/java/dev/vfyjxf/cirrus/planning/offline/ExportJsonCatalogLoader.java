@@ -4,7 +4,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import com.google.gson.stream.JsonReader;
 import com.google.gson.stream.JsonToken;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.RawIngredientSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawOutputSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawRecipeCatalogSnapshot;
@@ -513,12 +513,12 @@ public final class ExportJsonCatalogLoader {
                             return;
                         }
                         SlotMatchMode mode = modeOpt.get();
-                        Optional<ComponentStackKey> keyOpt = mapParsedStackInput(slot.stack, mode);
+                        Optional<StackKey> keyOpt = mapParsedStackInput(slot.stack, mode);
                         if (keyOpt.isEmpty()) {
                             drop(DropReason.invalidStack);
                             return;
                         }
-                        ComponentStackKey key = keyOpt.get();
+                        StackKey key = keyOpt.get();
                         inputs.add(new RawIngredientSlot(Optional.empty(), List.of(key), slot.exactAmount, mode));
                         if (catalyst) {
                             if (catalystReturnOutputs == null) {
@@ -541,7 +541,7 @@ public final class ExportJsonCatalogLoader {
                         }
                         Namespace contentTypeId = tagRegistry.resolveTagContentType(slot.tagId, slot.exactAmount);
                         TagKey<?> tagKey = OfflineContentTypes.tagFor(contentTypeId, slot.tagId);
-                        LinkedHashSet<ComponentStackKey> unique = new LinkedHashSet<>(slot.tagValues.size());
+                        LinkedHashSet<StackKey> unique = new LinkedHashSet<>(slot.tagValues.size());
                         LinkedHashSet<String> idStrings = runClassifier
                                 ? new LinkedHashSet<>(slot.tagValues.size())
                                 : null;
@@ -557,7 +557,7 @@ public final class ExportJsonCatalogLoader {
                             drop(DropReason.emptySlotCandidates);
                             return;
                         }
-                        List<ComponentStackKey> candidates = pool.internList(new ArrayList<>(unique));
+                        List<StackKey> candidates = pool.internList(new ArrayList<>(unique));
                         if (catalyst) {
                             if (candidates.size() == 1) {
                                 inputs.add(
@@ -604,12 +604,12 @@ public final class ExportJsonCatalogLoader {
                             drop(DropReason.emptySlotCandidates);
                             return;
                         }
-                        LinkedHashSet<ComponentStackKey> unique = new LinkedHashSet<>(slot.stacks.size());
+                        LinkedHashSet<StackKey> unique = new LinkedHashSet<>(slot.stacks.size());
                         LinkedHashSet<String> idStrings = runClassifier
                                 ? new LinkedHashSet<>(slot.stacks.size())
                                 : null;
                         for (ParsedStack ps : slot.stacks) {
-                            Optional<ComponentStackKey> key = mapParsedStackConcrete(ps);
+                            Optional<StackKey> key = mapParsedStackConcrete(ps);
                             if (key.isEmpty()) {
                                 drop(DropReason.invalidStack);
                                 return;
@@ -623,7 +623,7 @@ public final class ExportJsonCatalogLoader {
                             drop(DropReason.emptySlotCandidates);
                             return;
                         }
-                        List<ComponentStackKey> candidates = pool.internList(new ArrayList<>(unique));
+                        List<StackKey> candidates = pool.internList(new ArrayList<>(unique));
                         SlotMatchMode mode = OfflineContentTypes.listSlotMatchMode(candidates);
                         if (catalyst) {
                             if (candidates.size() == 1) {
@@ -683,7 +683,7 @@ public final class ExportJsonCatalogLoader {
                             drop(DropReason.invalidStack);
                             return;
                         }
-                        Optional<ComponentStackKey> key = mapParsedStackConcrete(slot.stack);
+                        Optional<StackKey> key = mapParsedStackConcrete(slot.stack);
                         if (key.isEmpty()) {
                             drop(DropReason.invalidStack);
                             return;
@@ -705,7 +705,7 @@ public final class ExportJsonCatalogLoader {
                             return;
                         }
                         Namespace contentTypeId = tagRegistry.resolveTagContentType(slot.tagId, slot.exactAmount);
-                        LinkedHashSet<ComponentStackKey> unique = new LinkedHashSet<>(slot.tagValues.size());
+                        LinkedHashSet<StackKey> unique = new LinkedHashSet<>(slot.tagValues.size());
                         for (String rawId : slot.tagValues) {
                             if (!rawId.isEmpty()) {
                                 unique.add(pool.internBare(contentTypeId, rawId));
@@ -719,7 +719,7 @@ public final class ExportJsonCatalogLoader {
                             drop(DropReason.tagOutputMulti);
                             return;
                         }
-                        ComponentStackKey only = unique.iterator().next();
+                        StackKey only = unique.iterator().next();
                         if (!neverProduced) {
                             outputs.add(new RawOutputSlot(only, slot.exactAmount));
                         }
@@ -733,9 +733,9 @@ public final class ExportJsonCatalogLoader {
                             drop(DropReason.emptySlotCandidates);
                             return;
                         }
-                        LinkedHashSet<ComponentStackKey> unique = new LinkedHashSet<>(slot.stacks.size());
+                        LinkedHashSet<StackKey> unique = new LinkedHashSet<>(slot.stacks.size());
                         for (ParsedStack ps : slot.stacks) {
-                            Optional<ComponentStackKey> key = mapParsedStackConcrete(ps);
+                            Optional<StackKey> key = mapParsedStackConcrete(ps);
                             if (key.isEmpty()) {
                                 drop(DropReason.invalidStack);
                                 return;
@@ -750,7 +750,7 @@ public final class ExportJsonCatalogLoader {
                             drop(DropReason.multiStackOutput);
                             return;
                         }
-                        ComponentStackKey only = unique.iterator().next();
+                        StackKey only = unique.iterator().next();
                         if (!neverProduced) {
                             outputs.add(new RawOutputSlot(only, slot.exactAmount));
                         }
@@ -787,7 +787,7 @@ public final class ExportJsonCatalogLoader {
             keptRecords.add(record);
         }
 
-        private Optional<ComponentStackKey> mapParsedStackInput(ParsedStack ps, SlotMatchMode mode) {
+        private Optional<StackKey> mapParsedStackInput(ParsedStack ps, SlotMatchMode mode) {
             Namespace contentTypeId = OfflineContentTypes.normalizeContentTypeId(ps.type);
             if (contentTypeId == null) {
                 return Optional.empty();
@@ -796,16 +796,16 @@ public final class ExportJsonCatalogLoader {
             if (resId.isEmpty()) {
                 return Optional.empty();
             }
-            if (mode == SlotMatchMode.identity
-                    || ps.components == null
+            if (ps.components == null
                     || ps.components.isJsonNull()
                     || (ps.components.isJsonObject() && ps.components.getAsJsonObject().isEmpty())) {
                 return Optional.of(pool.internBare(contentTypeId, resId));
             }
-            return Optional.of(OfflineContentTypes.withComponents(contentTypeId, resId, ps.components));
+            StackKey key = OfflineContentTypes.withComponents(contentTypeId, resId, ps.components);
+            return Optional.of(mode == SlotMatchMode.identity ? key.toIdentity() : key);
         }
 
-        private Optional<ComponentStackKey> mapParsedStackConcrete(ParsedStack ps) {
+        private Optional<StackKey> mapParsedStackConcrete(ParsedStack ps) {
             return mapParsedStackInput(ps, SlotMatchMode.identityAndComponent);
         }
 

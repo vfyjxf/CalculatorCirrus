@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.engine;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.WorldSourceProvenance;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
@@ -802,7 +802,7 @@ public final class ConsumableFlowSolver {
     ) {
         int numCols = lp.cols.length;
         double[] costs = new double[numCols];
-        Map<TagKey<?>, ComponentStackKey> tagPrefs = cone.world().profile().preferredTagMembers();
+        Map<TagKey<?>, StackKey> tagPrefs = cone.world().profile().preferredTagMembers();
         for (int j = 0; j < numCols; j++) {
             ColMeta meta = lp.cols[j];
             costs[j] = switch (meta.kind) {
@@ -1342,7 +1342,7 @@ public final class ConsumableFlowSolver {
     ) {
         int numCols = lp.cols.length;
         double[] costs = new double[numCols];
-        Map<TagKey<?>, ComponentStackKey> tagPrefs = cone.world().profile().preferredTagMembers();
+        Map<TagKey<?>, StackKey> tagPrefs = cone.world().profile().preferredTagMembers();
 
         for (int j = 0; j < numCols; j++) {
             ColMeta meta = lp.cols[j];
@@ -1432,7 +1432,7 @@ public final class ConsumableFlowSolver {
 
     private static double cheapestCatalystMarginalCost(ResolvedWorldView world, CatalystChannel cc) {
         double best = Double.POSITIVE_INFINITY;
-        for (ComponentStackKey cand : cc.candidates()) {
+        for (StackKey cand : cc.candidates()) {
             int gid = world.graph().resourceIdOf(cand);
             if (gid >= 0) {
                 double est = world.resourceStatus(gid).estimatedUnitCost();
@@ -2472,14 +2472,14 @@ public final class ConsumableFlowSolver {
 
     private record RouteTraits(
         FlowSolution sol,
-        Map<ComponentStackKey, Long> baseMaterials,
-        List<ComponentStackKey> unpromotedLeaves,
+        Map<StackKey, Long> baseMaterials,
+        List<StackKey> unpromotedLeaves,
         boolean usesHiddenTimeOrExotic
     ) {}
 
     private static RouteTraits extractRouteTraits(ResolvedWorldView world, FlowSolution sol) {
-        Map<ComponentStackKey, Long> baseMats = new LinkedHashMap<>();
-        List<ComponentStackKey> unpromotedLeaves = new ArrayList<>();
+        Map<StackKey, Long> baseMats = new LinkedHashMap<>();
+        List<StackKey> unpromotedLeaves = new ArrayList<>();
         boolean hiddenOrExotic = false;
         ActiveCone cone = sol.cone();
 
@@ -2489,7 +2489,7 @@ public final class ConsumableFlowSolver {
                 continue;
             }
             int globalRes = cone.globalResIds()[e.getKey()];
-            ComponentStackKey key = cone.keyOf(e.getKey());
+            StackKey key = cone.keyOf(e.getKey());
             baseMats.put(key, qty);
             ResolvedWorldView.ResourceStatus status = world.resourceStatus(globalRes);
             if (!status.explicitlyPromotedBase() && status.estimatedUnitCost() >= 50.0) {
@@ -2722,26 +2722,26 @@ public final class ConsumableFlowSolver {
         return false;
     }
 
-    private static Map<ComponentStackKey, Long> computeTopBaseMaterialDeltas(
-        Map<ComponentStackKey, Long> baseline,
-        Map<ComponentStackKey, Long> current,
+    private static Map<StackKey, Long> computeTopBaseMaterialDeltas(
+        Map<StackKey, Long> baseline,
+        Map<StackKey, Long> current,
         int maxEntries
     ) {
-        Set<ComponentStackKey> allKeys = new LinkedHashSet<>(baseline.keySet());
+        Set<StackKey> allKeys = new LinkedHashSet<>(baseline.keySet());
         allKeys.addAll(current.keySet());
-        List<Map.Entry<ComponentStackKey, Long>> diffs = new ArrayList<>();
-        for (ComponentStackKey k : allKeys) {
+        List<Map.Entry<StackKey, Long>> diffs = new ArrayList<>();
+        for (StackKey k : allKeys) {
             long delta = current.getOrDefault(k, 0L) - baseline.getOrDefault(k, 0L);
             if (delta != 0L) {
                 diffs.add(Map.entry(k, delta));
             }
         }
         diffs.sort(
-            Comparator.<Map.Entry<ComponentStackKey, Long>>comparingLong(e -> Math.abs(e.getValue()))
+            Comparator.<Map.Entry<StackKey, Long>>comparingLong(e -> Math.abs(e.getValue()))
                     .reversed()
                     .thenComparing(Map.Entry::getKey)
         );
-        Map<ComponentStackKey, Long> out = new LinkedHashMap<>();
+        Map<StackKey, Long> out = new LinkedHashMap<>();
         int limit = Math.min(maxEntries, diffs.size());
         for (int i = 0; i < limit; i++) {
             out.put(diffs.get(i).getKey(), diffs.get(i).getValue());
@@ -2764,8 +2764,8 @@ public final class ConsumableFlowSolver {
 
         int primaryGlobalRes = targetDemandsByGlobalRes.keySet().iterator().next();
         int divergenceGlobalRes = locateDivergenceResource(sorted, primaryGlobalRes);
-        ComponentStackKey primaryTargetKey = world.graph().resourceOf(primaryGlobalRes);
-        ComponentStackKey forkRes = world.graph().resourceOf(divergenceGlobalRes);
+        StackKey primaryTargetKey = world.graph().resourceOf(primaryGlobalRes);
+        StackKey forkRes = world.graph().resourceOf(divergenceGlobalRes);
 
         RouteTraits bestTraits = extractRouteTraits(world, sorted.get(0));
         List<DecisionOption> options = new ArrayList<>(sorted.size());
@@ -2801,7 +2801,7 @@ public final class ConsumableFlowSolver {
                 }
             }
 
-            Map<ComponentStackKey, Long> materialDelta = i == 0
+            Map<StackKey, Long> materialDelta = i == 0
                     ? Map.of()
                     : computeTopBaseMaterialDeltas(bestTraits.baseMaterials, traits.baseMaterials, 4);
 
@@ -2890,7 +2890,7 @@ public final class ConsumableFlowSolver {
             return null;
         }
 
-        ComponentStackKey targetKey = world.graph().resourceOf(primaryGlobal);
+        StackKey targetKey = world.graph().resourceOf(primaryGlobal);
         ConeAction winAct = findProducerActionForGlobal(winner, primaryGlobal);
         CompiledRecipeKey winRecipe = winAct != null
                 ? winAct.recipeKey()
@@ -2911,7 +2911,7 @@ public final class ConsumableFlowSolver {
             }
         }
 
-        List<ComponentStackKey> exoticInputs = new ArrayList<>();
+        List<StackKey> exoticInputs = new ArrayList<>();
         for (var inSlot : matchedExotic.consumedInputs()) {
             if (inSlot.candidateResourceIds().length > 0) {
                 exoticInputs.add(world.graph().resourceOf(inSlot.candidateResourceIds()[0]));
@@ -2987,7 +2987,7 @@ public final class ConsumableFlowSolver {
             return null;
         }
         int primaryGlobal = targetDemandsByGlobalRes.keySet().iterator().next();
-        ComponentStackKey targetKey = world.graph().resourceOf(primaryGlobal);
+        StackKey targetKey = world.graph().resourceOf(primaryGlobal);
         ConeAction winAct = findProducerActionForGlobal(winner, primaryGlobal);
         CompiledRecipeKey winRecipe = winAct != null ? winAct.recipeKey() : representativeRecipeOf(winner, primaryGlobal);
         Namespace winSys = winAct != null ? winAct.systemId() : winRecipe.systemId();
@@ -3040,7 +3040,7 @@ public final class ConsumableFlowSolver {
         }
         int primaryGlobal = targetDemandsByGlobalRes.keySet().iterator().next();
         int primaryLocal = cone.localIdOfGlobal(primaryGlobal);
-        ComponentStackKey forkRes = world.graph().resourceOf(primaryGlobal);
+        StackKey forkRes = world.graph().resourceOf(primaryGlobal);
         List<ConeAction> targetProducers = new ArrayList<>();
         for (ConeAction a : cone.actions()) {
             for (ConeOutputSlot out : a.outputs()) {

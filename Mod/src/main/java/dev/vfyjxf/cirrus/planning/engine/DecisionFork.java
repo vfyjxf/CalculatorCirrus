@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.engine;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.planning.world.ReusableChannel;
 import dev.vfyjxf.cirrus.planning.world.WorldPlanningProfile;
@@ -21,14 +21,14 @@ import java.util.Objects;
  * user's choice directly back into Layer 2 {@link WorldPlanningProfile}.
  */
 public record DecisionFork(
-    ComponentStackKey forkResource,
-    ComponentStackKey primaryTarget,
+    StackKey forkResource,
+    StackKey primaryTarget,
     ForkKind kind,
     List<DecisionOption> options
 ) {
 
     public DecisionFork(
-        ComponentStackKey forkResource,
+        StackKey forkResource,
         ForkKind kind,
         List<DecisionOption> options
     ) {
@@ -160,7 +160,7 @@ public record DecisionFork(
             }
         }
 
-        record PromoteBaseSource(ComponentStackKey resource) implements DecisionWriteback {
+        record PromoteBaseSource(StackKey resource) implements DecisionWriteback {
             public PromoteBaseSource {
                 Objects.requireNonNull(resource, "resource");
             }
@@ -171,7 +171,7 @@ public record DecisionFork(
             }
         }
 
-        record DismissBlocker(ComponentStackKey subject) implements DecisionWriteback {
+        record DismissBlocker(StackKey subject) implements DecisionWriteback {
             public DismissBlocker {
                 Objects.requireNonNull(subject, "subject");
             }
@@ -192,9 +192,9 @@ public record DecisionFork(
         double materialAndStepCost,
         double newChannelSetupCost,
         double relativeGapToBest,
-        Map<ComponentStackKey, Long> keyBaseMaterials,
-        Map<ComponentStackKey, Long> baseMaterialDelta,
-        List<ComponentStackKey> unpromotedLeafSources,
+        Map<StackKey, Long> keyBaseMaterials,
+        Map<StackKey, Long> baseMaterialDelta,
+        List<StackKey> unpromotedLeafSources,
         boolean usesHiddenTimeOrExotic,
         int craftStepCount,
         DecisionWriteback primaryWriteback,
@@ -209,7 +209,7 @@ public record DecisionFork(
             double materialAndStepCost,
             double newChannelSetupCost,
             double relativeGapToBest,
-            Map<ComponentStackKey, Long> keyBaseMaterials,
+            Map<StackKey, Long> keyBaseMaterials,
             DecisionWriteback primaryWriteback,
             List<DecisionWriteback> alternateWritebacks
         ) {

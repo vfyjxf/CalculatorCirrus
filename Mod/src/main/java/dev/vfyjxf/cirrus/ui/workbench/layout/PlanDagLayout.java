@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.layout;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.graph.InputSlot;
@@ -1035,7 +1035,7 @@ public final class PlanDagLayout {
             }
             if (step instanceof CraftStep craft && !craft.catalystBindings().isEmpty()) {
                 for (var catalyst : craft.catalystBindings().entrySet()) {
-                    ComponentStackKey resource = catalyst.getValue();
+                    StackKey resource = catalyst.getValue();
                     if (resource == null) {
                         continue;
                     }
@@ -1293,7 +1293,7 @@ public final class PlanDagLayout {
         if (source instanceof ProvisionMachineStep) {
             return new EdgeSpec(DagEdgeRoute.EdgeKind.machine, null, 0L, 0L);
         }
-        ComponentStackKey link = flow.link(from, to);
+        StackKey link = flow.link(from, to);
         long total = flow.producedTotal(from, link);
         long amount = link == null ? total : flow.amount(from, to, link);
         return new EdgeSpec(DagEdgeRoute.EdgeKind.material, link, amount, total);
@@ -1745,12 +1745,12 @@ public final class PlanDagLayout {
 
     private record EdgeSpec(
         DagEdgeRoute.EdgeKind kind,
-        @Nullable ComponentStackKey resource,
+        @Nullable StackKey resource,
         long amountFlow,
         long sourceTotalProduced,
         float loopDropY
     ) {
-        EdgeSpec(DagEdgeRoute.EdgeKind kind, @Nullable ComponentStackKey resource, long amountFlow, long sourceTotalProduced) {
+        EdgeSpec(DagEdgeRoute.EdgeKind kind, @Nullable StackKey resource, long amountFlow, long sourceTotalProduced) {
             this(kind, resource, amountFlow, sourceTotalProduced, 0.0f);
         }
     }
@@ -1779,8 +1779,8 @@ public final class PlanDagLayout {
 
     private static final class Flow {
 
-        private final Map<String, Map<ComponentStackKey, Long>> produced = new TreeMap<>();
-        private final Map<String, Map<ComponentStackKey, Long>> consumed = new TreeMap<>();
+        private final Map<String, Map<StackKey, Long>> produced = new TreeMap<>();
+        private final Map<String, Map<StackKey, Long>> consumed = new TreeMap<>();
 
         private Flow(CompiledRecipeGraph graph, Map<String, PlanStep> byId) {
             for (PlanStep step : byId.values()) {
@@ -1789,8 +1789,8 @@ public final class PlanDagLayout {
             }
         }
 
-        private long producedTotal(@Nullable String stepId, @Nullable ComponentStackKey resource) {
-            Map<ComponentStackKey, Long> amounts = stepId == null ? null : produced.get(stepId);
+        private long producedTotal(@Nullable String stepId, @Nullable StackKey resource) {
+            Map<StackKey, Long> amounts = stepId == null ? null : produced.get(stepId);
             if (amounts == null) {
                 return 0L;
             }
@@ -1804,20 +1804,20 @@ public final class PlanDagLayout {
             return total;
         }
 
-        private @Nullable ComponentStackKey link(String from, String to) {
-            Map<ComponentStackKey, Long> source = produced.get(from);
-            Map<ComponentStackKey, Long> target = consumed.get(to);
+        private @Nullable StackKey link(String from, String to) {
+            Map<StackKey, Long> source = produced.get(from);
+            Map<StackKey, Long> target = consumed.get(to);
             if (source == null || target == null || source.isEmpty() || target.isEmpty()) {
                 return null;
             }
-            for (ComponentStackKey key : source.keySet()) {
+            for (StackKey key : source.keySet()) {
                 if (target.containsKey(key)) {
                     return key;
                 }
             }
-            for (ComponentStackKey key : source.keySet()) {
-                for (ComponentStackKey candidate : target.keySet()) {
-                    if (key.sameContent(candidate)) {
+            for (StackKey key : source.keySet()) {
+                for (StackKey candidate : target.keySet()) {
+                    if (key.sameIdentity(candidate)) {
                         return key;
                     }
                 }
@@ -1825,18 +1825,18 @@ public final class PlanDagLayout {
             return null;
         }
 
-        private long amount(String from, String to, @Nullable ComponentStackKey resource) {
+        private long amount(String from, String to, @Nullable StackKey resource) {
             long available = producedTotal(from, resource);
             if (resource == null) {
                 return available;
             }
-            Map<ComponentStackKey, Long> target = consumed.get(to);
+            Map<StackKey, Long> target = consumed.get(to);
             if (target == null) {
                 return available;
             }
             Long needed = null;
             for (var entry : target.entrySet()) {
-                if (entry.getKey().sameContent(resource)) {
+                if (entry.getKey().sameIdentity(resource)) {
                     needed = entry.getValue();
                     break;
                 }
@@ -1847,7 +1847,7 @@ public final class PlanDagLayout {
             return Math.min(available, needed);
         }
 
-        private @Nullable String producerOf(ComponentStackKey resource, List<String> preferred, String excluded) {
+        private @Nullable String producerOf(StackKey resource, List<String> preferred, String excluded) {
             for (String stepId : preferred) {
                 if (!stepId.equals(excluded) && holds(stepId, resource)) {
                     return stepId;
@@ -1861,16 +1861,16 @@ public final class PlanDagLayout {
             return null;
         }
 
-        private boolean holds(String stepId, ComponentStackKey resource) {
-            Map<ComponentStackKey, Long> amounts = produced.get(stepId);
+        private boolean holds(String stepId, StackKey resource) {
+            Map<StackKey, Long> amounts = produced.get(stepId);
             if (amounts == null) {
                 return false;
             }
             if (amounts.containsKey(resource)) {
                 return true;
             }
-            for (ComponentStackKey key : amounts.keySet()) {
-                if (key.sameContent(resource)) {
+            for (StackKey key : amounts.keySet()) {
+                if (key.sameIdentity(resource)) {
                     return true;
                 }
             }
@@ -1878,7 +1878,7 @@ public final class PlanDagLayout {
         }
     }
 
-    private static Map<ComponentStackKey, Long> producedOf(CompiledRecipeGraph graph, PlanStep step) {
+    private static Map<StackKey, Long> producedOf(CompiledRecipeGraph graph, PlanStep step) {
         return switch (step) {
             case AcquireStep acquire -> single(acquire.resource(), acquire.amount());
             case LinePullStep pull -> single(pull.resource(), pull.amount());
@@ -1890,7 +1890,7 @@ public final class PlanDagLayout {
         };
     }
 
-    private static Map<ComponentStackKey, Long> consumedOf(CompiledRecipeGraph graph, PlanStep step) {
+    private static Map<StackKey, Long> consumedOf(CompiledRecipeGraph graph, PlanStep step) {
         return switch (step) {
             case CraftStep craft -> recipeInputs(graph, craft.recipeKey(), craft.slotBindings(), craft.batches());
             case ConvertStep convert ->
@@ -1903,16 +1903,16 @@ public final class PlanDagLayout {
         };
     }
 
-    private static Map<ComponentStackKey, Long> single(ComponentStackKey resource, long amount) {
+    private static Map<StackKey, Long> single(StackKey resource, long amount) {
         if (amount <= 0L) {
             return Map.of();
         }
-        TreeMap<ComponentStackKey, Long> out = new TreeMap<>();
+        TreeMap<StackKey, Long> out = new TreeMap<>();
         out.put(resource, amount);
         return out;
     }
 
-    private static Map<ComponentStackKey, Long> recipeOutputs(
+    private static Map<StackKey, Long> recipeOutputs(
         CompiledRecipeGraph graph,
         CompiledRecipeKey key,
         long batches
@@ -1921,7 +1921,7 @@ public final class PlanDagLayout {
         if (recipe == null || recipe.isEmpty() || batches <= 0L) {
             return Map.of();
         }
-        TreeMap<ComponentStackKey, Long> out = new TreeMap<>();
+        TreeMap<StackKey, Long> out = new TreeMap<>();
         for (OutputSlot slot : recipe.get().outputs()) {
             long amount = slot.amountPerBatch() * batches;
             if (amount > 0L) {
@@ -1931,7 +1931,7 @@ public final class PlanDagLayout {
         return out;
     }
 
-    private static Map<ComponentStackKey, Long> recipeInputs(
+    private static Map<StackKey, Long> recipeInputs(
         CompiledRecipeGraph graph,
         CompiledRecipeKey key,
         Map<Integer, SlotBinding> bindings,
@@ -1941,9 +1941,9 @@ public final class PlanDagLayout {
         if (recipe == null || recipe.isEmpty() || batches <= 0L) {
             return Map.of();
         }
-        TreeMap<ComponentStackKey, Long> out = new TreeMap<>();
+        TreeMap<StackKey, Long> out = new TreeMap<>();
         for (InputSlot slot : recipe.get().inputs()) {
-            ComponentStackKey chosen = resolveInput(bindings, slot);
+            StackKey chosen = resolveInput(bindings, slot);
             if (chosen == null) {
                 continue;
             }
@@ -1956,7 +1956,7 @@ public final class PlanDagLayout {
     }
 
     @Nullable
-    private static ComponentStackKey resolveInput(Map<Integer, SlotBinding> bindings, InputSlot slot) {
+    private static StackKey resolveInput(Map<Integer, SlotBinding> bindings, InputSlot slot) {
         SlotBinding binding = bindings.get(slot.slotIndex());
         if (binding != null) {
             return binding.chosenResource();
@@ -1964,8 +1964,8 @@ public final class PlanDagLayout {
         return slot.candidates().size() == 1 ? slot.candidates().get(0) : null;
     }
 
-    private static Map<ComponentStackKey, Long> cycleProduced(CycleLoopStep loop) {
-        TreeMap<ComponentStackKey, Long> out = new TreeMap<>();
+    private static Map<StackKey, Long> cycleProduced(CycleLoopStep loop) {
+        TreeMap<StackKey, Long> out = new TreeMap<>();
         for (var entry : loop.netDeltaPerIteration().entrySet()) {
             long amount = entry.getValue() * loop.iterations();
             if (amount > 0L) {
@@ -1975,10 +1975,10 @@ public final class PlanDagLayout {
         return out;
     }
 
-    private static Map<ComponentStackKey, Long> cycleConsumed(CompiledRecipeGraph graph, CycleLoopStep loop) {
-        TreeMap<ComponentStackKey, Long> out = new TreeMap<>();
+    private static Map<StackKey, Long> cycleConsumed(CompiledRecipeGraph graph, CycleLoopStep loop) {
+        TreeMap<StackKey, Long> out = new TreeMap<>();
         for (CraftStep template : loop.singleIterationTemplate()) {
-            Map<ComponentStackKey, Long> perBatch = recipeInputs(
+            Map<StackKey, Long> perBatch = recipeInputs(
                 graph,
                 template.recipeKey(),
                 template.slotBindings(),

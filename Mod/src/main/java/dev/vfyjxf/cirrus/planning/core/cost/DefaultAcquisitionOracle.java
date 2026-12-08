@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.core.cost;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionEstimate;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionOption;
@@ -79,12 +79,12 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         keyRareNatural
     );
 
-    private final Set<ComponentStackKey> producibleResources;
-    private final Set<ComponentStackKey> sourcePackingLeaves;
-    private final Set<ComponentStackKey> unresolvedOutputs;
-    private final Set<ComponentStackKey> dormantResources;
-    private final Map<ComponentStackKey, Long> uncertifiedHandYield;
-    private final Set<ComponentStackKey> orphanedTagDuplicates;
+    private final Set<StackKey> producibleResources;
+    private final Set<StackKey> sourcePackingLeaves;
+    private final Set<StackKey> unresolvedOutputs;
+    private final Set<StackKey> dormantResources;
+    private final Map<StackKey, Long> uncertifiedHandYield;
+    private final Set<StackKey> orphanedTagDuplicates;
     private final BaseBoundarySnapshot baseBoundary;
     private final @Nullable HumanGuidanceView guidance;
     private final List<AcquisitionEstimatorSpi> estimatorSpis;
@@ -129,7 +129,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         this.unresolvedOutputs = graph.unresolvedOutputs();
         this.baseBoundary = baseBoundary == null ? BaseBoundarySnapshot.empty : baseBoundary;
         if (allowFallbackLeafGather) {
-            Set<ComponentStackKey> verifiedOrphans = new HashSet<>();
+            Set<StackKey> verifiedOrphans = new HashSet<>();
             this.sourcePackingLeaves = computeClosedSourceSccLeaves(
                 graph,
                 this.baseBoundary,
@@ -151,7 +151,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         this.allowFallbackLeafGather = allowFallbackLeafGather;
     }
 
-    public DefaultAcquisitionOracle(Set<ComponentStackKey> producibleResources) {
+    public DefaultAcquisitionOracle(Set<StackKey> producibleResources) {
         this.producibleResources = Set.copyOf(Objects.requireNonNull(producibleResources, "producibleResources"));
         this.sourcePackingLeaves = Set.of();
         this.unresolvedOutputs = Set.of();
@@ -166,12 +166,12 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
     }
 
     private DefaultAcquisitionOracle(
-        Set<ComponentStackKey> producibleResources,
-        Set<ComponentStackKey> sourcePackingLeaves,
-        Set<ComponentStackKey> unresolvedOutputs,
-        Set<ComponentStackKey> dormantResources,
-        Map<ComponentStackKey, Long> uncertifiedHandYield,
-        Set<ComponentStackKey> orphanedTagDuplicates,
+        Set<StackKey> producibleResources,
+        Set<StackKey> sourcePackingLeaves,
+        Set<StackKey> unresolvedOutputs,
+        Set<StackKey> dormantResources,
+        Map<StackKey, Long> uncertifiedHandYield,
+        Set<StackKey> orphanedTagDuplicates,
         BaseBoundarySnapshot baseBoundary,
         @Nullable HumanGuidanceView guidance,
         List<AcquisitionEstimatorSpi> estimatorSpis,
@@ -191,12 +191,12 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         this.allowFallbackLeafGather = allowFallbackLeafGather;
     }
 
-    private static Map<ComponentStackKey, Long> computeUncertifiedHandYield(
+    private static Map<StackKey, Long> computeUncertifiedHandYield(
         CompiledRecipeGraph graph,
         BaseBoundarySnapshot boundary,
-        Set<ComponentStackKey> producible
+        Set<StackKey> producible
     ) {
-        Map<ComponentStackKey, Long> yields = new HashMap<>();
+        Map<StackKey, Long> yields = new HashMap<>();
         int count = graph.stats().compiledRecipes();
         for (int cid = 0; cid < count; cid++) {
             CompiledRecipe r = graph.recipeByCompactId(cid).orElse(null);
@@ -216,7 +216,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
                 if (in.candidates().size() != 1) {
                     continue;
                 }
-                ComponentStackKey cand = in.candidates().get(0);
+                StackKey cand = in.candidates().get(0);
                 if (boundary.isCertifiedNatural(cand) || producible.contains(cand)) {
                     continue;
                 }
@@ -266,15 +266,15 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
      * acquired externally. Single-node self-duplicating loops (e.g., smithing templates) and
      * downstream target SCCs (e.g., {@code atm_star}) are never admitted.
      */
-    private static Map<ComponentStackKey, Set<ComponentStackKey>> computeCandidateOrphanTagSiblings(
+    private static Map<StackKey, Set<StackKey>> computeCandidateOrphanTagSiblings(
         CompiledRecipeGraph graph,
         BaseBoundarySnapshot boundary,
-        Set<ComponentStackKey> producible
+        Set<StackKey> producible
     ) {
         if (boundary.certifiedNaturalResources().isEmpty()) {
             return Map.of();
         }
-        Map<ComponentStackKey, Set<ComponentStackKey>> orphanToSiblings = new HashMap<>();
+        Map<StackKey, Set<StackKey>> orphanToSiblings = new HashMap<>();
         int count = graph.stats().compiledRecipes();
         for (int cid = 0; cid < count; cid++) {
             CompiledRecipe r = graph.recipeByCompactId(cid).orElse(null);
@@ -289,8 +289,8 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
                 if (!isCraftedUnificationTagPath(tagPath)) {
                     continue;
                 }
-                List<ComponentStackKey> prodSiblings = null;
-                for (ComponentStackKey cand : slot.candidates()) {
+                List<StackKey> prodSiblings = null;
+                for (StackKey cand : slot.candidates()) {
                     if (producible.contains(cand)) {
                         if (prodSiblings == null) {
                             prodSiblings = new ArrayList<>(2);
@@ -301,7 +301,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
                 if (prodSiblings == null) {
                     continue;
                 }
-                for (ComponentStackKey cand : slot.candidates()) {
+                for (StackKey cand : slot.candidates()) {
                     if (!producible.contains(cand)
                             && !boundary.isCertifiedNatural(cand)
                             && boundary.activeContractFor(cand).filter(c -> c.capacityLimit() > 0L).isEmpty()) {
@@ -325,17 +325,17 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
                 || path.startsWith("alloys/");
     }
 
-    private static Set<ComponentStackKey> computeClosedSourceSccLeaves(
+    private static Set<StackKey> computeClosedSourceSccLeaves(
         CompiledRecipeGraph graph,
         BaseBoundarySnapshot boundary,
-        Set<ComponentStackKey> unresolvedOutputs,
-        Set<ComponentStackKey> verifiedOrphansOut
+        Set<StackKey> unresolvedOutputs,
+        Set<StackKey> verifiedOrphansOut
     ) {
-        Set<ComponentStackKey> producible = graph.allProducibleResources();
+        Set<StackKey> producible = graph.allProducibleResources();
         if (producible.isEmpty()) {
             return Set.of();
         }
-        Map<ComponentStackKey, Set<ComponentStackKey>> candidateOrphans = computeCandidateOrphanTagSiblings(
+        Map<StackKey, Set<StackKey>> candidateOrphans = computeCandidateOrphanTagSiblings(
             graph,
             boundary,
             producible
@@ -343,9 +343,9 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
 
         // 1. Collect all unique enabled recipes and index all referenced resources.
         Map<Integer, CompiledRecipe> enabledById = new HashMap<>();
-        Map<ComponentStackKey, Integer> resToId = new HashMap<>(producible.size() * 2);
-        List<ComponentStackKey> idToRes = new ArrayList<>(producible.size() * 2);
-        for (ComponentStackKey prod : producible) {
+        Map<StackKey, Integer> resToId = new HashMap<>(producible.size() * 2);
+        List<StackKey> idToRes = new ArrayList<>(producible.size() * 2);
+        for (StackKey prod : producible) {
             resToId.computeIfAbsent(prod, k -> {
                 int id = idToRes.size();
                 idToRes.add(k);
@@ -357,7 +357,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
                 }
                 if (enabledById.putIfAbsent(r.compactId(), r) == null) {
                     for (InputSlot slot : r.inputs()) {
-                        for (ComponentStackKey c : slot.candidates()) {
+                        for (StackKey c : slot.candidates()) {
                             resToId.computeIfAbsent(c, k -> {
                                 int id = idToRes.size();
                                 idToRes.add(k);
@@ -366,7 +366,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
                         }
                     }
                     for (CatalystSlot cat : r.catalysts()) {
-                        for (ComponentStackKey c : cat.candidates()) {
+                        for (StackKey c : cat.candidates()) {
                             resToId.computeIfAbsent(c, k -> {
                                 int id = idToRes.size();
                                 idToRes.add(k);
@@ -392,7 +392,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         boolean[] reachable = new boolean[nRes];
         ArrayDeque<Integer> queue = new ArrayDeque<>();
         for (int u = 0; u < nRes; u++) {
-            ComponentStackKey k = idToRes.get(u);
+            StackKey k = idToRes.get(u);
             if (unresolvedOutputs.contains(k)) {
                 continue;
             }
@@ -428,7 +428,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
             int sIdx = recSlotStart[r];
             for (InputSlot slot : rec.inputs()) {
                 slotToRec[sIdx] = r;
-                for (ComponentStackKey c : slot.candidates()) {
+                for (StackKey c : slot.candidates()) {
                     int u = Objects.requireNonNull(resToId.get(c));
                     List<Integer> list = resToSlots.get(u);
                     if (list == null) {
@@ -441,7 +441,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
             }
             for (CatalystSlot cat : rec.catalysts()) {
                 slotToRec[sIdx] = r;
-                for (ComponentStackKey c : cat.candidates()) {
+                for (StackKey c : cat.candidates()) {
                     int u = Objects.requireNonNull(resToId.get(c));
                     List<Integer> list = resToSlots.get(u);
                     if (list == null) {
@@ -468,7 +468,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         // source SCCs, admit their canonical base leaves, and re-propagate so secondary source SCCs
         // that depended on a primary source SCC (e.g. a rune taking a secondary closed-SCC reagent,
         // or sky_stone_block taking a closed-SCC catalyst) are exposed cleanly on the next pass.
-        Set<ComponentStackKey> leaves = new HashSet<>();
+        Set<StackKey> leaves = new HashSet<>();
         int[] globalToResid = new int[nRes];
         for (int pass = 0; pass < 8; pass++) {
             while (!queue.isEmpty()) {
@@ -502,7 +502,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
                 boolean releasedAny = false;
                 for (var entry : candidateOrphans.entrySet()) {
                     boolean siblingReachable = false;
-                    for (ComponentStackKey sib : entry.getValue()) {
+                    for (StackKey sib : entry.getValue()) {
                         Integer sibId = resToId.get(sib);
                         if (sibId != null && reachable[sibId]) {
                             siblingReachable = true;
@@ -555,7 +555,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
                 if (reachable[u]) {
                     continue;
                 }
-                ComponentStackKey k = idToRes.get(u);
+                StackKey k = idToRes.get(u);
                 if (producible.contains(k) && !unresolvedOutputs.contains(k) && !boundary.isProtectedRare(k)) {
                     globalToResid[u] = residToGlobal.size();
                     residToGlobal.add(u);
@@ -600,7 +600,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
                 for (InputSlot slot : rec.inputs()) {
                     if (!slotSatisfied[sIdx]) {
                         boolean anyResid = false;
-                        for (ComponentStackKey c : slot.candidates()) {
+                        for (StackKey c : slot.candidates()) {
                             int cu = globalToResid[Objects.requireNonNull(resToId.get(c))];
                             if (cu >= 0) {
                                 anyResid = true;
@@ -618,7 +618,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
                     for (CatalystSlot cat : rec.catalysts()) {
                         if (!slotSatisfied[sIdx]) {
                             boolean anyResid = false;
-                            for (ComponentStackKey c : cat.candidates()) {
+                            for (StackKey c : cat.candidates()) {
                                 int cu = globalToResid[Objects.requireNonNull(resToId.get(c))];
                                 if (cu >= 0) {
                                     anyResid = true;
@@ -770,7 +770,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
                 List<Integer> hubGlobals = new ArrayList<>();
                 for (int u : comp) {
                     int gIdx = residToGlobal.get(u);
-                    ComponentStackKey uk = idToRes.get(gIdx);
+                    StackKey uk = idToRes.get(gIdx);
                     int intraDeg = 0;
                     for (CompiledRecipe cons : graph.consumersOf(uk)) {
                         if (graph.admissionOf(cons.key().systemId()) == SystemAdmission.optInOnly) {
@@ -801,7 +801,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
                 if (hubGlobals.size() == comp.size()) {
                     boolean isSymmetricCatalyticRing = false;
                     for (int u : comp) {
-                        ComponentStackKey uk = idToRes.get(residToGlobal.get(u));
+                        StackKey uk = idToRes.get(residToGlobal.get(u));
                         for (CompiledRecipe cons : graph.consumersOf(uk)) {
                             if (cons.isReversibleConversion()
                                     || graph.admissionOf(cons.key().systemId()) == SystemAdmission.optInOnly) {
@@ -852,14 +852,14 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         CompiledRecipeGraph graph,
         List<Integer> comp,
         List<Integer> residToGlobal,
-        List<ComponentStackKey> idToRes,
-        Map<ComponentStackKey, Integer> resToId,
+        List<StackKey> idToRes,
+        Map<StackKey, Integer> resToId,
         int[] globalToResid,
         int[] residScc,
         int cid
     ) {
         for (int u : comp) {
-            ComponentStackKey uk = idToRes.get(residToGlobal.get(u));
+            StackKey uk = idToRes.get(residToGlobal.get(u));
             for (CompiledRecipe prod : graph.producersOf(uk)) {
                 if (prod.isReversibleConversion()
                         || graph.admissionOf(prod.key().systemId()) == SystemAdmission.optInOnly) {
@@ -878,13 +878,13 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
 
     private static boolean consumesAnyFromScc(
         CompiledRecipe recipe,
-        Map<ComponentStackKey, Integer> resToId,
+        Map<StackKey, Integer> resToId,
         int[] globalToResid,
         int[] residScc,
         int cid
     ) {
         for (InputSlot slot : recipe.inputs()) {
-            for (ComponentStackKey cand : slot.candidates()) {
+            for (StackKey cand : slot.candidates()) {
                 Integer gid = resToId.get(cand);
                 if (gid != null) {
                     int ru = globalToResid[gid];
@@ -895,7 +895,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
             }
         }
         for (CatalystSlot cat : recipe.catalysts()) {
-            for (ComponentStackKey cand : cat.candidates()) {
+            for (StackKey cand : cat.candidates()) {
                 Integer gid = resToId.get(cand);
                 if (gid != null) {
                     int ru = globalToResid[gid];
@@ -910,7 +910,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
 
     private static boolean isPureResidualUnpackingOnly(
         List<CompiledRecipe> producers,
-        Map<ComponentStackKey, Integer> resToId,
+        Map<StackKey, Integer> resToId,
         int[] globalToResid,
         int[] residScc,
         int cid
@@ -929,7 +929,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
             if (inSlot.amountPerBatch() >= r.outputs().get(0).amountPerBatch() || inSlot.candidates().isEmpty()) {
                 return false;
             }
-            for (ComponentStackKey cand : inSlot.candidates()) {
+            for (StackKey cand : inSlot.candidates()) {
                 Integer gid = resToId.get(cand);
                 if (gid == null) {
                     return false;
@@ -959,8 +959,8 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         );
     }
 
-    public DefaultAcquisitionOracle withDormantResources(@Nullable Set<ComponentStackKey> dormant) {
-        Set<ComponentStackKey> copy = (dormant == null || dormant.isEmpty()) ? Set.of() : Set.copyOf(dormant);
+    public DefaultAcquisitionOracle withDormantResources(@Nullable Set<StackKey> dormant) {
+        Set<StackKey> copy = (dormant == null || dormant.isEmpty()) ? Set.of() : Set.copyOf(dormant);
         return new DefaultAcquisitionOracle(
             producibleResources,
             sourcePackingLeaves,
@@ -1040,12 +1040,12 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         );
     }
 
-    public boolean isDeclaredBaseOrNatural(ComponentStackKey key) {
+    public boolean isDeclaredBaseOrNatural(StackKey key) {
         return baseBoundary.activeContractFor(key).isPresent() || baseBoundary.isCertifiedNatural(key);
     }
 
     @Override
-    public Optional<AcquisitionOption> assess(ComponentStackKey key, long missingAmount, ProgressionState progression) {
+    public Optional<AcquisitionOption> assess(StackKey key, long missingAmount, ProgressionState progression) {
         Objects.requireNonNull(key, "key");
 
         // 1. Human guidance rules take top priority.
@@ -1137,7 +1137,7 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         // overworld_prediction -> 8 iron_ingot so they never undercut genuine multi-step crafting).
         if (!baseBoundary.certifiedNaturalResources().isEmpty()) {
             long yield = Math.max(1L, uncertifiedHandYield.getOrDefault(key, 1L));
-            if (orphanedTagDuplicates.contains(key) || key.hasComponents()) {
+            if (orphanedTagDuplicates.contains(key) || key.hasExtraComponents()) {
                 return Optional.of(
                     new AcquisitionOption(
                         AcquisitionKind.manualGather,
@@ -1175,8 +1175,8 @@ public final class DefaultAcquisitionOracle implements AcquisitionOracle {
         return Optional.of(leafGatherOpt);
     }
 
-    /** Exact diagnostic mirror of {@link #assess(ComponentStackKey, long, ProgressionState)}. */
-    public String diagnose(ComponentStackKey key, long missingAmount, ProgressionState progression) {
+    /** Exact diagnostic mirror of {@link #assess(StackKey, long, ProgressionState)}. */
+    public String diagnose(StackKey key, long missingAmount, ProgressionState progression) {
         Objects.requireNonNull(key, "key");
         if (guidance != null) {
             if (guidance.isResourceBanned(key)) return "banned_by_guidance";

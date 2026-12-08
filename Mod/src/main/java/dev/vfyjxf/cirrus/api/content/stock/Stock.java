@@ -2,12 +2,12 @@ package dev.vfyjxf.cirrus.api.content.stock;
 
 import dev.vfyjxf.cirrus.api.content.MatchStrategy;
 import dev.vfyjxf.cirrus.api.content.type.ValueType;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentKind;
 import dev.vfyjxf.cirrus.api.content.value.ContentResource;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.ContentValue;
 import dev.vfyjxf.cirrus.api.content.value.ContentVariant;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import it.unimi.dsi.fastutil.objects.Object2LongMap;
 import it.unimi.dsi.fastutil.objects.Object2LongOpenHashMap;
@@ -35,7 +35,7 @@ import java.util.HashSet;
 public class Stock {
 
     private final MutableList<ContentStack<?, ?>> stacks = Lists.mutable.empty();
-    private final Object2LongMap<ComponentStackKey> stackAmounts = new Object2LongOpenHashMap<>();
+    private final Object2LongMap<StackKey> stackAmounts = new Object2LongOpenHashMap<>();
     private final Object2LongMap<ContentValue<?>> valueAmounts = new Object2LongOpenHashMap<>();
     private final Object2LongMap<ValueType<?>> valueTypeAmounts = new Object2LongOpenHashMap<>();
     private final ArrayList<TransactionScope> transactionScopes = new ArrayList<>();
@@ -73,9 +73,9 @@ public class Stock {
         if (stack.isEmpty()) return;
         ContentStack<?, ?> normalized = stack.normalize();
 
-        // ComponentStackKey equality is exactly identityAndComponent: a map hit is equivalent to
+        // StackKey equality is exactly identityAndComponent: a map hit is equivalent to
         // (and O(1) instead of) the previous linear scan over the stack list.
-        ComponentStackKey key = normalized.componentKey();
+        StackKey key = normalized.key();
         if (stackAmounts.containsKey(key)) {
             long current = stackAmounts.getOrDefault(key, 0L);
             recordStackAmount(key);
@@ -128,7 +128,7 @@ public class Stock {
         if (stack.isEmpty() || amount <= 0) return 0;
         ContentStack<?, ?> normalized = stack.normalize();
 
-        ComponentStackKey key = normalized.componentKey();
+        StackKey key = normalized.key();
         long available = stackAmounts.getOrDefault(key, 0L);
         long consumed = Math.min(available, amount);
         if (consumed > 0) {
@@ -227,7 +227,7 @@ public class Stock {
 
     public long countMatchingNormalized(ContentStack<?, ?> normalized) {
         if (normalized.isEmpty()) return 0;
-        return stackAmounts.getOrDefault(normalized.componentKey(), 0L);
+        return stackAmounts.getOrDefault(normalized.key(), 0L);
     }
 
     /**
@@ -290,7 +290,7 @@ public class Stock {
     private void rebuildKindAmounts(Object2LongMap<ContentKind<?>> cached) {
         cached.clear();
         for (ContentStack<?, ?> existing : stacks) {
-            long amount = stackAmounts.getOrDefault(existing.componentKey(), 0L);
+            long amount = stackAmounts.getOrDefault(existing.key(), 0L);
             if (amount != 0L) {
                 ContentKind<?> kind = existing.kind();
                 cached.put(kind, safeAdd(cached.getLong(kind), amount));
@@ -340,7 +340,7 @@ public class Stock {
 
         long total = 0L;
         for (ContentStack<?, ?> existing : stacks) {
-            long available = stackAmounts.getOrDefault(existing.componentKey(), 0L);
+            long available = stackAmounts.getOrDefault(existing.key(), 0L);
             if (available > 0L && input.satisfy(existing)) {
                 total = safeAdd(total, available);
             }
@@ -369,7 +369,7 @@ public class Stock {
         for (ContentStack<?, ?> existing : stacks) {
             if (remaining <= 0) break;
             if (existing.matchesContent(kind)) {
-                ComponentStackKey key = existing.componentKey();
+                StackKey key = existing.key();
                 long available = stackAmounts.getOrDefault(key, 0L);
                 long consumed = Math.min(available, remaining);
                 if (consumed > 0) {
@@ -435,7 +435,7 @@ public class Stock {
                     if (!existing.matchesContent(kind)) {
                         continue;
                     }
-                    ComponentStackKey key = existing.componentKey();
+                    StackKey key = existing.key();
                     long available = stackAmounts.getOrDefault(key, 0L);
                     long taken = Math.min(available, remaining);
                     if (taken <= 0) {
@@ -477,7 +477,7 @@ public class Stock {
             if (remaining <= 0) {
                 break;
             }
-            ComponentStackKey key = existing.componentKey();
+            StackKey key = existing.key();
             long available = stackAmounts.getOrDefault(key, 0L);
             if (available <= 0 || !input.satisfy(existing)) {
                 continue;
@@ -588,7 +588,7 @@ public class Stock {
     public MutableList<ConsumedResource> snapshotResources() {
         MutableList<ConsumedResource> resources = Lists.mutable.empty();
         for (ContentStack<?, ?> existing : stacks) {
-            long amount = stackAmounts.getOrDefault(existing.componentKey(), 0L);
+            long amount = stackAmounts.getOrDefault(existing.key(), 0L);
             if (amount > 0L) {
                 resources.add(new ConsumedResource(existing.normalize(), amount));
             }
@@ -685,7 +685,7 @@ public class Stock {
         parent.changes.addAll(child.changes);
     }
 
-    private void recordStackAmount(ComponentStackKey key) {
+    private void recordStackAmount(StackKey key) {
         if (transactionScopes.isEmpty()) {
             return;
         }
@@ -755,12 +755,12 @@ public class Stock {
         private int smallStackAmountKeyCount;
         private Object @Nullable [] smallValueAmountKeys;
         private int smallValueAmountKeyCount;
-        private @Nullable HashSet<ComponentStackKey> stackAmountKeys;
+        private @Nullable HashSet<StackKey> stackAmountKeys;
         private @Nullable HashSet<ContentValue<?>> valueAmountKeys;
         private boolean stackListChanged;
 
-        private boolean addStackAmountKey(ComponentStackKey key) {
-            HashSet<ComponentStackKey> keys = stackAmountKeys;
+        private boolean addStackAmountKey(StackKey key) {
+            HashSet<StackKey> keys = stackAmountKeys;
             if (keys != null) {
                 return keys.add(key);
             }
@@ -780,7 +780,7 @@ public class Stock {
             keys = new HashSet<>(smallKeySetLimit * 2);
             if (smallKeys != null) {
                 for (int i = 0; i < smallStackAmountKeyCount; i++) {
-                    keys.add((ComponentStackKey) smallKeys[i]);
+                    keys.add((StackKey) smallKeys[i]);
                 }
             }
             smallStackAmountKeys = null;
@@ -832,7 +832,7 @@ public class Stock {
         void rollback(Stock stock);
     }
 
-    private record StackAmountChange(ComponentStackKey key, boolean existed, long oldValue) implements StockChange {
+    private record StackAmountChange(StackKey key, boolean existed, long oldValue) implements StockChange {
         @Override
         public void rollback(Stock stock) {
             if (existed) {

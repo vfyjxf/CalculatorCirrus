@@ -164,6 +164,39 @@ public final class MipProgram {
         this.indicatorGates = List.copyOf(indicatorGates);
     }
 
+    static MipProgram createTrusted(
+        int numRows,
+        int numCols,
+        int[] colStart,
+        int[] rowIdx,
+        double[] values,
+        double[] rhs,
+        double[] cost,
+        double[] lowerBound,
+        double[] upperBound,
+        int[] binaryVarCols,
+        double[] fixedChargeWeights,
+        int[] preferredIncumbentBinaryCols,
+        List<IndicatorGate> indicatorGates
+    ) {
+        return new MipProgram(
+            numRows,
+            numCols,
+            colStart,
+            rowIdx,
+            values,
+            rhs,
+            cost,
+            lowerBound,
+            upperBound,
+            binaryVarCols,
+            fixedChargeWeights,
+            preferredIncumbentBinaryCols,
+            indicatorGates,
+            true
+        );
+    }
+
     @SuppressWarnings("PMD.MethodReturnsInternalArray")
     int[] colStartUnsafe() {
         return colStart;

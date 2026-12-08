@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.production.belief;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 
 import java.util.Objects;
 
@@ -8,7 +8,7 @@ import java.util.Objects;
  * Single raw item/fluid/block observation emitted by an inventory, storage, or nearby-block scan.
  */
 public record ScanObservation(
-    ComponentStackKey resource,
+    StackKey resource,
     long quantity,
     ScanSourceKind sourceKind,
     String sourceLabel

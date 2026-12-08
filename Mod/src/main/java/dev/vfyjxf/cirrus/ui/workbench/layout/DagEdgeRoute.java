@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.layout;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Objects;
@@ -9,7 +9,7 @@ public record DagEdgeRoute(
     String fromStepId,
     String toStepId,
     EdgeKind kind,
-    @Nullable ComponentStackKey resource,
+    @Nullable StackKey resource,
     long amountFlow,
     long sourceTotalProduced,
     float x0,

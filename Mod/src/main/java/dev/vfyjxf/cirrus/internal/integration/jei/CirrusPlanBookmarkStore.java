@@ -6,24 +6,31 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.JsonOps;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.planning.plan.AcquireStep;
 import dev.vfyjxf.cirrus.api.planning.plan.ByproductEntry;
 import dev.vfyjxf.cirrus.api.planning.plan.ConvertStep;
 import dev.vfyjxf.cirrus.api.planning.plan.CraftStep;
+import dev.vfyjxf.cirrus.api.planning.plan.CycleLoopStep;
+import dev.vfyjxf.cirrus.api.planning.plan.LinePullStep;
 import dev.vfyjxf.cirrus.api.planning.plan.PlanStep;
 import dev.vfyjxf.cirrus.api.planning.plan.ProductionPlan;
 import dev.vfyjxf.cirrus.api.planning.plan.ProvisionMachineStep;
 import dev.vfyjxf.cirrus.api.planning.plan.SetupLineStep;
+import dev.vfyjxf.cirrus.api.planning.plan.SlotBinding;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
 import dev.vfyjxf.cirrus.planning.bridge.WorldFacilityRegistry;
 import dev.vfyjxf.cirrus.ui.workbench.flow.StepNodeCardRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.layout.PreparationLedgerModel;
+import dev.vfyjxf.cloudlib.api.util.Games;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
@@ -39,6 +46,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -50,14 +58,14 @@ import java.util.TreeSet;
  */
 public final class CirrusPlanBookmarkStore {
 
-    public record MaterialLine(ComponentStackKey resource, long needed) {}
+    public record MaterialLine(StackKey resource, long needed) {}
 
     public record MachineLine(MachineEntry machine, int countToBuild) {}
 
     public record StepLine(
         String stepId,
         String kind,
-        @Nullable ComponentStackKey output,
+        @Nullable StackKey output,
         long amount,
         long batches,
         @Nullable MachineEntry machine,
@@ -65,21 +73,30 @@ public final class CirrusPlanBookmarkStore {
         double workSeconds,
         double waitSeconds,
         List<String> dependsOn,
-        List<ComponentStackKey> inputs,
-        List<MaterialLine> inputAmounts
+        List<StackKey> inputs,
+        List<MaterialLine> inputAmounts,
+        List<MaterialLine> outputs,
+        long iterations
     ) {
         public StepLine {
             amount = Math.max(1L, amount);
             batches = Math.max(1L, batches);
+            iterations = Math.max(0L, iterations);
             workSeconds = Double.isFinite(workSeconds) ? Math.max(0.0, workSeconds) : 0.0;
             waitSeconds = Double.isFinite(waitSeconds) ? Math.max(0.0, waitSeconds) : 0.0;
-            if (machine != null && machine.isEmpty()) {
+            if (machine != null && (machine.isEmpty() || machine.contentKey().isEmpty())) {
                 machine = null;
             }
             dependsOn = List.copyOf(dependsOn);
             inputAmounts = List.copyOf(inputAmounts);
+            outputs = List.copyOf(outputs);
+            if (output == null && !outputs.isEmpty()) {
+                output = outputs.get(0).resource();
+            } else if (outputs.isEmpty() && output != null) {
+                outputs = List.of(new MaterialLine(output, amount));
+            }
             if (inputs.isEmpty() && !inputAmounts.isEmpty()) {
-                List<ComponentStackKey> derived = new ArrayList<>(inputAmounts.size());
+                List<StackKey> derived = new ArrayList<>(inputAmounts.size());
                 for (MaterialLine line : inputAmounts) {
                     derived.add(line.resource());
                 }
@@ -92,18 +109,50 @@ public final class CirrusPlanBookmarkStore {
         public StepLine(
             String stepId,
             String kind,
-            @Nullable ComponentStackKey output,
+            @Nullable StackKey output,
+            long amount,
+            long batches,
+            @Nullable MachineEntry machine,
+            boolean auto,
+            double workSeconds,
+            double waitSeconds,
+            List<String> dependsOn,
+            List<StackKey> inputs,
+            List<MaterialLine> inputAmounts
+        ) {
+            this(
+                stepId,
+                kind,
+                output,
+                amount,
+                batches,
+                machine,
+                auto,
+                workSeconds,
+                waitSeconds,
+                dependsOn,
+                inputs,
+                inputAmounts,
+                List.of(),
+                0L
+            );
+        }
+
+        public StepLine(
+            String stepId,
+            String kind,
+            @Nullable StackKey output,
             long amount,
             List<String> dependsOn,
-            List<ComponentStackKey> inputs
+            List<StackKey> inputs
         ) {
-            this(stepId, kind, output, amount, amount, null, false, 0.0, 0.0, dependsOn, inputs, List.of());
+            this(stepId, kind, output, amount, amount, null, false, 0.0, 0.0, dependsOn, inputs, List.of(), List.of(), 0L);
         }
     }
 
     public record PlanBookmarkEntry(
         String id,
-        ComponentStackKey primaryResource,
+        StackKey primaryResource,
         long primaryAmount,
         String title,
         int totalSteps,
@@ -114,24 +163,67 @@ public final class CirrusPlanBookmarkStore {
         List<StepLine> steps,
         Set<String> checkedStepIds,
         List<MachineLine> machinesToProvision,
-        List<ComponentStackKey> catalysts,
+        List<StackKey> catalysts,
         List<MaterialLine> surplusByproducts,
         List<String> automatedLines,
+        List<MaterialLine> targets,
         @Nullable ProductionPlan livePlan
     ) {
         public PlanBookmarkEntry {
             rawMaterials = List.copyOf(rawMaterials);
             steps = List.copyOf(steps);
             checkedStepIds = Set.copyOf(checkedStepIds);
-            machinesToProvision = List.copyOf(machinesToProvision);
+            machinesToProvision = machinesToProvision.stream()
+                    .filter(ml -> ml.countToBuild() > 0 && !ml.machine().isEmpty() && ml.machine().contentKey().isPresent())
+                    .toList();
             catalysts = List.copyOf(catalysts);
             surplusByproducts = List.copyOf(surplusByproducts);
             automatedLines = List.copyOf(automatedLines);
+            targets = targets.isEmpty() ? List.of(new MaterialLine(primaryResource, Math.max(1L, primaryAmount))) : List.copyOf(targets);
         }
 
         public PlanBookmarkEntry(
             String id,
-            ComponentStackKey primaryResource,
+            StackKey primaryResource,
+            long primaryAmount,
+            String title,
+            int totalSteps,
+            int craftSteps,
+            double workSeconds,
+            double waitSeconds,
+            List<MaterialLine> rawMaterials,
+            List<StepLine> steps,
+            Set<String> checkedStepIds,
+            List<MachineLine> machinesToProvision,
+            List<StackKey> catalysts,
+            List<MaterialLine> surplusByproducts,
+            List<String> automatedLines,
+            @Nullable ProductionPlan livePlan
+        ) {
+            this(
+                id,
+                primaryResource,
+                primaryAmount,
+                title,
+                totalSteps,
+                craftSteps,
+                workSeconds,
+                waitSeconds,
+                rawMaterials,
+                steps,
+                checkedStepIds,
+                machinesToProvision,
+                catalysts,
+                surplusByproducts,
+                automatedLines,
+                List.of(),
+                livePlan
+            );
+        }
+
+        public PlanBookmarkEntry(
+            String id,
+            StackKey primaryResource,
             long primaryAmount,
             String title,
             int totalSteps,
@@ -159,6 +251,7 @@ public final class CirrusPlanBookmarkStore {
                 List.of(),
                 List.of(),
                 List.of(),
+                List.of(),
                 livePlan
             );
         }
@@ -180,6 +273,7 @@ public final class CirrusPlanBookmarkStore {
                 catalysts,
                 surplusByproducts,
                 automatedLines,
+                targets,
                 livePlan
             );
         }
@@ -269,12 +363,144 @@ public final class CirrusPlanBookmarkStore {
         return planKeyOf(plan, List.of());
     }
 
+    /**
+     * Computes a deterministic, collision-resistant flow key that distinguishes flows by targets,
+     * target amounts, strategy, and exact step/recipe/machine graph structure.
+     */
     public static String planKeyOf(ProductionPlan plan, List<TargetDemand> targets) {
-        if (targets != null && !targets.isEmpty()) {
-            TargetDemand first = targets.get(0);
-            return first.resource().canonicalKey() + "x" + first.amount();
+        Objects.requireNonNull(plan, "plan");
+        List<TargetDemand> safeTargets = targets == null ? List.of() : targets;
+        long fingerprint = computeFlowFingerprint(plan, safeTargets);
+        String prefix;
+        if (!safeTargets.isEmpty()) {
+            TargetDemand first = safeTargets.get(0);
+            prefix = sanitizeSlug(first.resource().displayId(), 28) + "_x" + Math.max(1L, first.amount());
+        } else {
+            String fallback = plan.planId();
+            for (int i = plan.steps().size() - 1; i >= 0; i--) {
+                PlanStep step = plan.steps().get(i);
+                if (step instanceof AcquireStep a) {
+                    fallback = a.resource().displayId() + "_x" + Math.max(1L, a.amount());
+                    break;
+                }
+                if (step instanceof LinePullStep lp) {
+                    fallback = lp.resource().displayId() + "_x" + Math.max(1L, lp.amount());
+                    break;
+                }
+            }
+            prefix = sanitizeSlug(fallback, 32);
         }
-        return plan.planId();
+        String hex = String.format(Locale.ROOT, "%016x", fingerprint);
+        return prefix.isEmpty() ? ("flow_" + hex) : (prefix + "_" + hex);
+    }
+
+    private static long computeFlowFingerprint(ProductionPlan plan, List<TargetDemand> targets) {
+        long h = 0xcbf29ce484222325L;
+        h = fnvMix(h, plan.strategyLabelKey());
+        h = fnvMix(h, plan.conditionalDraft() ? "draft" : "final");
+        for (TargetDemand td : targets) {
+            h = fnvMix(h, "T");
+            h = fnvMix(h, td.resource().canonicalKey());
+            h = fnvMix(h, Long.toString(Math.max(1L, td.amount())));
+        }
+        for (PlanStep step : plan.steps()) {
+            h = fnvMix(h, "S");
+            h = fnvMix(h, step.getClass().getSimpleName());
+            h = fnvMix(h, step.stepId());
+            for (String dep : step.dependsOnStepIds()) {
+                h = fnvMix(h, dep);
+            }
+            if (step instanceof AcquireStep a) {
+                h = fnvMix(h, a.resource().canonicalKey());
+                h = fnvMix(h, Long.toString(a.amount()));
+                h = fnvMix(h, a.acquisitionKind().name());
+            } else if (step instanceof LinePullStep lp) {
+                h = fnvMix(h, lp.lineId());
+                h = fnvMix(h, lp.resource().canonicalKey());
+                h = fnvMix(h, Long.toString(lp.amount()));
+            } else if (step instanceof CraftStep c) {
+                h = fnvMix(h, c.recipeKey().toString());
+                h = fnvMix(h, Long.toString(c.batches()));
+                h = fnvMix(h, c.executedByAutomation() ? "auto" : "manual");
+                if (c.chosenMachine().isPresent()) {
+                    h = fnvMix(h, c.chosenMachine().get().canonicalKey());
+                }
+                for (Map.Entry<Integer, SlotBinding> sb : c.slotBindings().entrySet()) {
+                    h = fnvMix(h, Integer.toString(sb.getKey()));
+                    h = fnvMix(h, sb.getValue().chosenResource().canonicalKey());
+                }
+            } else if (step instanceof ConvertStep cv) {
+                h = fnvMix(h, cv.conversionRecipeKey().toString());
+                h = fnvMix(h, Long.toString(cv.batches()));
+                for (Map.Entry<Integer, SlotBinding> sb : cv.slotBindings().entrySet()) {
+                    h = fnvMix(h, Integer.toString(sb.getKey()));
+                    h = fnvMix(h, sb.getValue().chosenResource().canonicalKey());
+                }
+            } else if (step instanceof ProvisionMachineStep pm) {
+                h = fnvMix(h, pm.machine().canonicalKey());
+                h = fnvMix(h, Integer.toString(pm.countToBuild()));
+            } else if (step instanceof SetupLineStep sl) {
+                h = fnvMix(h, sl.systemId().toString());
+                h = fnvMix(h, sl.primaryMachine().canonicalKey());
+                h = fnvMix(h, sl.targetOutput().canonicalKey());
+            } else if (step instanceof CycleLoopStep loop) {
+                h = fnvMix(h, loop.macroKey().toString());
+                h = fnvMix(h, Long.toString(loop.iterations()));
+                for (CraftStep ts : loop.singleIterationTemplate()) {
+                    h = fnvMix(h, ts.recipeKey().toString());
+                    h = fnvMix(h, Long.toString(ts.batches()));
+                }
+            }
+        }
+        for (Map.Entry<StackKey, Long> acq : plan.preparation().toAcquireFromWorld().entries().entrySet()) {
+            h = fnvMix(h, "A");
+            h = fnvMix(h, acq.getKey().canonicalKey());
+            h = fnvMix(h, Long.toString(acq.getValue()));
+        }
+        for (Map.Entry<MachineEntry, Integer> pm : plan.preparation().machinesToProvision().entrySet()) {
+            h = fnvMix(h, "M");
+            h = fnvMix(h, pm.getKey().canonicalKey());
+            h = fnvMix(h, Integer.toString(pm.getValue()));
+        }
+        for (ByproductEntry bp : plan.surplusByproducts()) {
+            h = fnvMix(h, "B");
+            h = fnvMix(h, bp.resource().canonicalKey());
+            h = fnvMix(h, Long.toString(bp.amount()));
+        }
+        return h;
+    }
+
+    private static long fnvMix(long hash, String value) {
+        long h = hash;
+        for (int i = 0; i < value.length(); i++) {
+            h ^= value.charAt(i);
+            h *= 0x100000001b3L;
+        }
+        h ^= 0x1fL;
+        h *= 0x100000001b3L;
+        return h;
+    }
+
+    private static String sanitizeSlug(String raw, int maxLen) {
+        if (raw == null || raw.isEmpty()) {
+            return "";
+        }
+        int colon = raw.lastIndexOf(':');
+        String base = colon >= 0 && colon + 1 < raw.length() ? raw.substring(colon + 1) : raw;
+        String lower = base.toLowerCase(Locale.ROOT);
+        StringBuilder sb = new StringBuilder(Math.min(maxLen, lower.length()));
+        for (int i = 0; i < lower.length() && sb.length() < maxLen; i++) {
+            char c = lower.charAt(i);
+            if ((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-') {
+                sb.append(c);
+            } else if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '_') {
+                sb.append('_');
+            }
+        }
+        while (!sb.isEmpty() && sb.charAt(sb.length() - 1) == '_') {
+            sb.setLength(sb.length() - 1);
+        }
+        return sb.toString();
     }
 
     public static PlanBookmarkEntry fromPlan(
@@ -283,7 +509,7 @@ public final class CirrusPlanBookmarkStore {
         Set<String> checkedStepIds,
         String displayTitle
     ) {
-        return fromPlan(plan, List.of(), ledger, checkedStepIds, displayTitle);
+        return fromPlan(plan, List.of(), null, ledger, checkedStepIds, displayTitle);
     }
 
     public static PlanBookmarkEntry fromPlan(
@@ -293,19 +519,34 @@ public final class CirrusPlanBookmarkStore {
         Set<String> checkedStepIds,
         String displayTitle
     ) {
-        Objects.requireNonNull(plan, "plan");
-        String id = planKeyOf(plan, targets);
-        CirrusPlanningRuntime runtime = CirrusPlanningRuntime.sharedIfCreated();
-        CompiledRecipeGraph graph = runtime == null ? null : runtime.currentGraph().orElse(null);
+        return fromPlan(plan, targets, null, ledger, checkedStepIds, displayTitle);
+    }
 
-        ComponentStackKey primaryResource = null;
+    public static PlanBookmarkEntry fromPlan(
+        ProductionPlan plan,
+        List<TargetDemand> targets,
+        @Nullable CompiledRecipeGraph explicitGraph,
+        @Nullable PreparationLedgerModel ledger,
+        Set<String> checkedStepIds,
+        String displayTitle
+    ) {
+        Objects.requireNonNull(plan, "plan");
+        List<TargetDemand> safeTargets = targets == null ? List.of() : targets;
+        String id = planKeyOf(plan, safeTargets);
+        CompiledRecipeGraph graph = explicitGraph;
+        if (graph == null) {
+            CirrusPlanningRuntime runtime = CirrusPlanningRuntime.sharedIfCreated();
+            graph = runtime == null ? null : runtime.currentGraph().orElse(null);
+        }
+
+        StackKey primaryResource = null;
         long primaryAmount = 1L;
-        if (targets != null && !targets.isEmpty()) {
-            primaryResource = targets.get(0).resource();
-            primaryAmount = Math.max(1L, targets.get(0).amount());
+        if (!safeTargets.isEmpty()) {
+            primaryResource = safeTargets.get(0).resource();
+            primaryAmount = Math.max(1L, safeTargets.get(0).amount());
         } else {
             for (int i = plan.steps().size() - 1; i >= 0; i--) {
-                ComponentStackKey candidate = outputResourceOf(plan.steps().get(i), graph);
+                StackKey candidate = outputResourceOf(plan.steps().get(i), graph);
                 if (candidate != null) {
                     primaryResource = candidate;
                     primaryAmount = outputAmountOf(plan.steps().get(i), graph);
@@ -317,19 +558,28 @@ public final class CirrusPlanBookmarkStore {
             primaryResource = defaultPrimaryResource();
         }
 
+        List<MaterialLine> targetLines = new ArrayList<>();
+        if (!safeTargets.isEmpty()) {
+            for (TargetDemand td : safeTargets) {
+                targetLines.add(new MaterialLine(td.resource(), Math.max(1L, td.amount())));
+            }
+        } else {
+            targetLines.add(new MaterialLine(primaryResource, primaryAmount));
+        }
+
         List<MaterialLine> materials = new ArrayList<>();
         if (ledger != null && !ledger.acquireRows().isEmpty()) {
             for (PreparationLedgerModel.AcquireRow row : ledger.acquireRows()) {
                 materials.add(new MaterialLine(row.resource(), Math.max(1L, row.neededAmount())));
             }
         } else {
-            Map<ComponentStackKey, Long> rawTotals = new LinkedHashMap<>();
-            for (Map.Entry<ComponentStackKey, Long> e : plan.preparation().toAcquireFromWorld().entries().entrySet()) {
+            Map<StackKey, Long> rawTotals = new LinkedHashMap<>();
+            for (Map.Entry<StackKey, Long> e : plan.preparation().toAcquireFromWorld().entries().entrySet()) {
                 if (e.getValue() > 0L) {
                     rawTotals.merge(e.getKey(), e.getValue(), Long::sum);
                 }
             }
-            for (Map.Entry<ComponentStackKey, Long> e : plan.preparation().consumedFromInventory().entries().entrySet()) {
+            for (Map.Entry<StackKey, Long> e : plan.preparation().consumedFromInventory().entries().entrySet()) {
                 if (e.getValue() > 0L) {
                     rawTotals.merge(e.getKey(), e.getValue(), Long::sum);
                 }
@@ -341,26 +591,40 @@ public final class CirrusPlanBookmarkStore {
                     }
                 }
             }
-            for (Map.Entry<ComponentStackKey, Long> e : rawTotals.entrySet()) {
+            for (Map.Entry<StackKey, Long> e : rawTotals.entrySet()) {
                 materials.add(new MaterialLine(e.getKey(), e.getValue()));
             }
         }
 
+        Map<String, StackKey> preferredTargets = inferPreferredTargets(plan, safeTargets, graph);
         List<StepLine> stepLines = new ArrayList<>(plan.steps().size());
         int craftSteps = 0;
+        double summedWorkSec = 0.0;
+        double summedWaitSec = 0.0;
         for (PlanStep step : plan.steps()) {
-            if (step instanceof CraftStep || step instanceof ConvertStep) {
+            if (step instanceof CraftStep || step instanceof ConvertStep || step instanceof CycleLoopStep) {
                 craftSteps++;
             }
-            StepNodeCardRenderer.StepVisuals visuals = StepNodeCardRenderer.resolve(step, graph, null, false);
-            ComponentStackKey out = step instanceof AcquireStep acquire ? acquire.resource() : visuals.primaryOutput();
+            StackKey prefTarget = preferredTargets.get(step.stepId());
+            StepNodeCardRenderer.StepVisuals visuals = StepNodeCardRenderer.resolve(step, graph, prefTarget, false);
+            StackKey out = step instanceof AcquireStep acquire ? acquire.resource() : visuals.primaryOutput();
             long outAmount = resolvedOutputAmount(step, visuals);
             long batches = resolvedBatches(step, visuals);
             MachineEntry machine = resolvedMachine(step, visuals);
             List<MaterialLine> inputAmounts = resolvedInputAmounts(step, visuals);
-            List<ComponentStackKey> inputKeys = new ArrayList<>(inputAmounts.size());
+            List<StackKey> inputKeys = new ArrayList<>(inputAmounts.size());
             for (MaterialLine inLine : inputAmounts) {
                 inputKeys.add(inLine.resource());
+            }
+            List<MaterialLine> outputAmounts = resolvedOutputAmounts(step, visuals, out, outAmount);
+            long iterations = step instanceof CycleLoopStep loop ? Math.max(1L, loop.iterations()) : 0L;
+            double sw = step.stepCost().humanActiveSeconds();
+            double st = step.stepCost().passiveWaitSeconds();
+            if (Double.isFinite(sw) && sw > 0.0) {
+                summedWorkSec += sw;
+            }
+            if (Double.isFinite(st) && st > 0.0) {
+                summedWaitSec += st;
             }
             stepLines.add(
                 new StepLine(
@@ -371,30 +635,32 @@ public final class CirrusPlanBookmarkStore {
                     batches,
                     machine,
                     visuals.auto(),
-                    step.stepCost().humanActiveSeconds(),
-                    step.stepCost().passiveWaitSeconds(),
+                    sw,
+                    st,
                     step.dependsOnStepIds(),
                     inputKeys,
-                    inputAmounts
+                    inputAmounts,
+                    outputAmounts,
+                    iterations
                 )
             );
         }
 
         List<MachineLine> machinesToProvision = new ArrayList<>();
         for (Map.Entry<MachineEntry, Integer> e : plan.preparation().machinesToProvision().entrySet()) {
-            if (e.getValue() > 0 && !e.getKey().isEmpty()) {
+            if (e.getValue() > 0 && !e.getKey().isEmpty() && e.getKey().contentKey().isPresent()) {
                 machinesToProvision.add(new MachineLine(e.getKey(), e.getValue()));
             }
         }
-        List<ComponentStackKey> catalysts = new ArrayList<>(plan.preparation().catalystsRequired());
-        Map<ComponentStackKey, Long> mergedByproducts = new LinkedHashMap<>();
+        List<StackKey> catalysts = new ArrayList<>(plan.preparation().catalystsRequired());
+        Map<StackKey, Long> mergedByproducts = new LinkedHashMap<>();
         for (ByproductEntry byp : plan.surplusByproducts()) {
             if (byp.amount() > 0L) {
                 mergedByproducts.merge(byp.resource(), byp.amount(), Long::sum);
             }
         }
         List<MaterialLine> surplusByproducts = new ArrayList<>(mergedByproducts.size());
-        for (Map.Entry<ComponentStackKey, Long> e : mergedByproducts.entrySet()) {
+        for (Map.Entry<StackKey, Long> e : mergedByproducts.entrySet()) {
             surplusByproducts.add(new MaterialLine(e.getKey(), e.getValue()));
         }
         List<String> automatedLines = List.copyOf(plan.preparation().existingLinesUsed());
@@ -404,6 +670,10 @@ public final class CirrusPlanBookmarkStore {
         String resolvedTitle = displayTitle == null || displayTitle.isBlank()
                 ? primaryResource.displayId()
                 : displayTitle;
+        double planWork = plan.totalCost().humanActiveSeconds();
+        double planWait = plan.totalCost().passiveWaitSeconds();
+        double resolvedWork = planWork > 0.0 ? planWork : summedWorkSec;
+        double resolvedWait = planWait > 0.0 ? planWait : summedWaitSec;
         return new PlanBookmarkEntry(
             id,
             primaryResource,
@@ -411,8 +681,8 @@ public final class CirrusPlanBookmarkStore {
             resolvedTitle,
             plan.steps().size(),
             craftSteps,
-            plan.totalCost().humanActiveSeconds(),
-            plan.totalCost().passiveWaitSeconds(),
+            resolvedWork,
+            resolvedWait,
             materials,
             stepLines,
             mergedChecked,
@@ -420,6 +690,7 @@ public final class CirrusPlanBookmarkStore {
             catalysts,
             surplusByproducts,
             automatedLines,
+            targetLines,
             plan
         );
     }
@@ -485,7 +756,7 @@ public final class CirrusPlanBookmarkStore {
                 }
                 so.add("dependsOn", depsArr);
                 JsonArray insArr = new JsonArray();
-                for (ComponentStackKey in : s.inputs()) {
+                for (StackKey in : s.inputs()) {
                     JsonElement inJson = encodeKey(in);
                     if (inJson != null) {
                         insArr.add(inJson);
@@ -501,6 +772,19 @@ public final class CirrusPlanBookmarkStore {
                         }
                     }
                     so.add("inputAmounts", inAmtArr);
+                }
+                if (!s.outputs().isEmpty()) {
+                    JsonArray outAmtArr = new JsonArray();
+                    for (MaterialLine outLine : s.outputs()) {
+                        JsonElement lineJson = encodeMaterialLine(outLine);
+                        if (lineJson != null) {
+                            outAmtArr.add(lineJson);
+                        }
+                    }
+                    so.add("outputs", outAmtArr);
+                }
+                if (s.iterations() > 0L) {
+                    so.addProperty("iterations", s.iterations());
                 }
                 stepsArr.add(so);
             }
@@ -521,7 +805,7 @@ public final class CirrusPlanBookmarkStore {
             }
             if (!entry.catalysts().isEmpty()) {
                 JsonArray catArr = new JsonArray();
-                for (ComponentStackKey cat : entry.catalysts()) {
+                for (StackKey cat : entry.catalysts()) {
                     JsonElement cJson = encodeKey(cat);
                     if (cJson != null) {
                         catArr.add(cJson);
@@ -545,6 +829,16 @@ public final class CirrusPlanBookmarkStore {
                     linesArr.add(line);
                 }
                 obj.add("automatedLines", linesArr);
+            }
+            if (!entry.targets().isEmpty()) {
+                JsonArray targetsArr = new JsonArray();
+                for (MaterialLine tgt : entry.targets()) {
+                    JsonElement tJson = encodeMaterialLine(tgt);
+                    if (tJson != null) {
+                        targetsArr.add(tJson);
+                    }
+                }
+                obj.add("targets", targetsArr);
             }
 
             JsonArray checked = new JsonArray();
@@ -575,7 +869,7 @@ public final class CirrusPlanBookmarkStore {
             }
             JsonObject obj = elem.getAsJsonObject();
             String id = getString(obj, "id", "");
-            ComponentStackKey primary = decodeKey(obj.get("primaryResource"));
+            StackKey primary = decodeKey(obj.get("primaryResource"));
             if (primary == null) {
                 primary = decodeLegacyKey(getString(obj, "typeId", "minecraft:item"), getString(obj, "resourceId", ""));
             }
@@ -600,7 +894,7 @@ public final class CirrusPlanBookmarkStore {
                     JsonObject so = se.getAsJsonObject();
                     String sid = getString(so, "stepId", "");
                     String kind = getString(so, "kind", "CraftStep");
-                    ComponentStackKey outRes = decodeKey(so.get("output"));
+                    StackKey outRes = decodeKey(so.get("output"));
                     if (outRes == null) {
                         outRes = decodeLegacyKey(getString(so, "outType", "minecraft:item"), getString(so, "outId", ""));
                     }
@@ -614,11 +908,11 @@ public final class CirrusPlanBookmarkStore {
                                 }
                             }
                         }
-                        List<ComponentStackKey> ins = new ArrayList<>();
+                        List<StackKey> ins = new ArrayList<>();
                         JsonArray insArr = so.getAsJsonArray("inputs");
                         if (insArr != null) {
                             for (JsonElement ie : insArr) {
-                                ComponentStackKey ik = decodeKey(ie);
+                                StackKey ik = decodeKey(ie);
                                 if (ik == null && ie.isJsonObject()) {
                                     JsonObject io = ie.getAsJsonObject();
                                     ik = decodeLegacyKey(
@@ -632,6 +926,8 @@ public final class CirrusPlanBookmarkStore {
                             }
                         }
                         List<MaterialLine> inAmts = parseMaterialLines(so.getAsJsonArray("inputAmounts"));
+                        List<MaterialLine> outAmts = parseMaterialLines(so.getAsJsonArray("outputs"));
+                        long iters = Math.max(0L, getLong(so, "iterations", 0L));
                         long amt = Math.max(1L, getLong(so, "amount", 1L));
                         long batches = Math.max(1L, getLong(so, "batches", amt));
                         MachineEntry machine = decodeMachine(so.get("machine"));
@@ -654,7 +950,9 @@ public final class CirrusPlanBookmarkStore {
                                 stepWait,
                                 deps,
                                 ins,
-                                inAmts
+                                inAmts,
+                                outAmts,
+                                iters
                             )
                         );
                     }
@@ -678,11 +976,11 @@ public final class CirrusPlanBookmarkStore {
                     }
                 }
             }
-            List<ComponentStackKey> parsedCatalysts = new ArrayList<>();
+            List<StackKey> parsedCatalysts = new ArrayList<>();
             JsonArray catArr = obj.getAsJsonArray("catalysts");
             if (catArr != null) {
                 for (JsonElement ce : catArr) {
-                    ComponentStackKey ck = decodeKey(ce);
+                    StackKey ck = decodeKey(ce);
                     if (ck == null && ce.isJsonObject()) {
                         JsonObject co = ce.getAsJsonObject();
                         ck = decodeLegacyKey(
@@ -714,6 +1012,7 @@ public final class CirrusPlanBookmarkStore {
                     }
                 }
             }
+            List<MaterialLine> parsedTargets = parseMaterialLines(obj.getAsJsonArray("targets"));
             PlanBookmarkEntry entry = new PlanBookmarkEntry(
                 id,
                 primary,
@@ -730,6 +1029,7 @@ public final class CirrusPlanBookmarkStore {
                 parsedCatalysts,
                 parsedSurplus,
                 parsedLines,
+                parsedTargets,
                 null
             );
             entries.put(id, entry);
@@ -767,22 +1067,34 @@ public final class CirrusPlanBookmarkStore {
         }
     }
 
-    private static ComponentStackKey defaultPrimaryResource() {
-        return ComponentStackKey.ofItem(Items.CRAFTING_TABLE);
+    private static StackKey defaultPrimaryResource() {
+        return StackKey.ofItem(Items.CRAFTING_TABLE);
     }
 
-    private static @Nullable JsonElement encodeKey(ComponentStackKey key) {
-        return WorldFacilityRegistry.resourceKeyCodec.encodeStart(JsonOps.INSTANCE, key).result().orElse(null);
+    private static DynamicOps<JsonElement> jsonOps() {
+        try {
+            RegistryAccess access = Games.registryAccess();
+            if (access != null) {
+                return RegistryOps.create(JsonOps.INSTANCE, access);
+            }
+        } catch (RuntimeException | LinkageError ignored) {
+            // Headless unit tests have no active registry access.
+        }
+        return JsonOps.INSTANCE;
     }
 
-    private static @Nullable ComponentStackKey decodeKey(@Nullable JsonElement el) {
+    private static @Nullable JsonElement encodeKey(StackKey key) {
+        return WorldFacilityRegistry.resourceKeyCodec.encodeStart(jsonOps(), key).result().orElse(null);
+    }
+
+    private static @Nullable StackKey decodeKey(@Nullable JsonElement el) {
         if (el == null || el.isJsonNull()) {
             return null;
         }
-        return WorldFacilityRegistry.resourceKeyCodec.parse(JsonOps.INSTANCE, el).result().orElse(null);
+        return WorldFacilityRegistry.resourceKeyCodec.parse(jsonOps(), el).result().orElse(null);
     }
 
-    private static @Nullable ComponentStackKey decodeLegacyKey(String typeId, String resourceId) {
+    private static @Nullable StackKey decodeLegacyKey(String typeId, String resourceId) {
         if (resourceId == null || resourceId.isBlank()) {
             return null;
         }
@@ -792,25 +1104,28 @@ public final class CirrusPlanBookmarkStore {
         }
         if ("minecraft:fluid".equals(typeId)) {
             Optional<Fluid> fluid = BuiltInRegistries.FLUID.getOptional(loc);
-            return fluid.map(ComponentStackKey::ofFluid).orElse(null);
+            return fluid.map(StackKey::ofFluid).orElse(null);
         }
         Optional<Item> item = BuiltInRegistries.ITEM.getOptional(loc);
-        return item.map(ComponentStackKey::ofItem).orElse(null);
+        return item.map(StackKey::ofItem).orElse(null);
     }
 
     private static @Nullable JsonElement encodeMachine(MachineEntry machine) {
-        return WorldFacilityRegistry.machineEntryCodec.encodeStart(JsonOps.INSTANCE, machine).result().orElse(null);
+        if (machine.isEmpty() || machine.contentKey().isEmpty()) {
+            return null;
+        }
+        return WorldFacilityRegistry.machineEntryCodec.encodeStart(jsonOps(), machine).result().orElse(null);
     }
 
     private static @Nullable MachineEntry decodeMachine(@Nullable JsonElement el) {
         if (el == null || el.isJsonNull()) {
             return null;
         }
-        return WorldFacilityRegistry.machineEntryCodec.parse(JsonOps.INSTANCE, el).result().orElse(null);
+        return WorldFacilityRegistry.machineEntryCodec.parse(jsonOps(), el).result().orElse(null);
     }
 
     private static @Nullable MachineEntry decodeLegacyMachine(String machineId) {
-        ComponentStackKey key = decodeLegacyKey("minecraft:item", machineId);
+        StackKey key = decodeLegacyKey("minecraft:item", machineId);
         return key == null ? null : MachineEntry.fromKey(key);
     }
 
@@ -835,7 +1150,7 @@ public final class CirrusPlanBookmarkStore {
                 continue;
             }
             JsonObject mo = el.getAsJsonObject();
-            ComponentStackKey res = decodeKey(mo.get("resource"));
+            StackKey res = decodeKey(mo.get("resource"));
             if (res == null) {
                 res = decodeLegacyKey(getString(mo, "typeId", "minecraft:item"), getString(mo, "resourceId", ""));
             }
@@ -846,7 +1161,7 @@ public final class CirrusPlanBookmarkStore {
         return list;
     }
 
-    private static @Nullable ComponentStackKey outputResourceOf(PlanStep step, @Nullable CompiledRecipeGraph graph) {
+    private static @Nullable StackKey outputResourceOf(PlanStep step, @Nullable CompiledRecipeGraph graph) {
         if (step instanceof AcquireStep acquire) {
             return acquire.resource();
         }
@@ -888,17 +1203,95 @@ public final class CirrusPlanBookmarkStore {
         return 1L;
     }
 
+    private static Map<String, StackKey> inferPreferredTargets(
+        ProductionPlan plan,
+        List<TargetDemand> targets,
+        @Nullable CompiledRecipeGraph graph
+    ) {
+        Map<String, StackKey> preferred = new LinkedHashMap<>();
+        if (graph == null || plan.steps().isEmpty()) {
+            return preferred;
+        }
+        Set<StackKey> targetKeys = new LinkedHashSet<>();
+        for (TargetDemand td : targets) {
+            targetKeys.add(td.resource());
+        }
+        Map<String, Set<StackKey>> stepOutputs = new LinkedHashMap<>();
+        Map<String, Set<StackKey>> stepInputs = new LinkedHashMap<>();
+        for (PlanStep step : plan.steps()) {
+            StepNodeCardRenderer.StepVisuals v = StepNodeCardRenderer.resolve(step, graph, null, false);
+            Set<StackKey> outs = new LinkedHashSet<>(v.outputs());
+            if (v.primaryOutput() != null) {
+                outs.add(v.primaryOutput());
+            }
+            stepOutputs.put(step.stepId(), outs);
+            stepInputs.put(step.stepId(), new LinkedHashSet<>(v.inputs()));
+        }
+        for (PlanStep step : plan.steps()) {
+            Set<StackKey> outs = stepOutputs.getOrDefault(step.stepId(), Set.of());
+            for (StackKey tk : targetKeys) {
+                if (outs.contains(tk)) {
+                    preferred.put(step.stepId(), tk);
+                    break;
+                }
+            }
+        }
+        for (PlanStep consumer : plan.steps()) {
+            Set<StackKey> needed = stepInputs.getOrDefault(consumer.stepId(), Set.of());
+            if (needed.isEmpty()) {
+                continue;
+            }
+            for (String depId : consumer.dependsOnStepIds()) {
+                if (preferred.containsKey(depId)) {
+                    continue;
+                }
+                Set<StackKey> outs = stepOutputs.getOrDefault(depId, Set.of());
+                for (StackKey k : outs) {
+                    if (needed.contains(k)) {
+                        preferred.put(depId, k);
+                        break;
+                    }
+                }
+            }
+        }
+        return preferred;
+    }
+
+    private static List<MaterialLine> resolvedOutputAmounts(
+        PlanStep step,
+        StepNodeCardRenderer.StepVisuals visuals,
+        @Nullable StackKey primaryOut,
+        long primaryOutAmount
+    ) {
+        List<StepNodeCardRenderer.InputAmount> raw = visuals.outputAmounts();
+        if (!raw.isEmpty()) {
+            int limit = Math.min(8, raw.size());
+            List<MaterialLine> out = new ArrayList<>(limit);
+            for (int i = 0; i < limit; i++) {
+                StepNodeCardRenderer.InputAmount item = raw.get(i);
+                out.add(new MaterialLine(item.resource(), Math.max(1L, item.amount())));
+            }
+            return out;
+        }
+        if (primaryOut != null) {
+            return List.of(new MaterialLine(primaryOut, Math.max(1L, primaryOutAmount)));
+        }
+        return List.of();
+    }
+
     private static @Nullable MachineEntry resolvedMachine(PlanStep step, StepNodeCardRenderer.StepVisuals visuals) {
+        MachineEntry candidate = null;
         if (visuals.machine() != null && !visuals.machine().isEmpty()) {
-            return visuals.machine();
+            candidate = visuals.machine();
+        } else if (step instanceof SetupLineStep setup && !setup.primaryMachine().isEmpty()) {
+            candidate = setup.primaryMachine();
+        } else if (step instanceof ProvisionMachineStep provision && !provision.machine().isEmpty()) {
+            candidate = provision.machine();
         }
-        if (step instanceof SetupLineStep setup && !setup.primaryMachine().isEmpty()) {
-            return setup.primaryMachine();
+        if (candidate == null || candidate.isEmpty() || candidate.contentKey().isEmpty()) {
+            return null;
         }
-        if (step instanceof ProvisionMachineStep provision && !provision.machine().isEmpty()) {
-            return provision.machine();
-        }
-        return null;
+        return candidate;
     }
 
     private static List<MaterialLine> resolvedInputAmounts(PlanStep step, StepNodeCardRenderer.StepVisuals visuals) {
@@ -915,7 +1308,7 @@ public final class CirrusPlanBookmarkStore {
             }
             return out;
         }
-        List<ComponentStackKey> keys = visuals.inputs();
+        List<StackKey> keys = visuals.inputs();
         if (keys.isEmpty()) {
             return List.of();
         }

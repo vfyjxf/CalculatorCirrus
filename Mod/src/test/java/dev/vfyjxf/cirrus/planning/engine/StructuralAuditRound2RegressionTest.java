@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.engine;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.OwnedMachineGroup;
@@ -82,11 +82,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class StructuralAuditRound2RegressionTest {
 
-    private static ComponentStackKey item(String ns, String path) {
+    private static StackKey item(String ns, String path) {
         return OfflineContentTypes.item(ResourceLocation.fromNamespaceAndPath(ns, path));
     }
 
-    private static ComponentStackKey itemComp(String ns, String path, String compJson) {
+    private static StackKey itemComp(String ns, String path, String compJson) {
         return OfflineContentTypes.itemWithComponents(ResourceLocation.fromNamespaceAndPath(ns, path), compJson);
     }
 
@@ -129,7 +129,7 @@ class StructuralAuditRound2RegressionTest {
 
     private static PlanningRequest buildRequest(
         CirrusPlanningService service,
-        ComponentStackKey target,
+        StackKey target,
         long amount,
         InventorySnapshot inv,
         FacilitySnapshot fac
@@ -156,14 +156,14 @@ class StructuralAuditRound2RegressionTest {
         List<MachineEntry> table = List.of(machine("minecraft", "crafting_table"));
         List<MachineEntry> furnaceList = List.of(machine("minecraft", "furnace"));
 
-        ComponentStackKey rawIron = item("minecraft", "raw_iron");
-        ComponentStackKey iron = item("minecraft", "iron_ingot");
-        ComponentStackKey stick = item("minecraft", "stick");
-        ComponentStackKey cobble = item("minecraft", "cobblestone");
-        ComponentStackKey hammer = item("audit2", "durability_hammer");
-        ComponentStackKey plate = item("audit2", "iron_plate");
-        ComponentStackKey furnaceItem = item("minecraft", "furnace");
-        ComponentStackKey blastFurnace = item("minecraft", "blast_furnace");
+        StackKey rawIron = item("minecraft", "raw_iron");
+        StackKey iron = item("minecraft", "iron_ingot");
+        StackKey stick = item("minecraft", "stick");
+        StackKey cobble = item("minecraft", "cobblestone");
+        StackKey hammer = item("audit2", "durability_hammer");
+        StackKey plate = item("audit2", "iron_plate");
+        StackKey furnaceItem = item("minecraft", "furnace");
+        StackKey blastFurnace = item("minecraft", "blast_furnace");
 
         RawRecipeGraph.Builder b = RawRecipeGraph.builder(201L);
         int rawIronId = b.internResource(rawIron);
@@ -308,13 +308,13 @@ class StructuralAuditRound2RegressionTest {
         List<MachineEntry> table = List.of(machine("minecraft", "crafting_table"));
         List<MachineEntry> pressList = List.of(machine("audit2", "press_machine"));
 
-        ComponentStackKey iron = item("minecraft", "iron_ingot");
-        ComponentStackKey stick = item("minecraft", "stick");
-        ComponentStackKey hammer = item("audit2", "tier1_hammer");
-        ComponentStackKey plate = item("audit2", "hammered_plate");
-        ComponentStackKey pressItem = item("audit2", "press_machine");
-        ComponentStackKey gear = item("audit2", "precision_gear");
-        ComponentStackKey widget = item("audit2", "pressed_widget");
+        StackKey iron = item("minecraft", "iron_ingot");
+        StackKey stick = item("minecraft", "stick");
+        StackKey hammer = item("audit2", "tier1_hammer");
+        StackKey plate = item("audit2", "hammered_plate");
+        StackKey pressItem = item("audit2", "press_machine");
+        StackKey gear = item("audit2", "precision_gear");
+        StackKey widget = item("audit2", "pressed_widget");
 
         RawRecipeGraph.Builder b = RawRecipeGraph.builder(202L);
         int ironId = b.internResource(iron);
@@ -430,11 +430,11 @@ class StructuralAuditRound2RegressionTest {
         List<MachineEntry> table = List.of(machine("minecraft", "crafting_table"));
         List<MachineEntry> washerList = List.of(machine("audit2", "ore_washer"));
 
-        ComponentStackKey ore = item("audit2", "raw_ore");
-        ComponentStackKey cleanOre = item("audit2", "clean_ore");
-        ComponentStackKey rareDust = item("audit2", "rare_dust");
-        ComponentStackKey washerItem = item("audit2", "ore_washer");
-        ComponentStackKey iron = item("minecraft", "iron_ingot");
+        StackKey ore = item("audit2", "raw_ore");
+        StackKey cleanOre = item("audit2", "clean_ore");
+        StackKey rareDust = item("audit2", "rare_dust");
+        StackKey washerItem = item("audit2", "ore_washer");
+        StackKey iron = item("minecraft", "iron_ingot");
 
         RawRecipeGraph.Builder b = RawRecipeGraph.builder(203L);
         int oreId = b.internResource(ore);
@@ -593,11 +593,11 @@ class StructuralAuditRound2RegressionTest {
 
         // Sub-case A: Cycle alpha <-> beta where stock[alpha]=1 < per-batch consume 3, while beta has full seed!
         {
-            ComponentStackKey ore = item("audit2", "cycle_ore");
-            ComponentStackKey gold = item("audit2", "cycle_gold");
-            ComponentStackKey alpha = item("audit2", "cycle_alpha");
-            ComponentStackKey beta = item("audit2", "cycle_beta");
-            ComponentStackKey alloy = item("audit2", "cycle_alloy");
+            StackKey ore = item("audit2", "cycle_ore");
+            StackKey gold = item("audit2", "cycle_gold");
+            StackKey alpha = item("audit2", "cycle_alpha");
+            StackKey beta = item("audit2", "cycle_beta");
+            StackKey alloy = item("audit2", "cycle_alloy");
 
             RawRecipeGraph.Builder b = RawRecipeGraph.builder(2041L);
             int oreId = b.internResource(ore);
@@ -656,11 +656,11 @@ class StructuralAuditRound2RegressionTest {
 
         // Sub-case B: 1 seed running 3000 batches of steady-state cycle without 2048 crash or step explosion!
         {
-            ComponentStackKey ore = item("audit2", "steady_ore");
-            ComponentStackKey diamond = item("audit2", "steady_diamond");
-            ComponentStackKey cat0 = item("audit2", "steady_cat0");
-            ComponentStackKey cat1 = item("audit2", "steady_cat1");
-            ComponentStackKey product = item("audit2", "steady_product");
+            StackKey ore = item("audit2", "steady_ore");
+            StackKey diamond = item("audit2", "steady_diamond");
+            StackKey cat0 = item("audit2", "steady_cat0");
+            StackKey cat1 = item("audit2", "steady_cat1");
+            StackKey product = item("audit2", "steady_product");
 
             RawRecipeGraph.Builder b = RawRecipeGraph.builder(2042L);
             int oreId = b.internResource(ore);
@@ -749,10 +749,10 @@ class StructuralAuditRound2RegressionTest {
 
         // Sub-case C: 3 equal-weight producers split dynamically -> exact (10, 10, 10)!
         {
-            ComponentStackKey raw1 = item("audit2", "raw_1");
-            ComponentStackKey raw2 = item("audit2", "raw_2");
-            ComponentStackKey raw3 = item("audit2", "raw_3");
-            ComponentStackKey widget = item("audit2", "split_widget");
+            StackKey raw1 = item("audit2", "raw_1");
+            StackKey raw2 = item("audit2", "raw_2");
+            StackKey raw3 = item("audit2", "raw_3");
+            StackKey widget = item("audit2", "split_widget");
 
             RawRecipeGraph.Builder b = RawRecipeGraph.builder(2043L);
             int r1 = b.internResource(raw1);
@@ -821,12 +821,12 @@ class StructuralAuditRound2RegressionTest {
         Namespace crafting = Namespace.ofMc("crafting");
         List<MachineEntry> table = List.of(machine("minecraft", "crafting_table"));
 
-        ComponentStackKey rawIron = item("audit2", "raw_iron_ore");
-        ComponentStackKey rawBlock = item("audit2", "raw_iron_block");
-        ComponentStackKey ironBlock = item("audit2", "iron_block");
-        ComponentStackKey ironIngot = item("audit2", "iron_ingot");
-        ComponentStackKey ironSword = item("audit2", "iron_sword");
-        ComponentStackKey ironPick = item("audit2", "iron_pickaxe");
+        StackKey rawIron = item("audit2", "raw_iron_ore");
+        StackKey rawBlock = item("audit2", "raw_iron_block");
+        StackKey ironBlock = item("audit2", "iron_block");
+        StackKey ironIngot = item("audit2", "iron_ingot");
+        StackKey ironSword = item("audit2", "iron_sword");
+        StackKey ironPick = item("audit2", "iron_pickaxe");
 
         RawRecipeGraph.Builder b = RawRecipeGraph.builder(205L);
         int rawIronId = b.internResource(rawIron);
@@ -910,9 +910,9 @@ class StructuralAuditRound2RegressionTest {
         List<MachineEntry> table = List.of(machine("minecraft", "crafting_table"));
         List<MachineEntry> pressList = List.of(machine("audit2", "deep_press_machine"));
 
-        ComponentStackKey iron = item("minecraft", "iron_ingot");
-        ComponentStackKey targetCore = item("audit2", "target_core");
-        ComponentStackKey pressItem = item("audit2", "deep_press_machine");
+        StackKey iron = item("minecraft", "iron_ingot");
+        StackKey targetCore = item("audit2", "target_core");
+        StackKey pressItem = item("audit2", "deep_press_machine");
 
         // Build an 8-hop dependency chain from press_machine -> h1 -> h2 -> ... -> h7 -> target_core
         // so that BOTH upfront multi-hop check AND Stage 2 -> Stage 1 No-Good Channel Cut feedback are exercised!
@@ -961,13 +961,13 @@ class StructuralAuditRound2RegressionTest {
 
         MachineEntry machineA = machine("audit2", "bronze_forge");
         MachineEntry machineB = machine("audit2", "steel_forge");
-        ComponentStackKey machineAItem = item("audit2", "bronze_forge");
-        ComponentStackKey machineBItem = item("audit2", "steel_forge");
-        ComponentStackKey iron = item("minecraft", "iron_ingot");
-        ComponentStackKey gold = item("minecraft", "gold_ingot");
-        ComponentStackKey orbTier1 = itemComp("audit2", "focus_orb", "{\"tier\":1}");
-        ComponentStackKey orbTier2 = itemComp("audit2", "focus_orb", "{\"tier\":2}");
-        ComponentStackKey alloy = item("audit2", "stellar_alloy");
+        StackKey machineAItem = item("audit2", "bronze_forge");
+        StackKey machineBItem = item("audit2", "steel_forge");
+        StackKey iron = item("minecraft", "iron_ingot");
+        StackKey gold = item("minecraft", "gold_ingot");
+        StackKey orbTier1 = itemComp("audit2", "focus_orb", "{\"tier\":1}");
+        StackKey orbTier2 = itemComp("audit2", "focus_orb", "{\"tier\":2}");
+        StackKey alloy = item("audit2", "stellar_alloy");
 
         // Sub-case A: Player owns non-first machine (machineB) AND component-bearing catalyst orbTier2 matched via live predicate!
         {
@@ -980,7 +980,7 @@ class StructuralAuditRound2RegressionTest {
 
             SlotResourcePredicate tier2Pred = new SlotResourcePredicate() {
                 @Override
-                public boolean matches(ComponentStackKey key) {
+                public boolean matches(StackKey key) {
                     return key.equals(orbTier2);
                 }
 
@@ -1083,10 +1083,10 @@ class StructuralAuditRound2RegressionTest {
         // Sub-case C: Single item (multiTool) unlocks BOTH MachineChannel AND CatalystChannel in BOTH primary/additional orders!
         {
             Namespace multiSys = Namespace.of("audit2", "multi_station");
-            ComponentStackKey multiToolItem = item("audit2", "multi_tool");
+            StackKey multiToolItem = item("audit2", "multi_tool");
             MachineEntry multiToolMachine = machine("audit2", "multi_tool");
-            ComponentStackKey mid = item("audit2", "mid_part");
-            ComponentStackKey fin = item("audit2", "final_part");
+            StackKey mid = item("audit2", "mid_part");
+            StackKey fin = item("audit2", "final_part");
 
             RawRecipeGraph.Builder b = RawRecipeGraph.builder(2073L);
             int ironId = b.internResource(iron);

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.engine;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.WorldKnowledgeSnapshot;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
@@ -63,11 +63,11 @@ class CirrusPlanningEngineTest {
     private static final Namespace tier2Sys = Namespace.of("testmod", "press");
     private static final Namespace upgradeSys = Namespace.of("testmod", "arcane_anvil");
 
-    private static ComponentStackKey item(String ns, String path) {
+    private static StackKey item(String ns, String path) {
         return OfflineContentTypes.item(ResourceLocation.fromNamespaceAndPath(ns, path));
     }
 
-    private static ComponentStackKey itemWithComp(String ns, String path, String compJson) {
+    private static StackKey itemWithComp(String ns, String path, String compJson) {
         return OfflineContentTypes.itemWithComponents(ResourceLocation.fromNamespaceAndPath(ns, path), compJson);
     }
 
@@ -128,12 +128,12 @@ class CirrusPlanningEngineTest {
         ExecutionGraph graph,
         ResolvedWorldView world,
         PlanningInventoryView initialInventory,
-        Map<ComponentStackKey, Long> primaryTargets
+        Map<StackKey, Long> primaryTargets
     ) {
-        Map<ComponentStackKey, Long> stockPool = new HashMap<>(initialInventory.exactEntries());
-        Map<ComponentStackKey, Long> livePool = new HashMap<>();
-        Map<ComponentStackKey, Long> talliedAcquired = new LinkedHashMap<>();
-        Map<ComponentStackKey, Long> talliedStock = new LinkedHashMap<>();
+        Map<StackKey, Long> stockPool = new HashMap<>(initialInventory.exactEntries());
+        Map<StackKey, Long> livePool = new HashMap<>();
+        Map<StackKey, Long> talliedAcquired = new LinkedHashMap<>();
+        Map<StackKey, Long> talliedStock = new LinkedHashMap<>();
         Set<ChannelKey> readyChannels = new HashSet<>();
 
         for (ReusableChannel ch : world.channels().values()) {
@@ -160,7 +160,7 @@ class CirrusPlanningEngineTest {
                 livePool.merge(cs.resource(), cs.amount(), Long::sum);
                 talliedStock.merge(cs.resource(), cs.amount(), Long::sum);
             } else if (step instanceof StockOverlayStep ov) {
-                for (Map.Entry<ComponentStackKey, Long> e : ov.consumedInputs().entrySet()) {
+                for (Map.Entry<StackKey, Long> e : ov.consumedInputs().entrySet()) {
                     long have = livePool.getOrDefault(e.getKey(), 0L);
                     assertTrue(
                         have >= e.getValue(),
@@ -169,7 +169,7 @@ class CirrusPlanningEngineTest {
                     );
                     livePool.put(e.getKey(), have - e.getValue());
                 }
-                for (Map.Entry<ComponentStackKey, Long> e : ov.producedOutputs().entrySet()) {
+                for (Map.Entry<StackKey, Long> e : ov.producedOutputs().entrySet()) {
                     livePool.merge(e.getKey(), e.getValue(), Long::sum);
                 }
             } else if (step instanceof CraftBatchStep cb) {
@@ -179,7 +179,7 @@ class CirrusPlanningEngineTest {
                         "Craft step " + cb.recipeKey() + " executed before channel " + ch.key() + " was available"
                     );
                 }
-                for (Map.Entry<ComponentStackKey, Long> e : cb.consumedInputs().entrySet()) {
+                for (Map.Entry<StackKey, Long> e : cb.consumedInputs().entrySet()) {
                     long have = livePool.getOrDefault(e.getKey(), 0L);
                     assertTrue(
                         have >= e.getValue(),
@@ -188,21 +188,21 @@ class CirrusPlanningEngineTest {
                     );
                     livePool.put(e.getKey(), have - e.getValue());
                 }
-                for (Map.Entry<ComponentStackKey, Long> e : cb.producedOutputs().entrySet()) {
+                for (Map.Entry<StackKey, Long> e : cb.producedOutputs().entrySet()) {
                     livePool.merge(e.getKey(), e.getValue(), Long::sum);
                 }
-                for (Map.Entry<ComponentStackKey, Long> e : cb.carrierReturnByproducts().entrySet()) {
+                for (Map.Entry<StackKey, Long> e : cb.carrierReturnByproducts().entrySet()) {
                     livePool.merge(e.getKey(), e.getValue(), Long::sum);
                 }
             } else if (step instanceof ExecutionGraph.SteadyCycleLoopStep loop) {
-                for (Map.Entry<ComponentStackKey, Long> se : loop.workingSeedAmounts().entrySet()) {
+                for (Map.Entry<StackKey, Long> se : loop.workingSeedAmounts().entrySet()) {
                     long have = livePool.getOrDefault(se.getKey(), 0L);
                     assertTrue(
                         have >= se.getValue(),
                         "Live pool underflow on working seed " + se.getKey() + ": have=" + have + " need=" + se.getValue()
                     );
                 }
-                for (Map.Entry<ComponentStackKey, Long> e : loop.externalConsumedInputsPerIteration().entrySet()) {
+                for (Map.Entry<StackKey, Long> e : loop.externalConsumedInputsPerIteration().entrySet()) {
                     long need = e.getValue() * loop.iterations();
                     long have = livePool.getOrDefault(e.getKey(), 0L);
                     assertTrue(
@@ -211,10 +211,10 @@ class CirrusPlanningEngineTest {
                     );
                     livePool.put(e.getKey(), have - need);
                 }
-                for (Map.Entry<ComponentStackKey, Long> e : loop.externalProducedOutputsPerIteration().entrySet()) {
+                for (Map.Entry<StackKey, Long> e : loop.externalProducedOutputsPerIteration().entrySet()) {
                     livePool.merge(e.getKey(), e.getValue() * loop.iterations(), Long::sum);
                 }
-                for (Map.Entry<ComponentStackKey, Long> e : loop.carrierReturnByproductsPerIteration().entrySet()) {
+                for (Map.Entry<StackKey, Long> e : loop.carrierReturnByproductsPerIteration().entrySet()) {
                     livePool.merge(e.getKey(), e.getValue() * loop.iterations(), Long::sum);
                 }
             } else if (step instanceof ProvisionChannelStep prov) {
@@ -232,7 +232,7 @@ class CirrusPlanningEngineTest {
             }
         }
 
-        for (Map.Entry<ComponentStackKey, Long> target : primaryTargets.entrySet()) {
+        for (Map.Entry<StackKey, Long> target : primaryTargets.entrySet()) {
             long have = livePool.getOrDefault(target.getKey(), 0L);
             assertTrue(
                 have >= target.getValue(),
@@ -241,8 +241,8 @@ class CirrusPlanningEngineTest {
             livePool.put(target.getKey(), have - target.getValue());
         }
 
-        Map<ComponentStackKey, Long> expectedSurplus = new LinkedHashMap<>();
-        for (Map.Entry<ComponentStackKey, Long> e : livePool.entrySet()) {
+        Map<StackKey, Long> expectedSurplus = new LinkedHashMap<>();
+        for (Map.Entry<StackKey, Long> e : livePool.entrySet()) {
             if (e.getValue() > 0L) {
                 expectedSurplus.put(e.getKey(), e.getValue());
             }
@@ -254,11 +254,11 @@ class CirrusPlanningEngineTest {
 
     @Test
     void honestChannelPricingFavorsOwnedOnSmallOrdersAndNewMachineOnLargeOrders() {
-        ComponentStackKey rawIron = item("minecraft", "raw_iron");
-        ComponentStackKey baseSteel = item("testmod", "base_steel");
-        ComponentStackKey ironIngot = item("minecraft", "iron_ingot");
-        ComponentStackKey furnaceItem = item("minecraft", "furnace");
-        ComponentStackKey crusherItem = item("testmod", "crusher");
+        StackKey rawIron = item("minecraft", "raw_iron");
+        StackKey baseSteel = item("testmod", "base_steel");
+        StackKey ironIngot = item("minecraft", "iron_ingot");
+        StackKey furnaceItem = item("minecraft", "furnace");
+        StackKey crusherItem = item("testmod", "crusher");
         MachineEntry furnaceMachine = machine("minecraft", "furnace");
         MachineEntry crusherMachine = machine("testmod", "crusher");
 
@@ -319,10 +319,10 @@ class CirrusPlanningEngineTest {
 
     @Test
     void closeCostChannelRoutesTriggerInteractivePauseAndProfileWritebackResolvesImmediately() {
-        ComponentStackKey rawIron = item("minecraft", "raw_iron");
-        ComponentStackKey baseSteel = item("testmod", "base_steel");
-        ComponentStackKey ironIngot = item("minecraft", "iron_ingot");
-        ComponentStackKey crusherItem = item("testmod", "crusher");
+        StackKey rawIron = item("minecraft", "raw_iron");
+        StackKey baseSteel = item("testmod", "base_steel");
+        StackKey ironIngot = item("minecraft", "iron_ingot");
+        StackKey crusherItem = item("testmod", "crusher");
         MachineEntry furnaceMachine = machine("minecraft", "furnace");
         MachineEntry crusherMachine = machine("testmod", "crusher");
 
@@ -383,12 +383,12 @@ class CirrusPlanningEngineTest {
 
     @Test
     void twoTierTechTreeProvisionsFlatWithoutRecursionAndStrictTopologicalOrder() {
-        ComponentStackKey plank = item("minecraft", "oak_planks");
-        ComponentStackKey ironIngot = item("minecraft", "iron_ingot");
-        ComponentStackKey goldIngot = item("minecraft", "gold_ingot");
-        ComponentStackKey tier1Item = item("testmod", "assembler");
-        ComponentStackKey tier2Item = item("testmod", "press");
-        ComponentStackKey circuitPlate = item("testmod", "circuit_plate");
+        StackKey plank = item("minecraft", "oak_planks");
+        StackKey ironIngot = item("minecraft", "iron_ingot");
+        StackKey goldIngot = item("minecraft", "gold_ingot");
+        StackKey tier1Item = item("testmod", "assembler");
+        StackKey tier2Item = item("testmod", "press");
+        StackKey circuitPlate = item("testmod", "circuit_plate");
         MachineEntry tier1Machine = machine("testmod", "assembler");
         MachineEntry tier2Machine = machine("testmod", "press");
 
@@ -452,10 +452,10 @@ class CirrusPlanningEngineTest {
 
     @Test
     void targetDependentBootstrapMutualInterlockAndDisallowedBuildingAreRejectedCleanly() {
-        ComponentStackKey baseOre = item("minecraft", "raw_iron");
-        ComponentStackKey m1Item = item("testmod", "machine_a");
-        ComponentStackKey m2Item = item("testmod", "machine_b");
-        ComponentStackKey quantumCore = item("testmod", "quantum_core");
+        StackKey baseOre = item("minecraft", "raw_iron");
+        StackKey m1Item = item("testmod", "machine_a");
+        StackKey m2Item = item("testmod", "machine_b");
+        StackKey quantumCore = item("testmod", "quantum_core");
         MachineEntry m1 = machine("testmod", "machine_a");
         MachineEntry m2 = machine("testmod", "machine_b");
 
@@ -507,10 +507,10 @@ class CirrusPlanningEngineTest {
 
     @Test
     void futureThroughputRateModeProvisionsMultipleParallelChannels() {
-        ComponentStackKey cobble = item("minecraft", "cobblestone");
-        ComponentStackKey rawIron = item("minecraft", "raw_iron");
-        ComponentStackKey ironIngot = item("minecraft", "iron_ingot");
-        ComponentStackKey furnaceItem = item("minecraft", "furnace");
+        StackKey cobble = item("minecraft", "cobblestone");
+        StackKey rawIron = item("minecraft", "raw_iron");
+        StackKey ironIngot = item("minecraft", "iron_ingot");
+        StackKey furnaceItem = item("minecraft", "furnace");
         MachineEntry furnaceMachine = machine("minecraft", "furnace");
 
         RawRecipeGraph.Builder b = RawRecipeGraph.builder(7L);
@@ -546,29 +546,29 @@ class CirrusPlanningEngineTest {
 
     @Test
     void deterministicRoundingByproductNettingOverlaysAndTerminalUpgradesConserveMassExactly() {
-        ComponentStackKey ironIngot = item("minecraft", "iron_ingot");
-        ComponentStackKey ironGear = item("testmod", "iron_gear");
-        ComponentStackKey mixedOre = item("testmod", "mixed_ore");
-        ComponentStackKey ingotA = item("testmod", "ingot_a");
-        ComponentStackKey ingotB = item("testmod", "ingot_b");
-        ComponentStackKey alloyAb = item("testmod", "alloy_ab");
-        ComponentStackKey cobble = item("minecraft", "cobblestone");
-        ComponentStackKey cobble1x = item("testmod", "cobble_1x");
-        ComponentStackKey cobble2x = item("testmod", "cobble_2x");
-        ComponentStackKey whiteWool = item("minecraft", "white_wool");
-        ComponentStackKey redWool = item("minecraft", "red_wool");
-        ComponentStackKey blueWool = item("minecraft", "blue_wool");
-        ComponentStackKey greenWool = item("minecraft", "green_wool");
-        ComponentStackKey redDye = item("minecraft", "red_dye");
-        ComponentStackKey blueDye = item("minecraft", "blue_dye");
-        ComponentStackKey greenDye = item("minecraft", "green_dye");
-        ComponentStackKey poppy = item("minecraft", "poppy");
-        ComponentStackKey plank = item("minecraft", "oak_planks");
-        ComponentStackKey redBed = item("minecraft", "red_bed");
-        ComponentStackKey bookL1 = itemWithComp("testmod", "spell_book", "{\"lvl\":1}");
-        ComponentStackKey bookL2 = itemWithComp("testmod", "spell_book", "{\"lvl\":2}");
-        ComponentStackKey bookL3 = itemWithComp("testmod", "spell_book", "{\"lvl\":3}");
-        ComponentStackKey arcaneInk = item("testmod", "arcane_ink");
+        StackKey ironIngot = item("minecraft", "iron_ingot");
+        StackKey ironGear = item("testmod", "iron_gear");
+        StackKey mixedOre = item("testmod", "mixed_ore");
+        StackKey ingotA = item("testmod", "ingot_a");
+        StackKey ingotB = item("testmod", "ingot_b");
+        StackKey alloyAb = item("testmod", "alloy_ab");
+        StackKey cobble = item("minecraft", "cobblestone");
+        StackKey cobble1x = item("testmod", "cobble_1x");
+        StackKey cobble2x = item("testmod", "cobble_2x");
+        StackKey whiteWool = item("minecraft", "white_wool");
+        StackKey redWool = item("minecraft", "red_wool");
+        StackKey blueWool = item("minecraft", "blue_wool");
+        StackKey greenWool = item("minecraft", "green_wool");
+        StackKey redDye = item("minecraft", "red_dye");
+        StackKey blueDye = item("minecraft", "blue_dye");
+        StackKey greenDye = item("minecraft", "green_dye");
+        StackKey poppy = item("minecraft", "poppy");
+        StackKey plank = item("minecraft", "oak_planks");
+        StackKey redBed = item("minecraft", "red_bed");
+        StackKey bookL1 = itemWithComp("testmod", "spell_book", "{\"lvl\":1}");
+        StackKey bookL2 = itemWithComp("testmod", "spell_book", "{\"lvl\":2}");
+        StackKey bookL3 = itemWithComp("testmod", "spell_book", "{\"lvl\":3}");
+        StackKey arcaneInk = item("testmod", "arcane_ink");
 
         RawRecipeGraph.Builder b = RawRecipeGraph.builder(8L);
         int ironId = b.internResource(ironIngot);
@@ -706,10 +706,10 @@ class CirrusPlanningEngineTest {
 
     @Test
     void boundedCutLoopEliminatesThreeHopZeroBaseExploitAndTriggersEarlyStopWhenBudgetTiny() {
-        ComponentStackKey ore = item("testmod", "honest_ore");
-        ComponentStackKey itemA = item("testmod", "loop_a");
-        ComponentStackKey itemB = item("testmod", "loop_b");
-        ComponentStackKey itemC = item("testmod", "loop_c");
+        StackKey ore = item("testmod", "honest_ore");
+        StackKey itemA = item("testmod", "loop_a");
+        StackKey itemB = item("testmod", "loop_b");
+        StackKey itemC = item("testmod", "loop_c");
 
         RawRecipeGraph.Builder b = RawRecipeGraph.builder(9L);
         int oreId = b.internResource(ore);
@@ -775,9 +775,9 @@ class CirrusPlanningEngineTest {
 
     @Test
     void sharedStockAcrossStage2ProvisioningAndStage1PrimaryProductionNeverDoubleSpends() {
-        ComponentStackKey cobble = item("minecraft", "cobblestone");
-        ComponentStackKey stone = item("minecraft", "stone");
-        ComponentStackKey furnaceItem = item("minecraft", "furnace");
+        StackKey cobble = item("minecraft", "cobblestone");
+        StackKey stone = item("minecraft", "stone");
+        StackKey furnaceItem = item("minecraft", "furnace");
         MachineEntry furnaceMachine = machine("minecraft", "furnace");
 
         RawRecipeGraph.Builder b = RawRecipeGraph.builder(11L);
@@ -810,13 +810,13 @@ class CirrusPlanningEngineTest {
 
     @Test
     void physicalMachineItemIsDeduplicatedAcrossCapabilitiesAndUncraftableMachinesAreRejected() {
-        ComponentStackKey cobble = item("minecraft", "cobblestone");
-        ComponentStackKey rawOre = item("testmod", "raw_ore");
-        ComponentStackKey dust = item("testmod", "ore_dust");
-        ComponentStackKey bar = item("testmod", "refined_bar");
-        ComponentStackKey multiMachineItem = item("testmod", "universal_processor");
-        ComponentStackKey ghostMachineItem = item("testmod", "uncraftable_multiblock");
-        ComponentStackKey ghostOutput = item("testmod", "ghost_product");
+        StackKey cobble = item("minecraft", "cobblestone");
+        StackKey rawOre = item("testmod", "raw_ore");
+        StackKey dust = item("testmod", "ore_dust");
+        StackKey bar = item("testmod", "refined_bar");
+        StackKey multiMachineItem = item("testmod", "universal_processor");
+        StackKey ghostMachineItem = item("testmod", "uncraftable_multiblock");
+        StackKey ghostOutput = item("testmod", "ghost_product");
         MachineEntry multiMachine = machine("testmod", "universal_processor");
         MachineEntry ghostMachine = machine("testmod", "uncraftable_multiblock");
         Namespace capASys = Namespace.of("testmod", "grind_mode");
@@ -906,22 +906,22 @@ class CirrusPlanningEngineTest {
 
     @Test
     void selfCloningWorldLootCatalystAndParetoDominatedForkAndFractionalOverhangGuardWorkCleanly() {
-        ComponentStackKey silicon = item("ae2", "silicon");
-        ComponentStackKey press = item("ae2", "silicon_press");
-        ComponentStackKey printed = item("ae2", "printed_silicon");
-        ComponentStackKey ironBlock = item("minecraft", "iron_block");
-        ComponentStackKey inscriberItem = item("ae2", "inscriber");
-        ComponentStackKey cobble = item("minecraft", "cobblestone");
-        ComponentStackKey poppy = item("minecraft", "poppy");
-        ComponentStackKey rawLeadBlock = item("mekanism", "block_raw_lead");
-        ComponentStackKey leadIngot = item("mekanism", "ingot_lead");
-        ComponentStackKey leadNugget = item("mekanism", "nugget_lead");
-        ComponentStackKey redDye = item("minecraft", "red_dye");
-        ComponentStackKey chiselItem = item("rechiseled", "chisel");
-        ComponentStackKey stone = item("minecraft", "stone");
-        ComponentStackKey smoothStone = item("minecraft", "smooth_stone");
-        ComponentStackKey furnaceItem = item("minecraft", "furnace");
-        ComponentStackKey blastFurnace = item("minecraft", "blast_furnace");
+        StackKey silicon = item("ae2", "silicon");
+        StackKey press = item("ae2", "silicon_press");
+        StackKey printed = item("ae2", "printed_silicon");
+        StackKey ironBlock = item("minecraft", "iron_block");
+        StackKey inscriberItem = item("ae2", "inscriber");
+        StackKey cobble = item("minecraft", "cobblestone");
+        StackKey poppy = item("minecraft", "poppy");
+        StackKey rawLeadBlock = item("mekanism", "block_raw_lead");
+        StackKey leadIngot = item("mekanism", "ingot_lead");
+        StackKey leadNugget = item("mekanism", "nugget_lead");
+        StackKey redDye = item("minecraft", "red_dye");
+        StackKey chiselItem = item("rechiseled", "chisel");
+        StackKey stone = item("minecraft", "stone");
+        StackKey smoothStone = item("minecraft", "smooth_stone");
+        StackKey furnaceItem = item("minecraft", "furnace");
+        StackKey blastFurnace = item("minecraft", "blast_furnace");
 
         MachineEntry inscriberMachine = machine("ae2", "inscriber");
         MachineEntry chiselMachine = machine("rechiseled", "chisel");
@@ -1042,13 +1042,13 @@ class CirrusPlanningEngineTest {
         RawRecipeGraph.Builder b = RawRecipeGraph.builder(1L);
         Namespace crafting = Namespace.ofMc("crafting");
 
-        ComponentStackKey uranium = item("test", "raw_uranium");
-        ComponentStackKey fuel = item("test", "fissile_fuel");
-        ComponentStackKey waste = item("test", "nuclear_waste");
-        ComponentStackKey polonium = item("test", "polonium");
-        ComponentStackKey polPellet = item("test", "pellet_polonium");
-        ComponentStackKey plutonium = item("test", "plutonium");
-        ComponentStackKey reprocessed = item("test", "reprocessed_fragment");
+        StackKey uranium = item("test", "raw_uranium");
+        StackKey fuel = item("test", "fissile_fuel");
+        StackKey waste = item("test", "nuclear_waste");
+        StackKey polonium = item("test", "polonium");
+        StackKey polPellet = item("test", "pellet_polonium");
+        StackKey plutonium = item("test", "plutonium");
+        StackKey reprocessed = item("test", "reprocessed_fragment");
 
         int uraniumId = b.internResource(uranium);
         int fuelId = b.internResource(fuel);
@@ -1086,16 +1086,16 @@ class CirrusPlanningEngineTest {
     @Test
     void minimalSourceSccsSurfaceExactHumanDecisionsAcrossCyclesAndInterlocks() {
         Namespace crafting = Namespace.ofMc("crafting");
-        ComponentStackKey cobble = item("minecraft", "cobblestone");
-        ComponentStackKey essence = item("test", "arcane_essence");
+        StackKey cobble = item("minecraft", "cobblestone");
+        StackKey essence = item("test", "arcane_essence");
 
         // Case A: 2-hop reset cycle (blank_rune <-> elemental runes -> lightning_upgrade_orb).
-        ComponentStackKey shriving = item("test", "shriving_stone");
-        ComponentStackKey blankRune = item("test", "blank_rune");
-        ComponentStackKey fireRune = item("test", "fire_rune");
-        ComponentStackKey lightningRune = item("test", "lightning_rune");
-        ComponentStackKey arcaneRune = item("test", "arcane_rune");
-        ComponentStackKey upgradeOrb = item("test", "lightning_upgrade_orb");
+        StackKey shriving = item("test", "shriving_stone");
+        StackKey blankRune = item("test", "blank_rune");
+        StackKey fireRune = item("test", "fire_rune");
+        StackKey lightningRune = item("test", "lightning_rune");
+        StackKey arcaneRune = item("test", "arcane_rune");
+        StackKey upgradeOrb = item("test", "lightning_upgrade_orb");
 
         RawRecipeGraph.Builder b1 = RawRecipeGraph.builder(1L);
         int cobbleId = b1.internResource(cobble);
@@ -1147,13 +1147,13 @@ class CirrusPlanningEngineTest {
 
         // Case B: 5-hop closed unreachable cycle (c0 -> c1 -> c2 -> c3 -> c4 -> c0; c3 -> target).
         RawRecipeGraph.Builder b2 = RawRecipeGraph.builder(2L);
-        ComponentStackKey[] ring = new ComponentStackKey[5];
+        StackKey[] ring = new StackKey[5];
         int[] ringIds = new int[5];
         for (int i = 0; i < 5; i++) {
             ring[i] = item("test", "ring_" + i);
             ringIds[i] = b2.internResource(ring[i]);
         }
-        ComponentStackKey ringTarget = item("test", "ring_product");
+        StackKey ringTarget = item("test", "ring_product");
         int ringTargetId = b2.internResource(ringTarget);
         for (int i = 0; i < 5; i++) {
             addRecipe(b2, crafting, "ring_step_" + i, List.of(), true, List.of(in(ringIds[i], 1)), List.of(), List.of(out(ringIds[(i + 1) % 5], 1)), 0L);
@@ -1177,9 +1177,9 @@ class CirrusPlanningEngineTest {
 
         // Case C: Mutual channel interlock (Machine A crafts Machine B, Machine B crafts Machine A, Machine A crafts target).
         RawRecipeGraph.Builder b3 = RawRecipeGraph.builder(3L);
-        ComponentStackKey machAItem = item("test", "interlock_mach_a");
-        ComponentStackKey machBItem = item("test", "interlock_mach_b");
-        ComponentStackKey interlockOut = item("test", "interlock_product");
+        StackKey machAItem = item("test", "interlock_mach_a");
+        StackKey machBItem = item("test", "interlock_mach_b");
+        StackKey interlockOut = item("test", "interlock_product");
         MachineEntry machA = machine("test", "interlock_mach_a");
         MachineEntry machB = machine("test", "interlock_mach_b");
         Namespace sysA = Namespace.of("test", "interlock_sys_a");
@@ -1223,11 +1223,11 @@ class CirrusPlanningEngineTest {
         //     cutting ANY edge destroys reachability of target_stem!)
         RawRecipeGraph.Builder b = RawRecipeGraph.builder(1L);
         Namespace crafting = Namespace.ofMc("crafting");
-        ComponentStackKey cobble = item("minecraft", "cobblestone");
-        ComponentStackKey wartBlock = item("test", "wart_block");
-        ComponentStackKey compost = item("test", "compost");
-        ComponentStackKey moltenCompost = item("test", "molten_compost");
-        ComponentStackKey targetStem = item("test", "target_stem");
+        StackKey cobble = item("minecraft", "cobblestone");
+        StackKey wartBlock = item("test", "wart_block");
+        StackKey compost = item("test", "compost");
+        StackKey moltenCompost = item("test", "molten_compost");
+        StackKey targetStem = item("test", "target_stem");
 
         int cobbleId = b.internResource(cobble);
         int wartId = b.internResource(wartBlock);

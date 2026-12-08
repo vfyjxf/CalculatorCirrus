@@ -1,12 +1,12 @@
 package dev.vfyjxf.cirrus.api.planning.context;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 
 import java.util.Objects;
 
 public record AutomatedLine(
     String lineId,
-    ComponentStackKey output,
+    StackKey output,
     double throughputPerMinute,
     double humanAttentionSecondsPerPull,
     long bufferedStock,

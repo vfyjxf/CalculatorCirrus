@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.production.universe;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
@@ -233,8 +233,8 @@ public final class RecipeUniverse {
     }
 
     private final long catalogVersion;
-    private final List<ComponentStackKey> resources;
-    private final Object2IntOpenHashMap<ComponentStackKey> resourceToId;
+    private final List<StackKey> resources;
+    private final Object2IntOpenHashMap<StackKey> resourceToId;
     private final double[] unitDivisors;
     private final List<CandidatePool> pools;
     private final List<UniverseRecipe> recipes;
@@ -244,8 +244,8 @@ public final class RecipeUniverse {
 
     private RecipeUniverse(
         long catalogVersion,
-        List<ComponentStackKey> resources,
-        Object2IntOpenHashMap<ComponentStackKey> resourceToId,
+        List<StackKey> resources,
+        Object2IntOpenHashMap<StackKey> resourceToId,
         double[] unitDivisors,
         List<CandidatePool> pools,
         List<UniverseRecipe> recipes,
@@ -290,15 +290,15 @@ public final class RecipeUniverse {
         return resources.size();
     }
 
-    public List<ComponentStackKey> resources() {
+    public List<StackKey> resources() {
         return resources;
     }
 
-    public ComponentStackKey resourceOf(int resourceId) {
+    public StackKey resourceOf(int resourceId) {
         return resources.get(resourceId);
     }
 
-    public int resourceIdOf(ComponentStackKey key) {
+    public int resourceIdOf(StackKey key) {
         return resourceToId.getOrDefault(key, -1);
     }
 
@@ -375,8 +375,8 @@ public final class RecipeUniverse {
 
     public static final class Builder {
         private final long catalogVersion;
-        private final List<ComponentStackKey> resources = new ArrayList<>(1024);
-        private final Object2IntOpenHashMap<ComponentStackKey> resourceToId = new Object2IntOpenHashMap<>(2048);
+        private final List<StackKey> resources = new ArrayList<>(1024);
+        private final Object2IntOpenHashMap<StackKey> resourceToId = new Object2IntOpenHashMap<>(2048);
         private final List<CandidatePool> pools = new ArrayList<>(1024);
         private final Map<PoolDedupKey, Integer> poolToId = new HashMap<>(2048);
         private final Int2IntOpenHashMap singletonPoolIdByRes = new Int2IntOpenHashMap(2048);
@@ -527,7 +527,7 @@ public final class RecipeUniverse {
             return this;
         }
 
-        public int internResource(ComponentStackKey key) {
+        public int internResource(StackKey key) {
             Objects.requireNonNull(key, "key");
             int existing = resourceToId.getInt(key);
             if (existing >= 0) {
@@ -543,7 +543,7 @@ public final class RecipeUniverse {
             return id;
         }
 
-        public ComponentStackKey resourceOf(int resourceId) {
+        public StackKey resourceOf(int resourceId) {
             return resources.get(resourceId);
         }
 
@@ -762,7 +762,7 @@ public final class RecipeUniverse {
         public RecipeUniverse build() {
             double[] unitDivisors = new double[resources.size()];
             for (int i = 0; i < resources.size(); i++) {
-                ComponentStackKey key = resources.get(i);
+                StackKey key = resources.get(i);
                 unitDivisors[i] = key.contentTypeId().equals(OfflineContentTypes.itemContentType)
                         ? 1.0
                         : fluidUnitDivisor;

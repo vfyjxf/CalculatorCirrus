@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.facilities;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AutomatedLine;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
@@ -85,13 +85,13 @@ public class AutomatedLinesPanel extends FacilitiesAndRulesWorkspace.Panel {
                 refresh();
             }
         })));
-        List<ComponentStackKey> outputs = new ArrayList<>();
+        List<StackKey> outputs = new ArrayList<>();
         host().graph().ifPresent(graph -> outputs.addAll(graph.allProducibleResources()));
-        outputs.sort(ComponentStackKey::compareTo);
+        outputs.sort(StackKey::compareTo);
         WidgetGroup<Widget> grid = new WidgetGroup<>();
         grid.useStyle(flexRow(), flexWrap(), gap(2), minWidth(0));
         int shown = 0;
-        for (ComponentStackKey output : outputs) {
+        for (StackKey output : outputs) {
             if (shown >= pickerLimit) {
                 break;
             }
@@ -140,7 +140,7 @@ public class AutomatedLinesPanel extends FacilitiesAndRulesWorkspace.Panel {
         return card;
     }
 
-    private void addLine(ComponentStackKey output) {
+    private void addLine(StackKey output) {
         String suffix = output.displayId().replace(':', '/');
         String baseId = "line:" + suffix;
         FacilitySnapshot snapshot = host().facilitySnapshot();

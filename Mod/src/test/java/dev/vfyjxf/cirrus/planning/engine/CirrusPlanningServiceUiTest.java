@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.engine;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.OwnedMachineGroup;
@@ -69,7 +69,7 @@ class CirrusPlanningServiceUiTest {
     private static final Namespace smeltingSys = Namespace.ofMc("smelting");
     private static final Namespace crushingSys = Namespace.of("testmod", "crushing");
 
-    private static ComponentStackKey item(String ns, String path) {
+    private static StackKey item(String ns, String path) {
         return OfflineContentTypes.item(ResourceLocation.fromNamespaceAndPath(ns, path));
     }
 
@@ -79,10 +79,10 @@ class CirrusPlanningServiceUiTest {
 
     @Test
     void serviceSessionRefinesPromptsPinsBansStockAndPersistsToLayer2ProfileStore() {
-        ComponentStackKey rawIron = item("minecraft", "raw_iron");
-        ComponentStackKey baseSteel = item("testmod", "base_steel");
-        ComponentStackKey ironIngot = item("minecraft", "iron_ingot");
-        ComponentStackKey crusherItem = item("testmod", "crusher");
+        StackKey rawIron = item("minecraft", "raw_iron");
+        StackKey baseSteel = item("testmod", "base_steel");
+        StackKey ironIngot = item("minecraft", "iron_ingot");
+        StackKey crusherItem = item("testmod", "crusher");
         MachineEntry furnaceMachine = machine("minecraft", "furnace");
         MachineEntry crusherMachine = machine("testmod", "crusher");
 

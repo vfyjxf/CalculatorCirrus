@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.human.ApplyRulesFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.DeclareOwnedMachineFeedback;
@@ -108,8 +108,8 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
     private final RingWidget coverageRing;
     private final List<SliderWidget> sliders = new ArrayList<>();
     private final List<InfoBarWidget> meters = new ArrayList<>();
-    private final Map<ComponentStackKey, Long> simulated = new TreeMap<>();
-    private final Map<ComponentStackKey, Pending> pending = new TreeMap<>();
+    private final Map<StackKey, Long> simulated = new TreeMap<>();
+    private final Map<StackKey, Pending> pending = new TreeMap<>();
     private final List<Hotspot> hotspots = new ArrayList<>();
     private final List<TipRegion> tipRegions = new ArrayList<>();
 
@@ -289,7 +289,7 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
         return pending.size();
     }
 
-    public Map<ComponentStackKey, Long> simulatedStock() {
+    public Map<StackKey, Long> simulatedStock() {
         return Map.copyOf(simulated);
     }
 
@@ -420,12 +420,12 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
         relayout();
     }
 
-    public void simulateStock(ComponentStackKey resource, long amount) {
+    public void simulateStock(StackKey resource, long amount) {
         if (resource == null) {
             return;
         }
         long clamped = Math.max(LedgerSorting.minSimulatedAmount, Math.min(LedgerSorting.maxSimulatedAmount, amount));
-        Map<ComponentStackKey, Long> next = LedgerSorting.simulate(Map.copyOf(simulated), resource, clamped);
+        Map<StackKey, Long> next = LedgerSorting.simulate(Map.copyOf(simulated), resource, clamped);
         simulated.clear();
         simulated.putAll(next);
         pending.put(resource, new Pending(clamped, clock.getAsLong() + whatIfDebounceMs));
@@ -437,14 +437,14 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
     }
 
     public int flushDueOverrides(long nowMillis) {
-        List<ComponentStackKey> due = new ArrayList<>();
-        for (Map.Entry<ComponentStackKey, Pending> entry : pending.entrySet()) {
+        List<StackKey> due = new ArrayList<>();
+        for (Map.Entry<StackKey, Pending> entry : pending.entrySet()) {
             if (entry.getValue().dueAtMillis() <= nowMillis) {
                 due.add(entry.getKey());
             }
         }
         int dispatched = 0;
-        for (ComponentStackKey resource : due) {
+        for (StackKey resource : due) {
             Pending value = pending.remove(resource);
             if (value == null) {
                 continue;
@@ -479,7 +479,7 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
         dispatchCount++;
     }
 
-    public void declareFreeSource(ComponentStackKey resource) {
+    public void declareFreeSource(StackKey resource) {
         if (resource == null) {
             return;
         }
@@ -551,7 +551,7 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
         }
     }
 
-    private double effectiveSimulated(ComponentStackKey resource) {
+    private double effectiveSimulated(StackKey resource) {
         Long value = simulated.get(resource);
         return value == null ? 0.0 : value.doubleValue();
     }
@@ -1739,7 +1739,7 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
         int iconX = startX;
         int catColor = palette.edgeCatalyst();
         int rowBottom = clipY + clipH;
-        for (ComponentStackKey catalyst : model.catalystsRequired()) {
+        for (StackKey catalyst : model.catalystsRequired()) {
             String label = CoPilotPaint.resourceName(catalyst).getString();
             int naturalTextW = font == null ? 44 : font.width(label);
             int maxLineTextW = Math.max(24, maxRight - startX - 10);
@@ -1845,14 +1845,14 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
         );
     }
 
-    private void renderSlot(SceneCanvas canvas, CirrusPalette palette, @Nullable ComponentStackKey resource, int x, int y) {
+    private void renderSlot(SceneCanvas canvas, CirrusPalette palette, @Nullable StackKey resource, int x, int y) {
         renderSlot(canvas, palette, resource, x, y, slotSize);
     }
 
     private void renderSlot(
         SceneCanvas canvas,
         CirrusPalette palette,
-        @Nullable ComponentStackKey resource,
+        @Nullable StackKey resource,
         int x,
         int y,
         int size

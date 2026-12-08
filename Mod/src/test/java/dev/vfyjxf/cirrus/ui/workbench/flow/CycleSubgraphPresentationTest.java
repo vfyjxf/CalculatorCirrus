@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
@@ -99,8 +99,8 @@ final class CycleSubgraphPresentationTest {
 
     @Test
     void selfAmplifyingSingleStepLoopEmitsSelfReturnArcAndCleanMassBalance() {
-        ComponentStackKey seed = OfflineContentTypes.item("ae2:certus_quartz_crystal");
-        ComponentStackKey water = OfflineContentTypes.item("minecraft:water_bucket");
+        StackKey seed = OfflineContentTypes.item("ae2:certus_quartz_crystal");
+        StackKey water = OfflineContentTypes.item("minecraft:water_bucket");
         MachineEntry charger = OfflineContentTypes.machine("ae2:crystal_assembler");
 
         CompiledRecipeKey ampKey = SpatialDagFixtures.key("ae2:crystal_assembler", "certus_dup");
@@ -182,12 +182,12 @@ final class CycleSubgraphPresentationTest {
 
     @Test
     void regenerativeAndByproductRecycleArchetypesClassifyAndExposePorts() {
-        ComponentStackKey catalyst = OfflineContentTypes.item("minecraft:blaze_powder");
-        ComponentStackKey spent = OfflineContentTypes.item("minecraft:gunpowder");
-        ComponentStackKey raw = OfflineContentTypes.item("minecraft:iron_ore");
-        ComponentStackKey reagent = OfflineContentTypes.item("minecraft:coal");
-        ComponentStackKey product = OfflineContentTypes.item("minecraft:iron_ingot");
-        ComponentStackKey byproduct = OfflineContentTypes.item("minecraft:gold_nugget");
+        StackKey catalyst = OfflineContentTypes.item("minecraft:blaze_powder");
+        StackKey spent = OfflineContentTypes.item("minecraft:gunpowder");
+        StackKey raw = OfflineContentTypes.item("minecraft:iron_ore");
+        StackKey reagent = OfflineContentTypes.item("minecraft:coal");
+        StackKey product = OfflineContentTypes.item("minecraft:iron_ingot");
+        StackKey byproduct = OfflineContentTypes.item("minecraft:gold_nugget");
         MachineEntry reactor = OfflineContentTypes.machine("gtceu:chemical_reactor");
 
         CompiledRecipeKey k1 = SpatialDagFixtures.key("gtceu:chemical_reactor", "react_main");
@@ -269,13 +269,13 @@ final class CycleSubgraphPresentationTest {
 
     @Test
     void coupledChemicalLoopAllocatesNonOverlappingReturnTracksAndRichTooltip() {
-        ComponentStackKey acidA = OfflineContentTypes.item("gtceu:sulfuric_acid");
-        ComponentStackKey acidC = OfflineContentTypes.item("gtceu:nitric_acid");
-        ComponentStackKey interB = OfflineContentTypes.item("gtceu:platinum_sludge");
-        ComponentStackKey interD = OfflineContentTypes.item("gtceu:rep_residue");
-        ComponentStackKey ore = OfflineContentTypes.item("gtceu:cooperite_dust");
-        ComponentStackKey feed = OfflineContentTypes.item("minecraft:redstone");
-        ComponentStackKey platinum = OfflineContentTypes.item("gtceu:platinum_ingot");
+        StackKey acidA = OfflineContentTypes.item("gtceu:sulfuric_acid");
+        StackKey acidC = OfflineContentTypes.item("gtceu:nitric_acid");
+        StackKey interB = OfflineContentTypes.item("gtceu:platinum_sludge");
+        StackKey interD = OfflineContentTypes.item("gtceu:rep_residue");
+        StackKey ore = OfflineContentTypes.item("gtceu:cooperite_dust");
+        StackKey feed = OfflineContentTypes.item("minecraft:redstone");
+        StackKey platinum = OfflineContentTypes.item("gtceu:platinum_ingot");
         MachineEntry lcr = OfflineContentTypes.machine("gtceu:large_chemical_reactor");
 
         CompiledRecipeKey k1 = SpatialDagFixtures.key("gtceu:large_chemical_reactor", "leach");
@@ -428,8 +428,8 @@ final class CycleSubgraphPresentationTest {
 
     @Test
     void collapsedCycleCardCentersMachinePlateAtBottomAndHitTestsMachineAnchor() {
-        ComponentStackKey seed = OfflineContentTypes.item("ae2:certus_quartz_crystal");
-        ComponentStackKey water = OfflineContentTypes.item("minecraft:water_bucket");
+        StackKey seed = OfflineContentTypes.item("ae2:certus_quartz_crystal");
+        StackKey water = OfflineContentTypes.item("minecraft:water_bucket");
         MachineEntry charger = OfflineContentTypes.machine("ae2:crystal_assembler");
 
         CompiledRecipeKey ampKey = SpatialDagFixtures.key("ae2:crystal_assembler", "certus_dup");
@@ -498,8 +498,8 @@ final class CycleSubgraphPresentationTest {
 
     @Test
     void expandButtonAndDoubleClickToggleCycleLoopThroughSpatialDagHost() {
-        ComponentStackKey seed = OfflineContentTypes.item("ae2:certus_quartz_crystal");
-        ComponentStackKey water = OfflineContentTypes.item("minecraft:water_bucket");
+        StackKey seed = OfflineContentTypes.item("ae2:certus_quartz_crystal");
+        StackKey water = OfflineContentTypes.item("minecraft:water_bucket");
         MachineEntry charger = OfflineContentTypes.machine("ae2:crystal_assembler");
 
         CompiledRecipeKey ampKey = SpatialDagFixtures.key("ae2:crystal_assembler", "certus_dup");
@@ -613,16 +613,16 @@ final class CycleSubgraphPresentationTest {
 
     @Test
     void expandedFiveStepCycleRoutesAllInternalEdgesAroundInnerCardsWithGenerousHeaderButtonsAndTerminalBays() {
-        ComponentStackKey seedA = OfflineContentTypes.item("minecraft:blaze_powder");
-        ComponentStackKey seedB = OfflineContentTypes.item("minecraft:sugar");
-        ComponentStackKey feed1 = OfflineContentTypes.item("minecraft:emerald");
-        ComponentStackKey feed2 = OfflineContentTypes.item("minecraft:water_bucket");
-        ComponentStackKey inter1 = OfflineContentTypes.item("minecraft:magma_cream");
-        ComponentStackKey inter2 = OfflineContentTypes.item("minecraft:gunpowder");
-        ComponentStackKey inter3 = OfflineContentTypes.item("minecraft:glowstone_dust");
-        ComponentStackKey inter4 = OfflineContentTypes.item("minecraft:redstone");
-        ComponentStackKey outMain = OfflineContentTypes.item("minecraft:nether_star");
-        ComponentStackKey outByp = OfflineContentTypes.item("minecraft:slime_ball");
+        StackKey seedA = OfflineContentTypes.item("minecraft:blaze_powder");
+        StackKey seedB = OfflineContentTypes.item("minecraft:sugar");
+        StackKey feed1 = OfflineContentTypes.item("minecraft:emerald");
+        StackKey feed2 = OfflineContentTypes.item("minecraft:water_bucket");
+        StackKey inter1 = OfflineContentTypes.item("minecraft:magma_cream");
+        StackKey inter2 = OfflineContentTypes.item("minecraft:gunpowder");
+        StackKey inter3 = OfflineContentTypes.item("minecraft:glowstone_dust");
+        StackKey inter4 = OfflineContentTypes.item("minecraft:redstone");
+        StackKey outMain = OfflineContentTypes.item("minecraft:nether_star");
+        StackKey outByp = OfflineContentTypes.item("minecraft:slime_ball");
         MachineEntry reactor = OfflineContentTypes.machine("gtceu:chemical_reactor");
 
         CompiledRecipeKey k1 = SpatialDagFixtures.key("gtceu:chemical_reactor", "step1");
@@ -869,8 +869,8 @@ final class CycleSubgraphPresentationTest {
 
     @Test
     void expandedLoopTooltipOnlyTriggersOnHeaderBaysEdgesAndNotBlankInterior() {
-        ComponentStackKey seed = OfflineContentTypes.item("minecraft:diamond");
-        ComponentStackKey water = OfflineContentTypes.item("minecraft:water_bucket");
+        StackKey seed = OfflineContentTypes.item("minecraft:diamond");
+        StackKey water = OfflineContentTypes.item("minecraft:water_bucket");
         MachineEntry charger = OfflineContentTypes.machine("ae2:crystal_assembler");
 
         CompiledRecipeKey ampKey = SpatialDagFixtures.key("ae2:crystal_assembler", "certus_dup_tooltip");
@@ -1007,12 +1007,12 @@ final class CycleSubgraphPresentationTest {
 
     @Test
     void collapsedCycleCardEnablesScrollOnlyWhenInputsOrOutputsOverflow() {
-        ComponentStackKey seed = OfflineContentTypes.item("test:catalyst_seed");
+        StackKey seed = OfflineContentTypes.item("test:catalyst_seed");
         MachineEntry reactor = OfflineContentTypes.machine("test:reactor");
 
         // 1. Small cycle (1 feed, 1 net output): fits easily -> zero scroll enabled.
-        ComponentStackKey smallFeed = OfflineContentTypes.item("test:small_feed");
-        ComponentStackKey smallOut = OfflineContentTypes.item("test:small_out");
+        StackKey smallFeed = OfflineContentTypes.item("test:small_feed");
+        StackKey smallOut = OfflineContentTypes.item("test:small_out");
         CompiledRecipeKey smallKey = SpatialDagFixtures.key("test:reactor", "small_loop");
         CompiledRecipe smallRec = recipe(
             0,
@@ -1058,15 +1058,15 @@ final class CycleSubgraphPresentationTest {
         assertEquals(0.0f, smallRegions.outputMaxScroll(), "small loop output well must not enable scroll");
 
         // 2. Large cycle (9 feeds, 9 net outputs): overflows both wells -> enables adaptive scroll with zero +N truncation.
-        List<ComponentStackKey> feeds = new ArrayList<>();
-        List<ComponentStackKey> outs = new ArrayList<>();
+        List<StackKey> feeds = new ArrayList<>();
+        List<StackKey> outs = new ArrayList<>();
         List<InputSlot> inSlots = new ArrayList<>();
         Map<Integer, SlotBinding> bindings = new LinkedHashMap<>();
         inSlots.add(new InputSlot(0, 1L, Optional.empty(), List.of(seed), SlotMatchMode.identity));
         bindings.put(0, new SlotBinding(seed, List.of()));
-        Map<ComponentStackKey, Long> netDelta = new LinkedHashMap<>();
+        Map<StackKey, Long> netDelta = new LinkedHashMap<>();
         for (int i = 0; i < 9; i++) {
-            ComponentStackKey f = OfflineContentTypes.item("test:feed_" + i);
+            StackKey f = OfflineContentTypes.item("test:feed_" + i);
             feeds.add(f);
             inSlots.add(new InputSlot(i + 1, 1L, Optional.empty(), List.of(f), SlotMatchMode.identity));
             bindings.put(i + 1, new SlotBinding(f, List.of()));
@@ -1075,7 +1075,7 @@ final class CycleSubgraphPresentationTest {
         List<OutputSlot> outSlots = new ArrayList<>();
         outSlots.add(new OutputSlot(seed, 1L));
         for (int i = 0; i < 9; i++) {
-            ComponentStackKey o = OfflineContentTypes.item("test:out_" + i);
+            StackKey o = OfflineContentTypes.item("test:out_" + i);
             outs.add(o);
             outSlots.add(new OutputSlot(o, 1L));
             netDelta.put(o, 1L);
@@ -1196,17 +1196,17 @@ final class CycleSubgraphPresentationTest {
         MachineEntry lcr = OfflineContentTypes.machine("gtceu:large_chemical_reactor");
         List<CompiledRecipe> allRecipes = new ArrayList<>();
         List<CraftStep> innerSteps = new ArrayList<>();
-        List<ComponentStackKey> chainTokens = new ArrayList<>();
+        List<StackKey> chainTokens = new ArrayList<>();
         for (int i = 0; i < 12; i++) {
             chainTokens.add(OfflineContentTypes.item("test:stage_token_" + i));
         }
 
-        Map<ComponentStackKey, Long> netDelta = new LinkedHashMap<>();
-        List<ComponentStackKey> step0ExtraInputs = new ArrayList<>();
-        List<ComponentStackKey> step0ExtraOutputs = new ArrayList<>();
+        Map<StackKey, Long> netDelta = new LinkedHashMap<>();
+        List<StackKey> step0ExtraInputs = new ArrayList<>();
+        List<StackKey> step0ExtraOutputs = new ArrayList<>();
         for (int stepIdx = 0; stepIdx < 12; stepIdx++) {
-            ComponentStackKey curToken = chainTokens.get(stepIdx);
-            ComponentStackKey nextToken = chainTokens.get((stepIdx + 1) % 12);
+            StackKey curToken = chainTokens.get(stepIdx);
+            StackKey nextToken = chainTokens.get((stepIdx + 1) % 12);
             List<InputSlot> ins = new ArrayList<>();
             Map<Integer, SlotBinding> binds = new LinkedHashMap<>();
             ins.add(new InputSlot(0, 1L, Optional.empty(), List.of(curToken), SlotMatchMode.identity));
@@ -1218,14 +1218,14 @@ final class CycleSubgraphPresentationTest {
             // Steps #2..#12 have 1 input and 1 output (must NOT add horizontal scrollbars!).
             if (stepIdx == 0) {
                 for (int k = 0; k < 9; k++) {
-                    ComponentStackKey f = OfflineContentTypes.item("test:reagent_" + k);
+                    StackKey f = OfflineContentTypes.item("test:reagent_" + k);
                     step0ExtraInputs.add(f);
                     ins.add(new InputSlot(k + 1, 2L, Optional.empty(), List.of(f), SlotMatchMode.identity));
                     binds.put(k + 1, new SlotBinding(f, List.of()));
                     netDelta.put(f, -2L);
                 }
                 for (int k = 0; k < 7; k++) {
-                    ComponentStackKey p = OfflineContentTypes.item("test:product_" + k);
+                    StackKey p = OfflineContentTypes.item("test:product_" + k);
                     step0ExtraOutputs.add(p);
                     outs.add(new OutputSlot(p, 1L));
                     netDelta.put(p, 1L);
@@ -1315,8 +1315,8 @@ final class CycleSubgraphPresentationTest {
 
             // Verify hover sub-tooltips for the 10th input, 8th output, and machine.
             CycleTopologyModel.Analysis megaAnalysis = CycleTopologyModel.analyze(longLoop, graph);
-            List<ComponentStackKey> orderedStep0Ins = List.copyOf(megaAnalysis.steps().get(0).inputsPerIter().keySet());
-            List<ComponentStackKey> orderedStep0Outs = List.copyOf(megaAnalysis.steps().get(0).outputsPerIter().keySet());
+            List<StackKey> orderedStep0Ins = List.copyOf(megaAnalysis.steps().get(0).inputsPerIter().keySet());
+            List<StackKey> orderedStep0Outs = List.copyOf(megaAnalysis.steps().get(0).outputsPerIter().keySet());
             OreUiRichTooltip.RecipeFlowInteraction interaction = flowBlock.interaction();
             assertNotNull(interaction);
             OreUiRichTooltip lastInTip = interaction.tooltipForBadge(0, false, 9, flowBlock.rows().get(0).inputs().get(9));

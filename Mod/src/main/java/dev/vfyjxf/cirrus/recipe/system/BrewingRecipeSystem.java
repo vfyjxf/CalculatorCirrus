@@ -2,8 +2,8 @@ package dev.vfyjxf.cirrus.recipe.system;
 
 import dev.vfyjxf.cirrus.api.CirrusTypes;
 import dev.vfyjxf.cirrus.api.content.MatchStrategy;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
@@ -406,9 +406,9 @@ public final class BrewingRecipeSystem extends BasicRecipeSystem<VanillaBrewingR
             return;
         }
         RecipeDedupeKey key = new RecipeDedupeKey(
-            ComponentStackKey.of(inputCs),
+            StackKey.of(inputCs),
             reagentPath(recipe.reagent()),
-            ComponentStackKey.of(outputCs)
+            StackKey.of(outputCs)
         );
         if (dedupe.add(key)) {
             recipes.add(recipe);
@@ -468,7 +468,7 @@ public final class BrewingRecipeSystem extends BasicRecipeSystem<VanillaBrewingR
 
     private record PotionState(Item container, Holder<Potion> potion) {}
 
-    private record RecipeDedupeKey(ComponentStackKey input, String reagent, ComponentStackKey output) {}
+    private record RecipeDedupeKey(StackKey input, String reagent, StackKey output) {}
 
     private record CachedSnapshot(
         @Nullable PotionBrewing brewing,

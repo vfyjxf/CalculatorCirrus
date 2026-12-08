@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchBreakpoint;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
@@ -41,14 +41,14 @@ public final class LedgerSorting {
         return keyAt(indexOf(key) + 1);
     }
 
-    public static InventorySnapshot overlay(InventorySnapshot base, Map<ComponentStackKey, Long> simulated) {
+    public static InventorySnapshot overlay(InventorySnapshot base, Map<StackKey, Long> simulated) {
         InventorySnapshot source = base == null ? InventorySnapshot.empty : base;
         if (simulated == null || simulated.isEmpty()) {
             return source;
         }
         InventorySnapshot result = source;
-        for (Map.Entry<ComponentStackKey, Long> entry : simulated.entrySet()) {
-            ComponentStackKey resource = entry.getKey();
+        for (Map.Entry<StackKey, Long> entry : simulated.entrySet()) {
+            StackKey resource = entry.getKey();
             Long amount = entry.getValue();
             if (resource == null || amount == null) {
                 continue;
@@ -59,13 +59,13 @@ public final class LedgerSorting {
         return result;
     }
 
-    public static Map<ComponentStackKey, Long> simulate(
-        Map<ComponentStackKey, Long> current,
-        ComponentStackKey resource,
+    public static Map<StackKey, Long> simulate(
+        Map<StackKey, Long> current,
+        StackKey resource,
         long amount
     ) {
         Objects.requireNonNull(resource, "resource");
-        Map<ComponentStackKey, Long> next = current == null ? new TreeMap<>() : new TreeMap<>(current);
+        Map<StackKey, Long> next = current == null ? new TreeMap<>() : new TreeMap<>(current);
         long clamped = Math.max(minSimulatedAmount, Math.min(maxSimulatedAmount, amount));
         next.put(resource, clamped);
         return next;

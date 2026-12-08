@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.graph.purify;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
@@ -225,11 +225,11 @@ public final class MutableRecipeGraph {
         return layer0.resourceCount();
     }
 
-    public ComponentStackKey resourceOf(int resourceId) {
+    public StackKey resourceOf(int resourceId) {
         return layer0.resourceOf(resourceId);
     }
 
-    public int resourceIdOf(ComponentStackKey key) {
+    public int resourceIdOf(StackKey key) {
         return layer0.resourceIdOf(key);
     }
 

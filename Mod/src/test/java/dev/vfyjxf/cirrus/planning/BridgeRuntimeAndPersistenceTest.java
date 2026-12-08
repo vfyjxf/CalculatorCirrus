@@ -2,9 +2,9 @@ package dev.vfyjxf.cirrus.planning;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.ContentVariant;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.context.AutomatedLine;
 import dev.vfyjxf.cirrus.api.planning.context.AutomatedRecipeCapability;
@@ -134,8 +134,8 @@ class BridgeRuntimeAndPersistenceTest {
         CompiledRecipeKey rk = new CompiledRecipeKey(
             Namespace.parse("minecraft:crafting"), Optional.of(ResourceLocation.parse("test:r1")), 12345L
         );
-        ComponentStackKey iron = item("minecraft:iron_ingot");
-        ComponentStackKey oak = item("minecraft:oak_planks");
+        StackKey iron = item("minecraft:iron_ingot");
+        StackKey oak = item("minecraft:oak_planks");
         MachineEntry persistedFurnace = MachineEntry.fromItemStack(new ItemStack(Items.FURNACE));
 
         reg.declareOwnedMachine(machine("minecraft:furnace"), capability("minecraft:smelting"), 2, 1.5, true);
@@ -190,8 +190,8 @@ class BridgeRuntimeAndPersistenceTest {
 
     @Test
     void sessionPersistToWorldWritesDirectlyToWorldFacilityRegistry() {
-        ComponentStackKey ore = item("minecraft:cobblestone");
-        ComponentStackKey p1 = item("mod:p1");
+        StackKey ore = item("minecraft:cobblestone");
+        StackKey p1 = item("mod:p1");
         CompiledRecipeGraph g = compile(
             List.of(
                 rec("mod:s1", "r_a", List.of("mod:m1"), List.of(slot(ore, 1)), List.of(out(p1, 1))),
@@ -253,8 +253,8 @@ class BridgeRuntimeAndPersistenceTest {
         CalculatorSyntheticScenario.Scenario scenario = CalculatorSyntheticScenario.create(0);
         RecipeEntry<?> targetEntry = scenario.target();
 
-        ComponentStackKey a = item("minecraft:cobblestone");
-        ComponentStackKey b = item("mod:empty_id_out");
+        StackKey a = item("minecraft:cobblestone");
+        StackKey b = item("mod:empty_id_out");
         RawRecipeRecord emptyIdRec = new RawRecipeRecord(
             Namespace.parse("minecraft:crafting"),
             "vanilla",
@@ -499,7 +499,7 @@ class BridgeRuntimeAndPersistenceTest {
                 return false;
             }
         };
-        ComponentStackKey stone = item("minecraft:stone");
+        StackKey stone = item("minecraft:stone");
         InventorySnapshot inv = StorageInventorySnapshotAdapter
                 .fromSources(List.of(), List.of(emptyNonProviding), new StockLedger(Map.of(stone, 5L)));
         assertEquals(0L, inv.usableAmount(stone));
@@ -602,9 +602,9 @@ class BridgeRuntimeAndPersistenceTest {
             CompiledRecipeKey rk = new CompiledRecipeKey(
                 Namespace.parse("test:bridge"), Optional.of(ResourceLocation.parse("test:planks_to_sticks")), 1L
             );
-            ComponentStackKey birchKey = ComponentStackKey.fromItemStack(new ItemStack(Items.BIRCH_PLANKS))
+            StackKey birchKey = StackKey.fromItemStack(new ItemStack(Items.BIRCH_PLANKS))
                     .orElseThrow();
-            ComponentStackKey stickKey = item("minecraft:stick");
+            StackKey stickKey = item("minecraft:stick");
 
             CraftStep craftStep = new CraftStep(
                 "s001",
@@ -719,7 +719,7 @@ class BridgeRuntimeAndPersistenceTest {
                     return true;
                 }
             };
-            ComponentStackKey cobbleKey = ComponentStackKey.fromItemStack(new ItemStack(Items.COBBLESTONE))
+            StackKey cobbleKey = StackKey.fromItemStack(new ItemStack(Items.COBBLESTONE))
                     .orElseThrow();
             InventorySnapshot inv = StorageInventorySnapshotAdapter.fromSources(
                 List.of(new ItemStack(Items.COBBLESTONE, 5)),

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.flow;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.human.ApplyRulesFeedback;
 import dev.vfyjxf.cirrus.api.planning.human.DeclareOwnedMachineFeedback;
@@ -37,7 +37,7 @@ class LedgerWhatIfTest {
         return widget;
     }
 
-    private static AcquireRow row(PreparationLedgerModel model, ComponentStackKey resource) {
+    private static AcquireRow row(PreparationLedgerModel model, StackKey resource) {
         for (AcquireRow candidate : model.acquireRows()) {
             if (candidate.resource().equals(resource)) {
                 return candidate;
@@ -212,7 +212,7 @@ class LedgerWhatIfTest {
             new FlowTestFixtures.FakeHost(FlowTestFixtures.ledgerPlan()),
             FlowTestFixtures.ledgerInventory()
         );
-        List<ComponentStackKey> modelOrder = Objects.requireNonNull(widget.model()).acquireRows().stream()
+        List<StackKey> modelOrder = Objects.requireNonNull(widget.model()).acquireRows().stream()
                 .map(AcquireRow::resource).toList();
         assertEquals(
             List.of(FlowTestFixtures.ironOre, FlowTestFixtures.coal),

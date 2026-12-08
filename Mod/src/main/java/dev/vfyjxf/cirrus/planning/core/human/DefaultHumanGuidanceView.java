@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.core.human;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 import dev.vfyjxf.cirrus.api.planning.graph.SystemAdmission;
 import dev.vfyjxf.cirrus.api.planning.human.CostOverrideRule;
@@ -41,10 +41,10 @@ public final class DefaultHumanGuidanceView implements HumanGuidanceView {
     private final Map<CompiledRecipeKey, RecipeRule> recipeRules = new HashMap<>();
     private final Map<Namespace, SystemRule> systemRules = new HashMap<>();
     private final Map<MachineEntry, MachineRule> machineRules = new HashMap<>();
-    private final Map<ComponentStackKey, ResourceRule> resourceRules = new HashMap<>();
+    private final Map<StackKey, ResourceRule> resourceRules = new HashMap<>();
     private final Map<TagKey<?>, TagDefaultRule> tagRules = new HashMap<>();
     private final Map<TargetRecipePair, CycleBreakRule> cycleBreakRules = new HashMap<>();
-    private final Map<ComponentStackKey, CostOverrideRule> costOverrideRules = new HashMap<>();
+    private final Map<StackKey, CostOverrideRule> costOverrideRules = new HashMap<>();
     private final Map<String, ModNamespaceRule> modNamespaceRules = new HashMap<>();
 
     private DefaultHumanGuidanceView(List<GuidanceRule> rules) {
@@ -126,7 +126,7 @@ public final class DefaultHumanGuidanceView implements HumanGuidanceView {
     }
 
     @Override
-    public boolean isRecipeBannedForTarget(ComponentStackKey target, CompiledRecipeKey recipeKey) {
+    public boolean isRecipeBannedForTarget(StackKey target, CompiledRecipeKey recipeKey) {
         if (isRecipeBanned(recipeKey)) {
             return true;
         }
@@ -176,13 +176,13 @@ public final class DefaultHumanGuidanceView implements HumanGuidanceView {
     }
 
     @Override
-    public boolean isResourceTreatedAsBase(ComponentStackKey key) {
+    public boolean isResourceTreatedAsBase(StackKey key) {
         ResourceRule rr = resourceRules.get(key);
         return rr != null && rr.treatAsFreeBaseSource() && rr.strength() != RuleStrength.hardBan;
     }
 
     @Override
-    public boolean isResourceBanned(ComponentStackKey key) {
+    public boolean isResourceBanned(StackKey key) {
         ResourceRule rr = resourceRules.get(key);
         if (rr != null) {
             return rr.strength() == RuleStrength.hardBan;
@@ -214,7 +214,7 @@ public final class DefaultHumanGuidanceView implements HumanGuidanceView {
     }
 
     @Override
-    public Optional<ComponentStackKey> preferredTagMember(TagKey<?> tag) {
+    public Optional<StackKey> preferredTagMember(TagKey<?> tag) {
         TagDefaultRule tr = tagRules.get(tag);
         return tr == null ? Optional.empty() : Optional.of(tr.preferredMember());
     }
@@ -226,7 +226,7 @@ public final class DefaultHumanGuidanceView implements HumanGuidanceView {
     }
 
     @Override
-    public Optional<CostVector> overriddenUnitCost(ComponentStackKey key) {
+    public Optional<CostVector> overriddenUnitCost(StackKey key) {
         CostOverrideRule cor = costOverrideRules.get(key);
         return cor == null ? Optional.empty() : Optional.of(cor.overrideUnitCost());
     }
@@ -271,7 +271,7 @@ public final class DefaultHumanGuidanceView implements HumanGuidanceView {
     }
 
     @Override
-    public double resourceSoftMultiplier(ComponentStackKey key) {
+    public double resourceSoftMultiplier(StackKey key) {
         ResourceRule rr = resourceRules.get(key);
         if (rr != null) {
             return strengthMultiplier(rr.strength());
@@ -295,7 +295,7 @@ public final class DefaultHumanGuidanceView implements HumanGuidanceView {
         return machineRules.containsKey(machine);
     }
 
-    public boolean hasResourceRule(ComponentStackKey key) {
+    public boolean hasResourceRule(StackKey key) {
         return resourceRules.containsKey(key);
     }
 
@@ -339,7 +339,7 @@ public final class DefaultHumanGuidanceView implements HumanGuidanceView {
     }
 
     private static @Nullable String namespaceOfMachine(MachineEntry machine) {
-        return machine.contentKey().map(ComponentStackKey::namespace).orElse(null);
+        return machine.contentKey().map(StackKey::namespace).orElse(null);
     }
 
     private static @Nullable String namespaceOfSystem(Namespace systemId) {
@@ -354,5 +354,5 @@ public final class DefaultHumanGuidanceView implements HumanGuidanceView {
 
     private record IndexedRule(GuidanceRule rule, int order) {}
 
-    private record TargetRecipePair(ComponentStackKey target, CompiledRecipeKey recipe) {}
+    private record TargetRecipePair(StackKey target, CompiledRecipeKey recipe) {}
 }

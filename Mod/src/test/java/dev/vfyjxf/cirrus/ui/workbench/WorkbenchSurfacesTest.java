@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionOracle;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
@@ -65,8 +65,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class WorkbenchSurfacesTest {
 
-    private static final ComponentStackKey iron = OfflineContentTypes.item("minecraft:iron_ingot");
-    private static final ComponentStackKey coal = OfflineContentTypes.item("minecraft:coal");
+    private static final StackKey iron = OfflineContentTypes.item("minecraft:iron_ingot");
+    private static final StackKey coal = OfflineContentTypes.item("minecraft:coal");
 
     @Test
     void previewKindMapsEverySubjectKindExplicitly() {
@@ -253,17 +253,17 @@ class WorkbenchSurfacesTest {
         }
 
         @Override
-        public List<CompiledRecipe> producersOf(ComponentStackKey output) {
+        public List<CompiledRecipe> producersOf(StackKey output) {
             return List.of();
         }
 
         @Override
-        public List<CompiledRecipe> consumersOf(ComponentStackKey input) {
+        public List<CompiledRecipe> consumersOf(StackKey input) {
             return List.of();
         }
 
         @Override
-        public List<CompiledCycleMacro> cycleMacrosProducing(ComponentStackKey output) {
+        public List<CompiledCycleMacro> cycleMacrosProducing(StackKey output) {
             return List.of();
         }
 
@@ -278,7 +278,7 @@ class WorkbenchSurfacesTest {
         }
 
         @Override
-        public Set<ComponentStackKey> allProducibleResources() {
+        public Set<StackKey> allProducibleResources() {
             return Set.of(iron);
         }
 
@@ -286,7 +286,7 @@ class WorkbenchSurfacesTest {
         public SccTopology sccTopology() {
             return new SccTopology() {
                 @Override
-                public int sccIdOf(ComponentStackKey resource) {
+                public int sccIdOf(StackKey resource) {
                     return 0;
                 }
 
@@ -296,12 +296,12 @@ class WorkbenchSurfacesTest {
                 }
 
                 @Override
-                public boolean isInNonTrivialScc(ComponentStackKey resource) {
+                public boolean isInNonTrivialScc(StackKey resource) {
                     return false;
                 }
 
                 @Override
-                public Set<ComponentStackKey> membersOfScc(int sccId) {
+                public Set<StackKey> membersOfScc(int sccId) {
                     return Set.of();
                 }
 

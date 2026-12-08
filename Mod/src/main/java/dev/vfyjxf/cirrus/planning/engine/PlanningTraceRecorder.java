@@ -4,7 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningRequest;
@@ -305,7 +305,7 @@ public final class PlanningTraceRecorder {
         if (!inv.isEmpty()) {
             JsonArray sample = new JsonArray();
             int count = 0;
-            for (Map.Entry<ComponentStackKey, Long> e : inv.exactEntries().entrySet()) {
+            for (Map.Entry<StackKey, Long> e : inv.exactEntries().entrySet()) {
                 if (count++ >= 16) {
                     break;
                 }
@@ -386,7 +386,7 @@ public final class PlanningTraceRecorder {
         obj.addProperty("reason", inf.reason().name());
 
         JsonArray unmet = new JsonArray();
-        for (ComponentStackKey k : inf.unmetTargets()) {
+        for (StackKey k : inf.unmetTargets()) {
             unmet.add(k.displayId());
         }
         obj.add("unmetTargets", unmet);
@@ -434,7 +434,7 @@ public final class PlanningTraceRecorder {
                 bo.addProperty("blockedTargets", sb.blockedTargetCount());
                 bo.addProperty("downstreamVertices", sb.downstreamVertexCount());
                 JsonArray mems = new JsonArray();
-                for (ComponentStackKey mk : sb.sampleMembers()) {
+                for (StackKey mk : sb.sampleMembers()) {
                     mems.add(mk.displayId());
                 }
                 bo.add("sampleMembers", mems);
@@ -445,7 +445,7 @@ public final class PlanningTraceRecorder {
             JsonArray blockerTree = new JsonArray();
             Set<Integer> visited = new HashSet<>();
             int[] budget = {40};
-            for (ComponentStackKey unmetKey : inf.unmetTargets()) {
+            for (StackKey unmetKey : inf.unmetTargets()) {
                 int rid = world.graph().resourceIdOf(unmetKey);
                 if (rid >= 0) {
                     collectBlockerNodes(world, rid, 0, visited, budget, blockerTree);

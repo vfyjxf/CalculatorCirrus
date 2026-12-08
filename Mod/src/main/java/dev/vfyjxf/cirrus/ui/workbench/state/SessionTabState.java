@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.state;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningBudget;
 import dev.vfyjxf.cirrus.api.planning.context.ProgressionState;
 import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
@@ -36,7 +36,7 @@ public final class SessionTabState {
     private @Nullable String comparePlanId;
     private Set<String> selectedStepIds = Set.of();
     private @Nullable String hoveredStepId;
-    private @Nullable ComponentStackKey hoveredResource;
+    private @Nullable StackKey hoveredResource;
     private Set<String> expandedLoopStepIds = Set.of();
     private Map<String, FloatPos> manualNodeOffsets = Map.of();
     private List<GuidanceRule> sessionRules = List.of();
@@ -48,7 +48,7 @@ public final class SessionTabState {
     private float cameraY;
     private float cameraZoom = 1.0f;
     private @Nullable String anchorStepId;
-    private @Nullable ComponentStackKey anchorResource;
+    private @Nullable StackKey anchorResource;
     private boolean leftDockCollapsed = ExecutionOverlayClientConfig.workbenchLeftDockCollapsed();
     private boolean rightDockCollapsed = defaultRightDockCollapsed(false);
 
@@ -254,11 +254,11 @@ public final class SessionTabState {
         this.hoveredStepId = hoveredStepId;
     }
 
-    public @Nullable ComponentStackKey hoveredResource() {
+    public @Nullable StackKey hoveredResource() {
         return hoveredResource;
     }
 
-    public void setHoveredResource(@Nullable ComponentStackKey hoveredResource) {
+    public void setHoveredResource(@Nullable StackKey hoveredResource) {
         this.hoveredResource = hoveredResource;
     }
 
@@ -376,11 +376,11 @@ public final class SessionTabState {
         return anchorStepId;
     }
 
-    public @Nullable ComponentStackKey anchorResource() {
+    public @Nullable StackKey anchorResource() {
         return anchorResource;
     }
 
-    public void setAnchor(@Nullable String stepId, @Nullable ComponentStackKey resource) {
+    public void setAnchor(@Nullable String stepId, @Nullable StackKey resource) {
         this.anchorStepId = stepId;
         this.anchorResource = resource;
     }

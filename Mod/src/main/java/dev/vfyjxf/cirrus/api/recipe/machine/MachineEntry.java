@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.api.recipe.machine;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.recipe.content.constraint.MachineConstraint;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
@@ -18,8 +18,8 @@ public interface MachineEntry {
         if (a == b || Objects.equals(a, b)) {
             return 0;
         }
-        Optional<ComponentStackKey> ka = a.contentKey();
-        Optional<ComponentStackKey> kb = b.contentKey();
+        Optional<StackKey> ka = a.contentKey();
+        Optional<StackKey> kb = b.contentKey();
         if (ka.isPresent() && kb.isPresent()) {
             int c = ka.get().compareTo(kb.get());
             if (c != 0) return c;
@@ -55,7 +55,7 @@ public interface MachineEntry {
         return new StackMachineEntry(normalized, constraint == null ? MachineConstraint.empty : constraint);
     }
 
-    static MachineEntry fromKey(ComponentStackKey key) {
+    static MachineEntry fromKey(StackKey key) {
         Objects.requireNonNull(key, "key");
         return fromContentStack(key.stack(), MachineConstraint.empty);
     }
@@ -70,16 +70,16 @@ public interface MachineEntry {
         return ItemStack.EMPTY;
     }
 
-    default Optional<ComponentStackKey> contentKey() {
+    default Optional<StackKey> contentKey() {
         if (isEmpty()) {
             return Optional.empty();
         }
-        return ComponentStackKey.fromItemStack(toItemStack());
+        return StackKey.fromItemStack(toItemStack());
     }
 
     default String canonicalKey() {
         return contentKey()
-                .map(ComponentStackKey::canonicalKey)
+                .map(StackKey::canonicalKey)
                 .orElseGet(() -> getClass().getName() + ":" + toString());
     }
 
@@ -91,14 +91,14 @@ public interface MachineEntry {
         if (isEmpty() || required.isEmpty()) {
             return false;
         }
-        Optional<ComponentStackKey> thisKey = contentKey();
-        Optional<ComponentStackKey> reqKey = required.contentKey();
+        Optional<StackKey> thisKey = contentKey();
+        Optional<StackKey> reqKey = required.contentKey();
         if (thisKey.isEmpty() || reqKey.isEmpty()) {
             return false;
         }
-        if (reqKey.get().hasComponents()) {
+        if (reqKey.get().hasExtraComponents()) {
             return thisKey.get().equals(reqKey.get()) && constraint().equals(required.constraint());
         }
-        return thisKey.get().withoutComponents().equals(reqKey.get().withoutComponents());
+        return thisKey.get().toIdentity().equals(reqKey.get().toIdentity());
     }
 }

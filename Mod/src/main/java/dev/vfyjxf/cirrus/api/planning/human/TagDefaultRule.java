@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.human;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import net.minecraft.tags.TagKey;
 
 import java.util.Objects;
@@ -10,7 +10,7 @@ public record TagDefaultRule(
     GuidanceScope scope,
     RuleStrength strength,
     TagKey<?> tag,
-    ComponentStackKey preferredMember
+    StackKey preferredMember
 ) implements GuidanceRule {
 
     public TagDefaultRule {

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.context;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 
 import java.util.Objects;
 
@@ -9,7 +9,7 @@ import java.util.Objects;
  * positive calibrated unit price (never zero unless explicitly declared free) and deliverable capacity.
  */
 public record BaseContract(
-    ComponentStackKey resource,
+    StackKey resource,
     double calibratedUnitSeconds,
     double minUnitFloorSeconds,
     double scarcityPremiumPerUnit,

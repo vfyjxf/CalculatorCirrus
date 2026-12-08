@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.copilot;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.graph.InputSlot;
@@ -30,12 +30,23 @@ import dev.vfyjxf.cirrus.api.planning.plan.ProvisionMachineStep;
 import dev.vfyjxf.cirrus.api.planning.plan.SetupLineStep;
 import dev.vfyjxf.cirrus.api.planning.plan.SlotBinding;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.PipelineStepTrace;
+import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionChange;
+import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionGuard;
+import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionResult;
+import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionStage;
+import dev.vfyjxf.cirrus.api.ui.card.CardExtensionTile;
+import dev.vfyjxf.cirrus.api.ui.card.CardLodTier;
+import dev.vfyjxf.cirrus.api.ui.card.CardSurfaceMode;
+import dev.vfyjxf.cirrus.api.ui.card.StepCardContext;
+import dev.vfyjxf.cirrus.api.ui.card.StepCardRegistry;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
+import dev.vfyjxf.cirrus.ui.workbench.flow.CardExtensionTileRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.flow.StepNodeCardRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiRecipeGrid;
@@ -44,6 +55,7 @@ import dev.vfyjxf.cirrus.ui.workbench.state.ResolvedPrompt;
 import dev.vfyjxf.cirrus.ui.workbench.state.WorkbenchUiSnapshot;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiTooltipProvider;
+import dev.vfyjxf.cirrus.ui.workbench.value.ValueTypeVisualRegistry;
 import dev.vfyjxf.cloudlib.api.event.EventDispatch;
 import dev.vfyjxf.cloudlib.api.math.FloatPos;
 import dev.vfyjxf.cloudlib.api.math.Rect;
@@ -82,6 +94,13 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
     public static final int altRowHeight = 44;
     public static final int maxSlotRows = 5;
     public static final int maxAltRows = 4;
+    private static final int valueTelemetryHeight = 32;
+    private static final int pipelineHeaderHeight = 14;
+    private static final int pipelineStepperHeight = 22;
+    private static final int pipelineRowHeight = 13;
+    private static final int maxPipelineDetailRows = 4;
+
+    public record ExtensionLayoutEntry(CardExtensionTile tile, Rect rect) {}
 
     public enum SlotKind {
         input, catalyst
@@ -91,7 +110,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
         answer, applyRules, overrideStock, declareOwned, rejectStep, pinRecipe
     }
 
-    public record SlotRow(SlotKind kind, int slotIndex, ComponentStackKey chosen, List<ComponentStackKey> alternatives) {
+    public record SlotRow(SlotKind kind, int slotIndex, StackKey chosen, List<StackKey> alternatives) {
         public SlotRow {
             alternatives = alternatives == null ? List.of() : List.copyOf(alternatives);
         }
@@ -101,7 +120,9 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
     private List<ResolvedPrompt> prompts = List.of();
     private @Nullable CompiledRecipeGraph graph;
     private boolean persistToWorld;
-    private @Nullable Consumer<ComponentStackKey> recipeAssistantOpener;
+    private @Nullable Consumer<StackKey> recipeAssistantOpener;
+    private ProjectionStage selectedPipelineStage = ProjectionStage.transform;
+    private @Nullable ProjectionResult projectionTraceOverride;
 
     public StepInspectorWidget(CoPilotHost host) {
         this.host = Objects.requireNonNull(host, "host");
@@ -125,9 +146,65 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
         return this;
     }
 
-    public StepInspectorWidget onOpenRecipeAssistant(@Nullable Consumer<ComponentStackKey> opener) {
+    public StepInspectorWidget onOpenRecipeAssistant(@Nullable Consumer<StackKey> opener) {
         this.recipeAssistantOpener = opener;
         return this;
+    }
+
+    public StepInspectorWidget projectionTraceOverride(@Nullable ProjectionResult override) {
+        this.projectionTraceOverride = override;
+        return this;
+    }
+
+    public ProjectionStage selectedPipelineStage() {
+        return selectedPipelineStage;
+    }
+
+    public void selectPipelineStage(ProjectionStage stage) {
+        this.selectedPipelineStage = Objects.requireNonNull(stage, "stage");
+    }
+
+    public StepNodeCardRenderer.@Nullable StepVisuals selectedVisuals() {
+        PlanStep step = selectedStep();
+        if (step == null) {
+            return null;
+        }
+        return StepNodeCardRenderer.resolve(step, resolvedGraph(), inspectedTargetResource(), false);
+    }
+
+    public @Nullable StepCardContext selectedCardContext() {
+        PlanStep step = selectedStep();
+        StepNodeCardRenderer.StepVisuals visuals = selectedVisuals();
+        if (step == null || visuals == null) {
+            return null;
+        }
+        return StepNodeCardRenderer.buildCardContext(
+            step,
+            visuals,
+            resolvedGraph(),
+            CardLodTier.detail,
+            CardSurfaceMode.inspectorDetail,
+            OreUiPaint.isDark(host.palette())
+        );
+    }
+
+    public List<CardExtensionTile> inspectorExtensions() {
+        StepCardContext ctx = selectedCardContext();
+        if (ctx == null) {
+            return List.of();
+        }
+        return StepCardRegistry.instance().resolveExtensions(ctx);
+    }
+
+    public @Nullable ProjectionResult projectionTrace() {
+        if (projectionTraceOverride != null) {
+            return projectionTraceOverride;
+        }
+        PlanStep step = selectedStep();
+        if (step == null) {
+            return null;
+        }
+        return StepNodeCardRenderer.resolveProjectionTrace(recipeOf(step));
     }
 
     public Rect compareRecipesRect() {
@@ -207,8 +284,8 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
     private void addSlotRows(List<SlotRow> rows, Map<Integer, SlotBinding> bindings, @Nullable CompiledRecipe recipe) {
         for (Map.Entry<Integer, SlotBinding> entry : bindings.entrySet()) {
             int slotIndex = entry.getKey();
-            ComponentStackKey chosen = entry.getValue().chosenResource();
-            List<ComponentStackKey> alts = entry.getValue().equivalentAlternatives();
+            StackKey chosen = entry.getValue().chosenResource();
+            List<StackKey> alts = entry.getValue().equivalentAlternatives();
             if (alts.isEmpty() && recipe != null) {
                 alts = tagSlotAlternatives(recipe, slotIndex, chosen);
             }
@@ -216,17 +293,17 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
         }
     }
 
-    private static List<ComponentStackKey> tagSlotAlternatives(
+    private static List<StackKey> tagSlotAlternatives(
         CompiledRecipe recipe,
         int slotIndex,
-        ComponentStackKey chosen
+        StackKey chosen
     ) {
         InputSlot slot = inputSlotByIndex(recipe, slotIndex);
         if (slot == null || slot.candidates().size() <= 1) {
             return List.of();
         }
-        List<ComponentStackKey> out = new ArrayList<>();
-        for (ComponentStackKey candidate : slot.candidates()) {
+        List<StackKey> out = new ArrayList<>();
+        for (StackKey candidate : slot.candidates()) {
             if (!candidate.equals(chosen)) {
                 out.add(candidate);
                 if (out.size() >= 4) {
@@ -252,8 +329,8 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
         return null;
     }
 
-    private void appendCatalystRows(List<SlotRow> rows, Map<Integer, ComponentStackKey> catalysts) {
-        for (Map.Entry<Integer, ComponentStackKey> entry : catalysts.entrySet()) {
+    private void appendCatalystRows(List<SlotRow> rows, Map<Integer, StackKey> catalysts) {
+        for (Map.Entry<Integer, StackKey> entry : catalysts.entrySet()) {
             rows.add(new SlotRow(SlotKind.catalyst, entry.getKey(), entry.getValue(), List.of()));
         }
     }
@@ -366,7 +443,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
 
     private boolean pinStepRecipe(PlanStep step) {
         CompiledRecipeKey key = recipeOf(step);
-        ComponentStackKey resource = outputResource(step);
+        StackKey resource = outputResource(step);
         if (key == null || resource == null) {
             return false;
         }
@@ -374,7 +451,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
         return true;
     }
 
-    public boolean swapSlot(int slotIndex, ComponentStackKey alternative) {
+    public boolean swapSlot(int slotIndex, StackKey alternative) {
         PlanStep step = selectedStep();
         if (step == null || alternative == null) {
             return false;
@@ -402,7 +479,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
         return true;
     }
 
-    private @Nullable CompiledRecipeKey alternativeRecipe(ComponentStackKey alternative, PlanStep step) {
+    private @Nullable CompiledRecipeKey alternativeRecipe(StackKey alternative, PlanStep step) {
         CompiledRecipeGraph graph = resolvedGraph();
         if (graph != null) {
             for (CompiledRecipe producer : graph.producersOf(alternative)) {
@@ -425,8 +502,8 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
         return null;
     }
 
-    public @Nullable ComponentStackKey outputResource(PlanStep step) {
-        ComponentStackKey direct = outputOf(step);
+    public @Nullable StackKey outputResource(PlanStep step) {
+        StackKey direct = outputOf(step);
         if (direct != null) {
             return direct;
         }
@@ -458,7 +535,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
         };
     }
 
-    public static @Nullable ComponentStackKey outputOf(PlanStep step) {
+    public static @Nullable StackKey outputOf(PlanStep step) {
         return switch (step) {
             case AcquireStep acquire -> acquire.resource();
             case LinePullStep pull -> pull.resource();
@@ -467,7 +544,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
         };
     }
 
-    public @Nullable ComponentStackKey inspectedTargetResource() {
+    public @Nullable StackKey inspectedTargetResource() {
         PlanStep step = selectedStep();
         if (step != null) {
             return outputResource(step);
@@ -482,7 +559,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
 
     public List<CompiledRecipe> alternativeRecipes() {
         CompiledRecipeGraph resolved = resolvedGraph();
-        ComponentStackKey target = inspectedTargetResource();
+        StackKey target = inspectedTargetResource();
         if (resolved == null || target == null) {
             return List.of();
         }
@@ -493,12 +570,162 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
     public int preferredHeight() {
         int altCount = alternativeRecipes().size();
         int altsHeight = altHeaderHeight + Math.max(1, altCount) * altRowHeight + 4;
-        return headerBandHeight
-                + summaryHeight
-                + slotRows().size() * slotRowHeight
-                + (availableActions().size() + 1) / 2 * (actionHeight + 3)
-                + altsHeight
-                + 28;
+        return alternativesTop() + altsHeight + 28;
+    }
+
+    public int valueTelemetryTop() {
+        PlanStep step = selectedStep();
+        return step == null ? headerBandHeight + 28 : headerBandHeight + summaryHeight + 10;
+    }
+
+    private int valueTelemetrySectionHeight() {
+        StepNodeCardRenderer.StepVisuals vis = selectedVisuals();
+        return (vis == null || vis.recipeValues().isEmpty()) ? 0 : valueTelemetryHeight + 6;
+    }
+
+    public int extensionsTop() {
+        return valueTelemetryTop() + valueTelemetrySectionHeight();
+    }
+
+    public List<ExtensionLayoutEntry> extensionTileLayout() {
+        List<CardExtensionTile> tiles = inspectorExtensions();
+        if (tiles.isEmpty()) {
+            return List.of();
+        }
+        int innerW = Math.max(80, width() - pad * 2);
+        int gap = CardExtensionTileRenderer.inspectorTileGap;
+        int halfW = Math.max(36, (innerW - gap) / 2);
+        List<ExtensionLayoutEntry> out = new ArrayList<>(tiles.size());
+        int cursorY = extensionsTop() + 13;
+        int col = 0;
+        int rowHeightMax = 0;
+        for (CardExtensionTile tile : tiles) {
+            int span = tile.inspectorColumnSpan() >= 2 ? 2 : 1;
+            int h = CardExtensionTileRenderer.measureInspectorHeight(tile);
+            if (span == 2) {
+                if (col > 0) {
+                    cursorY += rowHeightMax + gap;
+                    col = 0;
+                    rowHeightMax = 0;
+                }
+                out.add(new ExtensionLayoutEntry(tile, new Rect(pad, cursorY, innerW, h)));
+                cursorY += h + gap;
+            } else {
+                int rx = col == 0 ? pad : pad + halfW + gap;
+                out.add(new ExtensionLayoutEntry(tile, new Rect(rx, cursorY, halfW, h)));
+                rowHeightMax = Math.max(rowHeightMax, h);
+                col++;
+                if (col >= 2) {
+                    cursorY += rowHeightMax + gap;
+                    col = 0;
+                    rowHeightMax = 0;
+                }
+            }
+        }
+        return List.copyOf(out);
+    }
+
+    private int extensionsSectionHeight() {
+        List<ExtensionLayoutEntry> layout = extensionTileLayout();
+        if (layout.isEmpty()) {
+            return 0;
+        }
+        int maxBottom = extensionsTop();
+        for (ExtensionLayoutEntry entry : layout) {
+            maxBottom = Math.max(maxBottom, entry.rect().bottom());
+        }
+        return Math.max(0, maxBottom - extensionsTop() + 6);
+    }
+
+    public int pipelineTop() {
+        return extensionsTop() + extensionsSectionHeight();
+    }
+
+    public Rect pipelineStageRect(ProjectionStage stage) {
+        int innerW = Math.max(80, width() - pad * 2);
+        int gap = 2;
+        int pillW = Math.max(18, (innerW - gap * 3) / 4);
+        int idx = stage.ordinal();
+        return new Rect(pad + idx * (pillW + gap), pipelineTop() + pipelineHeaderHeight, pillW, pipelineStepperHeight);
+    }
+
+    private List<String> activePipelineLines(@Nullable ProjectionResult result) {
+        if (result == null) {
+            return List.of();
+        }
+        List<String> lines = new ArrayList<>();
+        if (selectedPipelineStage == ProjectionStage.validate) {
+            var findings = result.guardFindings();
+            if (findings.isEmpty()) {
+                lines.add(result.runnable() ? "All projection guards passed" : "Recipe blocked by projection guard");
+            } else {
+                for (ProjectionGuard.Finding finding : findings) {
+                    if (finding.passed()) {
+                        continue;
+                    }
+                    String prefix = finding.blocking() ? "BLOCKED: " : "SKIP: ";
+                    String detail = finding.reasonCode().isEmpty()
+                            ? CoPilotPaint.humanizeId(finding.guardId().path())
+                            : CoPilotPaint.humanizeId(finding.guardId().path()) + " (" + finding.reasonCode() + ")";
+                    lines.add(prefix + detail);
+                    if (lines.size() >= maxPipelineDetailRows) {
+                        break;
+                    }
+                }
+                if (lines.isEmpty()) {
+                    lines.add("All projection guards passed");
+                }
+            }
+            return lines;
+        }
+        List<PipelineStepTrace> stageSteps = result.stepsInStage(selectedPipelineStage);
+        if (stageSteps.isEmpty()) {
+            lines.add("No effects ran in " + selectedPipelineStage.name());
+            return lines;
+        }
+        for (PipelineStepTrace trace : stageSteps) {
+            String effectName = CoPilotPaint.humanizeId(trace.effectId().path());
+            if (trace.changes().isEmpty()) {
+                lines.add(effectName + (trace.blocked() ? " [BLOCKED]" : " (pass)"));
+            } else {
+                for (ProjectionChange change : trace.changes()) {
+                    lines.add(effectName + ": " + summarizeProjectionChange(change));
+                    if (lines.size() >= maxPipelineDetailRows) {
+                        break;
+                    }
+                }
+            }
+            if (lines.size() >= maxPipelineDetailRows) {
+                break;
+            }
+        }
+        return lines;
+    }
+
+    private static String summarizeProjectionChange(ProjectionChange change) {
+        return switch (change) {
+            case ProjectionChange.SlotChange sc -> {
+                String addr = sc.address().channel().name() + "#" + sc.address();
+                if (sc.before() != null && sc.after() != null && sc.beforeAmount() != sc.afterAmount()) {
+                    yield addr + " " + sc.beforeAmount() + " -> " + sc.afterAmount();
+                }
+                yield addr + " (" + sc.reason().name() + ")";
+            }
+            case ProjectionChange.AttributeChange ac ->
+                CoPilotPaint.humanizeId(ac.key().id().path()) + ": "
+                        + String.valueOf(ac.before()) + " -> " + String.valueOf(ac.after());
+            case ProjectionChange.TagChange tc ->
+                (tc.added() ? "+tag " : "-tag ") + tc.tag().path();
+        };
+    }
+
+    private int pipelineSectionHeight() {
+        ProjectionResult trace = projectionTrace();
+        if (trace == null) {
+            return 0;
+        }
+        int detailRows = Math.max(1, activePipelineLines(trace).size());
+        return pipelineHeaderHeight + pipelineStepperHeight + 4 + detailRows * pipelineRowHeight + 10;
     }
 
     public Rect actionRect(int index) {
@@ -516,7 +743,10 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
 
     public int slotsTop() {
         PlanStep step = selectedStep();
-        return step == null ? headerBandHeight + 28 : headerBandHeight + summaryHeight + 14;
+        if (step == null) {
+            return headerBandHeight + 28;
+        }
+        return pipelineTop() + pipelineSectionHeight() + 4;
     }
 
     public int actionsTop() {
@@ -563,6 +793,46 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
                     .footer(Component.translatable("cirrus.ui.workbench.inspector.scope_session_footer"))
                     .build();
         }
+        for (ExtensionLayoutEntry entry : extensionTileLayout()) {
+            if (entry.rect().contains((int) localX, (int) localY)) {
+                CardExtensionTile tile = entry.tile();
+                int accent = tile.accentColor() != 0 ? tile.accentColor() : host.palette().focusRing();
+                OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(tile.title())
+                        .subtitle(tile.id().toString())
+                        .badge(tile.detail().getString().isEmpty() ? tile.title() : tile.detail(), accent);
+                if (tile instanceof CardExtensionTile.ContentSlotTile slot) {
+                    builder.icon(slot.resource());
+                }
+                if (tile.onClick() != null) {
+                    builder.footer(Component.literal("Click to run extension action"));
+                }
+                return builder.build();
+            }
+        }
+        ProjectionResult trace = projectionTrace();
+        if (trace != null) {
+            for (ProjectionStage stage : ProjectionStage.values()) {
+                if (pipelineStageRect(stage).contains((int) localX, (int) localY)) {
+                    int changes = 0;
+                    for (PipelineStepTrace st : trace.stepsInStage(stage)) {
+                        changes += st.changes().size();
+                    }
+                    return OreUiRichTooltip.builder(Component.literal("Projection Stage: " + CoPilotPaint.humanizeId(stage.name())))
+                            .badge(
+                                Component.literal(
+                                    stage == ProjectionStage.validate
+                                            ? (trace.runnable() ? "PASS" : "BLOCKED")
+                                            : changes + " diffs"
+                                ),
+                                stage == ProjectionStage.validate && !trace.runnable()
+                                        ? OreUiRichTooltip.Tone.warning
+                                        : OreUiRichTooltip.Tone.accent
+                            )
+                            .footer(Component.literal("Click to inspect stage effects"))
+                            .build();
+                }
+            }
+        }
         List<Action> actions = availableActions();
         for (int i = 0; i < actions.size(); i++) {
             if (actionRect(i).contains((int) localX, (int) localY)) {
@@ -578,7 +848,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
         for (int i = 0; i < slots.size(); i++) {
             if (slotRect(i).contains((int) localX, (int) localY)) {
                 SlotRow row = slots.get(i);
-                ComponentStackKey hoveredAlt = alternativeAt(row, (int) localX);
+                StackKey hoveredAlt = alternativeAt(row, (int) localX);
                 if (hoveredAlt != null) {
                     return OreUiRichTooltip.builder(CoPilotPaint.resourceName(hoveredAlt)).icon(hoveredAlt)
                             .badge(Component.translatable("cirrus.ui.workbench.inspector.substitute_badge"), OreUiRichTooltip.Tone.costC)
@@ -614,7 +884,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
                 List<OreUiRichTooltip.ItemBadge> inputs = new ArrayList<>();
                 for (InputSlot in : recipe.inputs()) {
                     if (!in.candidates().isEmpty()) {
-                        ComponentStackKey cand = in.candidates().get(0);
+                        StackKey cand = in.candidates().get(0);
                         inputs.add(
                             OreUiRichTooltip.ItemBadge.of(
                                 cand,
@@ -636,7 +906,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
                         )
                     );
                 }
-                ComponentStackKey outKey = recipe.outputs().isEmpty() ? null : recipe.outputs().get(0).resource();
+                StackKey outKey = recipe.outputs().isEmpty() ? null : recipe.outputs().get(0).resource();
                 return OreUiRichTooltip
                         .builder(
                             CoPilotPaint.humanizeId(
@@ -676,7 +946,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
     }
 
     public boolean selectAlternativeRecipe(CompiledRecipeKey recipeKey) {
-        ComponentStackKey target = inspectedTargetResource();
+        StackKey target = inspectedTargetResource();
         if (target == null || recipeKey == null) {
             return false;
         }
@@ -709,6 +979,22 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
             setPersistToWorld(!persistToWorld);
             CirrusUiSound.playClickSound();
             return true;
+        }
+        for (ExtensionLayoutEntry entry : extensionTileLayout()) {
+            if (entry.rect().contains(localX, localY) && entry.tile().onClick() != null) {
+                CirrusUiSound.playClickSound();
+                entry.tile().onClick().run();
+                return true;
+            }
+        }
+        if (projectionTrace() != null) {
+            for (ProjectionStage stage : ProjectionStage.values()) {
+                if (pipelineStageRect(stage).contains(localX, localY)) {
+                    selectPipelineStage(stage);
+                    CirrusUiSound.playClickSound();
+                    return true;
+                }
+            }
         }
         List<Action> actions = availableActions();
         for (int index = 0; index < actions.size(); index++) {
@@ -746,7 +1032,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
             if (!row.contains(localX, localY)) {
                 continue;
             }
-            ComponentStackKey alternative = alternativeAt(rows.get(index), localX);
+            StackKey alternative = alternativeAt(rows.get(index), localX);
             if (alternative != null) {
                 CirrusUiSound.playClickSound();
                 return swapSlot(rows.get(index).slotIndex(), alternative);
@@ -759,7 +1045,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
     private static final int altSlotGap = 3;
     private static final int maxVisibleAlternatives = 4;
 
-    public @Nullable ComponentStackKey alternativeAt(SlotRow row, int localX) {
+    public @Nullable StackKey alternativeAt(SlotRow row, int localX) {
         if (row.alternatives().isEmpty()) {
             return null;
         }
@@ -812,10 +1098,179 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
             return;
         }
         renderHeader(canvas, palette, step, width);
+        renderValueTelemetry(canvas, palette, width);
+        renderExtensions(canvas, palette, mouseX, mouseY);
+        renderProjectionPipeline(canvas, palette, width, mouseX, mouseY);
         renderSlots(canvas, palette, width);
         renderActions(canvas, palette, mouseX, mouseY);
         renderAlternatives(canvas, palette, step, width, height, mouseX, mouseY);
         renderScope(canvas, palette, mouseX, mouseY);
+    }
+
+    private void renderValueTelemetry(SceneCanvas canvas, CirrusPalette palette, int width) {
+        StepNodeCardRenderer.StepVisuals vis = selectedVisuals();
+        if (vis == null || vis.recipeValues().isEmpty()) {
+            return;
+        }
+        int top = valueTelemetryTop();
+        int innerW = Math.max(40, width - pad * 2);
+        List<StepNodeCardRenderer.ValueTelemetry> values = vis.recipeValues();
+        int shown = Math.min(3, values.size());
+        int gap = 3;
+        int cellW = Math.max(36, (innerW - gap * (shown - 1)) / shown);
+        for (int i = 0; i < shown; i++) {
+            StepNodeCardRenderer.ValueTelemetry vt = values.get(i);
+            int cx = pad + i * (cellW + gap);
+            var visual = ValueTypeVisualRegistry.resolve(vt.typeId().toString());
+            int accent = i == 0 ? palette.focusRing() : visual.accentColor(palette);
+            canvas.fill(cx, top, cellW, valueTelemetryHeight, palette.recessedSurface());
+            canvas.strokeRect(
+                cx,
+                top,
+                cellW,
+                valueTelemetryHeight,
+                i == 0 ? StepNodeCardRenderer.withAlpha(accent, 0.72f) : palette.hairlineBorder(),
+                1
+            );
+            String label = CoPilotPaint.humanizeId(vt.typeId().path());
+            CoPilotPaint.text(canvas, CoPilotPaint.fit(canvas, Component.literal(label), cellW - 8), cx + 4, top + 3, accent);
+            String totalStr = visual.formatCompact(vt.totalAmount());
+            CoPilotPaint.text(
+                canvas,
+                CoPilotPaint.fit(canvas, Component.literal(totalStr), cellW - 8),
+                cx + 4,
+                top + 13,
+                palette.textPrimary()
+            );
+            String perStr = visual.formatCompact(vt.perBatchAmount()) + "/b";
+            CoPilotPaint.text(
+                canvas,
+                CoPilotPaint.fit(canvas, Component.literal(perStr), cellW - 8),
+                cx + 4,
+                top + 22,
+                palette.textMuted()
+            );
+        }
+    }
+
+    private void renderExtensions(SceneCanvas canvas, CirrusPalette palette, int mouseX, int mouseY) {
+        List<ExtensionLayoutEntry> layout = extensionTileLayout();
+        StepCardContext ctx = selectedCardContext();
+        if (layout.isEmpty() || ctx == null) {
+            return;
+        }
+        int top = extensionsTop();
+        CoPilotPaint.text(
+            canvas,
+            Component.literal("EXTENSIONS (" + layout.size() + ")"),
+            pad,
+            top,
+            palette.textMuted()
+        );
+        for (ExtensionLayoutEntry entry : layout) {
+            Rect r = entry.rect();
+            boolean hovered = r.contains(mouseX, mouseY);
+            CardExtensionTileRenderer.drawInspectorTile(
+                canvas,
+                entry.tile(),
+                ctx,
+                null,
+                palette,
+                r.x(),
+                r.y(),
+                r.width(),
+                r.height(),
+                hovered
+            );
+        }
+    }
+
+    private void renderProjectionPipeline(
+        SceneCanvas canvas,
+        CirrusPalette palette,
+        int width,
+        int mouseX,
+        int mouseY
+    ) {
+        ProjectionResult trace = projectionTrace();
+        if (trace == null) {
+            return;
+        }
+        int top = pipelineTop();
+        int innerW = Math.max(40, width - pad * 2);
+        int totalChanges = trace.allChanges().size();
+        CoPilotPaint.text(
+            canvas,
+            CoPilotPaint.fit(canvas, Component.literal("PROJECTION PIPELINE"), Math.max(40, innerW - 76)),
+            pad,
+            top,
+            palette.focusRing()
+        );
+        String summary = totalChanges + " diffs · " + (trace.runnable() ? "OK" : "BLOCKED");
+        int sw = canvas.font().width(summary);
+        CoPilotPaint.text(
+            canvas,
+            Component.literal(summary),
+            pad + innerW - sw,
+            top,
+            trace.runnable() ? palette.costS() : palette.advisoryLastResort()
+        );
+
+        for (ProjectionStage stage : ProjectionStage.values()) {
+            Rect r = pipelineStageRect(stage);
+            boolean active = stage == selectedPipelineStage;
+            boolean hovered = r.contains(mouseX, mouseY);
+            int bg = active
+                    ? palette.cardSurfaceSelected()
+                    : (hovered ? palette.cardSurfaceHover() : OreUiPaint.cardFooter(palette));
+            int border = active ? palette.focusRing() : palette.hairlineBorder();
+            canvas.fill(r.x(), r.y(), r.width(), r.height(), bg);
+            canvas.strokeRect(r.x(), r.y(), r.width(), r.height(), border, 1);
+
+            String stageName = CoPilotPaint.humanizeId(stage.name());
+            CoPilotPaint.text(
+                canvas,
+                CoPilotPaint.fit(canvas, Component.literal(stageName), Math.max(8, r.width() - 4)),
+                r.x() + 2,
+                r.y() + 2,
+                active ? palette.focusRing() : palette.textPrimary()
+            );
+            String sub;
+            int subColor;
+            if (stage == ProjectionStage.validate) {
+                sub = trace.runnable() ? "Pass" : "Guard!";
+                subColor = trace.runnable() ? palette.costS() : palette.advisoryLastResort();
+            } else {
+                int stageChanges = 0;
+                for (PipelineStepTrace st : trace.stepsInStage(stage)) {
+                    stageChanges += st.changes().size();
+                }
+                sub = stageChanges + " diff";
+                subColor = stageChanges > 0 ? palette.costH() : palette.textMuted();
+            }
+            CoPilotPaint.text(
+                canvas,
+                CoPilotPaint.fit(canvas, Component.literal(sub), Math.max(8, r.width() - 4)),
+                r.x() + 2,
+                r.y() + 12,
+                subColor
+            );
+        }
+
+        List<String> lines = activePipelineLines(trace);
+        int detailY = top + pipelineHeaderHeight + pipelineStepperHeight + 3;
+        int detailH = Math.max(1, lines.size()) * pipelineRowHeight + 6;
+        canvas.fill(pad, detailY, innerW, detailH, palette.recessedSurface());
+        canvas.strokeRect(pad, detailY, innerW, detailH, palette.hairlineBorder(), 1);
+        for (int i = 0; i < lines.size(); i++) {
+            CoPilotPaint.text(
+                canvas,
+                CoPilotPaint.fit(canvas, Component.literal(lines.get(i)), Math.max(16, innerW - 8)),
+                pad + 4,
+                detailY + 3 + i * pipelineRowHeight,
+                i == 0 ? palette.textPrimary() : palette.textSecondary()
+            );
+        }
     }
 
     private void renderScope(SceneCanvas canvas, CirrusPalette palette, int mouseX, int mouseY) {
@@ -894,7 +1349,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
 
         int sumY = headerBandHeight + 7;
         MachineEntry machine = machineOf(step);
-        ComponentStackKey iconRes = outputResource(step);
+        StackKey iconRes = outputResource(step);
         if (iconRes == null && machine != null) {
             iconRes = machine.contentKey().orElse(null);
         }
@@ -922,7 +1377,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
     }
 
     private Component humanStepTitle(PlanStep step) {
-        ComponentStackKey out = outputResource(step);
+        StackKey out = outputResource(step);
         if (out != null) {
             return CoPilotPaint.resourceName(out);
         }
@@ -969,7 +1424,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
                 int altStart = alternativesLeft(row);
                 int cursor = altStart;
                 for (int altIndex = 0; altIndex < altCount; altIndex++) {
-                    ComponentStackKey alternative = row.alternatives().get(altIndex);
+                    StackKey alternative = row.alternatives().get(altIndex);
                     OreUiSlotAmount.drawSlot(canvas, alternative, 1L, cursor, slotY, altSlotDim, palette);
                     cursor += altSlotDim + altSlotGap;
                 }
@@ -1038,7 +1493,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
             return "";
         }
         for (PlanStep candidate : plan.steps()) {
-            ComponentStackKey out = outputResource(candidate);
+            StackKey out = outputResource(candidate);
             if (row.chosen().equals(out)) {
                 return switch (candidate) {
                     case AcquireStep ignored -> "Gather";
@@ -1255,7 +1710,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
             if (index > 0) {
                 sb.append(" + ");
             }
-            ComponentStackKey inRes = slot.candidates().get(0);
+            StackKey inRes = slot.candidates().get(0);
             sb.append(WorkbenchFormatters.formatResourceFlow(inRes, slot.amountPerBatch())).append(' ')
                     .append(CoPilotPaint.resourceName(inRes).getString());
         }

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.engine;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.planning.world.ReusableChannel.ChannelKey;
 
 import java.util.List;
@@ -40,9 +40,9 @@ public sealed interface PlanOutcome
 
     record ChannelCycleConflict(
         ChannelKey channel,
-        ComponentStackKey channelItem,
+        StackKey channelItem,
         Set<ChannelKey> conflictingChannels,
-        Set<ComponentStackKey> conflictingTargets
+        Set<StackKey> conflictingTargets
     ) {
         public ChannelCycleConflict {
             Objects.requireNonNull(channel, "channel");
@@ -103,7 +103,7 @@ public sealed interface PlanOutcome
 
     record Infeasible(
         InfeasibleReason reason,
-        Set<ComponentStackKey> unmetTargets,
+        Set<StackKey> unmetTargets,
         List<ChannelCycleConflict> cycleConflicts,
         List<ChannelKey> missingUnbuildableChannels,
         PlanMetrics metrics,
@@ -111,7 +111,7 @@ public sealed interface PlanOutcome
     ) implements PlanOutcome {
         public Infeasible(
             InfeasibleReason reason,
-            Set<ComponentStackKey> unmetTargets,
+            Set<StackKey> unmetTargets,
             List<ChannelCycleConflict> cycleConflicts,
             List<ChannelKey> missingUnbuildableChannels,
             PlanMetrics metrics

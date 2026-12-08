@@ -4,6 +4,7 @@ import dev.vfyjxf.cirrus.api.register.ContentPresentationRegister;
 import dev.vfyjxf.cirrus.api.register.ContentRendererRegister;
 import dev.vfyjxf.cirrus.api.register.ExecutionDriverRegister;
 import dev.vfyjxf.cirrus.api.register.MachineEntryRendererRegister;
+import dev.vfyjxf.cirrus.api.register.StepCardRegister;
 import dev.vfyjxf.cirrus.api.register.StorageSourceRendererRegister;
 import dev.vfyjxf.cirrus.util.CirrusNamespaces;
 import dev.vfyjxf.cloudlib.api.plugin.ModPlugin;
@@ -35,6 +36,8 @@ public interface ClientCirrusPlugin extends ModPlugin {
     default void registerContentRenderer(ContentRendererRegister register) {}
 
     default void registerContentPresentation(ContentPresentationRegister register) {}
+
+    default void registerStepCard(StepCardRegister register) {}
 
     //endregion
 

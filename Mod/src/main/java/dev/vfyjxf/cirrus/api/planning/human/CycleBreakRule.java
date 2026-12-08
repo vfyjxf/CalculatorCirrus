@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.human;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 
 import java.util.Objects;
@@ -9,7 +9,7 @@ public record CycleBreakRule(
     String ruleId,
     GuidanceScope scope,
     RuleStrength strength,
-    ComponentStackKey targetResource,
+    StackKey targetResource,
     CompiledRecipeKey bannedSourceRecipe
 ) implements GuidanceRule {
 

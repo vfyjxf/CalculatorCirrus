@@ -1,5 +1,7 @@
 package dev.vfyjxf.cirrus.production.solver;
 
+import org.jspecify.annotations.Nullable;
+
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -86,6 +88,8 @@ public final class SolvedFlowResult {
     private final Map<BranchKey, List<Integer>> branchCatalystClasses;
     private final Map<BranchKey, Integer> branchPrimaryFacilityClasses;
     private final List<WorkingCapitalCycle> workingCapitalCycles;
+    private final @Nullable SolverCheckpoint checkpoint;
+    private final Set<Long> excludedByproductOutputs;
 
     public SolvedFlowResult(
         Status status,
@@ -253,6 +257,112 @@ public final class SolvedFlowResult {
         Map<BranchKey, Integer> branchPrimaryFacilityClasses,
         List<WorkingCapitalCycle> workingCapitalCycles
     ) {
+        this(
+            status,
+            objectiveValue,
+            transientBranchBatches,
+            transientHubTransfers,
+            transientStockUsed,
+            transientWorldAcquired,
+            transientAssumed,
+            transientSurplus,
+            builtFacilityClasses,
+            steadyBranchRates,
+            steadyHubTransferRates,
+            steadyWorldRates,
+            steadyAssumedRates,
+            steadySurplusRates,
+            steadyMachineCounts,
+            durationUnknownMachineClasses,
+            blockerDecisions,
+            telemetry,
+            detail,
+            branchCatalystClasses,
+            branchPrimaryFacilityClasses,
+            workingCapitalCycles,
+            null
+        );
+    }
+
+    public SolvedFlowResult(
+        Status status,
+        double objectiveValue,
+        Map<BranchKey, Double> transientBranchBatches,
+        Map<HubTransferKey, Double> transientHubTransfers,
+        Map<Integer, Double> transientStockUsed,
+        Map<Integer, Double> transientWorldAcquired,
+        Map<Integer, Double> transientAssumed,
+        Map<Integer, Double> transientSurplus,
+        Set<Integer> builtFacilityClasses,
+        Map<BranchKey, Double> steadyBranchRates,
+        Map<HubTransferKey, Double> steadyHubTransferRates,
+        Map<Integer, Double> steadyWorldRates,
+        Map<Integer, Double> steadyAssumedRates,
+        Map<Integer, Double> steadySurplusRates,
+        Map<Integer, Double> steadyMachineCounts,
+        Set<Integer> durationUnknownMachineClasses,
+        List<BlockerDecision> blockerDecisions,
+        SolveTelemetry telemetry,
+        String detail,
+        Map<BranchKey, List<Integer>> branchCatalystClasses,
+        Map<BranchKey, Integer> branchPrimaryFacilityClasses,
+        List<WorkingCapitalCycle> workingCapitalCycles,
+        @Nullable SolverCheckpoint checkpoint
+    ) {
+        this(
+            status,
+            objectiveValue,
+            transientBranchBatches,
+            transientHubTransfers,
+            transientStockUsed,
+            transientWorldAcquired,
+            transientAssumed,
+            transientSurplus,
+            builtFacilityClasses,
+            steadyBranchRates,
+            steadyHubTransferRates,
+            steadyWorldRates,
+            steadyAssumedRates,
+            steadySurplusRates,
+            steadyMachineCounts,
+            durationUnknownMachineClasses,
+            blockerDecisions,
+            telemetry,
+            detail,
+            branchCatalystClasses,
+            branchPrimaryFacilityClasses,
+            workingCapitalCycles,
+            checkpoint,
+            Set.of()
+        );
+    }
+
+    public SolvedFlowResult(
+        Status status,
+        double objectiveValue,
+        Map<BranchKey, Double> transientBranchBatches,
+        Map<HubTransferKey, Double> transientHubTransfers,
+        Map<Integer, Double> transientStockUsed,
+        Map<Integer, Double> transientWorldAcquired,
+        Map<Integer, Double> transientAssumed,
+        Map<Integer, Double> transientSurplus,
+        Set<Integer> builtFacilityClasses,
+        Map<BranchKey, Double> steadyBranchRates,
+        Map<HubTransferKey, Double> steadyHubTransferRates,
+        Map<Integer, Double> steadyWorldRates,
+        Map<Integer, Double> steadyAssumedRates,
+        Map<Integer, Double> steadySurplusRates,
+        Map<Integer, Double> steadyMachineCounts,
+        Set<Integer> durationUnknownMachineClasses,
+        List<BlockerDecision> blockerDecisions,
+        SolveTelemetry telemetry,
+        String detail,
+        Map<BranchKey, List<Integer>> branchCatalystClasses,
+        Map<BranchKey, Integer> branchPrimaryFacilityClasses,
+        List<WorkingCapitalCycle> workingCapitalCycles,
+        @Nullable SolverCheckpoint checkpoint,
+        Set<Long> excludedByproductOutputs
+    ) {
         this.status = Objects.requireNonNull(status, "status");
         this.objectiveValue = objectiveValue;
         this.transientBranchBatches = Collections.unmodifiableMap(new LinkedHashMap<>(transientBranchBatches));
@@ -279,6 +389,26 @@ public final class SolvedFlowResult {
         this.branchCatalystClasses = Collections.unmodifiableMap(catCopy);
         this.branchPrimaryFacilityClasses = Collections.unmodifiableMap(new LinkedHashMap<>(branchPrimaryFacilityClasses));
         this.workingCapitalCycles = List.copyOf(workingCapitalCycles);
+        this.checkpoint = checkpoint;
+        this.excludedByproductOutputs = excludedByproductOutputs.isEmpty()
+                ? Set.of()
+                : Collections.unmodifiableSet(new LinkedHashSet<>(excludedByproductOutputs));
+    }
+
+    public Set<Long> excludedByproductOutputs() {
+        return excludedByproductOutputs;
+    }
+
+    public boolean isByproductOutputExcluded(int quotientRecipeId, int classId) {
+        if (excludedByproductOutputs.isEmpty()) {
+            return false;
+        }
+        long pair = (((long) quotientRecipeId) << 32) | (classId & 0xFFFF_FFFFL);
+        return excludedByproductOutputs.contains(pair);
+    }
+
+    public @Nullable SolverCheckpoint checkpoint() {
+        return checkpoint;
     }
 
     public List<WorkingCapitalCycle> workingCapitalCycles() {

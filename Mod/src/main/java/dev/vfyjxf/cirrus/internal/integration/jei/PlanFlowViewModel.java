@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.internal.integration.jei;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
@@ -28,6 +28,8 @@ final class PlanFlowViewModel {
     static final int nodeHeight = 38;
     static final int leafPodWidth = 36;
     static final int machinePodWidth = 38;
+    static final int swissSpineWidth = 24;
+    static final int swissBridgeWidth = 12;
 
     private PlanFlowViewModel() {}
 
@@ -94,7 +96,7 @@ final class PlanFlowViewModel {
         float y1,
         float channelRatio,
         EdgeKind kind,
-        @Nullable ComponentStackKey resource
+        @Nullable StackKey resource
     ) {}
 
     record DagLayout(
@@ -107,7 +109,7 @@ final class PlanFlowViewModel {
     ) {}
 
     record MaterialRow(
-        ComponentStackKey resource,
+        StackKey resource,
         long needed,
         long have,
         long missing,
@@ -141,14 +143,14 @@ final class PlanFlowViewModel {
     record StationGroup(
         @Nullable MachineEntry machine,
         boolean handCraft,
-        ComponentStackKey iconResource,
+        StackKey iconResource,
         int stepCount,
         long totalBatches,
         double totalWorkSeconds,
         double totalWaitSeconds,
         int toBuildCount,
         boolean automated,
-        List<ComponentStackKey> sampleOutputs,
+        List<StackKey> sampleOutputs,
         List<String> stepIds
     ) {
         double totalSeconds() {
@@ -158,7 +160,7 @@ final class PlanFlowViewModel {
 
     record StationsPrepSummary(
         List<StationGroup> stations,
-        List<ComponentStackKey> catalysts,
+        List<StackKey> catalysts,
         List<CirrusPlanBookmarkStore.MaterialLine> surplusByproducts,
         List<String> automatedLines,
         int machinesToBuildTotal
@@ -252,14 +254,16 @@ final class PlanFlowViewModel {
         if ("ProvisionMachineStep".equals(kind) || "SetupLineStep".equals(kind)) {
             return machinePodWidth;
         }
+        int outZoneW = step.outputs().size() > 1 ? 38 : 20;
         int inputs = step.inputs().size();
         if (inputs <= 0) {
-            return machinePodWidth;
+            // 1px border + 24px spine + 1px divider + 4px pad + outZone + 4px pad + 1px border
+            return swissSpineWidth + 11 + outZoneW;
         }
         int shownCols = Math.min(3, inputs);
-        int inputMatrixW = 18 + (shownCols - 1) * 17;
-        // 5px left + inputMatrix + 20px machine/arrow bridge + 22px output slot + 5px right
-        return 5 + inputMatrixW + 20 + 22 + 5;
+        int trayW = 8 + shownCols * 17 - 1;
+        // 1px border + 24px spine + 1px divider + 3px pad + tray + 12px chevron bridge + outZone + 4px right
+        return swissSpineWidth + 2 + 3 + trayW + swissBridgeWidth + outZoneW + 4;
     }
 
     static DagLayout computeDagLayout(List<CirrusPlanBookmarkStore.StepLine> steps, boolean vertical) {
@@ -662,17 +666,17 @@ final class PlanFlowViewModel {
         final class Acc {
             final @Nullable MachineEntry machine;
             final boolean handCraft;
-            final ComponentStackKey iconResource;
+            final StackKey iconResource;
             int stepCount;
             long totalBatches;
             double totalWork;
             double totalWait;
             int toBuild;
             boolean automated;
-            final LinkedHashSet<ComponentStackKey> outputs = new LinkedHashSet<>();
+            final LinkedHashSet<StackKey> outputs = new LinkedHashSet<>();
             final List<String> stepIds = new ArrayList<>();
 
-            Acc(@Nullable MachineEntry machine, boolean handCraft, ComponentStackKey iconResource) {
+            Acc(@Nullable MachineEntry machine, boolean handCraft, StackKey iconResource) {
                 this.machine = machine;
                 this.handCraft = handCraft;
                 this.iconResource = iconResource;
@@ -693,7 +697,7 @@ final class PlanFlowViewModel {
             MachineEntry resolvedMachine = (machine == null || machine.isEmpty()) ? null : machine;
             boolean handCraft = resolvedMachine == null;
             String stationKey = resolvedMachine == null ? handCraftStationId : resolvedMachine.canonicalKey();
-            ComponentStackKey iconKey = resolvedMachine == null
+            StackKey iconKey = resolvedMachine == null
                     ? craftingTableIcon()
                     : resolvedMachine.contentKey().orElseGet(PlanFlowViewModel::craftingTableIcon);
             Acc acc = groups.computeIfAbsent(stationKey, k -> new Acc(resolvedMachine, handCraft, iconKey));
@@ -716,7 +720,7 @@ final class PlanFlowViewModel {
         for (Map.Entry<MachineEntry, Integer> buildEntry : toBuildByMachine.entrySet()) {
             MachineEntry machine = buildEntry.getKey();
             int count = buildEntry.getValue();
-            ComponentStackKey iconKey = machine.contentKey().orElseGet(PlanFlowViewModel::craftingTableIcon);
+            StackKey iconKey = machine.contentKey().orElseGet(PlanFlowViewModel::craftingTableIcon);
             Acc acc = groups.computeIfAbsent(machine.canonicalKey(), k -> new Acc(machine, false, iconKey));
             acc.toBuild = Math.max(acc.toBuild, count);
         }
@@ -761,8 +765,8 @@ final class PlanFlowViewModel {
         );
     }
 
-    private static ComponentStackKey craftingTableIcon() {
-        return ComponentStackKey.ofItem(Items.CRAFTING_TABLE);
+    private static StackKey craftingTableIcon() {
+        return StackKey.ofItem(Items.CRAFTING_TABLE);
     }
 
     private static Map<String, Integer> computeStageMap(List<CirrusPlanBookmarkStore.StepLine> steps) {

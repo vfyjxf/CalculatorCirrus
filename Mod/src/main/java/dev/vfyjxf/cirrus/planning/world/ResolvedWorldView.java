@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.world;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.WorldKnowledgeSnapshot;
 import dev.vfyjxf.cirrus.api.planning.context.WorldKnowledgeSnapshot.WorldResourceHint;
 import dev.vfyjxf.cirrus.api.planning.context.WorldSourceProvenance;
@@ -74,7 +74,7 @@ public final class ResolvedWorldView {
 
     public record ResourceStatus(
         int resourceId,
-        ComponentStackKey key,
+        StackKey key,
         ResourceCategory category,
         boolean baseSource,
         boolean explicitlyPromotedBase,
@@ -86,7 +86,7 @@ public final class ResolvedWorldView {
     ) {
         public ResourceStatus(
             int resourceId,
-            ComponentStackKey key,
+            StackKey key,
             ResourceCategory category,
             boolean baseSource,
             boolean explicitlyPromotedBase,
@@ -138,7 +138,7 @@ public final class ResolvedWorldView {
      */
     public record OwnedChannelBinding(
         Optional<MachineEntry> matchedMachine,
-        Optional<ComponentStackKey> matchedItem,
+        Optional<StackKey> matchedItem,
         long lockedInventoryCount
     ) {
         public OwnedChannelBinding {
@@ -159,7 +159,7 @@ public final class ResolvedWorldView {
     private final Map<ChannelKey, ReusableChannel> channelsByKey;
     private final Map<ChannelKey, ChannelStatus> channelStatuses;
     private final Map<ChannelKey, OwnedChannelBinding> ownedChannelBindings;
-    private final Map<ComponentStackKey, Long> lockedOwnedInventoryByKey;
+    private final Map<StackKey, Long> lockedOwnedInventoryByKey;
     private final Map<ChannelKey, Provisionable> provisionableSpecsByChannel;
     private final List<List<ResolvedBranch>> resolvedMainBranches;
     private final List<PackingEdge> activeStockUnpackEdges;
@@ -187,7 +187,7 @@ public final class ResolvedWorldView {
         Map<ChannelKey, ReusableChannel> channelsByKey,
         Map<ChannelKey, ChannelStatus> channelStatuses,
         Map<ChannelKey, OwnedChannelBinding> ownedChannelBindings,
-        Map<ComponentStackKey, Long> lockedOwnedInventoryByKey,
+        Map<StackKey, Long> lockedOwnedInventoryByKey,
         Map<ChannelKey, Provisionable> provisionableSpecsByChannel,
         List<List<ResolvedBranch>> resolvedMainBranches,
         List<PackingEdge> activeStockUnpackEdges,
@@ -345,7 +345,7 @@ public final class ResolvedWorldView {
         //     deduct inventory-locked owned quantities from consumable stockByRes so the same physical item
         //     can NEVER be double-counted as both an Owned channel and consumable ingredient/provision stock!
         int preWakeupChannelCount = channelInterner.size();
-        Map<ComponentStackKey, Long> lockedOwnedInventoryByKey = new LinkedHashMap<>();
+        Map<StackKey, Long> lockedOwnedInventoryByKey = new LinkedHashMap<>();
         Map<ChannelKey, OwnedChannelBinding> ownedChannelBindings = new LinkedHashMap<>();
         Map<Integer, Owned> initialOwnedByCid = new HashMap<>(preWakeupChannelCount * 2);
         for (int cid = 0; cid < preWakeupChannelCount; cid++) {
@@ -377,7 +377,7 @@ public final class ResolvedWorldView {
         IntOpenHashSet stockedResIds = new IntOpenHashSet();
         long[] stockByRes = new long[resCount];
         for (int rid = 0; rid < resCount; rid++) {
-            ComponentStackKey key = graph.resourceOf(rid);
+            StackKey key = graph.resourceOf(rid);
             long rawAmt = inventory.exactAmount(key);
             long lockedAmt = lockedOwnedInventoryByKey.getOrDefault(key, 0L);
             long amt = Math.max(0L, rawAmt - lockedAmt);
@@ -470,9 +470,12 @@ public final class ResolvedWorldView {
         Map<String, Integer> lazyBareIndex = null;
 
         if (!worldKnowledge.isEmpty()) {
-            for (Map.Entry<ComponentStackKey, WorldResourceHint> e : worldKnowledge.worldResources().entrySet()) {
+            for (Map.Entry<StackKey, WorldResourceHint> e : worldKnowledge.worldResources().entrySet()) {
                 int rid = graph.resourceIdOf(e.getKey());
-                if (rid < 0 && !e.getKey().hasComponents() && e.getKey().location() != null) {
+                if (rid < 0
+                        && !e.getKey().hasVariantIdentity()
+                        && !e.getKey().hasExtraComponents()
+                        && e.getKey().location() != null) {
                     if (lazyBareIndex == null) {
                         lazyBareIndex = buildBareTypeLocationIndex(graph);
                     }
@@ -483,9 +486,12 @@ public final class ResolvedWorldView {
                     hintByRes[rid] = e.getValue();
                 }
             }
-            for (ComponentStackKey facKey : worldKnowledge.inWorldFacilities()) {
+            for (StackKey facKey : worldKnowledge.inWorldFacilities()) {
                 int rid = graph.resourceIdOf(facKey);
-                if (rid < 0 && !facKey.hasComponents() && facKey.location() != null) {
+                if (rid < 0
+                        && !facKey.hasVariantIdentity()
+                        && !facKey.hasExtraComponents()
+                        && facKey.location() != null) {
                     if (lazyBareIndex == null) {
                         lazyBareIndex = buildBareTypeLocationIndex(graph);
                     }
@@ -503,7 +509,7 @@ public final class ResolvedWorldView {
         boolean[] baseSource = new boolean[resCount];
         boolean[] explicitlyPromotedBase = new boolean[resCount];
         for (int rid = 0; rid < resCount; rid++) {
-            ComponentStackKey key = graph.resourceOf(rid);
+            StackKey key = graph.resourceOf(rid);
             if (profile.promotedBaseSources().contains(key)) {
                 baseSource[rid] = true;
                 explicitlyPromotedBase[rid] = true;
@@ -536,9 +542,12 @@ public final class ResolvedWorldView {
         // Link promoted/stocked fluid container items (e.g. water_bucket -> minecraft:water fluid)
         // using declared containerFluidEquivalents so bulk fluid recipes never deadlock behind bucket promotion.
         if (!worldKnowledge.containerFluidEquivalents().isEmpty()) {
-            for (Map.Entry<ComponentStackKey, ComponentStackKey> e : worldKnowledge.containerFluidEquivalents().entrySet()) {
+            for (Map.Entry<StackKey, StackKey> e : worldKnowledge.containerFluidEquivalents().entrySet()) {
                 int containerRid = resolveHintResourceId(graph, e.getKey(), lazyBareIndex);
-                if (containerRid < 0 && !e.getKey().hasComponents() && e.getKey().location() != null) {
+                if (containerRid < 0
+                        && !e.getKey().hasVariantIdentity()
+                        && !e.getKey().hasExtraComponents()
+                        && e.getKey().location() != null) {
                     if (lazyBareIndex == null) {
                         lazyBareIndex = buildBareTypeLocationIndex(graph);
                     }
@@ -548,7 +557,10 @@ public final class ResolvedWorldView {
                     continue;
                 }
                 int fluidRid = resolveHintResourceId(graph, e.getValue(), lazyBareIndex);
-                if (fluidRid < 0 && !e.getValue().hasComponents() && e.getValue().location() != null) {
+                if (fluidRid < 0
+                        && !e.getValue().hasVariantIdentity()
+                        && !e.getValue().hasExtraComponents()
+                        && e.getValue().location() != null) {
                     if (lazyBareIndex == null) {
                         lazyBareIndex = buildBareTypeLocationIndex(graph);
                     }
@@ -569,7 +581,7 @@ public final class ResolvedWorldView {
         Owned[] ownedByChannelId = new Owned[channelCount];
         int[] channelTier = new int[channelCount];
         double[] channelSetupCost = new double[channelCount];
-        ComponentStackKey[] channelBestItem = new ComponentStackKey[channelCount];
+        StackKey[] channelBestItem = new StackKey[channelCount];
         int[][] channelPrereqIds = new int[channelCount][];
         Arrays.fill(channelPrereqIds, emptyIntArray);
 
@@ -694,13 +706,13 @@ public final class ResolvedWorldView {
         int[][] channelCandExactIds = new int[channelCount][];
         int[][] channelCandBareIds = new int[channelCount][];
         for (int cid = 0; cid < channelCount; cid++) {
-            List<ComponentStackKey> cands = channelInterner.channelOf(cid).candidateItems();
+            List<StackKey> cands = channelInterner.channelOf(cid).candidateItems();
             int[] exactIds = new int[cands.size()];
             int[] bareIds = new int[cands.size()];
             for (int i = 0; i < cands.size(); i++) {
-                ComponentStackKey k = cands.get(i);
+                StackKey k = cands.get(i);
                 exactIds[i] = graph.resourceIdOf(k);
-                bareIds[i] = k.hasComponents() ? graph.resourceIdOf(k.withoutComponents()) : -1;
+                bareIds[i] = k.hasExtraComponents() ? graph.resourceIdOf(k.toIdentity()) : -1;
             }
             channelCandExactIds[cid] = exactIds;
             channelCandBareIds[cid] = bareIds;
@@ -849,18 +861,18 @@ public final class ResolvedWorldView {
             for (int i = 0; i < lockedChannels.size(); i++) {
                 int cid = lockedChannels.getInt(i);
                 ReusableChannel ch = channelInterner.channelOf(cid);
-                List<ComponentStackKey> candItems = ch.candidateItems();
+                List<StackKey> candItems = ch.candidateItems();
                 int[] exactIds = channelCandExactIds[cid];
                 int[] bareIds = channelCandBareIds[cid];
                 boolean isMachineChannel = ch instanceof MachineChannel;
 
-                ComponentStackKey bestItem = null;
+                StackKey bestItem = null;
                 double bestRank = Double.POSITIVE_INFINITY;
                 double bestOwnMarginal = Double.POSITIVE_INFINITY;
                 int[] bestPrereqs = emptyIntArray;
 
                 for (int k = 0; k < candItems.size(); k++) {
-                    ComponentStackKey candKey = candItems.get(k);
+                    StackKey candKey = candItems.get(k);
                     int rid = exactIds[k];
                     if (rid < 0 || !reachable[rid]) {
                         if (requiresExactComponents(ch, candKey)) {
@@ -1019,18 +1031,18 @@ public final class ResolvedWorldView {
                         continue;
                     }
                     ReusableChannel ch = channelInterner.channelOf(cid);
-                    List<ComponentStackKey> candItems = ch.candidateItems();
+                    List<StackKey> candItems = ch.candidateItems();
                     int[] exactIds = channelCandExactIds[cid];
                     int[] bareIds = channelCandBareIds[cid];
                     boolean isMachineChannel = ch instanceof MachineChannel;
 
-                    ComponentStackKey bestItem = null;
+                    StackKey bestItem = null;
                     double bestRank = channelSetupCost[cid] + deduplicatedPrereqSetupCost(channelPrereqIds[cid], channelSetupCost);
                     double bestOwnMarginal = channelSetupCost[cid];
                     int[] bestPrereqs = channelPrereqIds[cid];
 
                     for (int k = 0; k < candItems.size(); k++) {
-                        ComponentStackKey candKey = candItems.get(k);
+                        StackKey candKey = candItems.get(k);
                         int rid = exactIds[k];
                         if (rid < 0 || !reachable[rid]) {
                             if (requiresExactComponents(ch, candKey)) {
@@ -1087,16 +1099,16 @@ public final class ResolvedWorldView {
                 channelStatuses.put(ck, ownedByChannelId[cid]);
                 if (strategy.allowBuildNewChannels()) {
                     ReusableChannel ch = channelInterner.channelOf(cid);
-                    List<ComponentStackKey> candItems = ch.candidateItems();
+                    List<StackKey> candItems = ch.candidateItems();
                     int[] exactIds = channelCandExactIds[cid];
                     int[] bareIds = channelCandBareIds[cid];
                     boolean isMachineChannel = ch instanceof MachineChannel;
-                    ComponentStackKey bestItem = null;
+                    StackKey bestItem = null;
                     double bestRank = Double.POSITIVE_INFINITY;
                     double bestOwnMarginal = Double.POSITIVE_INFINITY;
                     int[] bestPrereqs = emptyIntArray;
                     for (int k = 0; k < candItems.size(); k++) {
-                        ComponentStackKey candKey = candItems.get(k);
+                        StackKey candKey = candItems.get(k);
                         int rid = exactIds[k];
                         if (rid < 0 || !reachable[rid]) {
                             if (requiresExactComponents(ch, candKey)) {
@@ -1216,7 +1228,7 @@ public final class ResolvedWorldView {
 
         ResourceStatus[] statuses = new ResourceStatus[resCount];
         for (int rid = 0; rid < resCount; rid++) {
-            ComponentStackKey key = graph.resourceOf(rid);
+            StackKey key = graph.resourceOf(rid);
             boolean isBase = baseSource[rid];
             long stock = stockByRes[rid];
             boolean isCraft = craftable[rid];
@@ -1300,7 +1312,7 @@ public final class ResolvedWorldView {
         return resourceStatuses[resourceId];
     }
 
-    public Optional<ResourceStatus> resourceStatus(ComponentStackKey key) {
+    public Optional<ResourceStatus> resourceStatus(StackKey key) {
         int id = graph.resourceIdOf(key);
         return id >= 0 ? Optional.of(resourceStatuses[id]) : Optional.empty();
     }
@@ -1409,19 +1421,19 @@ public final class ResolvedWorldView {
         double sum = 0.0;
         if (!throughputMode) {
             // Single-craft mode: deduplicate co-mapped capabilities sharing the same physical item.
-            Map<ComponentStackKey, Double> costByItem = new LinkedHashMap<>(closureCounts.size() * 2);
-            Map<ComponentStackKey, Long> countByItem = new LinkedHashMap<>(closureCounts.size() * 2);
+            Map<StackKey, Double> costByItem = new LinkedHashMap<>(closureCounts.size() * 2);
+            Map<StackKey, Long> countByItem = new LinkedHashMap<>(closureCounts.size() * 2);
             for (Map.Entry<ChannelKey, Long> e : closureCounts.entrySet()) {
                 Provisionable spec = provisionableSpecsByChannel.get(e.getKey());
                 if (spec == null) {
                     continue;
                 }
-                ComponentStackKey item = spec.cheapestItem();
+                StackKey item = spec.cheapestItem();
                 double ownCost = Math.max(1.0, spec.estimatedSetupCost());
                 costByItem.merge(item, ownCost, Math::min);
                 countByItem.merge(item, e.getValue(), Math::max);
             }
-            for (Map.Entry<ComponentStackKey, Double> e : costByItem.entrySet()) {
+            for (Map.Entry<StackKey, Double> e : costByItem.entrySet()) {
                 sum += e.getValue() * countByItem.getOrDefault(e.getKey(), 1L);
             }
         } else {
@@ -1466,11 +1478,11 @@ public final class ResolvedWorldView {
         return Optional.ofNullable(ownedChannelBindings.get(key));
     }
 
-    public long totalInventoryAmount(ComponentStackKey key) {
+    public long totalInventoryAmount(StackKey key) {
         return inventory.exactAmount(key);
     }
 
-    public long lockedOwnedInventoryAmount(ComponentStackKey key) {
+    public long lockedOwnedInventoryAmount(StackKey key) {
         return lockedOwnedInventoryByKey.getOrDefault(key, 0L);
     }
 
@@ -1589,19 +1601,19 @@ public final class ResolvedWorldView {
     //region frontier & channel helpers
 
     private static double calibratedUnpromotedLeafCost(
-        ComponentStackKey key,
+        StackKey key,
         @Nullable WorldResourceHint hint,
         StrategyConfig strategy
     ) {
         if (hint != null) {
             return hint.suggestedUnitCost();
         }
-        return key.hasComponents()
+        return key.hasExtraComponents()
                 ? strategy.unpromotedComponentLeafCost()
                 : strategy.unpromotedBareLeafCost();
     }
 
-    private static String bareTypeLocationKey(ComponentStackKey key) {
+    private static String bareTypeLocationKey(StackKey key) {
         return key.stackType().typeId() + "|" + key.location();
     }
 
@@ -1609,8 +1621,8 @@ public final class ResolvedWorldView {
         int resCount = graph.resourceCount();
         Map<String, Integer> map = new HashMap<>(resCount * 2);
         for (int rid = 0; rid < resCount; rid++) {
-            ComponentStackKey k = graph.resourceOf(rid);
-            if (!k.hasComponents() && k.location() != null) {
+            StackKey k = graph.resourceOf(rid);
+            if (!k.hasVariantIdentity() && !k.hasExtraComponents() && k.location() != null) {
                 map.putIfAbsent(bareTypeLocationKey(k), rid);
             }
         }
@@ -1619,14 +1631,14 @@ public final class ResolvedWorldView {
 
     private static int resolveHintResourceId(
         PurifiedRecipeGraph graph,
-        ComponentStackKey key,
+        StackKey key,
         @Nullable Map<String, Integer> bareIndex
     ) {
         int rid = graph.resourceIdOf(key);
         if (rid >= 0) {
             return rid;
         }
-        if (bareIndex != null && !key.hasComponents() && key.location() != null) {
+        if (bareIndex != null && !key.hasVariantIdentity() && !key.hasExtraComponents() && key.location() != null) {
             Integer mapped = bareIndex.get(bareTypeLocationKey(key));
             return mapped != null ? mapped : -1;
         }
@@ -1640,9 +1652,9 @@ public final class ResolvedWorldView {
         WorldPlanningProfile profile,
         boolean[] declaredInWorldFacility
     ) {
-        List<ComponentStackKey> cands = ch.candidateItems();
+        List<StackKey> cands = ch.candidateItems();
         for (int k = 0; k < cands.size(); k++) {
-            ComponentStackKey candKey = cands.get(k);
+            StackKey candKey = cands.get(k);
             if (profile.demotedBaseSources().contains(candKey)) {
                 continue;
             }
@@ -1675,7 +1687,7 @@ public final class ResolvedWorldView {
             if (hint == null) {
                 continue;
             }
-            ComponentStackKey key = graph.resourceOf(rid);
+            StackKey key = graph.resourceOf(rid);
             if (profile.demotedBaseSources().contains(key)) {
                 continue;
             }
@@ -2761,7 +2773,7 @@ public final class ResolvedWorldView {
         if (candIds.length == 0) {
             return null;
         }
-        List<ComponentStackKey> cands = new ArrayList<>(candIds.length);
+        List<StackKey> cands = new ArrayList<>(candIds.length);
         for (int cid : candIds) {
             cands.add(graph.resourceOf(cid));
         }
@@ -2780,8 +2792,8 @@ public final class ResolvedWorldView {
         };
     }
 
-    private static boolean requiresExactComponents(ReusableChannel channel, ComponentStackKey candidateKey) {
-        if (candidateKey.hasComponents()) {
+    private static boolean requiresExactComponents(ReusableChannel channel, StackKey candidateKey) {
+        if (candidateKey.hasExtraComponents()) {
             return true;
         }
         return switch (channel) {
@@ -2792,38 +2804,38 @@ public final class ResolvedWorldView {
         };
     }
 
-    private record InvMatch(ComponentStackKey exactKey, long amount) {}
+    private record InvMatch(StackKey exactKey, long amount) {}
 
     private record OwnedMatch(
         Owned status,
         @Nullable MachineEntry matchedMachine,
-        @Nullable ComponentStackKey matchedItem,
-        @Nullable ComponentStackKey lockedInventoryKey,
+        @Nullable StackKey matchedItem,
+        @Nullable StackKey lockedInventoryKey,
         long lockedInventoryCount
     ) {}
 
     private static @Nullable InvMatch findInventoryMatch(
         PlanningInventoryView inventory,
-        ComponentStackKey candidate,
+        StackKey candidate,
         boolean exactOnly
     ) {
         long exactAmt = inventory.exactAmount(candidate);
         if (exactAmt > 0L) {
             return new InvMatch(candidate, exactAmt);
         }
-        if (exactOnly || candidate.hasComponents() || inventory.bareAmount(candidate) <= 0L) {
+        if (exactOnly || candidate.hasExtraComponents() || inventory.identityAmount(candidate) <= 0L) {
             return null;
         }
-        ComponentStackKey bestKey = null;
+        StackKey bestKey = null;
         long bestAmt = 0L;
-        for (Map.Entry<ComponentStackKey, Long> e : inventory.exactEntries().entrySet()) {
+        for (Map.Entry<StackKey, Long> e : inventory.exactEntries().entrySet()) {
             long amt = e.getValue();
             if (amt <= 0L) {
                 continue;
             }
-            ComponentStackKey k = e.getKey();
-            ComponentStackKey bare = k.hasComponents() ? k.withoutComponents() : k;
-            if (bare.equals(candidate)) {
+            StackKey k = e.getKey();
+            StackKey identity = k.toIdentity();
+            if (identity.equals(candidate)) {
                 if (bestKey == null
                         || amt > bestAmt
                         || (amt == bestAmt && k.canonicalKey().compareTo(bestKey.canonicalKey()) < 0)) {
@@ -2861,7 +2873,7 @@ public final class ResolvedWorldView {
                     if (preferred == null && !mc.compatibleMachines().isEmpty()) {
                         preferred = mc.compatibleMachines().get(0);
                     }
-                    ComponentStackKey item = preferred != null ? preferred.contentKey().orElse(null) : null;
+                    StackKey item = preferred != null ? preferred.contentKey().orElse(null) : null;
                     yield new OwnedMatch(new Owned(capCount, false), preferred, item, null, 0L);
                 }
                 for (MachineEntry reqMachine : mc.compatibleMachines()) {
@@ -2880,10 +2892,10 @@ public final class ResolvedWorldView {
                             );
                         }
                     }
-                    Optional<ComponentStackKey> keyOpt = reqMachine.contentKey();
+                    Optional<StackKey> keyOpt = reqMachine.contentKey();
                     if (keyOpt.isPresent()) {
-                        ComponentStackKey key = keyOpt.get();
-                        InvMatch inv = findInventoryMatch(inventory, key, key.hasComponents());
+                        StackKey key = keyOpt.get();
+                        InvMatch inv = findInventoryMatch(inventory, key, key.hasExtraComponents());
                         if (inv != null && inv.amount > 0L) {
                             long lockCount = isThroughputMode ? inv.amount : 1L;
                             yield new OwnedMatch(
@@ -2900,7 +2912,7 @@ public final class ResolvedWorldView {
             }
             case CatalystChannel cc -> {
                 long need = cc.demandSpec().requiredUnitsPerCraft();
-                for (ComponentStackKey cand : cc.candidates()) {
+                for (StackKey cand : cc.candidates()) {
                     Long declared = profile.ownedCatalysts().get(cand);
                     boolean exactOnly = requiresExactComponents(cc, cand);
                     InvMatch inv = findInventoryMatch(inventory, cand, exactOnly);
@@ -2938,7 +2950,7 @@ public final class ResolvedWorldView {
             }
             case ContainerChannel container -> {
                 long need = container.demandSpec().requiredUnitsPerCraft();
-                ComponentStackKey key = container.container();
+                StackKey key = container.container();
                 Long declared = profile.ownedCatalysts().get(key);
                 if (declared != null && declared >= need) {
                     yield new OwnedMatch(

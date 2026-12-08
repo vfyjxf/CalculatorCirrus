@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.production.runtime;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.RawIngredientSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawOutputSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawRecipeCatalogSnapshot;
@@ -65,7 +65,7 @@ public final class RuntimeUniverseAdapter {
      */
     @FunctionalInterface
     public interface CraftingRemainderResolver {
-        Optional<ComponentStackKey> resolveRemainder(ComponentStackKey inputItem);
+        Optional<StackKey> resolveRemainder(StackKey inputItem);
     }
 
     private final CraftingRemainderResolver remainderResolver;
@@ -94,17 +94,17 @@ public final class RuntimeUniverseAdapter {
                 .worldTruth(worldTruth);
 
         // Pre-intern world-truth resources so they are addressable even if no recipe outputs them.
-        for (ComponentStackKey wsKey : worldTruth.worldSources().keySet()) {
+        for (StackKey wsKey : worldTruth.worldSources().keySet()) {
             builder.internResource(wsKey);
         }
-        for (ComponentStackKey facKey : worldTruth.inWorldFacilities()) {
+        for (StackKey facKey : worldTruth.inWorldFacilities()) {
             builder.internResource(facKey);
         }
 
         boolean sawDuration = false;
         boolean sawEnergy = false;
         boolean sawChance = false;
-        Map<ComponentStackKey, Optional<ComponentStackKey>> remainderCache = new HashMap<>(512);
+        Map<StackKey, Optional<StackKey>> remainderCache = new HashMap<>(512);
         Map<Namespace, MachineCapabilityId> capCache = new HashMap<>(64);
 
         // Reuse per-recipe scratch lists across all 20k-100k raw recipes to eliminate GC churn.
@@ -155,7 +155,7 @@ public final class RuntimeUniverseAdapter {
                     invalid = true;
                     break;
                 }
-                List<ComponentStackKey> cands = in.candidates();
+                List<StackKey> cands = in.candidates();
                 int cSz = cands.size();
                 int[] candIds = new int[cSz];
                 for (int i = 0; i < cSz; i++) {
@@ -185,8 +185,8 @@ public final class RuntimeUniverseAdapter {
                     consumedInputPoolMembers.add(candIds);
                     // Extract objective runtime crafting remainder (e.g., bucket/bottle/bowl) on singleton inputs.
                     if (cSz == 1 && isVanillaCraftingSystem(raw.systemId())) {
-                        ComponentStackKey sole = cands.getFirst();
-                        Optional<ComponentStackKey> remainder = remainderCache.computeIfAbsent(
+                        StackKey sole = cands.getFirst();
+                        Optional<StackKey> remainder = remainderCache.computeIfAbsent(
                             sole,
                             remainderResolver::resolveRemainder
                         );
@@ -291,7 +291,8 @@ public final class RuntimeUniverseAdapter {
                 sawEnergy,
                 sawChance,
                 true,
-                completeWorldTruth && !worldTruth.worldSources().isEmpty()
+                completeWorldTruth && !worldTruth.worldSources().isEmpty(),
+                worldTruth.hasMonteCarloEvidence()
             )
         );
         return builder.build();
@@ -425,14 +426,14 @@ public final class RuntimeUniverseAdapter {
         List<ProducedOutputSlot> outputs,
         RecipeUniverse.Builder builder
     ) {
-        ComponentStackKey firstKey = builder.resourceOf(outputs.getFirst().resourceId());
+        StackKey firstKey = builder.resourceOf(outputs.getFirst().resourceId());
         ResourceLocation firstLoc = firstKey.location();
         if (firstLoc == null) {
             return false;
         }
         Namespace firstType = firstKey.contentTypeId();
         for (int i = 1; i < outputs.size(); i++) {
-            ComponentStackKey k = builder.resourceOf(outputs.get(i).resourceId());
+            StackKey k = builder.resourceOf(outputs.get(i).resourceId());
             if (!firstType.equals(k.contentTypeId()) || !firstLoc.equals(k.location())) {
                 return false;
             }
@@ -497,7 +498,7 @@ public final class RuntimeUniverseAdapter {
         return 0L;
     }
 
-    private static Optional<ComponentStackKey> resolveMinecraftCraftingRemainder(ComponentStackKey inputKey) {
+    private static Optional<StackKey> resolveMinecraftCraftingRemainder(StackKey inputKey) {
         if (!itemContentType.equals(inputKey.contentTypeId()) || inputKey.location() == null) {
             return Optional.empty();
         }
@@ -515,7 +516,7 @@ public final class RuntimeUniverseAdapter {
             if (remainder.isEmpty()) {
                 return Optional.empty();
             }
-            return ComponentStackKey.fromItemStack(remainder);
+            return StackKey.fromItemStack(remainder);
         } catch (RuntimeException | LinkageError ignored) {
             return Optional.empty();
         }

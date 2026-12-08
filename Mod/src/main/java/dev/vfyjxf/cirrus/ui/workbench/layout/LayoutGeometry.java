@@ -1,7 +1,10 @@
 package dev.vfyjxf.cirrus.ui.workbench.layout;
 
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
+import dev.vfyjxf.cirrus.api.planning.graph.InputSlot;
+import dev.vfyjxf.cirrus.api.planning.graph.OutputSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RecipeAdvisory;
 import dev.vfyjxf.cirrus.api.planning.plan.AcquireStep;
 import dev.vfyjxf.cirrus.api.planning.plan.ConvertStep;
@@ -12,10 +15,18 @@ import dev.vfyjxf.cirrus.api.planning.plan.PlanStep;
 import dev.vfyjxf.cirrus.api.planning.plan.ProvisionMachineStep;
 import dev.vfyjxf.cirrus.api.planning.plan.SetupLineStep;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.api.ui.card.CardBodyLayoutProvider;
+import dev.vfyjxf.cirrus.api.ui.card.CardLodTier;
+import dev.vfyjxf.cirrus.api.ui.card.CardSurfaceMode;
+import dev.vfyjxf.cirrus.api.ui.card.StepCardContext;
+import dev.vfyjxf.cirrus.api.ui.card.StepCardRegistry;
+import dev.vfyjxf.cirrus.api.ui.card.SwissBentoBodyLayout;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.List;
 import java.util.TreeMap;
 
 final class LayoutGeometry {
@@ -28,8 +39,8 @@ final class LayoutGeometry {
 
     static final float acquireWidth = 148.0f;
     static final float acquireHeight = 46.0f;
-    static final float craftMinWidth = 148.0f;
-    static final float craftMaxWidth = 256.0f;
+    static final float craftMinWidth = SwissBentoBodyLayout.minCardWidth;
+    static final float craftMaxWidth = SwissBentoBodyLayout.maxCardWidth;
     static final float craftWidth = 176.0f;
     static final float craftHeight = 62.0f;
     static final float convertWidth = 148.0f;
@@ -96,48 +107,99 @@ final class LayoutGeometry {
 
     private static NodeSize adaptiveCraftSize(CraftStep craft, @Nullable CompiledRecipeGraph graph) {
         CompiledRecipe recipe = graph == null ? null : graph.recipeByKey(craft.recipeKey()).orElse(null);
-        int inCount = recipe != null ? Math.max(1, recipe.inputs().size()) : Math.max(1, craft.slotBindings().size());
-        int outCount = recipe != null ? Math.max(1, recipe.outputs().size()) : 1;
-        double sec = craft.stepCost().humanActiveSeconds() + craft.stepCost().passiveWaitSeconds();
-        boolean hasDuration = sec > 0.05;
-        boolean hasValues = (recipe != null && !recipe.recipeValues().isEmpty()) || hasDuration;
-        boolean hasProjectionContext = recipe != null && hasProjectionContext(recipe);
+        StepCardContext cardCtx = buildSizingContext(craft, recipe, graph);
+        StepCardRegistry.ComposedCard composed = StepCardRegistry.instance().compose(cardCtx);
+        CardBodyLayoutProvider.BodyMetrics body = composed.bodyMetrics();
 
-        // Adaptive width based on actual input & output columns (compact 1->1, expands up to 4x3 + scroll for ATM Star!)
-        int inCols = inCount <= 1 ? 1 : (inCount <= 2 ? 2 : (inCount <= 6 ? 3 : 4));
-        int outCols = outCount <= 1 ? 1 : 2;
-        int inRows = inCount <= inCols ? 1 : (inCount <= inCols * 2 ? 2 : 3);
-        int outRows = outCount <= outCols ? 1 : 2;
-        float slotPitch = 20.0f;
-        float inScrollExtra = inCount > inCols * inRows ? 6.0f : 0.0f;
-        float outScrollExtra = outCount > outCols * outRows ? 6.0f : 0.0f;
-        float centerBridge = 34.0f;
-        float horizontalPad = 24.0f;
-        float framePad = 6.0f + (outCount > 1 ? 6.0f : 0.0f);
-        float computedWidth = horizontalPad
-                + framePad
-                + inCols * slotPitch
-                + inScrollExtra
-                + centerBridge
-                + outCols * slotPitch
-                + outScrollExtra;
+        boolean hasValues = !cardCtx.values().isEmpty();
+        boolean hasExtensions = composed.hasExtensions();
+
+        float computedWidth = 2.0f + SwissBentoBodyLayout.spineWidth + body.preferredWidth();
         if (hasValues) {
-            computedWidth = Math.max(computedWidth, 164.0f);
+            computedWidth = Math.max(computedWidth, 168.0f);
         }
         float width = Math.max(craftMinWidth, Math.min(craftMaxWidth, computedWidth));
 
-        // Adaptive height: each of the 3 layers only takes height when it actually has content!
-        int contentRows = Math.max(inRows, outRows);
-        float headerH = 15.0f;
-        float layer1H = contentRows == 1 ? 28.0f : (contentRows == 2 ? 48.0f : 68.0f);
-        float layer2H = hasValues ? 19.0f : 0.0f;
-        float layer3H = hasProjectionContext ? 16.0f : 0.0f;
-        float height = headerH + layer1H + layer2H + layer3H + 5.0f;
+        float upperH = SwissBentoBodyLayout.headerHeight + 1.0f + body.bodyHeight();
+        float valueH = hasValues ? SwissBentoBodyLayout.valueBandHeight : 0.0f;
+        float extH = hasExtensions ? SwissBentoBodyLayout.extensionRailHeight : 0.0f;
+        float height = 3.0f + upperH + valueH + extH;
         return new NodeSize(width, height, false);
     }
 
-    private static boolean hasProjectionContext(CompiledRecipe recipe) {
-        return recipe.advisory() != RecipeAdvisory.none;
+    private static StepCardContext buildSizingContext(
+        CraftStep craft,
+        @Nullable CompiledRecipe recipe,
+        @Nullable CompiledRecipeGraph graph
+    ) {
+        long batches = Math.max(1L, craft.batches());
+        List<StepCardContext.ResourceEntry> inputs = new ArrayList<>();
+        List<StepCardContext.ResourceEntry> outputs = new ArrayList<>();
+        List<StackKey> catalysts = new ArrayList<>();
+        List<StepCardContext.ValueMetric> values = new ArrayList<>();
+
+        if (recipe != null) {
+            for (InputSlot slot : recipe.inputs()) {
+                var binding = craft.slotBindings().get(slot.slotIndex());
+                StackKey key = binding != null
+                        ? binding.chosenResource()
+                        : (slot.candidates().isEmpty() ? null : slot.candidates().get(0));
+                if (key != null) {
+                    inputs.add(new StepCardContext.ResourceEntry(key, slot.amountPerBatch() * batches, slot.amountPerBatch(), null, false));
+                }
+            }
+            for (OutputSlot slot : recipe.outputs()) {
+                outputs.add(new StepCardContext.ResourceEntry(slot.resource(), slot.amountPerBatch() * batches, slot.amountPerBatch(), null, false));
+            }
+            for (StackKey cat : craft.catalystBindings().values()) {
+                if (cat != null && !catalysts.contains(cat)) {
+                    catalysts.add(cat);
+                }
+            }
+            recipe.recipeValues().forEach((id, amount) -> {
+                if (amount != null && Double.isFinite(amount) && amount > 0.0) {
+                    long perBatch = Math.max(1L, Math.round(amount));
+                    values.add(new StepCardContext.ValueMetric(id, perBatch * batches, perBatch));
+                }
+            });
+        } else {
+            for (var binding : craft.slotBindings().values()) {
+                if (binding != null && binding.chosenResource() != null) {
+                    inputs.add(new StepCardContext.ResourceEntry(binding.chosenResource(), batches, 1L, null, false));
+                }
+            }
+        }
+        double sec = craft.stepCost().humanActiveSeconds() + craft.stepCost().passiveWaitSeconds();
+        if (sec > 0.05) {
+            Namespace timeId = Namespace.parse("calculator_cirrus:time");
+            boolean hasTime = values.stream().anyMatch(v -> timeId.equals(v.typeId()));
+            if (!hasTime) {
+                long ticks = Math.max(1L, Math.round(sec * 20.0));
+                values.add(0, new StepCardContext.ValueMetric(timeId, ticks, Math.max(1L, ticks / batches)));
+            }
+        }
+        MachineEntry machine = craft.chosenMachine().orElse(null);
+        List<MachineEntry> compat = recipe == null ? List.of() : recipe.machineRequirement().compatibleMachines();
+        if (machine == null && !compat.isEmpty()) {
+            machine = compat.get(0);
+        }
+        return new StepCardContext(
+            craft,
+            recipe,
+            graph,
+            inputs,
+            outputs,
+            catalysts,
+            values,
+            machine,
+            compat,
+            false,
+            recipe == null ? RecipeAdvisory.none : recipe.advisory(),
+            batches,
+            CardLodTier.standard,
+            CardSurfaceMode.dagCardRail,
+            true
+        );
     }
 
     static NodeSize expandedLoopSize(CycleLoopStep loop, @Nullable CompiledRecipeGraph graph) {

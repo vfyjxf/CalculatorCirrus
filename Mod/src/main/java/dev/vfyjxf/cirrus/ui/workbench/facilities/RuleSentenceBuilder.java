@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.facilities;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 import dev.vfyjxf.cirrus.api.planning.human.CostOverrideRule;
 import dev.vfyjxf.cirrus.api.planning.human.CycleBreakRule;
@@ -222,15 +222,15 @@ public final class RuleSentenceBuilder {
         return put(fieldStrength, strength);
     }
 
-    public RuleSentenceBuilder resource(ComponentStackKey resource) {
+    public RuleSentenceBuilder resource(StackKey resource) {
         return put(fieldResource, resource);
     }
 
-    public RuleSentenceBuilder targetResource(ComponentStackKey resource) {
+    public RuleSentenceBuilder targetResource(StackKey resource) {
         return put(fieldTargetResource, resource);
     }
 
-    public RuleSentenceBuilder preferredMember(ComponentStackKey resource) {
+    public RuleSentenceBuilder preferredMember(StackKey resource) {
         return put(fieldMember, resource);
     }
 
@@ -333,7 +333,7 @@ public final class RuleSentenceBuilder {
                 ruleId,
                 scope,
                 strength,
-                (ComponentStackKey) requiredValue(fieldResource),
+                (StackKey) requiredValue(fieldResource),
                 Boolean.TRUE.equals(values.get(fieldFreeBase))
             );
             case tagDefault -> new TagDefaultRule(
@@ -341,20 +341,20 @@ public final class RuleSentenceBuilder {
                 scope,
                 strength,
                 (TagKey<?>) requiredValue(fieldTag),
-                (ComponentStackKey) requiredValue(fieldMember)
+                (StackKey) requiredValue(fieldMember)
             );
             case cycleBreak -> new CycleBreakRule(
                 ruleId,
                 scope,
                 strength,
-                (ComponentStackKey) requiredValue(fieldTargetResource),
+                (StackKey) requiredValue(fieldTargetResource),
                 (CompiledRecipeKey) requiredValue(fieldBannedRecipe)
             );
             case costOverride -> new CostOverrideRule(
                 ruleId,
                 scope,
                 strength,
-                (ComponentStackKey) requiredValue(fieldResource),
+                (StackKey) requiredValue(fieldResource),
                 new CostVector(numberOf(fieldH), numberOf(fieldP), numberOf(fieldK), numberOf(fieldS), numberOf(fieldC))
             );
             case modNamespace -> new ModNamespaceRule(ruleId, scope, strength, (String) requiredValue(fieldMod));
@@ -387,7 +387,7 @@ public final class RuleSentenceBuilder {
         if (value instanceof RuleStrength strength) {
             return strengthLabel(strength);
         }
-        if (value instanceof ComponentStackKey resource) {
+        if (value instanceof StackKey resource) {
             return Component.literal(resource.displayId());
         }
         if (value instanceof MachineEntry machine) {
@@ -478,7 +478,7 @@ public final class RuleSentenceBuilder {
     private static boolean matches(FieldType type, Object value) {
         return switch (type) {
             case strength -> value instanceof RuleStrength;
-            case resource -> value instanceof ComponentStackKey;
+            case resource -> value instanceof StackKey;
             case recipe -> value instanceof CompiledRecipeKey;
             case machine -> value instanceof MachineEntry m && !m.isEmpty();
             case system -> value instanceof Namespace;

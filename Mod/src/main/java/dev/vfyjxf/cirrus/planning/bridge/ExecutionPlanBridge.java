@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.planning.bridge;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.graph.RawIngredientSlot;
@@ -317,7 +317,7 @@ public final class ExecutionPlanBridge {
         CompiledRecipeKey key,
         long totalBatches,
         Map<Integer, SlotBinding> slotBindings,
-        Map<Integer, ComponentStackKey> catalystBindings,
+        Map<Integer, StackKey> catalystBindings,
         Function<CompiledRecipeKey, Optional<RecipeEntry<?>>> recipeResolver,
         List<RecipeBatch> out
     ) {
@@ -385,7 +385,7 @@ public final class ExecutionPlanBridge {
         if (rawSlot == null || rawSlot.candidates().size() <= 1) {
             return rawIn;
         }
-        ComponentStackKey chosen = matchSlotBinding(preferredSlotIdx, rawSlot.candidates(), slotBindings, matchedSlots);
+        StackKey chosen = matchSlotBinding(preferredSlotIdx, rawSlot.candidates(), slotBindings, matchedSlots);
         if (chosen == null) {
             return rawIn;
         }
@@ -400,7 +400,7 @@ public final class ExecutionPlanBridge {
     private static InputContent bindCatalystInput(
         InputContent rawIn,
         int preferredCatIdx,
-        Map<Integer, ComponentStackKey> catalystBindings,
+        Map<Integer, StackKey> catalystBindings,
         Set<Integer> matchedCats
     ) {
         if (catalystBindings.isEmpty() || rawIn instanceof StackContent<?, ?>) {
@@ -411,7 +411,7 @@ public final class ExecutionPlanBridge {
         if (rawSlot == null || rawSlot.candidates().size() <= 1) {
             return rawIn;
         }
-        ComponentStackKey chosen = matchCatalystBinding(preferredCatIdx, rawSlot.candidates(), catalystBindings, matchedCats);
+        StackKey chosen = matchCatalystBinding(preferredCatIdx, rawSlot.candidates(), catalystBindings, matchedCats);
         if (chosen == null) {
             return rawIn;
         }
@@ -424,9 +424,9 @@ public final class ExecutionPlanBridge {
         return bound.isEmpty() ? rawIn : bound;
     }
 
-    private static @Nullable ComponentStackKey matchSlotBinding(
+    private static @Nullable StackKey matchSlotBinding(
         int preferredIdx,
-        List<ComponentStackKey> candidates,
+        List<StackKey> candidates,
         Map<Integer, SlotBinding> slotBindings,
         Set<Integer> matchedSlots
     ) {
@@ -444,18 +444,18 @@ public final class ExecutionPlanBridge {
         return null;
     }
 
-    private static @Nullable ComponentStackKey matchCatalystBinding(
+    private static @Nullable StackKey matchCatalystBinding(
         int preferredIdx,
-        List<ComponentStackKey> candidates,
-        Map<Integer, ComponentStackKey> catalystBindings,
+        List<StackKey> candidates,
+        Map<Integer, StackKey> catalystBindings,
         Set<Integer> matchedCats
     ) {
-        ComponentStackKey direct = catalystBindings.get(preferredIdx);
+        StackKey direct = catalystBindings.get(preferredIdx);
         if (direct != null && !matchedCats.contains(preferredIdx) && candidates.contains(direct)) {
             matchedCats.add(preferredIdx);
             return direct;
         }
-        for (Map.Entry<Integer, ComponentStackKey> e : catalystBindings.entrySet()) {
+        for (Map.Entry<Integer, StackKey> e : catalystBindings.entrySet()) {
             if (!matchedCats.contains(e.getKey()) && candidates.contains(e.getValue())) {
                 matchedCats.add(e.getKey());
                 return e.getValue();

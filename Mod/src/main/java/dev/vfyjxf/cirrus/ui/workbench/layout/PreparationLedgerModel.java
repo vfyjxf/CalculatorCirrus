@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.layout;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.InventorySnapshot;
 import dev.vfyjxf.cirrus.api.planning.model.StockLedger;
 import dev.vfyjxf.cirrus.api.planning.plan.AcquireStep;
@@ -29,7 +29,7 @@ public record PreparationLedgerModel(
     List<AcquireRow> stockConsumedRows,
     List<MachinePrepRow> machinesToProvision,
     Set<String> automatedLinesUsed,
-    Set<ComponentStackKey> catalystsRequired,
+    Set<StackKey> catalystsRequired,
     List<ByproductEntry> surplusByproducts,
     double stockCoverageRatio
 ) {
@@ -39,7 +39,7 @@ public record PreparationLedgerModel(
     }
 
     public record AcquireRow(
-        ComponentStackKey resource,
+        StackKey resource,
         long neededAmount,
         long availableStock,
         long reservedStock,
@@ -102,7 +102,7 @@ public record PreparationLedgerModel(
         }
         InventorySnapshot snapshot = inventory == null ? InventorySnapshot.empty : inventory;
         PreparationSummary preparation = plan.preparation();
-        Map<ComponentStackKey, Double> resourceCost = resourceCosts(plan.steps());
+        Map<StackKey, Double> resourceCost = resourceCosts(plan.steps());
         double totalCost = 0.0;
         for (double value : resourceCost.values()) {
             totalCost += value;
@@ -169,10 +169,10 @@ public record PreparationLedgerModel(
         );
     }
 
-    private static Map<ComponentStackKey, Double> resourceCosts(List<PlanStep> steps) {
-        Map<ComponentStackKey, Double> costs = new TreeMap<>();
+    private static Map<StackKey, Double> resourceCosts(List<PlanStep> steps) {
+        Map<StackKey, Double> costs = new TreeMap<>();
         for (PlanStep step : steps) {
-            ComponentStackKey resource = referencedResource(step);
+            StackKey resource = referencedResource(step);
             if (resource == null) {
                 continue;
             }
@@ -183,7 +183,7 @@ public record PreparationLedgerModel(
     }
 
     @Nullable
-    private static ComponentStackKey referencedResource(PlanStep step) {
+    private static StackKey referencedResource(PlanStep step) {
         return switch (step) {
             case AcquireStep acquire -> acquire.resource();
             case LinePullStep pull -> pull.resource();
@@ -195,12 +195,12 @@ public record PreparationLedgerModel(
         StockLedger ledger,
         InventorySnapshot snapshot,
         List<PlanStep> steps,
-        Map<ComponentStackKey, Double> resourceCost,
+        Map<StackKey, Double> resourceCost,
         double totalCost
     ) {
         List<AcquireRow> rows = new ArrayList<>(ledger.entries().size());
         for (var entry : ledger.entries().entrySet()) {
-            ComponentStackKey resource = entry.getKey();
+            StackKey resource = entry.getKey();
             double cost = resourceCost.getOrDefault(resource, 0.0);
             double share = totalCost <= 0.0 ? 0.0 : Math.max(0.0, Math.min(1.0, cost / totalCost));
             rows.add(
@@ -217,7 +217,7 @@ public record PreparationLedgerModel(
         return rows;
     }
 
-    private static List<String> stepIdsFor(List<PlanStep> steps, ComponentStackKey resource) {
+    private static List<String> stepIdsFor(List<PlanStep> steps, StackKey resource) {
         TreeSet<String> ids = new TreeSet<>();
         for (PlanStep step : steps) {
             if (resource.equals(referencedResource(step))) {

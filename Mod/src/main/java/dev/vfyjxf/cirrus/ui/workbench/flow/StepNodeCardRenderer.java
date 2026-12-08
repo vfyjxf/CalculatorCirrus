@@ -10,8 +10,8 @@ import dev.vfyjxf.cirrus.api.content.ui.DisplaySurface;
 import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
 import dev.vfyjxf.cirrus.api.content.ui.PresentationGroups;
 import dev.vfyjxf.cirrus.api.content.ui.PresentationSide;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.graph.CatalystSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
@@ -38,8 +38,20 @@ import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.api.recipe.projection.ExecutionContext;
 import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionSlot;
 import dev.vfyjxf.cirrus.api.recipe.projection.RecipeProjection;
+import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionPipeline;
+import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionResult;
+import dev.vfyjxf.cirrus.api.ui.card.CardBodyLayoutProvider;
+import dev.vfyjxf.cirrus.api.ui.card.CardExtensionTile;
+import dev.vfyjxf.cirrus.api.ui.card.CardLodTier;
+import dev.vfyjxf.cirrus.api.ui.card.CardMacroRenderer;
+import dev.vfyjxf.cirrus.api.ui.card.CardSpineBadge;
+import dev.vfyjxf.cirrus.api.ui.card.CardSurfaceMode;
+import dev.vfyjxf.cirrus.api.ui.card.IoTopologyMode;
+import dev.vfyjxf.cirrus.api.ui.card.StepCardContext;
+import dev.vfyjxf.cirrus.api.ui.card.StepCardRegistry;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
@@ -163,7 +175,7 @@ public final class StepNodeCardRenderer {
         int slotX,
         int slotY,
         int slotSize,
-        @Nullable ComponentStackKey resource,
+        @Nullable StackKey resource,
         long amount,
         CirrusPalette palette
     ) {
@@ -186,7 +198,7 @@ public final class StepNodeCardRenderer {
 
         record FlowBridge() implements CardSubRegion {}
 
-        record ResourceSlot(ComponentStackKey resource, long amount, SlotRole role, int index) implements CardSubRegion {}
+        record ResourceSlot(StackKey resource, long amount, SlotRole role, int index) implements CardSubRegion {}
 
         record ValuePill(ValueTelemetry telemetry, int index) implements CardSubRegion {}
 
@@ -195,32 +207,39 @@ public final class StepNodeCardRenderer {
         record AdvisoryTag(RecipeAdvisory advisory) implements CardSubRegion {}
 
         record ContextTag(ProjectionContextEntry entry) implements CardSubRegion {}
+
+        record ExtensionTile(CardExtensionTile tile, int index) implements CardSubRegion {}
     }
 
     public record InputAmount(
-        ComponentStackKey resource,
+        StackKey resource,
         long amount,
         @Nullable RecipeContent sourceContent,
         boolean catalyst
     ) {
-        public InputAmount(ComponentStackKey resource, long amount) {
+        public InputAmount(StackKey resource, long amount) {
             this(resource, amount, null, false);
         }
 
-        public InputAmount(ComponentStackKey resource, long amount, @Nullable RecipeContent sourceContent) {
+        public InputAmount(StackKey resource, long amount, @Nullable RecipeContent sourceContent) {
             this(resource, amount, sourceContent, false);
         }
     }
 
     private static final int maxProjectionCacheSize = 2048;
     private static final ConcurrentHashMap<CompiledRecipeKey, Optional<RecipeProjection>> projectionCache = new ConcurrentHashMap<>();
+    private static final ConcurrentHashMap<CompiledRecipeKey, Optional<ProjectionResult>> projectionTraceCache = new ConcurrentHashMap<>();
 
     public record ProjectionContextEntry(String label, String value) {}
 
     public record ValueTelemetry(Namespace typeId, long totalAmount, long perBatchAmount) {}
 
-    public record CardScrollOffsets(float inputScrollY, float outputScrollY, float valueScrollX) {
-        public static final CardScrollOffsets zero = new CardScrollOffsets(0.0f, 0.0f, 0.0f);
+    public record CardScrollOffsets(float inputScrollY, float outputScrollY, float valueScrollX, float extensionScrollX) {
+        public static final CardScrollOffsets zero = new CardScrollOffsets(0.0f, 0.0f, 0.0f, 0.0f);
+
+        public CardScrollOffsets(float inputScrollY, float outputScrollY, float valueScrollX) {
+            this(inputScrollY, outputScrollY, valueScrollX, 0.0f);
+        }
     }
 
     public record CardScrollRegions(
@@ -229,7 +248,9 @@ public final class StepNodeCardRenderer {
         DagHitTester.RectF outputBox,
         float outputMaxScroll,
         DagHitTester.RectF valueBox,
-        float valueMaxScroll
+        float valueMaxScroll,
+        DagHitTester.RectF extensionBox,
+        float extensionMaxScroll
     ) {
         public static final CardScrollRegions none = new CardScrollRegions(
             new DagHitTester.RectF(0, 0, 0, 0),
@@ -237,16 +258,38 @@ public final class StepNodeCardRenderer {
             new DagHitTester.RectF(0, 0, 0, 0),
             0.0f,
             new DagHitTester.RectF(0, 0, 0, 0),
+            0.0f,
+            new DagHitTester.RectF(0, 0, 0, 0),
             0.0f
         );
+
+        public CardScrollRegions(
+            DagHitTester.RectF inputBox,
+            float inputMaxScroll,
+            DagHitTester.RectF outputBox,
+            float outputMaxScroll,
+            DagHitTester.RectF valueBox,
+            float valueMaxScroll
+        ) {
+            this(
+                inputBox,
+                inputMaxScroll,
+                outputBox,
+                outputMaxScroll,
+                valueBox,
+                valueMaxScroll,
+                new DagHitTester.RectF(0, 0, 0, 0),
+                0.0f
+            );
+        }
     }
 
     public record StepVisuals(
-        @Nullable ComponentStackKey primaryOutput,
-        List<ComponentStackKey> outputs,
-        List<ComponentStackKey> inputs,
+        @Nullable StackKey primaryOutput,
+        List<StackKey> outputs,
+        List<StackKey> inputs,
         List<InputAmount> inputAmounts,
-        List<ComponentStackKey> catalysts,
+        List<StackKey> catalysts,
         List<ValueTelemetry> recipeValues,
         @Nullable RecipeAdvisory advisory,
         @Nullable MachineEntry machine,
@@ -261,8 +304,8 @@ public final class StepNodeCardRenderer {
         @Nullable Namespace systemId,
         @Nullable String lineId,
         long iterations,
-        Map<ComponentStackKey, Long> workingSeed,
-        Map<ComponentStackKey, Long> netDelta,
+        Map<StackKey, Long> workingSeed,
+        Map<StackKey, Long> netDelta,
         List<InputAmount> outputAmounts,
         List<ProjectionContextEntry> projectionContexts,
         @Nullable Analysis cycleAnalysis
@@ -640,7 +683,7 @@ public final class StepNodeCardRenderer {
     public static StepVisuals resolve(
         PlanStep step,
         @Nullable CompiledRecipeGraph graph,
-        @Nullable ComponentStackKey inferredOutput,
+        @Nullable StackKey inferredOutput,
         boolean hardPinned
     ) {
         return resolve(step, graph, inferredOutput, hardPinned, null, null);
@@ -649,7 +692,7 @@ public final class StepNodeCardRenderer {
     public static StepVisuals resolve(
         PlanStep step,
         @Nullable CompiledRecipeGraph graph,
-        @Nullable ComponentStackKey inferredOutput,
+        @Nullable StackKey inferredOutput,
         boolean hardPinned,
         @Nullable MachineEntry systemDefaultMachine,
         @Nullable MachineEntry stepMachineOverride
@@ -658,12 +701,12 @@ public final class StepNodeCardRenderer {
             return StepVisuals.empty();
         }
         RecipeAdvisory advisory = RecipeAdvisory.none;
-        List<ComponentStackKey> inputs = new ArrayList<>();
+        List<StackKey> inputs = new ArrayList<>();
         List<InputAmount> inputAmounts = new ArrayList<>();
-        List<ComponentStackKey> outputs = new ArrayList<>();
+        List<StackKey> outputs = new ArrayList<>();
         List<InputAmount> outputAmounts = new ArrayList<>();
         List<ProjectionContextEntry> projectionContexts = new ArrayList<>();
-        List<ComponentStackKey> catalysts = new ArrayList<>();
+        List<StackKey> catalysts = new ArrayList<>();
         List<ValueTelemetry> recipeValues = new ArrayList<>();
         MachineEntry machine = null;
         List<MachineEntry> compatibleMachines = List.of();
@@ -687,7 +730,7 @@ public final class StepNodeCardRenderer {
             case CraftStep craft -> {
                 batches = craft.batches();
                 MachineEntry plannedMachine = craft.chosenMachine().filter(m -> !m.isEmpty()).orElse(null);
-                for (ComponentStackKey catalyst : craft.catalystBindings().values()) {
+                for (StackKey catalyst : craft.catalystBindings().values()) {
                     if (catalyst != null && !catalysts.contains(catalyst)) {
                         catalysts.add(catalyst);
                     }
@@ -822,7 +865,7 @@ public final class StepNodeCardRenderer {
                 }
             }
         }
-        ComponentStackKey primary = outputs.isEmpty() ? inferredOutput : outputs.get(0);
+        StackKey primary = outputs.isEmpty() ? inferredOutput : outputs.get(0);
         normalizeAndSortRecipeValues(recipeValues, step, batches);
         return new StepVisuals(
             primary,
@@ -917,13 +960,13 @@ public final class StepNodeCardRenderer {
         List<OutputSlot> slots,
         @Nullable RecipeProjection originalProjection,
         long batches,
-        List<ComponentStackKey> outputs,
+        List<StackKey> outputs,
         List<InputAmount> outputAmounts
     ) {
         long safeBatches = Math.max(1L, batches);
         for (int i = 0; i < slots.size(); i++) {
             OutputSlot slot = slots.get(i);
-            ComponentStackKey res = slot.resource();
+            StackKey res = slot.resource();
             if (res == null) {
                 continue;
             }
@@ -953,12 +996,12 @@ public final class StepNodeCardRenderer {
         List<InputSlot> slots,
         @Nullable RecipeProjection originalProjection,
         long batches,
-        List<ComponentStackKey> inputs,
+        List<StackKey> inputs,
         List<InputAmount> inputAmounts
     ) {
         long safeBatches = Math.max(1L, batches);
         for (InputSlot slot : slots) {
-            ComponentStackKey chosen = resolveInput(bindings, slot);
+            StackKey chosen = resolveInput(bindings, slot);
             if (chosen == null) {
                 continue;
             }
@@ -978,7 +1021,7 @@ public final class StepNodeCardRenderer {
     private static void outputOrMergeInput(
         List<InputAmount> inputAmounts,
         int existing,
-        ComponentStackKey chosen,
+        StackKey chosen,
         InputAmount prev,
         long delta,
         @Nullable RecipeContent sourceContent
@@ -992,15 +1035,15 @@ public final class StepNodeCardRenderer {
     }
 
     private static void collectCatalysts(
-        Map<Integer, ComponentStackKey> catalystBindings,
+        Map<Integer, StackKey> catalystBindings,
         List<CatalystSlot> catalystSlots,
         @Nullable RecipeProjection originalProjection,
-        List<ComponentStackKey> inputs,
+        List<StackKey> inputs,
         List<InputAmount> inputAmounts,
-        List<ComponentStackKey> catalysts
+        List<StackKey> catalysts
     ) {
         for (CatalystSlot slot : catalystSlots) {
-            ComponentStackKey chosen = catalystBindings.get(slot.slotIndex());
+            StackKey chosen = catalystBindings.get(slot.slotIndex());
             if (chosen == null && !slot.candidates().isEmpty()) {
                 chosen = slot.candidates().get(0);
             }
@@ -1041,10 +1084,37 @@ public final class StepNodeCardRenderer {
         return resolved;
     }
 
+    /**
+     * Resolves and caches a traced {@link ProjectionResult} for {@code key} so inspector views
+     * can display the recipe's {@code Prepare -> Transform -> Finalize -> Validate} pipeline steps.
+     */
+    public static @Nullable ProjectionResult resolveProjectionTrace(@Nullable CompiledRecipeKey key) {
+        if (key == null) {
+            return null;
+        }
+        Optional<ProjectionResult> cached = projectionTraceCache.get(key);
+        if (cached != null) {
+            return cached.orElse(null);
+        }
+        RecipeProjection original = resolveOriginalProjection(key);
+        ProjectionResult traced = null;
+        if (original != null) {
+            try {
+                traced = ProjectionPipeline.fromRegistry().trace(new ExecutionContext(), original);
+            } catch (RuntimeException | LinkageError ignored) {
+                traced = null;
+            }
+        }
+        if (projectionTraceCache.size() < maxProjectionCacheSize) {
+            projectionTraceCache.putIfAbsent(key, Optional.ofNullable(traced));
+        }
+        return traced;
+    }
+
     private static @Nullable RecipeContent resolveSlotSourceContent(
         @Nullable RecipeProjection projection,
         InputSlot slot,
-        ComponentStackKey chosen,
+        StackKey chosen,
         long totalAmount
     ) {
         ContentStack<?, ?> chosenStack = CoPilotPaint.stackOf(chosen, Math.max(1L, totalAmount));
@@ -1075,7 +1145,7 @@ public final class StepNodeCardRenderer {
         }
         if (slot.candidates().size() > 1) {
             List<ContentStack<?, ?>> stacks = new ArrayList<>(slot.candidates().size());
-            for (ComponentStackKey candidate : slot.candidates()) {
+            for (StackKey candidate : slot.candidates()) {
                 ContentStack<?, ?> stack = CoPilotPaint.stackOf(candidate, 1L);
                 if (stack != null && stack.notEmpty()) {
                     stacks.add(stack);
@@ -1091,7 +1161,7 @@ public final class StepNodeCardRenderer {
     private static @Nullable RecipeContent resolveCatalystSourceContent(
         @Nullable RecipeProjection projection,
         CatalystSlot slot,
-        ComponentStackKey chosen
+        StackKey chosen
     ) {
         ContentStack<?, ?> chosenStack = CoPilotPaint.stackOf(chosen, 1L);
         if (projection != null && !projection.inputs().isEmpty() && chosenStack != null && chosenStack.notEmpty()) {
@@ -1117,7 +1187,7 @@ public final class StepNodeCardRenderer {
     private static @Nullable RecipeContent matchOriginalOutput(
         @Nullable RecipeProjection projection,
         int index,
-        ComponentStackKey res,
+        StackKey res,
         long totalAmount
     ) {
         if (projection == null || projection.outputs().isEmpty()) {
@@ -1147,7 +1217,7 @@ public final class StepNodeCardRenderer {
     @SuppressWarnings({"rawtypes", "unchecked"})
     private static @Nullable RecipeContent synthesizeTagContent(
         TagKey<?> tagKey,
-        ComponentStackKey chosen,
+        StackKey chosen,
         long amount
     ) {
         try {
@@ -1284,6 +1354,7 @@ public final class StepNodeCardRenderer {
                 width,
                 height,
                 detailFade,
+                micro,
                 scrollOffsets
             );
         } finally {
@@ -1430,6 +1501,69 @@ public final class StepNodeCardRenderer {
         }
     }
 
+    public static StepCardContext buildCardContext(
+        PlanStep step,
+        StepVisuals visuals,
+        @Nullable CompiledRecipeGraph graph,
+        CardLodTier lod,
+        CardSurfaceMode surface,
+        boolean darkTheme
+    ) {
+        CompiledRecipe recipe = null;
+        if (graph != null) {
+            if (step instanceof CraftStep craft) {
+                recipe = recipeOf(graph, craft.recipeKey());
+            } else if (step instanceof ConvertStep convert) {
+                recipe = recipeOf(graph, convert.conversionRecipeKey());
+            }
+        }
+        long batches = Math.max(1L, visuals.batchCount());
+        List<StepCardContext.ResourceEntry> inEntries = new ArrayList<>(visuals.inputAmounts().size());
+        for (InputAmount in : visuals.inputAmounts()) {
+            long perBatch = Math.max(1L, in.amount() / batches);
+            inEntries.add(new StepCardContext.ResourceEntry(in.resource(), in.amount(), perBatch, in.sourceContent(), in.catalyst()));
+        }
+        List<InputAmount> resolvedOut = resolvedOutputs(visuals);
+        List<StepCardContext.ResourceEntry> outEntries = new ArrayList<>(resolvedOut.size());
+        for (InputAmount out : resolvedOut) {
+            long perBatch = Math.max(1L, out.amount() / batches);
+            outEntries.add(new StepCardContext.ResourceEntry(out.resource(), out.amount(), perBatch, out.sourceContent(), out.catalyst()));
+        }
+        List<StepCardContext.ValueMetric> valueMetrics = new ArrayList<>(visuals.recipeValues().size());
+        for (ValueTelemetry vt : visuals.recipeValues()) {
+            valueMetrics.add(new StepCardContext.ValueMetric(vt.typeId(), vt.totalAmount(), vt.perBatchAmount()));
+        }
+        return new StepCardContext(
+            step,
+            recipe,
+            graph,
+            inEntries,
+            outEntries,
+            visuals.catalysts(),
+            valueMetrics,
+            visuals.machine(),
+            visuals.compatibleMachines(),
+            visuals.machineSpecialized(),
+            visuals.advisory() == null ? RecipeAdvisory.none : visuals.advisory(),
+            batches,
+            lod,
+            surface,
+            darkTheme
+        );
+    }
+
+    static void drawInlineMiniResource(
+        SceneCanvas canvas,
+        @Nullable StackKey resource,
+        @Nullable PlanVisualResolver resolver,
+        CirrusPalette palette,
+        int x,
+        int y,
+        int size
+    ) {
+        drawResource(canvas, resource, resolver, palette, x, y, size);
+    }
+
     private static void drawMicroRecipeAccent(
         SceneCanvas canvas,
         CirrusPalette.StepTint tint,
@@ -1442,10 +1576,7 @@ public final class StepNodeCardRenderer {
         if (microAlpha <= 0.01f) {
             return;
         }
-        canvas.strokeRect(x - 1, y - 1, width + 2, height + 2, withAlpha(tint.borderSelected(), microAlpha), 1);
-        if (width > 4) {
-            canvas.fill(x + 2, y + 1, width - 4, 1, withAlpha(tint.accent(), microAlpha * 0.42f));
-        }
+        canvas.strokeRect(x - 1, y - 1, width + 2, height + 2, withAlpha(tint.borderSelected(), microAlpha * 0.85f), 1);
     }
 
     private static void drawMacro(
@@ -1480,17 +1611,70 @@ public final class StepNodeCardRenderer {
         int height,
         float fade
     ) {
+        StepCardContext macroCtx = buildCardContext(
+            node.step(),
+            visuals,
+            null,
+            CardLodTier.macro,
+            CardSurfaceMode.dagCardRail,
+            OreUiPaint.isDark(palette)
+        );
+        CardMacroRenderer customMacro = StepCardRegistry.instance().resolveMacroRenderer(macroCtx);
+        if (customMacro != null && customMacro.render(canvas, macroCtx, x, y, width, height, fade)) {
+            return;
+        }
+
+        // Pure Swiss Ticket Macro: compact left machine spine (zero indicator bars) + core primary output ONLY
+        int inset = 1;
+        int innerX = x + inset;
+        int innerY = y + inset;
+        int innerW = Math.max(20, width - inset * 2);
+        int innerH = Math.max(20, height - inset * 2);
+
+        MachineEntry machine = visuals.machine();
+        boolean hasMachine = machine != null && !machine.isEmpty();
+        int spineW = hasMachine ? Math.min(34, Math.max(24, innerW / 4)) : 0;
+
+        if (spineW > 0 && machine != null) {
+            canvas.fill(innerX, innerY, spineW, innerH, withAlpha(OreUiPaint.cardFooter(palette), fade));
+            canvas.fill(innerX + spineW - 1, innerY, 1, innerH, withAlpha(OreUiPaint.cardDivider(palette), fade));
+            int mDim = Math.min(20, Math.max(14, innerH - 18));
+            int mx = innerX + (spineW - 1 - mDim) / 2;
+            long batches = Math.max(1L, visuals.batchCount());
+            boolean showBatch = batches > 1L && innerH >= 38;
+            int totalH = mDim + (showBatch ? 11 : 0);
+            int my = innerY + Math.max(2, (innerH - totalH) / 2);
+            drawSlot(canvas, palette, mx, my, mDim, fade);
+            drawResource(canvas, machine.contentKey().orElse(null), resolver, palette, mx + 1, my + 1, Math.max(10, mDim - 2));
+            if (showBatch) {
+                String batchText = "\u00d7" + WorkbenchFormatters.formatAmount(batches);
+                String fitted = ellipsize(canvas.font(), batchText, Math.max(12, spineW - 4));
+                int bw = canvas.font().width(fitted);
+                emitText(
+                    canvas,
+                    fitted,
+                    innerX + Math.max(1, (spineW - 1 - bw) / 2),
+                    my + mDim + 2,
+                    withAlpha(tint.accent(), fade)
+                );
+            }
+        }
+
+        int rightX = innerX + spineW;
+        int rightW = Math.max(20, innerW - spineW);
         int pad = 6;
-        int slotDim = Math.min(34, Math.max(22, height - pad * 2));
-        int slotX = x + pad;
-        int slotY = y + Math.max(pad, (height - slotDim) / 2);
-        ComponentStackKey iconRes = DagRichTooltips.primaryIconOf(node.step(), visuals);
+        int slotDim = Math.min(32, Math.max(20, innerH - pad * 2));
+        int slotX = rightX + pad;
+        int slotY = innerY + Math.max(pad / 2, (innerH - slotDim) / 2);
+
+        StackKey iconRes = DagRichTooltips.primaryIconOf(node.step(), visuals);
         long amount = visuals.outputAmount() > 0L ? visuals.outputAmount() : visuals.count();
         if (amount <= 0L) {
-            amount = visuals.batchCount();
+            amount = Math.max(1L, visuals.batchCount());
         }
         drawSlot(canvas, palette, slotX, slotY, slotDim, fade);
-        int iconDim = Math.max(16, slotDim - 4);
+        canvas.strokeRect(slotX, slotY, slotDim, slotDim, withAlpha(tint.accent(), fade * 0.72f), 1);
+        int iconDim = Math.max(14, slotDim - 4);
         drawResource(
             canvas,
             iconRes,
@@ -1501,73 +1685,42 @@ public final class StepNodeCardRenderer {
             iconDim
         );
 
-        int infoX = slotX + slotDim + 7;
-        int infoW = Math.max(16, x + width - infoX - pad);
-        if (infoW < 22) {
+        int infoX = slotX + slotDim + 6;
+        int infoW = Math.max(10, rightX + rightW - infoX - pad);
+        if (infoW < 18) {
             if (amount > 1L) {
-                drawBadge(canvas, amount, x + width - 3, y + height - 12, palette, fade, true);
+                drawBadge(canvas, amount, rightX + rightW - 3, innerY + innerH - 12, palette, fade, true);
             }
             return;
         }
 
-        int topRowY = y + pad + 1;
-        DagLocatorRulerWidget
-                .drawStepKindGlyph(canvas, node.step(), infoX, topRowY + 1, withAlpha(tint.accent(), fade));
-        double work = node.step().stepCost().humanActiveSeconds();
-        double wait = node.step().stepCost().passiveWaitSeconds();
-        double totalSec = work + wait;
-        String durText = totalSec > 0.05 ? WorkbenchFormatters.formatSeconds(totalSec) : "";
-        int durW = durText.isEmpty() ? 0 : canvas.font().width(durText) + 4;
-        if (!durText.isEmpty() && infoW >= 46) {
-            emitText(
-                canvas,
-                durText,
-                x + width - pad - canvas.font().width(durText),
-                topRowY + 1,
-                withAlpha(work >= wait ? palette.costH() : palette.costP(), fade)
-            );
+        List<InputAmount> outs = resolvedOutputs(visuals);
+        String qtyText = "\u00d7" + WorkbenchFormatters.formatAmount(amount);
+        if (outs.size() > 1) {
+            qtyText = qtyText + " +" + (outs.size() - 1);
         }
-        String countText = amount > 0L
-                ? "\u00d7" + WorkbenchFormatters.formatAmount(amount)
-                : DagRichTooltips.kindTag(node.step()).getString();
-        int countMaxW = Math.max(12, infoW - 12 - durW);
-        emitText(
-            canvas,
-            ellipsize(canvas.font(), countText, countMaxW),
-            infoX + 12,
-            topRowY + 1,
-            withAlpha(palette.textPrimary(), fade)
-        );
-
         Component title = iconRes != null
                 ? nameOf(iconRes, resolver)
                 : node.step() instanceof ProvisionMachineStep prov
                         ? machineNameOf(prov.machine(), resolver)
                         : Component.literal(CoPilotPaint.humanizeId(node.stepId()));
-        int midY = y + Math.max(topRowY - y + 13, height / 2 - 2);
+
+        int lineGap = 11;
+        int blockY = innerY + Math.max(3, (innerH - (lineGap + 9)) / 2);
+        emitText(
+            canvas,
+            ellipsize(canvas.font(), qtyText, infoW),
+            infoX,
+            blockY,
+            withAlpha(palette.textPrimary(), fade)
+        );
         emitText(
             canvas,
             ellipsize(canvas.font(), title.getString(), infoW),
             infoX,
-            midY,
-            withAlpha(palette.textPrimary(), fade)
+            blockY + lineGap,
+            withAlpha(palette.textSecondary(), fade)
         );
-
-        if (height >= 48) {
-            int botY = y + height - pad - 9;
-            String sub = visuals.machine() != null && !visuals.machine().isEmpty()
-                    ? machineNameOf(visuals.machine(), resolver).getString()
-                    : visuals.inputs().isEmpty()
-                            ? DagRichTooltips.kindTag(node.step()).getString()
-                            : visuals.inputs().size() + " in";
-            emitText(
-                canvas,
-                ellipsize(canvas.font(), sub, infoW),
-                infoX,
-                botY,
-                withAlpha(palette.textSecondary(), fade)
-            );
-        }
     }
 
     private static void drawCard(
@@ -1588,7 +1741,23 @@ public final class StepNodeCardRenderer {
         int width = Math.max(1, Math.round(node.width()));
         int height = Math.max(1, Math.round(node.height()));
         drawSharedCardShell(canvas, state, visuals, palette, x, y, width, height, fade);
-        drawCardContent(canvas, node, state, visuals, resolver, palette, tint, theme, x, y, width, height, fade, scroll);
+        drawCardContent(
+            canvas,
+            node,
+            state,
+            visuals,
+            resolver,
+            palette,
+            tint,
+            theme,
+            x,
+            y,
+            width,
+            height,
+            fade,
+            microBlend,
+            scroll
+        );
         drawMicroRecipeAccent(canvas, tint, x, y, width, height, fade * microBlend);
     }
 
@@ -1606,12 +1775,33 @@ public final class StepNodeCardRenderer {
         int width,
         int height,
         float fade,
+        float microBlend,
         CardScrollOffsets scroll
     ) {
+        StepKind kind = StepKind.of(node.step());
+        if (kind == StepKind.craft) {
+            drawCraftCard(
+                canvas,
+                node,
+                state,
+                visuals,
+                resolver,
+                palette,
+                tint,
+                theme,
+                x,
+                y,
+                width,
+                height,
+                fade,
+                microBlend,
+                scroll
+            );
+            return;
+        }
         int inset = (state.selected() && OreUiPaint.isDark(palette)) ? 2 : 1;
         int innerW = Math.max(0, width - inset * 2);
         int headerY = y + inset;
-        StepKind kind = StepKind.of(node.step());
         int activeHeaderH = kind == StepKind.cycleLoop ? CycleChamberGeometry.cycleHeaderHeight : headerHeight;
         drawBand(canvas, x + inset, headerY, innerW, activeHeaderH, palette, fade, true);
 
@@ -1647,23 +1837,7 @@ public final class StepNodeCardRenderer {
                 capBottom - bodyTop,
                 fade
             );
-            case craft -> drawCraftCard(
-                canvas,
-                node,
-                state,
-                visuals,
-                resolver,
-                palette,
-                tint,
-                theme,
-                x,
-                bodyTop,
-                width,
-                capBottom,
-                inset,
-                fade,
-                scroll
-            );
+            case craft -> {}
             case convert -> drawConvertCard(
                 canvas,
                 node,
@@ -2067,41 +2241,33 @@ public final class StepNodeCardRenderer {
         if (!(node.step() instanceof CraftStep)) {
             return CardScrollRegions.none;
         }
-        int inset = 2;
-        int bodyTop = y + inset + 15;
-        int capBottom = y + height - inset;
-
-        boolean hasValues = !visuals.recipeValues().isEmpty();
-        boolean hasLayer3 = !visuals.projectionContexts().isEmpty()
-                || (visuals.advisory() != null && visuals.advisory() != RecipeAdvisory.none);
-        int layer3H = hasLayer3 ? 16 : 0;
-        int layer2H = hasValues ? 19 : 0;
-        int layer3Y = capBottom - layer3H;
-        int layer2Y = layer3Y - layer2H;
-        int layer1H = Math.max(24, layer2Y - bodyTop);
-
-        int pad = 6;
-        int innerLeft = x + pad;
-        int innerRight = x + width - pad;
-        List<InputAmount> inList = visuals.inputAmounts();
-        List<InputAmount> outList = resolvedOutputs(visuals);
-        int centerBridgeW = 28;
-        int rightWellW = outList.size() <= 1 ? 26 : Math.min(54, Math.max(44, (width - pad * 2 - centerBridgeW) / 3));
-        int rightWellX = innerRight - rightWellW;
-        int leftWellW = Math.max(24, rightWellX - centerBridgeW - innerLeft - 4);
-
-        DagHitTester.RectF inBox = new DagHitTester.RectF(innerLeft, bodyTop + 2, leftWellW, Math.max(16, layer1H - 4));
-        float inMax = computeGridMaxScroll(inList.size(), leftWellW, Math.max(16, layer1H - 4), true);
-
-        DagHitTester.RectF outBox = new DagHitTester.RectF(rightWellX, bodyTop + 2, rightWellW, Math.max(16, layer1H - 4));
-        float outMax = outList.size() > 1 ? computeGridMaxScroll(outList.size(), rightWellW, Math.max(16, layer1H - 4), true) : 0.0f;
-
-        DagHitTester.RectF valBox = hasValues
-                ? new DagHitTester.RectF(innerLeft, layer2Y + 2, Math.max(8, width - pad * 2), Math.max(10, layer2H - 3))
-                : new DagHitTester.RectF(0, 0, 0, 0);
-        float valMax = hasValues ? computeValueStripMaxScroll(visuals.recipeValues(), Math.max(8, width - pad * 2), font) : 0.0f;
-
-        return new CardScrollRegions(inBox, inMax, outBox, outMax, valBox, valMax);
+        StepCardContext ctx = buildCardContext(
+            node.step(),
+            visuals,
+            null,
+            CardLodTier.standard,
+            CardSurfaceMode.dagCardRail,
+            true
+        );
+        SwissBentoCardGeometry.CraftLayout lay = SwissBentoCardGeometry.computeCraftLayout(
+            x,
+            y,
+            width,
+            height,
+            ctx,
+            StepCardRegistry.instance().compose(ctx),
+            font
+        );
+        return new CardScrollRegions(
+            lay.inputWellRect(),
+            lay.inputMaxScroll(),
+            lay.outputWellRect(),
+            lay.outputMaxScroll(),
+            lay.valueBandRect(),
+            lay.valueMaxScroll(),
+            lay.extensionRailRect(),
+            lay.extensionMaxScroll()
+        );
     }
 
     public static MachineDisplayRegions machineDisplayRegions(
@@ -2120,43 +2286,26 @@ public final class StepNodeCardRenderer {
         int y = Math.round(node.y());
         int width = Math.max(24, Math.round(node.width()));
         int height = Math.max(24, Math.round(node.height()));
-        int inset = 1;
-        int headerY = y + inset;
         // Header machine label is intentionally read-only so accidental hover/scroll over the header never switches machines.
         DagHitTester.RectF headerBox = new DagHitTester.RectF(0f, 0f, 0f, 0f);
-
-        int bodyTop = headerY + headerHeight + 2;
-        int capBottom = y + height - 3;
-        boolean hasValues = !visuals.recipeValues().isEmpty();
-        boolean hasLayer3 = !visuals.projectionContexts().isEmpty()
-                || (visuals.advisory() != null && visuals.advisory() != RecipeAdvisory.none);
-        int layer3H = hasLayer3 ? 16 : 0;
-        int layer2H = hasValues ? 19 : 0;
-        int layer1H = Math.max(24, capBottom - layer3H - layer2H - bodyTop);
-
-        int pad = 6;
-        int innerLeft = x + pad;
-        int innerRight = x + width - pad;
-        List<InputAmount> outList = resolvedOutputs(visuals);
-        int centerBridgeW = 28;
-        int rightWellW = outList.size() <= 1 ? 26 : Math.min(54, Math.max(44, (width - pad * 2 - centerBridgeW) / 3));
-        int rightWellX = innerRight - rightWellW;
-        int leftWellW = Math.max(24, rightWellX - centerBridgeW - innerLeft - 4);
-        int centerBridgeX = innerLeft + leftWellW + 2;
-        int centerMidX = centerBridgeX + centerBridgeW / 2;
-
-        boolean hasMachine = visuals.machine() != null && !visuals.machine().isEmpty();
-        int machineDim = hasMachine ? 12 : 0;
-        int arrowH = 9;
-        int gapTop = hasMachine ? 3 : 0;
-        int catReserve = !visuals.catalysts().isEmpty() ? 6 : 0;
-        int usableH = Math.max(arrowH, layer1H - catReserve);
-        int totalStackH = machineDim + gapTop + arrowH;
-        int stackTopY = bodyTop + Math.max(1, (usableH - totalStackH) / 2);
-        DagHitTester.RectF centerBox = hasMachine
-                ? new DagHitTester.RectF(centerMidX - 9, stackTopY - 2, 18, 16)
-                : new DagHitTester.RectF(0f, 0f, 0f, 0f);
-        return new MachineDisplayRegions(headerBox, centerBox);
+        StepCardContext ctx = buildCardContext(
+            node.step(),
+            visuals,
+            null,
+            CardLodTier.standard,
+            CardSurfaceMode.dagCardRail,
+            true
+        );
+        SwissBentoCardGeometry.CraftLayout lay = SwissBentoCardGeometry.computeCraftLayout(
+            x,
+            y,
+            width,
+            height,
+            ctx,
+            StepCardRegistry.instance().compose(ctx),
+            font
+        );
+        return new MachineDisplayRegions(headerBox, lay.machineSlotRect());
     }
 
     /**
@@ -2254,6 +2403,9 @@ public final class StepNodeCardRenderer {
         }
         CardScrollOffsets safeScroll = scroll == null ? CardScrollOffsets.zero : scroll;
         StepKind kind = StepKind.of(node.step());
+        if (kind == StepKind.craft) {
+            return hitTestCraftSubRegion(node, visuals, safeScroll, font, x, y, width, height, worldX, worldY);
+        }
         int inset = (kind == StepKind.cycleLoop && node.expandedLoop()) ? 2 : 1;
         int activeHeaderH = kind == StepKind.cycleLoop ? CycleChamberGeometry.cycleHeaderHeight : headerHeight;
         int headerY = y + inset;
@@ -2265,7 +2417,7 @@ public final class StepNodeCardRenderer {
         }
 
         return switch (kind) {
-            case craft -> hitTestCraftSubRegion(node, visuals, safeScroll, font, x, bodyTop, width, capBottom, worldX, worldY);
+            case craft -> null;
             case acquire -> hitTestSimpleResourceCard(node, visuals, SlotRole.acquireTarget, x, bodyTop, width, bodyH, worldX, worldY);
             case linePull -> hitTestSimpleResourceCard(node, visuals, SlotRole.linePullTarget, x, bodyTop, width, bodyH, worldX, worldY);
             case convert -> hitTestConvertSubRegion(visuals, x, bodyTop, width, capBottom, worldX, worldY);
@@ -2317,74 +2469,63 @@ public final class StepNodeCardRenderer {
         CardScrollOffsets scroll,
         @Nullable Font font,
         int x,
-        int bodyTop,
+        int y,
         int width,
-        int capBottom,
+        int height,
         float worldX,
         float worldY
     ) {
-        boolean hasValues = !visuals.recipeValues().isEmpty();
-        boolean hasLayer3 = !visuals.projectionContexts().isEmpty()
-                || (visuals.advisory() != null && visuals.advisory() != RecipeAdvisory.none);
-        int layer3H = hasLayer3 ? 16 : 0;
-        int layer2H = hasValues ? 19 : 0;
-        int layer3Y = capBottom - layer3H;
-        int layer2Y = layer3Y - layer2H;
-        int layer1H = Math.max(24, layer2Y - bodyTop);
+        StepCardContext ctx = buildCardContext(
+            node.step(),
+            visuals,
+            null,
+            CardLodTier.standard,
+            CardSurfaceMode.dagCardRail,
+            true
+        );
+        SwissBentoCardGeometry.CraftLayout lay = SwissBentoCardGeometry.computeCraftLayout(
+            x,
+            y,
+            width,
+            height,
+            ctx,
+            StepCardRegistry.instance().compose(ctx),
+            font
+        );
 
-        int pad = 6;
-        int innerLeft = x + pad;
-        int innerRight = x + width - pad;
+        // Header stays neutral so hovering it falls back to the whole-card tooltip.
+        if (lay.headerRect().contains(worldX, worldY)) {
+            return null;
+        }
+
+        // Left Swiss Machine Spine: machine anchor & compact catalyst slot
+        MachineEntry machine = visuals.machine();
+        if (machine != null && !machine.isEmpty() && lay.machineSlotRect().contains(worldX, worldY)) {
+            return new CardSubRegion.MachineAnchor(machine);
+        }
+        if (!visuals.catalysts().isEmpty() && lay.catalystSlotRect().contains(worldX, worldY)) {
+            return new CardSubRegion.ResourceSlot(visuals.catalysts().get(0), 1L, SlotRole.catalyst, 0);
+        }
+
+        // IO Body: flow bridge, input well, output well
+        if (lay.flowBridgeRect().contains(worldX, worldY)) {
+            return new CardSubRegion.FlowBridge();
+        }
         List<InputAmount> inList = visuals.inputAmounts();
         List<InputAmount> outList = resolvedOutputs(visuals);
-        int centerBridgeW = 28;
-        int rightWellW = outList.size() <= 1 ? 26 : Math.min(54, Math.max(44, (width - pad * 2 - centerBridgeW) / 3));
-        int rightWellX = innerRight - rightWellW;
-        int leftWellW = Math.max(24, rightWellX - centerBridgeW - innerLeft - 4);
-        int centerBridgeX = innerLeft + leftWellW + 2;
-        int centerMidX = centerBridgeX + centerBridgeW / 2;
-
-        // Layer 1: center machine slot, pixel flow arrow, catalysts, input & output slots
-        if (worldY >= bodyTop && worldY < layer2Y) {
-            MachineEntry machine = visuals.machine();
-            boolean hasMachine = machine != null && !machine.isEmpty();
-            int machineDim = hasMachine ? 12 : 0;
-            int arrowH = 9;
-            int gapTop = hasMachine ? 3 : 0;
-            int catReserve = !visuals.catalysts().isEmpty() ? 6 : 0;
-            int usableH = Math.max(arrowH, layer1H - catReserve);
-            int totalStackH = machineDim + gapTop + arrowH;
-            int stackTopY = bodyTop + Math.max(1, (usableH - totalStackH) / 2);
-
-            if (hasMachine && machine != null) {
-                DagHitTester.RectF machineBox = new DagHitTester.RectF(centerMidX - 9, stackTopY - 2, 18, 16);
-                if (machineBox.contains(worldX, worldY)) {
-                    return new CardSubRegion.MachineAnchor(machine);
-                }
+        if (lay.inputWellRect().contains(worldX, worldY)) {
+            if (lay.topology() == IoTopologyMode.symmetricPair && !inList.isEmpty()) {
+                InputAmount first = inList.get(0);
+                return new CardSubRegion.ResourceSlot(first.resource(), first.amount(), SlotRole.input, 0);
             }
-            int arrowTopY = stackTopY + machineDim + gapTop;
-            if (!visuals.catalysts().isEmpty()) {
-                float cy = Math.min(layer2Y - 2.5f, bodyTop + layer1H - 2.5f);
-                int dots = Math.min(3, visuals.catalysts().size());
-                float startCatX = centerMidX - (dots * 6.0f - 2.0f) * 0.5f;
-                if (worldY >= cy - 3.5f && worldY <= cy + 3.5f && worldX >= startCatX - 2.0f && worldX <= startCatX + dots * 6.0f + 2.0f) {
-                    int idx = Math.max(0, Math.min(visuals.catalysts().size() - 1, (int) ((worldX - startCatX) / 6.0f)));
-                    return new CardSubRegion.ResourceSlot(visuals.catalysts().get(idx), 1L, SlotRole.catalyst, idx);
-                }
-            }
-            DagHitTester.RectF arrowBox = new DagHitTester.RectF(centerBridgeX, arrowTopY - 2, centerBridgeW, arrowH + 4);
-            if (arrowBox.contains(worldX, worldY)) {
-                return new CardSubRegion.FlowBridge();
-            }
-
             CardSubRegion inHit = hitTestSlotGrid(
                 inList,
                 SlotRole.input,
-                innerLeft,
-                bodyTop + 2,
-                leftWellW,
-                Math.max(16, layer1H - 4),
-                false,
+                Math.round(lay.inputWellRect().x()),
+                Math.round(lay.inputWellRect().y()),
+                Math.round(lay.inputWellRect().width()),
+                Math.round(lay.inputWellRect().height()),
+                inList.size() <= 1,
                 true,
                 scroll.inputScrollY(),
                 worldX,
@@ -2393,15 +2534,21 @@ public final class StepNodeCardRenderer {
             if (inHit != null) {
                 return inHit;
             }
+        }
+        if (lay.outputWellRect().contains(worldX, worldY)) {
+            if (outList.size() == 1) {
+                InputAmount only = outList.get(0);
+                return new CardSubRegion.ResourceSlot(only.resource(), only.amount(), SlotRole.output, 0);
+            }
             CardSubRegion outHit = hitTestSlotGrid(
                 outList,
                 SlotRole.output,
-                rightWellX,
-                bodyTop + 2,
-                rightWellW,
-                Math.max(16, layer1H - 4),
-                outList.size() <= 1,
-                outList.size() > 1,
+                Math.round(lay.outputWellRect().x()),
+                Math.round(lay.outputWellRect().y()),
+                Math.round(lay.outputWellRect().width()),
+                Math.round(lay.outputWellRect().height()),
+                false,
+                true,
                 scroll.outputScrollY(),
                 worldX,
                 worldY
@@ -2411,75 +2558,58 @@ public final class StepNodeCardRenderer {
             }
         }
 
-        // Layer 2: Value / Time telemetry pills
-        if (hasValues && worldY >= layer2Y && worldY < layer3Y) {
-            int stripY = layer2Y + 2;
-            int stripW = Math.max(8, width - pad * 2);
-            int stripH = Math.min(ValueTypeGaugeRenderer.dagPillHeight, layer2H - 3);
-            if (worldX >= innerLeft && worldX <= innerLeft + stripW && worldY >= stripY && worldY <= stripY + stripH + 2) {
-                List<ValueTelemetry> values = visuals.recipeValues();
-                int[] widths = new int[values.size()];
-                int totalW = 0;
-                for (int i = 0; i < values.size(); i++) {
-                    ValueTelemetry t = values.get(i);
-                    ValueTypeGaugeRenderer.ValueEntry entry = new ValueTypeGaugeRenderer.ValueEntry(
-                        t.typeId().toString(),
-                        t.totalAmount(),
-                        ValueTypeGaugeRenderer.Direction.neutral,
-                        1.0f
-                    );
-                    int pw = font != null
-                            ? ValueTypeGaugeRenderer.measureDagPillWidth(font, entry)
-                            : 24 + entry.visual().formatCompact(entry.amount()).length() * 6;
-                    widths[i] = pw;
-                    if (i > 0) {
-                        totalW += ValueTypeGaugeRenderer.dagPillGap;
-                    }
-                    totalW += pw;
+        // Full-width unified ValueType band (Time ALWAYS #1)
+        if (lay.hasValues() && lay.valueBandRect().contains(worldX, worldY)) {
+            int innerLeft = Math.round(lay.valueBandRect().x()) + 5;
+            int stripW = Math.max(8, Math.round(lay.valueBandRect().width()) - 10);
+            List<ValueTelemetry> values = visuals.recipeValues();
+            int[] widths = new int[values.size()];
+            int totalW = 0;
+            for (int i = 0; i < values.size(); i++) {
+                ValueTelemetry t = values.get(i);
+                ValueTypeGaugeRenderer.ValueEntry entry = new ValueTypeGaugeRenderer.ValueEntry(
+                    t.typeId().toString(),
+                    t.totalAmount(),
+                    ValueTypeGaugeRenderer.Direction.neutral,
+                    1.0f
+                );
+                int pw = font != null
+                        ? ValueTypeGaugeRenderer.measureDagPillWidth(font, entry)
+                        : 24 + entry.visual().formatCompact(entry.amount()).length() * 6;
+                widths[i] = pw;
+                if (i > 0) {
+                    totalW += ValueTypeGaugeRenderer.dagPillGap;
                 }
-                int maxScroll = Math.max(0, totalW - stripW);
-                float clamped = Math.max(0.0f, Math.min(maxScroll, scroll.valueScrollX()));
-                int cursor = innerLeft - Math.round(clamped);
-                for (int i = 0; i < values.size(); i++) {
-                    int pw = widths[i];
-                    if (worldX >= cursor && worldX <= cursor + pw) {
-                        return new CardSubRegion.ValuePill(values.get(i), i);
-                    }
-                    cursor += pw + ValueTypeGaugeRenderer.dagPillGap;
+                totalW += pw;
+            }
+            int maxScroll = Math.max(0, totalW - stripW);
+            float clamped = Math.max(0.0f, Math.min(maxScroll, scroll.valueScrollX()));
+            int cursor = innerLeft - Math.round(clamped);
+            for (int i = 0; i < values.size(); i++) {
+                int pw = widths[i];
+                if (worldX >= cursor && worldX <= cursor + pw) {
+                    return new CardSubRegion.ValuePill(values.get(i), i);
                 }
+                cursor += pw + ValueTypeGaugeRenderer.dagPillGap;
             }
         }
 
-        // Layer 3: Advisory & Projection Context tags
-        if (hasLayer3 && worldY >= layer3Y && worldY <= capBottom) {
-            int stripY = layer3Y + 2;
-            int stripH = Math.max(8, layer3H - 3);
-            int maxW = Math.max(8, width - pad * 2);
-            if (worldX >= innerLeft && worldX <= innerLeft + maxW && worldY >= stripY && worldY <= stripY + stripH) {
-                int cursor = innerLeft;
-                int limitX = innerLeft + maxW;
-                RecipeAdvisory adv = visuals.advisory();
-                if (adv != null && adv != RecipeAdvisory.none) {
-                    String warn = CoPilotPaint.humanizeId(adv.name());
-                    int pw = Math.min(limitX - cursor, (font != null ? font.width(warn) : warn.length() * 6) + 8);
-                    if (pw >= 16) {
-                        if (worldX >= cursor && worldX <= cursor + pw) {
-                            return new CardSubRegion.AdvisoryTag(adv);
-                        }
-                        cursor += pw + 3;
+        // Full-width horizontal scrollable Extension Rail (Growing API tiles)
+        if (lay.hasExtensions() && lay.extensionRailRect().contains(worldX, worldY)) {
+            int railLeft = Math.round(lay.extensionRailRect().x()) + 4;
+            float clamped = Math.max(0.0f, Math.min(lay.extensionMaxScroll(), scroll.extensionScrollX()));
+            int scrollPx = Math.round(clamped);
+            List<SwissBentoCardGeometry.ExtensionPlacement> placements = lay.extensionPlacements();
+            for (int i = 0; i < placements.size(); i++) {
+                SwissBentoCardGeometry.ExtensionPlacement p = placements.get(i);
+                int tx = railLeft + p.relX() - scrollPx;
+                if (worldX >= tx && worldX <= tx + p.width()) {
+                    if (p.tile().id().equals(StepCardRegistry.builtinAdvisoryExtensionId)
+                            && visuals.advisory() != null
+                            && visuals.advisory() != RecipeAdvisory.none) {
+                        return new CardSubRegion.AdvisoryTag(visuals.advisory());
                     }
-                }
-                for (ProjectionContextEntry entry : visuals.projectionContexts()) {
-                    int avail = limitX - cursor;
-                    if (avail < 20) {
-                        break;
-                    }
-                    String display = entry.value().isEmpty() ? entry.label() : entry.label() + ": " + entry.value();
-                    int pw = Math.min(avail, (font != null ? font.width(display) : display.length() * 6) + 8);
-                    if (worldX >= cursor && worldX <= cursor + pw) {
-                        return new CardSubRegion.ContextTag(entry);
-                    }
-                    cursor += pw + 3;
+                    return new CardSubRegion.ExtensionTile(p.tile(), i);
                 }
             }
         }
@@ -2598,7 +2728,7 @@ public final class StepNodeCardRenderer {
         int slotY = bodyTop + Math.max(1, (bodyH - slotSmall) / 2);
         int leftX = x + textInset;
         int rightX = x + width - textInset - slotSmall;
-        ComponentStackKey inRes = visuals.inputs().isEmpty() ? null : visuals.inputs().get(0);
+        StackKey inRes = visuals.inputs().isEmpty() ? null : visuals.inputs().get(0);
         long inAmt = visuals.inputAmounts().isEmpty() ? Math.max(1L, visuals.batchCount()) : visuals.inputAmounts().get(0).amount();
         long outAmt = visuals.outputAmount() > 0L ? visuals.outputAmount() : Math.max(1L, visuals.batchCount());
         if (inRes != null && worldX >= leftX && worldX <= leftX + slotSmall && worldY >= slotY && worldY <= slotY + slotSmall) {
@@ -2819,53 +2949,6 @@ public final class StepNodeCardRenderer {
         return List.of();
     }
 
-    private static float computeGridMaxScroll(int count, int boxW, int boxH, boolean framed) {
-        if (count <= 0) {
-            return 0.0f;
-        }
-        int pad = framed ? 3 : 0;
-        int innerW = Math.max(18, boxW - pad * 2);
-        int innerH = Math.max(18, boxH - pad * 2);
-        int cellDim = 18;
-        int gap = 2;
-        int step = cellDim + gap;
-        int colsNoBar = Math.max(1, (innerW + gap) / step);
-        int rowsNoBar = (count + colsNoBar - 1) / colsNoBar;
-        int contentHNoBar = rowsNoBar * cellDim + Math.max(0, rowsNoBar - 1) * gap;
-        if (contentHNoBar <= innerH) {
-            return 0.0f;
-        }
-        int colsWithBar = Math.max(1, (Math.max(18, innerW - 7) + gap) / step);
-        int rowsWithBar = (count + colsWithBar - 1) / colsWithBar;
-        int contentH = rowsWithBar * cellDim + Math.max(0, rowsWithBar - 1) * gap;
-        return Math.max(0.0f, contentH - innerH);
-    }
-
-    private static float computeValueStripMaxScroll(
-        List<ValueTelemetry> values,
-        int maxWidth,
-        @Nullable Font font
-    ) {
-        if (values == null || values.isEmpty() || font == null) {
-            return 0.0f;
-        }
-        int totalW = 0;
-        for (int i = 0; i < values.size(); i++) {
-            ValueTelemetry telemetry = values.get(i);
-            ValueTypeGaugeRenderer.ValueEntry entry = new ValueTypeGaugeRenderer.ValueEntry(
-                telemetry.typeId().toString(),
-                telemetry.totalAmount(),
-                ValueTypeGaugeRenderer.Direction.neutral,
-                1.0f
-            );
-            if (i > 0) {
-                totalW += ValueTypeGaugeRenderer.dagPillGap;
-            }
-            totalW += ValueTypeGaugeRenderer.measureDagPillWidth(font, entry);
-        }
-        return Math.max(0.0f, totalW - maxWidth);
-    }
-
     private static void drawCraftCard(
         SceneCanvas canvas,
         DagNodeBox node,
@@ -2876,129 +2959,162 @@ public final class StepNodeCardRenderer {
         CirrusPalette.StepTint tint,
         WorkbenchThemeMode theme,
         int x,
-        int bodyTop,
+        int y,
         int width,
-        int capBottom,
-        int inset,
+        int height,
         float fade,
+        float microBlend,
         CardScrollOffsets scroll
     ) {
-        // Compute which adaptive layers are actually present (zero wasted space when empty!)
-        boolean hasValues = !visuals.recipeValues().isEmpty();
-        boolean hasLayer2 = hasValues;
-        boolean hasLayer3 = !visuals.projectionContexts().isEmpty()
-                || (visuals.advisory() != null && visuals.advisory() != RecipeAdvisory.none);
-
-        int layer3H = hasLayer3 ? 16 : 0;
-        int layer2H = hasValues ? 19 : 0;
-        int layer3Y = capBottom - layer3H;
-        int layer2Y = layer3Y - layer2H;
-        int layer1H = Math.max(24, layer2Y - bodyTop);
-
-        // ===== LAYER 1: Symmetric ContentType Zone (Framed Scrollable IN Grid <-> Pixel Arrow <-> Output) =====
-        int pad = 6;
-        int innerLeft = x + pad;
-        int innerRight = x + width - pad;
-        List<InputAmount> inList = visuals.inputAmounts();
-        List<InputAmount> outList = resolvedOutputs(visuals);
-
-        int centerBridgeW = 28;
-        int rightWellW = outList.size() <= 1 ? 26 : Math.min(54, Math.max(44, (width - pad * 2 - centerBridgeW) / 3));
-        int rightWellX = innerRight - rightWellW;
-        int leftWellW = Math.max(24, rightWellX - centerBridgeW - innerLeft - 4);
-        int centerBridgeX = innerLeft + leftWellW + 2;
-
-        drawAdaptiveSlotGrid(
-            canvas,
-            inList,
-            PresentationSide.input,
-            resolver,
-            palette,
-            innerLeft,
-            bodyTop + 2,
-            leftWellW,
-            Math.max(16, layer1H - 4),
-            false,
-            true,
-            scroll.inputScrollY(),
-            fade
+        boolean detailMode = microBlend >= 0.5f;
+        CardLodTier lodTier = detailMode ? CardLodTier.detail : CardLodTier.standard;
+        StepCardContext cardCtx = buildCardContext(
+            node.step(),
+            visuals,
+            null,
+            lodTier,
+            CardSurfaceMode.dagCardRail,
+            OreUiPaint.isDark(palette)
         );
-        drawAdaptiveSlotGrid(
-            canvas,
-            outList,
-            PresentationSide.output,
-            resolver,
-            palette,
-            rightWellX,
-            bodyTop + 2,
-            rightWellW,
-            Math.max(16, layer1H - 4),
-            outList.size() <= 1,
-            outList.size() > 1,
-            scroll.outputScrollY(),
-            fade
+        StepCardRegistry.ComposedCard composed = StepCardRegistry.instance().compose(cardCtx);
+        SwissBentoCardGeometry.CraftLayout lay = SwissBentoCardGeometry.computeCraftLayout(
+            x,
+            y,
+            width,
+            height,
+            cardCtx,
+            composed,
+            canvas.font()
         );
 
-        // Center machine anchor + crisp integer-pixel stepped arrow (duration moved to Layer 2 ValueType #1)
-        int centerMidX = centerBridgeX + centerBridgeW / 2;
+        // ===== 1. Left Compact Swiss Machine Spine (flanks ONLY Header + IO Body; ZERO top indicator bar!) =====
+        int spX = Math.round(lay.spineRect().x());
+        int spY = Math.round(lay.spineRect().y());
+        int spW = Math.round(lay.spineRect().width());
+        int spH = Math.round(lay.spineRect().height());
+        canvas.fill(spX, spY, spW, spH, withAlpha(OreUiPaint.cardFooter(palette), fade));
+        canvas.fill(spX + spW - 1, spY, 1, spH, withAlpha(OreUiPaint.cardDivider(palette), fade));
+
         MachineEntry machine = visuals.machine();
         boolean hasMachine = machine != null && !machine.isEmpty();
-        int machineDim = hasMachine ? 12 : 0;
-        int arrowH = 9;
-        int gapTop = hasMachine ? 3 : 0;
-        int catReserve = !visuals.catalysts().isEmpty() ? 6 : 0;
-        int usableH = Math.max(arrowH, layer1H - catReserve);
-        int totalStackH = machineDim + gapTop + arrowH;
-        int stackTopY = bodyTop + Math.max(1, (usableH - totalStackH) / 2);
-
-        if (machine != null && !machine.isEmpty()) {
-            int mx = centerMidX - machineDim / 2;
+        int batchY = spY + Math.max(4, (spH - 9) / 2);
+        if (hasMachine && machine != null && lay.machineSlotRect().width() > 0f) {
+            int mx = Math.round(lay.machineSlotRect().x());
+            int my = Math.round(lay.machineSlotRect().y());
+            int mDim = Math.round(lay.machineSlotRect().width());
+            drawSlot(canvas, palette, mx, my, mDim, fade);
             if (visuals.machineSpecialized()) {
-                int boxBg = withAlpha(tint.accent(), fade * (state.hovered() ? 0.24f : 0.14f));
-                int boxBorder = withAlpha(tint.accent(), fade * (state.hovered() ? 0.92f : 0.72f));
-                canvas.fill(mx - 2, stackTopY - 2, machineDim + 4, machineDim + 4, boxBg);
-                canvas.strokeRect(mx - 2, stackTopY - 2, machineDim + 4, machineDim + 4, boxBorder, 1);
+                canvas.strokeRect(mx, my, mDim, mDim, withAlpha(tint.accent(), fade * 0.86f), 1);
             } else if (state.hovered() && visuals.compatibleMachines().size() > 1) {
-                int boxBg = withAlpha(OreUiPaint.cardFooter(palette), fade * 0.75f);
-                int boxBorder = withAlpha(OreUiPaint.cardDivider(palette), fade * 0.75f);
-                canvas.fill(mx - 2, stackTopY - 2, machineDim + 4, machineDim + 4, boxBg);
-                canvas.strokeRect(mx - 2, stackTopY - 2, machineDim + 4, machineDim + 4, boxBorder, 1);
+                canvas.strokeRect(mx, my, mDim, mDim, withAlpha(palette.focusRing(), fade * 0.80f), 1);
             }
-            drawResource(
-                canvas,
-                machine.contentKey().orElse(null),
-                resolver,
-                palette,
-                mx,
-                stackTopY,
-                machineDim
-            );
+            drawResource(canvas, machine.contentKey().orElse(null), resolver, palette, mx + 2, my + 2, Math.max(12, mDim - 4));
+            batchY = my + mDim + 2;
         }
-        int arrowTopY = stackTopY + machineDim + gapTop;
-        drawPixelArrow(canvas, centerMidX, arrowTopY, withAlpha(tint.accent(), fade * 0.94f), palette, fade);
-        if (!visuals.catalysts().isEmpty()) {
-            int dots = Math.min(3, visuals.catalysts().size());
-            int catColor = withAlpha(palette.edgeCatalyst(), fade);
-            float startCatX = centerMidX - (dots * 6.0f - 2.0f) * 0.5f;
-            float cy = Math.min(layer2Y - 2.5f, bodyTop + layer1H - 2.5f);
-            for (int i = 0; i < dots; i++) {
-                float cx = startCatX + i * 6.0f + 2.0f;
-                canvas.coloredQuad(cx, cy - 2.0f, cx + 2.0f, cy, cx, cy + 2.0f, cx - 2.0f, cy, catColor, catColor, catColor, catColor);
-            }
+        String batchText = "\u00d7" + WorkbenchFormatters.formatAmount(Math.max(1L, visuals.batchCount()));
+        String fittedBatch = ellipsize(canvas.font(), batchText, Math.max(12, spW - 4));
+        int bw = canvas.font().width(fittedBatch);
+        emitText(
+            canvas,
+            fittedBatch,
+            spX + Math.max(1, (spW - 1 - bw) / 2),
+            batchY,
+            withAlpha(tint.accent(), fade)
+        );
+        if (!visuals.catalysts().isEmpty() && lay.catalystSlotRect().width() > 0f) {
+            int cx = Math.round(lay.catalystSlotRect().x());
+            int cy = Math.round(lay.catalystSlotRect().y());
+            int cDim = Math.round(lay.catalystSlotRect().width());
+            drawSlot(canvas, palette, cx, cy, cDim, fade);
+            canvas.strokeRect(cx, cy, cDim, cDim, withAlpha(palette.edgeCatalyst(), fade * 0.78f), 1);
+            drawResource(canvas, visuals.catalysts().get(0), resolver, palette, cx + 1, cy + 1, Math.max(10, cDim - 2));
+        } else if (!composed.spineBadges().isEmpty() && batchY + 12 < spY + spH - 2) {
+            CardSpineBadge badge = composed.spineBadges().get(0);
+            String txt = ellipsize(canvas.font(), badge.compactText(), Math.max(10, spW - 4));
+            int tw = canvas.font().width(txt);
+            int accent = badge.accentColor() != 0 ? badge.accentColor() : tint.accent();
+            emitText(canvas, txt, spX + Math.max(1, (spW - 1 - tw) / 2), batchY + 10, withAlpha(accent, fade));
         }
 
-        // ===== LAYER 2: Auto-Collapsing Scrollable ValueType Band (Time always #1) =====
-        if (hasLayer2) {
-            drawBand(canvas, x + inset, layer2Y, Math.max(0, width - inset * 2), layer2H, palette, fade, false);
-            int contentY = layer2Y + 2;
-            int contentW = Math.max(8, width - pad * 2);
+        // ===== 2. Right Slim Read-Only Machine Header =====
+        int hx = Math.round(lay.headerRect().x());
+        int hy = Math.round(lay.headerRect().y());
+        int hw = Math.round(lay.headerRect().width());
+        int hh = Math.round(lay.headerRect().height());
+        drawBand(canvas, hx, hy, hw, hh, palette, fade, true);
+        int hdrTextY = ChromeText.centeredY(hy, hh, canvas);
+        int cursorLeft = hx + 4;
+        if (state.cycleStepIndex() >= 0) {
+            String seqText = state.cycleBatchesPerIter() > 1L
+                    ? "#" + (state.cycleStepIndex() + 1) + "\u00b7\u00d7" + WorkbenchFormatters.formatAmount(state.cycleBatchesPerIter())
+                    : "#" + (state.cycleStepIndex() + 1);
+            int pillW = canvas.font().width(seqText) + 4;
+            int seqAccent = palette.cycleLoopStep().accent();
+            canvas.fill(cursorLeft, hy + 2, pillW, Math.max(8, hh - 4), withAlpha(seqAccent, fade * 0.22f));
+            canvas.strokeRect(cursorLeft, hy + 2, pillW, Math.max(8, hh - 4), withAlpha(seqAccent, fade * 0.75f), 1);
+            emitText(canvas, seqText, cursorLeft + 2, hdrTextY, withAlpha(seqAccent, fade));
+            cursorLeft += pillW + 3;
+        }
+        if (visuals.hardPinned()) {
+            ChromeButtons.lock(canvas, cursorLeft, hy + (hh - 7) / 2, 7, withAlpha(palette.ruleHardPin(), fade));
+            cursorLeft += 9;
+        }
+        int cursorRight = hx + hw - 4;
+        List<InputAmount> inList = visuals.inputAmounts();
+        List<InputAmount> outList = resolvedOutputs(visuals);
+        if (visuals.auto()) {
+            Component autoLabel = Component.translatable(keyAuto);
+            int pillW = canvas.font().width(autoLabel) + 4;
+            if (cursorRight - pillW - 4 > cursorLeft) {
+                int pillX = cursorRight - pillW;
+                canvas.fill(pillX, hy + 2, pillW, Math.max(8, hh - 4), withAlpha(palette.costS(), fade * 0.22f));
+                canvas.strokeRect(pillX, hy + 2, pillW, Math.max(8, hh - 4), withAlpha(palette.costS(), fade * 0.68f), 1);
+                emitText(canvas, autoLabel, pillX + 2, hdrTextY, withAlpha(palette.costS(), fade));
+                cursorRight = pillX - 3;
+            }
+        }
+        Component headerTitle = hasMachine && machine != null
+                ? machineNameOf(machine, resolver)
+                : Component.translatable(keyHandCraft);
+        int titleAvail = Math.max(8, cursorRight - cursorLeft);
+        emitText(
+            canvas,
+            ellipsize(canvas.font(), headerTitle.getString(), titleAvail),
+            cursorLeft,
+            hdrTextY,
+            withAlpha(palette.textPrimary(), fade)
+        );
+
+        // ===== 3. Right IO Body (Custom Growing API Body OR Built-in 5-Topology Swiss Bento) =====
+        CardBodyLayoutProvider.RenderContext bodyRenderCtx = new CardBodyLayoutProvider.RenderContext(
+            canvas,
+            cardCtx,
+            Math.round(lay.bodyRect().x()),
+            Math.round(lay.bodyRect().y()),
+            Math.round(lay.bodyRect().width()),
+            Math.round(lay.bodyRect().height()),
+            fade,
+            scroll.inputScrollY(),
+            scroll.outputScrollY()
+        );
+        if (!composed.bodyProvider().render(bodyRenderCtx)) {
+            drawSwissBentoIoBody(canvas, lay, inList, outList, resolver, palette, tint, fade, scroll);
+        }
+
+        // ===== 4. Full-Width Unified ValueType Band (Time ALWAYS #1!) =====
+        if (lay.hasValues()) {
+            int vx = Math.round(lay.valueBandRect().x());
+            int vy = Math.round(lay.valueBandRect().y());
+            int vw = Math.round(lay.valueBandRect().width());
+            int vh = Math.round(lay.valueBandRect().height());
+            drawBand(canvas, vx, vy, vw, vh, palette, fade, false);
             drawDagValueStrip(
                 canvas,
                 visuals.recipeValues(),
-                innerLeft,
-                contentY,
-                contentW,
-                Math.min(ValueTypeGaugeRenderer.dagPillHeight, layer2H - 3),
+                vx + 5,
+                vy + 2,
+                Math.max(8, vw - 10),
+                Math.min(ValueTypeGaugeRenderer.dagPillHeight, vh - 3),
                 palette,
                 theme,
                 scroll.valueScrollX(),
@@ -3006,20 +3122,206 @@ public final class StepNodeCardRenderer {
             );
         }
 
-        // ===== LAYER 3: Auto-Collapsing Projection Context Band =====
-        if (hasLayer3) {
-            drawBand(canvas, x + inset, layer3Y, Math.max(0, width - inset * 2), layer3H, palette, fade, false);
-            drawProjectionContextStrip(
+        // ===== 5. Full-Width Horizontal Scrollable Extension Rail (Growing API Tiles; ZERO expand button) =====
+        if (lay.hasExtensions()) {
+            drawExtensionRail(
                 canvas,
-                visuals.projectionContexts(),
-                visuals.advisory(),
+                lay,
+                cardCtx,
+                resolver,
                 palette,
-                innerLeft,
-                layer3Y + 2,
-                Math.max(8, width - pad * 2),
-                layer3H - 3,
+                scroll.extensionScrollX(),
                 fade
             );
+        }
+    }
+
+    private static void drawSwissBentoIoBody(
+        SceneCanvas canvas,
+        SwissBentoCardGeometry.CraftLayout lay,
+        List<InputAmount> inList,
+        List<InputAmount> outList,
+        @Nullable PlanVisualResolver resolver,
+        CirrusPalette palette,
+        CirrusPalette.StepTint tint,
+        float fade,
+        CardScrollOffsets scroll
+    ) {
+        int ix = Math.round(lay.inputWellRect().x());
+        int iy = Math.round(lay.inputWellRect().y());
+        int iw = Math.round(lay.inputWellRect().width());
+        int ih = Math.round(lay.inputWellRect().height());
+        int ox = Math.round(lay.outputWellRect().x());
+        int oy = Math.round(lay.outputWellRect().y());
+        int ow = Math.round(lay.outputWellRect().width());
+        int oh = Math.round(lay.outputWellRect().height());
+        int brX = Math.round(lay.flowBridgeRect().x());
+        int brY = Math.round(lay.flowBridgeRect().y());
+        int brW = Math.round(lay.flowBridgeRect().width());
+        int brH = Math.round(lay.flowBridgeRect().height());
+
+        if (lay.topology() == IoTopologyMode.symmetricPair && !inList.isEmpty() && !outList.isEmpty()) {
+            drawSingleBentoSlot(canvas, inList.get(0), PresentationSide.input, resolver, palette, ix, iy, iw, ih, fade);
+            drawPixelChevronRight(canvas, brX + brW / 2, brY + brH / 2, withAlpha(tint.accent(), fade));
+            drawSingleBentoSlot(canvas, outList.get(0), PresentationSide.output, resolver, palette, ox, oy, ow, oh, fade);
+            return;
+        }
+
+        // Input well (always multi-column scrollable when needed)
+        drawAdaptiveSlotGrid(
+            canvas,
+            inList,
+            PresentationSide.input,
+            resolver,
+            palette,
+            ix,
+            iy,
+            iw,
+            ih,
+            inList.size() <= 1,
+            true,
+            scroll.inputScrollY(),
+            fade
+        );
+
+        // Flow conduit
+        if (lay.topology() == IoTopologyMode.dualHeavyStacked) {
+            int midY = brY + brH / 2;
+            int lineColor = withAlpha(OreUiPaint.cardDivider(palette), fade * 0.85f);
+            int midX = brX + brW / 2;
+            if (brW > 20) {
+                canvas.fill(brX + 2, midY, Math.max(0, brW / 2 - 8), 1, lineColor);
+                canvas.fill(midX + 6, midY, Math.max(0, brW / 2 - 8), 1, lineColor);
+            }
+            drawPixelChevronDown(canvas, midX, midY, withAlpha(tint.accent(), fade));
+        } else {
+            drawPixelChevronRight(canvas, brX + brW / 2, brY + brH / 2, withAlpha(tint.accent(), fade));
+        }
+
+        // Output well: clean OreUI slot for single output, matching calm recessed multi-col well for multi-output
+        if (outList.size() == 1) {
+            drawSingleBentoSlot(canvas, outList.get(0), PresentationSide.output, resolver, palette, ox, oy, ow, oh, fade);
+        } else {
+            drawAdaptiveSlotGrid(
+                canvas,
+                outList,
+                PresentationSide.output,
+                resolver,
+                palette,
+                ox,
+                oy,
+                ow,
+                oh,
+                false,
+                true,
+                scroll.outputScrollY(),
+                fade
+            );
+        }
+    }
+
+    private static void drawSingleBentoSlot(
+        SceneCanvas canvas,
+        InputAmount entry,
+        PresentationSide side,
+        @Nullable PlanVisualResolver resolver,
+        CirrusPalette palette,
+        int x,
+        int y,
+        int width,
+        int height,
+        float fade
+    ) {
+        int slotDim = (width >= 22 && height >= 22) ? 20 : 18;
+        int sx = x + Math.max(0, (width - slotDim) / 2);
+        int sy = y + Math.max(0, (height - slotDim) / 2);
+        drawSlot(canvas, palette, sx, sy, slotDim, fade);
+        drawInputAmountSlot(canvas, entry, side, resolver, palette, sx, sy, slotDim);
+    }
+
+    private static void drawPixelChevronRight(SceneCanvas canvas, int cx, int cy, int color) {
+        canvas.fill(cx - 2, cy - 3, 1, 7, color);
+        canvas.fill(cx - 1, cy - 2, 1, 5, color);
+        canvas.fill(cx, cy - 1, 1, 3, color);
+        canvas.fill(cx + 1, cy, 1, 1, color);
+    }
+
+    private static void drawPixelChevronDown(SceneCanvas canvas, int cx, int cy, int color) {
+        canvas.fill(cx - 3, cy - 2, 7, 1, color);
+        canvas.fill(cx - 2, cy - 1, 5, 1, color);
+        canvas.fill(cx - 1, cy, 3, 1, color);
+        canvas.fill(cx, cy + 1, 1, 1, color);
+    }
+
+    private static void drawExtensionRail(
+        SceneCanvas canvas,
+        SwissBentoCardGeometry.CraftLayout lay,
+        StepCardContext cardCtx,
+        @Nullable PlanVisualResolver resolver,
+        CirrusPalette palette,
+        float scrollX,
+        float fade
+    ) {
+        int rx = Math.round(lay.extensionRailRect().x());
+        int ry = Math.round(lay.extensionRailRect().y());
+        int rw = Math.round(lay.extensionRailRect().width());
+        int rh = Math.round(lay.extensionRailRect().height());
+        if (rw < 16 || rh < 12) {
+            return;
+        }
+        canvas.fill(rx, ry, rw, 1, withAlpha(OreUiPaint.cardDivider(palette), fade));
+        canvas.fill(rx, ry + 1, rw, Math.max(0, rh - 1), withAlpha(palette.recessedSurface(), fade * 0.92f));
+
+        int padX = 4;
+        int innerX = rx + padX;
+        int innerW = Math.max(8, rw - padX * 2);
+        boolean scrollable = lay.extensionMaxScroll() > 0.5f;
+        int barH = scrollable ? 3 : 0;
+        int chipH = Math.max(11, Math.min(CardExtensionTileRenderer.railChipHeight, rh - 3 - barH));
+        int chipY = ry + 2;
+        float clampedScroll = Math.max(0.0f, Math.min(lay.extensionMaxScroll(), scrollX));
+        int scrollPx = Math.round(clampedScroll);
+
+        Runnable drawTiles = () -> {
+            for (SwissBentoCardGeometry.ExtensionPlacement p : lay.extensionPlacements()) {
+                int tx = innerX + p.relX() - scrollPx;
+                if (tx + p.width() <= innerX || tx >= innerX + innerW) {
+                    continue;
+                }
+                CardExtensionTileRenderer.drawRailTile(
+                    canvas,
+                    p.tile(),
+                    cardCtx,
+                    resolver,
+                    palette,
+                    tx,
+                    chipY,
+                    p.width(),
+                    chipH,
+                    fade,
+                    false
+                );
+            }
+        };
+
+        if (scrollable) {
+            canvas.withClip(innerX, chipY, innerW, chipH, drawTiles);
+            int totalW = innerW + Math.round(lay.extensionMaxScroll());
+            OreUiPaint.scrollbarHorizontal(
+                canvas,
+                innerX,
+                ry + rh - barH - 1,
+                innerW,
+                barH,
+                clampedScroll,
+                lay.extensionMaxScroll(),
+                innerW,
+                totalW,
+                palette,
+                fade
+            );
+        } else {
+            drawTiles.run();
         }
     }
 
@@ -3194,58 +3496,6 @@ public final class StepNodeCardRenderer {
             );
         } else {
             renderItems.run();
-        }
-    }
-
-    private static void drawProjectionContextStrip(
-        SceneCanvas canvas,
-        List<ProjectionContextEntry> contexts,
-        @Nullable RecipeAdvisory advisory,
-        CirrusPalette palette,
-        int x,
-        int y,
-        int maxWidth,
-        int height,
-        float fade
-    ) {
-        int cursor = x;
-        int limitX = x + maxWidth;
-        if (advisory != null && advisory != RecipeAdvisory.none) {
-            String warn = CoPilotPaint.humanizeId(advisory.name());
-            int pw = Math.min(limitX - cursor, canvas.font().width(warn) + 8);
-            if (pw >= 16) {
-                int warnColor = advisory == RecipeAdvisory.lastResort
-                        ? palette.advisoryLastResort()
-                        : palette.advisoryDiscouraged();
-                canvas.fill(cursor, y, pw, height, withAlpha(warnColor, fade * 0.22f));
-                canvas.strokeRect(cursor, y, pw, height, withAlpha(warnColor, fade * 0.72f), 1);
-                emitText(
-                    canvas,
-                    ellipsize(canvas.font(), warn, pw - 4),
-                    cursor + 3,
-                    ChromeText.centeredY(y, height, canvas),
-                    withAlpha(warnColor, fade)
-                );
-                cursor += pw + 3;
-            }
-        }
-        for (ProjectionContextEntry entry : contexts) {
-            int avail = limitX - cursor;
-            if (avail < 20) {
-                break;
-            }
-            String display = entry.value().isEmpty() ? entry.label() : entry.label() + ": " + entry.value();
-            int pw = Math.min(avail, canvas.font().width(display) + 8);
-            canvas.fill(cursor, y, pw, height, withAlpha(palette.recessedSurface(), fade));
-            canvas.strokeRect(cursor, y, pw, height, withAlpha(palette.hairlineBorder(), fade), 1);
-            emitText(
-                canvas,
-                ellipsize(canvas.font(), display, pw - 4),
-                cursor + 3,
-                ChromeText.centeredY(y, height, canvas),
-                withAlpha(palette.textSecondary(), fade)
-            );
-            cursor += pw + 3;
         }
     }
 
@@ -3527,7 +3777,7 @@ public final class StepNodeCardRenderer {
         int slotY = bodyTop + Math.max(1, (bodyH - slotSmall) / 2);
         int leftX = x + textInset;
         int rightX = x + width - textInset - slotSmall;
-        ComponentStackKey inRes = visuals.inputs().isEmpty() ? null : visuals.inputs().get(0);
+        StackKey inRes = visuals.inputs().isEmpty() ? null : visuals.inputs().get(0);
         long inAmt = visuals.inputAmounts().isEmpty() ? Math.max(1L, visuals.batchCount()) : visuals.inputAmounts().get(0).amount();
         long outAmt = visuals.outputAmount() > 0L ? visuals.outputAmount() : Math.max(1L, visuals.batchCount());
 
@@ -4541,7 +4791,7 @@ public final class StepNodeCardRenderer {
 
     private static void drawResource(
         SceneCanvas canvas,
-        @Nullable ComponentStackKey resource,
+        @Nullable StackKey resource,
         @Nullable PlanVisualResolver resolver,
         CirrusPalette palette,
         int x,
@@ -4565,7 +4815,7 @@ public final class StepNodeCardRenderer {
 
     private static ContentPresentation drawPresentedResource(
         SceneCanvas canvas,
-        @Nullable ComponentStackKey resource,
+        @Nullable StackKey resource,
         @Nullable RecipeContent sourceContent,
         long amount,
         PresentationSide side,
@@ -4692,7 +4942,7 @@ public final class StepNodeCardRenderer {
     }
 
     public static @Nullable ContentStack<?, ?> contentStackOf(
-        @Nullable ComponentStackKey resource,
+        @Nullable StackKey resource,
         @Nullable PlanVisualResolver resolver
     ) {
         if (resource == null) {
@@ -4708,7 +4958,7 @@ public final class StepNodeCardRenderer {
     }
 
     public static Component titleOf(DagNodeBox node, StepVisuals visuals, @Nullable PlanVisualResolver resolver) {
-        ComponentStackKey resource = visuals == null ? null : visuals.primaryOutput();
+        StackKey resource = visuals == null ? null : visuals.primaryOutput();
         if (resource != null) {
             return nameOf(resource, resolver);
         }
@@ -4724,7 +4974,7 @@ public final class StepNodeCardRenderer {
         return Component.literal(node.stepId());
     }
 
-    public static Component nameOf(@Nullable ComponentStackKey resource, @Nullable PlanVisualResolver resolver) {
+    public static Component nameOf(@Nullable StackKey resource, @Nullable PlanVisualResolver resolver) {
         if (resource == null) {
             return Component.empty();
         }
@@ -4757,7 +5007,7 @@ public final class StepNodeCardRenderer {
                 }
             }
         }
-        ComponentStackKey key = machine.contentKey().orElse(null);
+        StackKey key = machine.contentKey().orElse(null);
         if (key != null) {
             ContentStack<?, ?> stack = contentStackOf(key, resolver);
             if (stack != null && !stack.isEmpty()) {
@@ -4802,7 +5052,7 @@ public final class StepNodeCardRenderer {
         return graph.recipeByKey(key).orElse(null);
     }
 
-    private static @Nullable ComponentStackKey resolveInput(Map<Integer, SlotBinding> bindings, InputSlot slot) {
+    private static @Nullable StackKey resolveInput(Map<Integer, SlotBinding> bindings, InputSlot slot) {
         SlotBinding binding = bindings.get(slot.slotIndex());
         if (binding != null) {
             return binding.chosenResource();

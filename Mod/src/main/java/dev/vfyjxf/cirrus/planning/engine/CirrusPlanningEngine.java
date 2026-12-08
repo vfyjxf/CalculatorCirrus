@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.engine;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.plan.VerificationCertificate;
 import dev.vfyjxf.cirrus.planning.core.lp.RevisedSimplexSolver.Status;
@@ -86,10 +86,10 @@ public final class CirrusPlanningEngine {
 
         PurifiedRecipeGraph graph = world.graph();
         Map<Integer, Long> targetDemandsByGlobal = new LinkedHashMap<>(query.targets().size() * 2);
-        Set<ComponentStackKey> unknownOrUnreachable = new LinkedHashSet<>();
+        Set<StackKey> unknownOrUnreachable = new LinkedHashSet<>();
 
-        for (Map.Entry<ComponentStackKey, Long> e : query.targets().entrySet()) {
-            ComponentStackKey targetKey = e.getKey();
+        for (Map.Entry<StackKey, Long> e : query.targets().entrySet()) {
+            StackKey targetKey = e.getKey();
             int gid = graph.resourceIdOf(targetKey);
             if (gid < 0) {
                 unknownOrUnreachable.add(targetKey);

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.state;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionKind;
 import dev.vfyjxf.cirrus.api.planning.context.AcquisitionOracle;
 import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
@@ -68,21 +68,21 @@ import java.util.function.Function;
 
 final class WorkbenchStateFixtures {
 
-    static final ComponentStackKey ironOre = OfflineContentTypes.item("minecraft:iron_ore");
-    static final ComponentStackKey coal = OfflineContentTypes.item("minecraft:coal");
-    static final ComponentStackKey ironIngot = OfflineContentTypes.item("minecraft:iron_ingot");
-    static final ComponentStackKey ironBlock = OfflineContentTypes.item("minecraft:iron_block");
-    static final ComponentStackKey ironSheet = OfflineContentTypes.item("create:iron_sheet");
-    static final ComponentStackKey diamond = OfflineContentTypes.item("minecraft:diamond");
-    static final ComponentStackKey cogwheel = OfflineContentTypes.item("create:cogwheel");
-    static final ComponentStackKey shaft = OfflineContentTypes.item("create:shaft");
-    static final ComponentStackKey piston = OfflineContentTypes.item("minecraft:piston");
-    static final ComponentStackKey cobble = OfflineContentTypes.item("minecraft:cobble");
-    static final ComponentStackKey paper = OfflineContentTypes.item("minecraft:paper");
-    static final ComponentStackKey chest = OfflineContentTypes.item("minecraft:chest");
-    static final ComponentStackKey oakLog = OfflineContentTypes.item("minecraft:oak_log");
-    static final ComponentStackKey inscriber = OfflineContentTypes.item("ae2:inscriber");
-    static final ComponentStackKey certus = OfflineContentTypes.item("ae2:certus_quartz_crystal");
+    static final StackKey ironOre = OfflineContentTypes.item("minecraft:iron_ore");
+    static final StackKey coal = OfflineContentTypes.item("minecraft:coal");
+    static final StackKey ironIngot = OfflineContentTypes.item("minecraft:iron_ingot");
+    static final StackKey ironBlock = OfflineContentTypes.item("minecraft:iron_block");
+    static final StackKey ironSheet = OfflineContentTypes.item("create:iron_sheet");
+    static final StackKey diamond = OfflineContentTypes.item("minecraft:diamond");
+    static final StackKey cogwheel = OfflineContentTypes.item("create:cogwheel");
+    static final StackKey shaft = OfflineContentTypes.item("create:shaft");
+    static final StackKey piston = OfflineContentTypes.item("minecraft:piston");
+    static final StackKey cobble = OfflineContentTypes.item("minecraft:cobble");
+    static final StackKey paper = OfflineContentTypes.item("minecraft:paper");
+    static final StackKey chest = OfflineContentTypes.item("minecraft:chest");
+    static final StackKey oakLog = OfflineContentTypes.item("minecraft:oak_log");
+    static final StackKey inscriber = OfflineContentTypes.item("ae2:inscriber");
+    static final StackKey certus = OfflineContentTypes.item("ae2:certus_quartz_crystal");
 
     static final String smelting = "minecraft:smelting";
     static final String crafting = "minecraft:crafting";
@@ -108,11 +108,11 @@ final class WorkbenchStateFixtures {
         return new CostVector(human, passive, 0.0, 0.0, 0.0);
     }
 
-    static InputSlot input(int slotIndex, long amount, ComponentStackKey resource) {
+    static InputSlot input(int slotIndex, long amount, StackKey resource) {
         return new InputSlot(slotIndex, amount, Optional.empty(), List.of(resource), SlotMatchMode.identity);
     }
 
-    static InputSlot taggedInput(int slotIndex, long amount, String tagId, ComponentStackKey candidate) {
+    static InputSlot taggedInput(int slotIndex, long amount, String tagId, StackKey candidate) {
         return new InputSlot(
             slotIndex,
             amount,
@@ -122,7 +122,7 @@ final class WorkbenchStateFixtures {
         );
     }
 
-    static SlotBinding binding(ComponentStackKey resource) {
+    static SlotBinding binding(StackKey resource) {
         return new SlotBinding(resource, List.of());
     }
 
@@ -253,7 +253,7 @@ final class WorkbenchStateFixtures {
         return graph;
     }
 
-    static AcquireStep acquire(String stepId, ComponentStackKey resource, long amount) {
+    static AcquireStep acquire(String stepId, StackKey resource, long amount) {
         return new AcquireStep(stepId, List.of(), resource, amount, AcquisitionKind.manualGather, cost(4.0, 0.0));
     }
 
@@ -474,7 +474,7 @@ final class WorkbenchStateFixtures {
         return new DecisionPrompt(promptId, kind, "prompt.title", "prompt.explain", leverageScore, List.of(options));
     }
 
-    static TargetDemand demand(ComponentStackKey resource, long amount) {
+    static TargetDemand demand(StackKey resource, long amount) {
         return new TargetDemand(resource, amount);
     }
 
@@ -668,13 +668,13 @@ final class WorkbenchStateFixtures {
     static final class FakeGraph implements CompiledRecipeGraph {
 
         private final Map<CompiledRecipeKey, CompiledRecipe> recipes = new TreeMap<>();
-        private final Set<ComponentStackKey> producible = new TreeSet<>();
+        private final Set<StackKey> producible = new TreeSet<>();
 
         void put(CompiledRecipe recipe) {
             recipes.put(recipe.key(), recipe);
         }
 
-        void addProducible(ComponentStackKey... resources) {
+        void addProducible(StackKey... resources) {
             producible.addAll(List.of(resources));
         }
 
@@ -689,7 +689,7 @@ final class WorkbenchStateFixtures {
         }
 
         @Override
-        public List<CompiledRecipe> producersOf(ComponentStackKey output) {
+        public List<CompiledRecipe> producersOf(StackKey output) {
             List<CompiledRecipe> producers = new ArrayList<>();
             for (CompiledRecipe recipe : recipes.values()) {
                 for (OutputSlot slot : recipe.outputs()) {
@@ -703,7 +703,7 @@ final class WorkbenchStateFixtures {
         }
 
         @Override
-        public List<CompiledRecipe> consumersOf(ComponentStackKey input) {
+        public List<CompiledRecipe> consumersOf(StackKey input) {
             List<CompiledRecipe> consumers = new ArrayList<>();
             for (CompiledRecipe recipe : recipes.values()) {
                 for (InputSlot slot : recipe.inputs()) {
@@ -717,7 +717,7 @@ final class WorkbenchStateFixtures {
         }
 
         @Override
-        public List<CompiledCycleMacro> cycleMacrosProducing(ComponentStackKey output) {
+        public List<CompiledCycleMacro> cycleMacrosProducing(StackKey output) {
             return List.of();
         }
 
@@ -737,7 +737,7 @@ final class WorkbenchStateFixtures {
         }
 
         @Override
-        public Set<ComponentStackKey> allProducibleResources() {
+        public Set<StackKey> allProducibleResources() {
             return Set.copyOf(producible);
         }
 
@@ -745,7 +745,7 @@ final class WorkbenchStateFixtures {
         public SccTopology sccTopology() {
             return new SccTopology() {
                 @Override
-                public int sccIdOf(ComponentStackKey resource) {
+                public int sccIdOf(StackKey resource) {
                     return 0;
                 }
 
@@ -755,12 +755,12 @@ final class WorkbenchStateFixtures {
                 }
 
                 @Override
-                public boolean isInNonTrivialScc(ComponentStackKey resource) {
+                public boolean isInNonTrivialScc(StackKey resource) {
                     return false;
                 }
 
                 @Override
-                public Set<ComponentStackKey> membersOfScc(int sccId) {
+                public Set<StackKey> membersOfScc(int sccId) {
                     return Set.of();
                 }
 

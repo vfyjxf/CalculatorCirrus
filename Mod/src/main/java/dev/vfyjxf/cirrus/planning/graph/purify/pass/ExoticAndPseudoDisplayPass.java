@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.planning.graph.purify.pass;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
 import dev.vfyjxf.cirrus.planning.graph.purify.GraphPurificationPass;
@@ -83,7 +83,7 @@ public final class ExoticAndPseudoDisplayPass implements GraphPurificationPass {
             // Restrict to tierC systems (native tierA integrations like stonecutting/botanypots/sieve are excluded).
             int tierCCount = 0;
             Map<String, List<WorkingRecipe>> groups = new HashMap<>();
-            Map<ComponentStackKey, List<WorkingRecipe>> bareComponentGroups = new HashMap<>();
+            Map<StackKey, List<WorkingRecipe>> bareComponentGroups = new HashMap<>();
             for (WorkingRecipe r : sysRecipes) {
                 if (r.evidenceTier() == RecipeEvidenceTier.tierC) {
                     tierCCount++;
@@ -110,10 +110,10 @@ public final class ExoticAndPseudoDisplayPass implements GraphPurificationPass {
                 if (inCount == 1) {
                     ConsumedInputSlot singleIn = r.consumedInputs().get(0);
                     if (singleIn.isSingleCandidate()) {
-                        ComponentStackKey inKey = graph.resourceOf(singleIn.singleCandidate());
-                        if (inKey.hasComponents()) {
+                        StackKey inKey = graph.resourceOf(singleIn.singleCandidate());
+                        if (inKey.hasExtraComponents()) {
                             bareComponentGroups
-                                    .computeIfAbsent(inKey.withoutComponents(), k -> new ArrayList<>())
+                                    .computeIfAbsent(inKey.toIdentity(), k -> new ArrayList<>())
                                     .add(r);
                         }
                     }
@@ -149,7 +149,7 @@ public final class ExoticAndPseudoDisplayPass implements GraphPurificationPass {
                     for (OutputSlot out : r.outputs()) {
                         int rid = out.resourceId();
                         if (topOuts.add(rid)) {
-                            ComponentStackKey key = graph.resourceOf(rid);
+                            StackKey key = graph.resourceOf(rid);
                             String ns = key.namespace();
                             if (ns != null && !ns.isEmpty()) {
                                 outNamespaces.add(ns);
@@ -318,7 +318,7 @@ public final class ExoticAndPseudoDisplayPass implements GraphPurificationPass {
         return tokens;
     }
 
-    private static void addPathTokens(ComponentStackKey key, Set<String> sink) {
+    private static void addPathTokens(StackKey key, Set<String> sink) {
         ResourceLocation loc = key.location();
         if (loc == null) {
             return;
@@ -336,7 +336,7 @@ public final class ExoticAndPseudoDisplayPass implements GraphPurificationPass {
         }
     }
 
-    private static boolean sharesPathToken(ComponentStackKey key, Set<String> inputTokens) {
+    private static boolean sharesPathToken(StackKey key, Set<String> inputTokens) {
         ResourceLocation loc = key.location();
         if (loc == null) {
             return false;

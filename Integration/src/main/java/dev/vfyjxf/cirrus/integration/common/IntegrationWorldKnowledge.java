@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.integration.common;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.context.WorldKnowledgeSnapshot;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import net.minecraft.world.level.ItemLike;
@@ -23,27 +23,27 @@ public final class IntegrationWorldKnowledge {
     }
 
     public IntegrationWorldKnowledge naturalResource(ItemLike item) {
-        delegate.naturalResource(ComponentStackKey.ofItem(Objects.requireNonNull(item, "item").asItem()));
+        delegate.naturalResource(StackKey.ofItem(Objects.requireNonNull(item, "item").asItem()));
         return this;
     }
 
     public IntegrationWorldKnowledge naturalFluid(Fluid fluid) {
-        delegate.naturalFluid(ComponentStackKey.ofFluid(Objects.requireNonNull(fluid, "fluid")));
+        delegate.naturalFluid(StackKey.ofFluid(Objects.requireNonNull(fluid, "fluid")));
         return this;
     }
 
     public IntegrationWorldKnowledge worldLoot(ItemLike item, boolean reusableCatalyst) {
-        delegate.worldLoot(ComponentStackKey.ofItem(Objects.requireNonNull(item, "item").asItem()), reusableCatalyst);
+        delegate.worldLoot(StackKey.ofItem(Objects.requireNonNull(item, "item").asItem()), reusableCatalyst);
         return this;
     }
 
     public IntegrationWorldKnowledge mobDrop(ItemLike item) {
-        delegate.mobDrop(ComponentStackKey.ofItem(Objects.requireNonNull(item, "item").asItem()));
+        delegate.mobDrop(StackKey.ofItem(Objects.requireNonNull(item, "item").asItem()));
         return this;
     }
 
     public IntegrationWorldKnowledge inWorldFacility(ItemLike item) {
-        delegate.inWorldFacility(ComponentStackKey.ofItem(Objects.requireNonNull(item, "item").asItem()));
+        delegate.inWorldFacility(StackKey.ofItem(Objects.requireNonNull(item, "item").asItem()));
         return this;
     }
 

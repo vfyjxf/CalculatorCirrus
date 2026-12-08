@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.production.runtime;
 
 import com.google.gson.JsonPrimitive;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.RawIngredientSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawOutputSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawRecipeCatalogSnapshot;
@@ -36,17 +36,17 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RuntimeAdaptersTest {
 
-    private static ComponentStackKey item(String id) {
+    private static StackKey item(String id) {
         return OfflineContentTypes.item(ResourceLocation.parse(id));
     }
 
     @Test
     void adaptsRawCatalogPreservingContainerReturnsAndMetadataAvailability() {
-        ComponentStackKey waterBucket = item("testmod:water_bucket");
-        ComponentStackKey emptyBucket = item("testmod:empty_bucket");
-        ComponentStackKey flour = item("testmod:flour");
-        ComponentStackKey dough = item("testmod:dough");
-        ComponentStackKey press = item("testmod:press");
+        StackKey waterBucket = item("testmod:water_bucket");
+        StackKey emptyBucket = item("testmod:empty_bucket");
+        StackKey flour = item("testmod:flour");
+        StackKey dough = item("testmod:dough");
+        StackKey press = item("testmod:press");
 
         RawRecipeRecord doughCraft = new RawRecipeRecord(
             Namespace.ofMc("crafting"),
@@ -112,10 +112,10 @@ class RuntimeAdaptersTest {
 
     @Test
     void splitsOneOfNSelectorRecipesIntoSingleOutputChoicesWhilePreservingTrueMultiOutput() {
-        ComponentStackKey stoneA = item("testmod:stone_a");
-        ComponentStackKey stoneB = item("testmod:stone_b");
-        ComponentStackKey stoneC = item("testmod:stone_c");
-        ComponentStackKey stoneD = item("testmod:stone_d");
+        StackKey stoneA = item("testmod:stone_a");
+        StackKey stoneB = item("testmod:stone_b");
+        StackKey stoneC = item("testmod:stone_c");
+        StackKey stoneD = item("testmod:stone_d");
 
         // 1. Self-pool 1-of-N selector (Chipped / Chisel workbench style):
         //    input pool = {stoneA, stoneB, stoneC, stoneD} (x1), outputs = 4 separate OUTPUT slots (all x1, chance 1.0).
@@ -149,18 +149,18 @@ class RuntimeAdaptersTest {
         );
 
         // 2. Same-item NBT/component variant selector (e.g. dyed/upgraded backpack showcase):
-        ComponentStackKey basePack = item("testmod:pack");
-        ComponentStackKey redPack = OfflineContentTypes.withComponents(
+        StackKey basePack = item("testmod:pack");
+        StackKey redPack = OfflineContentTypes.withComponents(
             OfflineContentTypes.itemContentType,
             "testmod:pack",
             new JsonPrimitive("color=red")
         );
-        ComponentStackKey bluePack = OfflineContentTypes.withComponents(
+        StackKey bluePack = OfflineContentTypes.withComponents(
             OfflineContentTypes.itemContentType,
             "testmod:pack",
             new JsonPrimitive("color=blue")
         );
-        ComponentStackKey dye = item("testmod:dye");
+        StackKey dye = item("testmod:dye");
         RawRecipeRecord packVariantShowcase = new RawRecipeRecord(
             OfflineContentTypes.parseNamespace("testmod:dye_bench"),
             "jei",
@@ -185,9 +185,9 @@ class RuntimeAdaptersTest {
         );
 
         // 3. Genuine simultaneous multi-output (Tier A disassembly: 1 cell -> 1 housing + 1 core): MUST NOT split!
-        ComponentStackKey cell = item("testmod:cell");
-        ComponentStackKey housing = item("testmod:housing");
-        ComponentStackKey core = item("testmod:core");
+        StackKey cell = item("testmod:cell");
+        StackKey housing = item("testmod:housing");
+        StackKey core = item("testmod:core");
         RawRecipeRecord realMultiOutput = new RawRecipeRecord(
             OfflineContentTypes.parseNamespace("testmod:disassemble"),
             "mod_native",
@@ -240,12 +240,12 @@ class RuntimeAdaptersTest {
 
     @Test
     void marksCrossModJeiInfoShowcaseAsDisplayOnlyInsteadOfSplittingIntoFakeRecipes() {
-        ComponentStackKey connector = item("pipe_connector:pipe_connector");
-        ComponentStackKey cableA = item("moda:superconductor_cable");
-        ComponentStackKey pipeB = item("modb:universal_cable");
-        ComponentStackKey tubeC = item("modc:item_pipe");
-        ComponentStackKey conduitD = item("modd:energy_conduit");
-        ComponentStackKey rawMetal = item("moda:raw_metal");
+        StackKey connector = item("pipe_connector:pipe_connector");
+        StackKey cableA = item("moda:superconductor_cable");
+        StackKey pipeB = item("modb:universal_cable");
+        StackKey tubeC = item("modc:item_pipe");
+        StackKey conduitD = item("modd:energy_conduit");
+        StackKey rawMetal = item("moda:raw_metal");
 
         // Tier-C JEI compatibility info showcase (e.g. pipe_connector/supported_pipes):
         // 1x connector -> 4 pipes from 4 different mod namespaces. MUST be displayOnly, NOT split!

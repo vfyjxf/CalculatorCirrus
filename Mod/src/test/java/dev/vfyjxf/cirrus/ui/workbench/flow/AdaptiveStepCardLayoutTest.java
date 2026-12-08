@@ -4,7 +4,7 @@ import dev.vfyjxf.cirrus.api.content.ui.ContentPresentation;
 import dev.vfyjxf.cirrus.api.content.ui.DisplaySurface;
 import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
 import dev.vfyjxf.cirrus.api.content.ui.PresentationSide;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 import dev.vfyjxf.cirrus.api.planning.graph.CatalystSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
@@ -49,13 +49,13 @@ final class AdaptiveStepCardLayoutTest {
 
     @Test
     void craftCardsAdaptWidthAndHeightToActualLayersWithoutWastingSpace() {
-        ComponentStackKey a = OfflineContentTypes.item("minecraft:oak_planks");
-        ComponentStackKey b = OfflineContentTypes.item("minecraft:stick");
-        ComponentStackKey c = OfflineContentTypes.item("minecraft:iron_ingot");
-        ComponentStackKey d = OfflineContentTypes.item("minecraft:gold_ingot");
-        ComponentStackKey e = OfflineContentTypes.item("minecraft:diamond");
-        ComponentStackKey outMain = OfflineContentTypes.item("minecraft:netherite_ingot");
-        ComponentStackKey outByp = OfflineContentTypes.item("minecraft:ash");
+        StackKey a = OfflineContentTypes.item("minecraft:oak_planks");
+        StackKey b = OfflineContentTypes.item("minecraft:stick");
+        StackKey c = OfflineContentTypes.item("minecraft:iron_ingot");
+        StackKey d = OfflineContentTypes.item("minecraft:gold_ingot");
+        StackKey e = OfflineContentTypes.item("minecraft:diamond");
+        StackKey outMain = OfflineContentTypes.item("minecraft:netherite_ingot");
+        StackKey outByp = OfflineContentTypes.item("minecraft:ash");
         MachineRequirement noMachine = new MachineRequirement(Optional.empty(), List.of(), false);
 
         CompiledRecipeKey simpleKey = SpatialDagFixtures.key("minecraft:crafting", "simple_stick");
@@ -164,10 +164,10 @@ final class AdaptiveStepCardLayoutTest {
 
     @Test
     void craftCardPreservesMultiCandidateAndDurabilityCatalystPresentationsInDag() {
-        ComponentStackKey iron = OfflineContentTypes.item("minecraft:iron_ingot");
-        ComponentStackKey copper = OfflineContentTypes.item("minecraft:copper_ingot");
-        ComponentStackKey hammer = OfflineContentTypes.item("minecraft:iron_pickaxe");
-        ComponentStackKey plate = OfflineContentTypes.item("minecraft:iron_nugget");
+        StackKey iron = OfflineContentTypes.item("minecraft:iron_ingot");
+        StackKey copper = OfflineContentTypes.item("minecraft:copper_ingot");
+        StackKey hammer = OfflineContentTypes.item("minecraft:iron_pickaxe");
+        StackKey plate = OfflineContentTypes.item("minecraft:iron_nugget");
 
         CompiledRecipeKey key = SpatialDagFixtures.key("test:crafting", "plate_with_hammer");
         CompiledRecipe recipe = new CompiledRecipe(
@@ -217,8 +217,8 @@ final class AdaptiveStepCardLayoutTest {
 
     @Test
     void craftCardMachineDisplayDefaultsToFirstCompatibleAndSupportsSwitching() {
-        ComponentStackKey planks = OfflineContentTypes.item("minecraft:oak_planks");
-        ComponentStackKey stick = OfflineContentTypes.item("minecraft:stick");
+        StackKey planks = OfflineContentTypes.item("minecraft:oak_planks");
+        StackKey stick = OfflineContentTypes.item("minecraft:stick");
         MachineEntry table = OfflineContentTypes.machine("minecraft:crafting_table");
         MachineEntry crafter = OfflineContentTypes.machine("minecraft:crafter");
         MachineRequirement req = new MachineRequirement(Optional.empty(), List.of(table, crafter), true);
@@ -281,13 +281,14 @@ final class AdaptiveStepCardLayoutTest {
         );
         assertEquals(null, headerHit, "header must stay neutral and fall back to whole-card tooltip");
 
+        StepNodeCardRenderer.CardScrollRegions scrollRegions = StepNodeCardRenderer.scrollRegions(box, vis, null);
         StepNodeCardRenderer.CardSubRegion flowHit = StepNodeCardRenderer.hitTestSubRegion(
             box,
             vis,
             StepNodeCardRenderer.CardScrollOffsets.zero,
             null,
-            regions.centerMachineBox().centerX(),
-            regions.centerMachineBox().maxY() + 6f
+            (scrollRegions.inputBox().maxX() + scrollRegions.outputBox().x()) * 0.5f,
+            scrollRegions.inputBox().centerY()
         );
         assertTrue(flowHit instanceof StepNodeCardRenderer.CardSubRegion.FlowBridge);
         OreUiRichTooltip flowTip = DagRichTooltips.cardFlowTooltip(box, vis, null, CirrusPalette.obsidianBlueprint, 1, 1);
@@ -299,8 +300,8 @@ final class AdaptiveStepCardLayoutTest {
             vis,
             StepNodeCardRenderer.CardScrollOffsets.zero,
             null,
-            box.x() + 14f,
-            box.y() + 28f
+            scrollRegions.inputBox().centerX(),
+            scrollRegions.inputBox().centerY()
         );
         assertTrue(inSlotHit instanceof StepNodeCardRenderer.CardSubRegion.ResourceSlot);
         StepNodeCardRenderer.CardSubRegion.ResourceSlot inSlot = (StepNodeCardRenderer.CardSubRegion.ResourceSlot) Objects.requireNonNull(
@@ -314,10 +315,10 @@ final class AdaptiveStepCardLayoutTest {
 
     @Test
     void sameSystemStepsShareOneDefaultMachineWhileConstrainedOrOverriddenStepsSpecialize() {
-        ComponentStackKey ore = OfflineContentTypes.item("minecraft:iron_ore");
-        ComponentStackKey dust = OfflineContentTypes.item("mekanism:iron_dust");
-        ComponentStackKey crystal = OfflineContentTypes.item("mekanism:iron_crystal");
-        ComponentStackKey alloy = OfflineContentTypes.item("mekanism:enriched_alloy");
+        StackKey ore = OfflineContentTypes.item("minecraft:iron_ore");
+        StackKey dust = OfflineContentTypes.item("mekanism:iron_dust");
+        StackKey crystal = OfflineContentTypes.item("mekanism:iron_crystal");
+        StackKey alloy = OfflineContentTypes.item("mekanism:enriched_alloy");
 
         MachineEntry basicCrusher = OfflineContentTypes.machine("mekanism:crusher");
         MachineEntry advancedCrusher = OfflineContentTypes.machine("mekanism:advanced_crushing_factory");

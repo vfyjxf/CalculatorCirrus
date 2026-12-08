@@ -143,7 +143,7 @@ public final class FluidStackType extends BasicStackType<Fluid, FluidStack> {
     @Override
     public long mergeDiff(FluidStack stack1, FluidStack stack2, MatchStrategy strategy) {
         if (stack1 == stack2) return 0;
-        if (stack1.getFluid() != stack2.getFluid()) return 0;
+        if (!matchesIdentity(stack1, stack2)) return 0;
         if (strategy.withComponent() && !strategy.testComponents(stack1.getComponents(), stack2.getComponents()))
             return 0;
         return stack1.getAmount() - stack2.getAmount();
@@ -157,7 +157,7 @@ public final class FluidStackType extends BasicStackType<Fluid, FluidStack> {
         MatchStrategy strategy
     ) {
         if (stack1 == stack2) return true;
-        if (strategy.withIdentity() && stack1.getFluid() != stack2.getFluid()) return false;
+        if (strategy.withIdentity() && !matchesIdentity(stack1, stack2, variantType)) return false;
         if (strategy.withAmount() && stack1.getAmount() != stack2.getAmount()) return false;
         return !strategy.withComponent() || strategy.testComponents(stack1.getComponents(), stack2.getComponents());
     }

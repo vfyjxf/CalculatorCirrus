@@ -3,7 +3,7 @@ package dev.vfyjxf.cirrus.planning;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.planning.adapter.DropReason;
 import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
@@ -54,8 +54,8 @@ class AdapterAndOfflinePipelineTest {
         );
         assertTrue(OfflineContentTypes.parseMatchStrategy("amount").isEmpty());
 
-        ComponentStackKey iron = OfflineContentTypes.item("minecraft:iron_ingot");
-        ComponentStackKey water = OfflineContentTypes.fluid("minecraft:water");
+        StackKey iron = OfflineContentTypes.item("minecraft:iron_ingot");
+        StackKey water = OfflineContentTypes.fluid("minecraft:water");
         assertEquals(iron, OfflineContentTypes.item("minecraft:iron_ingot"));
         assertNotEquals(iron, water);
         assertEquals("minecraft:iron_ingot", iron.displayId());
@@ -72,7 +72,7 @@ class AdapterAndOfflinePipelineTest {
             OfflineContentTypes.canonicalizeJson(componentsA),
             OfflineContentTypes.canonicalizeJson(componentsB)
         );
-        ComponentStackKey withComponents = OfflineContentTypes.withComponents(
+        StackKey withComponents = OfflineContentTypes.withComponents(
             OfflineContentTypes.itemContentType, "minecraft:iron_ingot", componentsA
         );
         assertNotEquals(iron, withComponents);

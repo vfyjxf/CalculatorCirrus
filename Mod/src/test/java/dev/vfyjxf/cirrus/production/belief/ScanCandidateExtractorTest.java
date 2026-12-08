@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.production.belief;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
 import dev.vfyjxf.cirrus.api.planning.tag.RecipeEvidenceTier;
@@ -27,7 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ScanCandidateExtractorTest {
 
-    private static ComponentStackKey item(String id) {
+    private static StackKey item(String id) {
         return OfflineContentTypes.item(ResourceLocation.parse(id));
     }
 
@@ -35,11 +35,11 @@ class ScanCandidateExtractorTest {
         RecipeUniverse.Builder ub,
         Namespace sys,
         String id,
-        @Nullable ComponentStackKey machine,
+        @Nullable StackKey machine,
         boolean handCraftable,
-        ComponentStackKey in,
+        StackKey in,
         long inAmt,
-        ComponentStackKey out,
+        StackKey out,
         long outAmt,
         long ticks
     ) {
@@ -71,11 +71,11 @@ class ScanCandidateExtractorTest {
 
     @Test
     void extractsFacilitiesAndStockAndAppliesOnlyCheckedCandidates() {
-        ComponentStackKey ore = item("testmod:iron_ore");
-        ComponentStackKey ingot = item("testmod:iron_ingot");
-        ComponentStackKey furnace = item("testmod:furnace");
-        ComponentStackKey cobble = item("testmod:cobblestone");
-        ComponentStackKey unknownTrash = item("testmod:unindexed_junk");
+        StackKey ore = item("testmod:iron_ore");
+        StackKey ingot = item("testmod:iron_ingot");
+        StackKey furnace = item("testmod:furnace");
+        StackKey cobble = item("testmod:cobblestone");
+        StackKey unknownTrash = item("testmod:unindexed_junk");
 
         RecipeUniverse.Builder ub = RecipeUniverse.builder(1L);
         ub.internResource(ore);
@@ -134,8 +134,8 @@ class ScanCandidateExtractorTest {
 
     @Test
     void suggestsUncheckedWormholeCandidateWhenWormholeMachineObserved() {
-        ComponentStackKey seedRoot = item("whmod:magic_catalyst");
-        ComponentStackKey whMachine = item("whmod:magic_synthesizer");
+        StackKey seedRoot = item("whmod:magic_catalyst");
+        StackKey whMachine = item("whmod:magic_synthesizer");
 
         RecipeUniverse.Builder ub = RecipeUniverse.builder(1L);
         ub.internResource(seedRoot);
@@ -146,8 +146,8 @@ class ScanCandidateExtractorTest {
         String[] externalMods = {"moda", "modb", "modc", "modd", "mode", "modf"};
         for (int i = 0; i < 18; i++) {
             String ns = externalMods[i % externalMods.length];
-            ComponentStackKey raw = item(ns + ":raw_" + i);
-            ComponentStackKey out = item(ns + ":ingot_" + i);
+            StackKey raw = item(ns + ":raw_" + i);
+            StackKey out = item(ns + ":ingot_" + i);
             ub.internResource(raw);
             ub.internResource(out);
             addRecipe(ub, craftSys, ns + ":craft_" + i, null, true, raw, 1L, out, 1L, 0L);

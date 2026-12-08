@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.ui.workbench.value;
 
 import dev.vfyjxf.cirrus.api.content.ui.PresentationGroups;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.cost.CostVector;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledCycleMacro;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
@@ -158,8 +158,8 @@ class ValueTypePresentationTest {
 
     @Test
     void dagStepVisualsExtractsAndScalesRecipeValues() {
-        ComponentStackKey ore = OfflineContentTypes.item("minecraft:iron_ore");
-        ComponentStackKey ingot = OfflineContentTypes.item("minecraft:iron_ingot");
+        StackKey ore = OfflineContentTypes.item("minecraft:iron_ore");
+        StackKey ingot = OfflineContentTypes.item("minecraft:iron_ingot");
         CompiledRecipeKey key = new CompiledRecipeKey(
             Namespace.parse("test:smelter"),
             Optional.of(ResourceLocation.parse("smelt_iron")),
@@ -213,17 +213,17 @@ class ValueTypePresentationTest {
             }
 
             @Override
-            public List<CompiledRecipe> producersOf(ComponentStackKey output) {
+            public List<CompiledRecipe> producersOf(StackKey output) {
                 return List.of(recipe);
             }
 
             @Override
-            public List<CompiledRecipe> consumersOf(ComponentStackKey input) {
+            public List<CompiledRecipe> consumersOf(StackKey input) {
                 return List.of(recipe);
             }
 
             @Override
-            public List<CompiledCycleMacro> cycleMacrosProducing(ComponentStackKey output) {
+            public List<CompiledCycleMacro> cycleMacrosProducing(StackKey output) {
                 return List.of();
             }
 
@@ -238,7 +238,7 @@ class ValueTypePresentationTest {
             }
 
             @Override
-            public Set<ComponentStackKey> allProducibleResources() {
+            public Set<StackKey> allProducibleResources() {
                 return Set.of();
             }
 
@@ -246,7 +246,7 @@ class ValueTypePresentationTest {
             public SccTopology sccTopology() {
                 return new SccTopology() {
                     @Override
-                    public int sccIdOf(ComponentStackKey resource) {
+                    public int sccIdOf(StackKey resource) {
                         return 0;
                     }
 
@@ -256,12 +256,12 @@ class ValueTypePresentationTest {
                     }
 
                     @Override
-                    public boolean isInNonTrivialScc(ComponentStackKey resource) {
+                    public boolean isInNonTrivialScc(StackKey resource) {
                         return false;
                     }
 
                     @Override
-                    public Set<ComponentStackKey> membersOfScc(int sccId) {
+                    public Set<StackKey> membersOfScc(int sccId) {
                         return Set.of();
                     }
 

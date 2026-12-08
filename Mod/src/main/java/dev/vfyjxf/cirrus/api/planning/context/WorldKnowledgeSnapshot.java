@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.api.planning.context;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 
 import java.util.Collections;
@@ -26,10 +26,10 @@ import java.util.Set;
  * </ul>
  */
 public record WorldKnowledgeSnapshot(
-    Map<ComponentStackKey, WorldResourceHint> worldResources,
-    Set<ComponentStackKey> inWorldFacilities,
+    Map<StackKey, WorldResourceHint> worldResources,
+    Set<StackKey> inWorldFacilities,
     Set<Namespace> hiddenTimeSystems,
-    Map<ComponentStackKey, ComponentStackKey> containerFluidEquivalents
+    Map<StackKey, StackKey> containerFluidEquivalents
 ) {
 
     public static final WorldKnowledgeSnapshot empty = new WorldKnowledgeSnapshot(
@@ -40,7 +40,7 @@ public record WorldKnowledgeSnapshot(
     );
 
     public record WorldResourceHint(
-        ComponentStackKey resource,
+        StackKey resource,
         WorldSourceProvenance provenance,
         double suggestedUnitCost,
         boolean reusableCatalyst
@@ -95,10 +95,10 @@ public record WorldKnowledgeSnapshot(
     }
 
     public static final class Builder {
-        private final Map<ComponentStackKey, WorldResourceHint> worldResources = new LinkedHashMap<>();
-        private final Set<ComponentStackKey> inWorldFacilities = new LinkedHashSet<>();
+        private final Map<StackKey, WorldResourceHint> worldResources = new LinkedHashMap<>();
+        private final Set<StackKey> inWorldFacilities = new LinkedHashSet<>();
         private final Set<Namespace> hiddenTimeSystems = new LinkedHashSet<>();
-        private final Map<ComponentStackKey, ComponentStackKey> containerFluidEquivalents = new LinkedHashMap<>();
+        private final Map<StackKey, StackKey> containerFluidEquivalents = new LinkedHashMap<>();
 
         private Builder() {}
 
@@ -112,7 +112,7 @@ public record WorldKnowledgeSnapshot(
         }
 
         public Builder resource(
-            ComponentStackKey key,
+            StackKey key,
             WorldSourceProvenance provenance,
             double suggestedUnitCost,
             boolean reusableCatalyst
@@ -123,11 +123,11 @@ public record WorldKnowledgeSnapshot(
             return this;
         }
 
-        public Builder naturalResource(ComponentStackKey key) {
+        public Builder naturalResource(StackKey key) {
             return resource(key, WorldSourceProvenance.naturalResource, WorldSourceProvenance.naturalResource.defaultUnitCost(), false);
         }
 
-        public Builder naturalFluid(ComponentStackKey fluidKey) {
+        public Builder naturalFluid(StackKey fluidKey) {
             return resource(
                 fluidKey,
                 WorldSourceProvenance.naturalResource,
@@ -136,7 +136,7 @@ public record WorldKnowledgeSnapshot(
             );
         }
 
-        public Builder worldLoot(ComponentStackKey key, boolean reusableCatalyst) {
+        public Builder worldLoot(StackKey key, boolean reusableCatalyst) {
             return resource(
                 key,
                 WorldSourceProvenance.worldLoot,
@@ -145,11 +145,11 @@ public record WorldKnowledgeSnapshot(
             );
         }
 
-        public Builder mobDrop(ComponentStackKey key) {
+        public Builder mobDrop(StackKey key) {
             return resource(key, WorldSourceProvenance.mobDrop, WorldSourceProvenance.mobDrop.defaultUnitCost(), false);
         }
 
-        public Builder hiddenTimeResource(ComponentStackKey key) {
+        public Builder hiddenTimeResource(StackKey key) {
             return resource(
                 key,
                 WorldSourceProvenance.hiddenTimeSetup,
@@ -158,7 +158,7 @@ public record WorldKnowledgeSnapshot(
             );
         }
 
-        public Builder inWorldFacility(ComponentStackKey key) {
+        public Builder inWorldFacility(StackKey key) {
             inWorldFacilities.add(Objects.requireNonNull(key, "key"));
             return this;
         }
@@ -168,7 +168,7 @@ public record WorldKnowledgeSnapshot(
             return this;
         }
 
-        public Builder containerFluidEquivalent(ComponentStackKey containerItem, ComponentStackKey fluidKey) {
+        public Builder containerFluidEquivalent(StackKey containerItem, StackKey fluidKey) {
             containerFluidEquivalents.put(
                 Objects.requireNonNull(containerItem, "containerItem"),
                 Objects.requireNonNull(fluidKey, "fluidKey")

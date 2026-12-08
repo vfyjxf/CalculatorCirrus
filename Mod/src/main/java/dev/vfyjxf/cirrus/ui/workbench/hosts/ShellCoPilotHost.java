@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.hosts;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.human.HumanFeedback;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
@@ -27,7 +27,7 @@ public final class ShellCoPilotHost implements CoPilotHost {
     private final BooleanSupplier reducedMotion;
 
     private final List<String> focusRequests = new ArrayList<>();
-    private @Nullable ComponentStackKey pendingAlternatives;
+    private @Nullable StackKey pendingAlternatives;
     private @Nullable HumanFeedback lastRefined;
 
     public ShellCoPilotHost(WorkbenchShellContext context) {
@@ -123,7 +123,7 @@ public final class ShellCoPilotHost implements CoPilotHost {
     }
 
     @Override
-    public void openAlternativesFor(ComponentStackKey resource) {
+    public void openAlternativesFor(StackKey resource) {
         if (resource == null) {
             return;
         }
@@ -150,12 +150,12 @@ public final class ShellCoPilotHost implements CoPilotHost {
         focusRequests.clear();
     }
 
-    public @Nullable ComponentStackKey pendingAlternatives() {
+    public @Nullable StackKey pendingAlternatives() {
         return pendingAlternatives;
     }
 
-    public @Nullable ComponentStackKey consumePendingAlternatives() {
-        ComponentStackKey consumed = pendingAlternatives;
+    public @Nullable StackKey consumePendingAlternatives() {
+        StackKey consumed = pendingAlternatives;
         pendingAlternatives = null;
         return consumed;
     }

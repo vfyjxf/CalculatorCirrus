@@ -1,14 +1,13 @@
 package dev.vfyjxf.cirrus.planning.bridge;
 
 import dev.vfyjxf.cirrus.api.content.ContentApi;
-import dev.vfyjxf.cirrus.api.content.MatchStrategy;
 import dev.vfyjxf.cirrus.api.content.type.ContentType;
 import dev.vfyjxf.cirrus.api.content.type.StackType;
 import dev.vfyjxf.cirrus.api.content.type.TagType;
 import dev.vfyjxf.cirrus.api.content.util.TagLookup;
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.ContentVariant;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.RawIngredientSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawOutputSlot;
 import dev.vfyjxf.cirrus.api.planning.model.SlotMatchMode;
@@ -64,25 +63,25 @@ public final class CirrusContentBridge {
      * normalizer and compiler stages receive shared immutable list instances.
      */
     public static final class CaptureInterner {
-        private static final List<ComponentStackKey> emptyTagSentinel = List.of();
-        private final ConcurrentHashMap<TagKey<?>, List<ComponentStackKey>> tagCandidates = new ConcurrentHashMap<>(512);
-        private final ConcurrentHashMap<InputContent, CompletableFuture<List<ComponentStackKey>>> predicateCandidates = new ConcurrentHashMap<>(256);
+        private static final List<StackKey> emptyTagSentinel = List.of();
+        private final ConcurrentHashMap<TagKey<?>, List<StackKey>> tagCandidates = new ConcurrentHashMap<>(512);
+        private final ConcurrentHashMap<InputContent, CompletableFuture<List<StackKey>>> predicateCandidates = new ConcurrentHashMap<>(256);
         private final ConcurrentHashMap<InputContent, SlotResourcePredicate> slotPredicates = new ConcurrentHashMap<>(256);
         private final ConcurrentHashMap<StackListCacheKey, InternedStackList> stackLists = new ConcurrentHashMap<>(1024);
 
-        private record StackListCacheKey(@Nullable ContentType<?> homogeneousType, List<ComponentStackKey> candidates) {}
+        private record StackListCacheKey(@Nullable ContentType<?> homogeneousType, List<StackKey> candidates) {}
 
-        record InternedStackList(Optional<TagKey<?>> tag, List<ComponentStackKey> candidates) {}
+        record InternedStackList(Optional<TagKey<?>> tag, List<StackKey> candidates) {}
 
         @Nullable
-        InternedStackList getStackList(@Nullable ContentType<?> homogeneousType, List<ComponentStackKey> candidates) {
+        InternedStackList getStackList(@Nullable ContentType<?> homogeneousType, List<StackKey> candidates) {
             return stackLists.get(new StackListCacheKey(homogeneousType, candidates));
         }
 
         InternedStackList putStackList(
             @Nullable ContentType<?> homogeneousType,
             Optional<TagKey<?>> tag,
-            List<ComponentStackKey> candidates
+            List<StackKey> candidates
         ) {
             InternedStackList entry = new InternedStackList(tag, candidates);
             InternedStackList prev = stackLists.putIfAbsent(new StackListCacheKey(homogeneousType, candidates), entry);
@@ -90,28 +89,28 @@ public final class CirrusContentBridge {
         }
 
         @Nullable
-        List<ComponentStackKey> getTagCandidates(TagKey<?> tagKey) {
+        List<StackKey> getTagCandidates(TagKey<?> tagKey) {
             return tagCandidates.get(tagKey);
         }
 
-        List<ComponentStackKey> putTagCandidates(TagKey<?> tagKey, List<ComponentStackKey> candidates) {
-            List<ComponentStackKey> val = candidates.isEmpty() ? emptyTagSentinel : candidates;
-            List<ComponentStackKey> prev = tagCandidates.putIfAbsent(tagKey, val);
+        List<StackKey> putTagCandidates(TagKey<?> tagKey, List<StackKey> candidates) {
+            List<StackKey> val = candidates.isEmpty() ? emptyTagSentinel : candidates;
+            List<StackKey> prev = tagCandidates.putIfAbsent(tagKey, val);
             return prev != null ? prev : val;
         }
 
-        List<ComponentStackKey> resolveCandidates(InputContent predicate, ConcreteStackIndex universe) {
-            CompletableFuture<List<ComponentStackKey>> existing = predicateCandidates.get(predicate);
+        List<StackKey> resolveCandidates(InputContent predicate, ConcreteStackIndex universe) {
+            CompletableFuture<List<StackKey>> existing = predicateCandidates.get(predicate);
             if (existing != null) {
                 return existing.join();
             }
-            CompletableFuture<List<ComponentStackKey>> created = new CompletableFuture<>();
-            CompletableFuture<List<ComponentStackKey>> prev = predicateCandidates.putIfAbsent(predicate, created);
+            CompletableFuture<List<StackKey>> created = new CompletableFuture<>();
+            CompletableFuture<List<StackKey>> prev = predicateCandidates.putIfAbsent(predicate, created);
             if (prev != null) {
                 return prev.join();
             }
             try {
-                List<ComponentStackKey> computed = universe.findSatisfying(predicate);
+                List<StackKey> computed = universe.findSatisfying(predicate);
                 created.complete(computed);
                 return computed;
             } catch (Throwable t) {
@@ -196,11 +195,11 @@ public final class CirrusContentBridge {
         }
     }
 
-    public static Optional<ComponentStackKey> toConcreteKey(@Nullable ContentStack<?, ?> stack) {
+    public static Optional<StackKey> toConcreteKey(@Nullable ContentStack<?, ?> stack) {
         return Optional.ofNullable(toConcreteKeyOrNull(stack));
     }
 
-    private static @Nullable ComponentStackKey toConcreteKeyOrNull(@Nullable ContentStack<?, ?> stack) {
+    private static @Nullable StackKey toConcreteKeyOrNull(@Nullable ContentStack<?, ?> stack) {
         if (stack == null || stack.isEmpty()) {
             return null;
         }
@@ -213,17 +212,17 @@ public final class CirrusContentBridge {
                 if (stack.value() instanceof FluidStack fs) {
                     return toKey(fs).orElse(null);
                 }
-                return ComponentStackKey.ofFluid(source);
+                return StackKey.ofFluid(source);
             }
         }
-        return ComponentStackKey.ofNormalized(stack);
+        return StackKey.of(stack);
     }
 
-    public static Optional<ComponentStackKey> toKey(@Nullable ItemStack stack) {
-        return ComponentStackKey.fromItemStack(stack);
+    public static Optional<StackKey> toKey(@Nullable ItemStack stack) {
+        return StackKey.fromItemStack(stack);
     }
 
-    public static Optional<ComponentStackKey> toKey(@Nullable FluidStack stack) {
+    public static Optional<StackKey> toKey(@Nullable FluidStack stack) {
         if (stack == null || stack.isEmpty()) {
             return Optional.empty();
         }
@@ -234,9 +233,9 @@ public final class CirrusContentBridge {
         }
         if (source != fluid) {
             FluidStack normalized = new FluidStack(source.builtInRegistryHolder(), 1, stack.getComponentsPatch());
-            return ComponentStackKey.fromFluidStack(normalized);
+            return StackKey.fromFluidStack(normalized);
         }
-        return ComponentStackKey.fromFluidStack(stack);
+        return StackKey.fromFluidStack(stack);
     }
 
     static boolean isNonSourceFlowingFluid(@Nullable Fluid fluid) {
@@ -386,7 +385,7 @@ public final class CirrusContentBridge {
         }
 
         if (input instanceof StackContent<?, ?> stackContent) {
-            SlotMatchMode mode = toSlotMatchModeOrNull(stackContent.matchStrategy());
+            SlotMatchMode mode = SlotMatchMode.fromMatchStrategy(stackContent.matchStrategy());
             if (mode == null) {
                 return InputMapping.dropped(DropReason.unsupportedMatchStrategy);
             }
@@ -394,12 +393,12 @@ public final class CirrusContentBridge {
             if (rawStack == null || rawStack.isEmpty()) {
                 return InputMapping.dropped(DropReason.invalidStack);
             }
-            ComponentStackKey key = toConcreteKeyOrNull(rawStack);
+            StackKey key = toConcreteKeyOrNull(rawStack);
             if (key == null) {
                 return InputMapping.dropped(DropReason.invalidStack);
             }
             if (mode == SlotMatchMode.identity) {
-                key = key.withoutComponents();
+                key = key.toIdentity();
             }
             if (durabilityCost > 0) {
                 int maxDur = DurabilityContent.resolveMaxDurability(rawStack);
@@ -450,7 +449,7 @@ public final class CirrusContentBridge {
                     )
                 );
             }
-            LinkedHashSet<ComponentStackKey> candidates = new LinkedHashSet<>();
+            LinkedHashSet<StackKey> candidates = new LinkedHashSet<>();
             for (ContentVariant variant : complex.enumerate()) {
                 if (!(variant instanceof ContentStack<?, ?> stack)) {
                     return InputMapping.deferred(
@@ -463,7 +462,7 @@ public final class CirrusContentBridge {
                         )
                     );
                 }
-                Optional<ComponentStackKey> key = toConcreteKey(stack);
+                Optional<StackKey> key = toConcreteKey(stack);
                 if (key.isEmpty()) {
                     return InputMapping.dropped(DropReason.invalidStack);
                 }
@@ -497,7 +496,7 @@ public final class CirrusContentBridge {
         Objects.requireNonNull(deferred, "deferred");
         Objects.requireNonNull(universe, "universe");
         InputContent predInput = deferred.predicateInput();
-        List<ComponentStackKey> candidates = interner != null
+        List<StackKey> candidates = interner != null
                 ? interner.resolveCandidates(predInput, universe)
                 : universe.findSatisfying(predInput);
         SlotResourcePredicate predicate = interner != null
@@ -597,7 +596,7 @@ public final class CirrusContentBridge {
     }
 
     private static InputMapping buildPredicateInput(
-        List<ComponentStackKey> candidates,
+        List<StackKey> candidates,
         long amount,
         boolean catalyst,
         int durabilityCost,
@@ -653,7 +652,7 @@ public final class CirrusContentBridge {
         private final InputContent input;
         private final ContentDomain domain;
         private final String signature;
-        private final ConcurrentHashMap<ComponentStackKey, Boolean> cache = new ConcurrentHashMap<>(16);
+        private final ConcurrentHashMap<StackKey, Boolean> cache = new ConcurrentHashMap<>(16);
 
         private InputContentSlotPredicate(InputContent input) {
             this.input = input;
@@ -662,7 +661,7 @@ public final class CirrusContentBridge {
         }
 
         @Override
-        public boolean matches(ComponentStackKey candidate) {
+        public boolean matches(StackKey candidate) {
             if (candidate == null || domain.isEmpty()) {
                 return false;
             }
@@ -680,7 +679,7 @@ public final class CirrusContentBridge {
             return result;
         }
 
-        private boolean evaluate(ComponentStackKey candidate) {
+        private boolean evaluate(StackKey candidate) {
             try {
                 ContentStack<?, ?> stack = candidate.toStack(1L);
                 if (stack.isEmpty()) {
@@ -727,7 +726,7 @@ public final class CirrusContentBridge {
             if (amount <= 0L) {
                 return OutputMapping.dropped(DropReason.invalidAmount);
             }
-            ComponentStackKey key = toConcreteKeyOrNull(stackContent.content());
+            StackKey key = toConcreteKeyOrNull(stackContent.content());
             if (key == null) {
                 return OutputMapping.dropped(DropReason.invalidStack);
             }
@@ -736,8 +735,8 @@ public final class CirrusContentBridge {
         return OutputMapping.dropped(DropReason.unknownKind);
     }
 
-    public static List<ComponentStackKey> enumerateRegisteredResources() {
-        LinkedHashSet<ComponentStackKey> out = new LinkedHashSet<>();
+    public static List<StackKey> enumerateRegisteredResources() {
+        LinkedHashSet<StackKey> out = new LinkedHashSet<>();
         try {
             ContentApi contentApi = ContentApi.instance();
             for (ContentType<?> contentType : contentApi.contentTypes()) {
@@ -754,7 +753,7 @@ public final class CirrusContentBridge {
             for (ResourceLocation id : BuiltInRegistries.ITEM.keySet()) {
                 Item item = BuiltInRegistries.ITEM.get(id);
                 if (item != null && !item.getDefaultInstance().isEmpty()) {
-                    out.add(ComponentStackKey.ofItem(item));
+                    out.add(StackKey.ofItem(item));
                 }
             }
         } catch (RuntimeException | LinkageError ignored) {}
@@ -765,7 +764,7 @@ public final class CirrusContentBridge {
     private static <T, S> void collectRegistryResources(
         ContentApi contentApi,
         ContentType<T> contentType,
-        LinkedHashSet<ComponentStackKey> out
+        LinkedHashSet<StackKey> out
     ) {
         Registry<T> registry = resolveRegistry(contentType);
         if (registry == null) {
@@ -810,19 +809,6 @@ public final class CirrusContentBridge {
         return null;
     }
 
-    private static @Nullable SlotMatchMode toSlotMatchModeOrNull(@Nullable MatchStrategy strategy) {
-        if (strategy == null) {
-            return SlotMatchMode.identityAndComponent;
-        }
-        if (!strategy.withIdentity()) {
-            return null;
-        }
-        if (!strategy.withComponent()) {
-            return SlotMatchMode.identity;
-        }
-        return SlotMatchMode.identityAndComponent;
-    }
-
     @SuppressWarnings("unchecked")
     private static <T, S> InputMapping mapTagInput(
         TagStackContent<T> tag,
@@ -832,7 +818,7 @@ public final class CirrusContentBridge {
     ) {
         TagKey<T> tagKey = tag.tagKey();
         if (interner != null) {
-            List<ComponentStackKey> cached = interner.getTagCandidates(tagKey);
+            List<StackKey> cached = interner.getTagCandidates(tagKey);
             if (cached != null) {
                 if (cached.isEmpty()) {
                     return InputMapping.dropped(DropReason.emptySlotCandidates);
@@ -850,7 +836,7 @@ public final class CirrusContentBridge {
             }
         } catch (RuntimeException | LinkageError ignored) {}
 
-        LinkedHashSet<ComponentStackKey> candidates = new LinkedHashSet<>();
+        LinkedHashSet<StackKey> candidates = new LinkedHashSet<>();
         for (T value : tag.values()) {
             if (value == null || contentType.isEmpty(value)) {
                 continue;
@@ -868,12 +854,12 @@ public final class CirrusContentBridge {
                     toConcreteKey(stack).ifPresent(candidates::add);
                 }
             } else if (value instanceof Item item && !item.getDefaultInstance().isEmpty()) {
-                candidates.add(ComponentStackKey.ofItem(item));
+                candidates.add(StackKey.ofItem(item));
             } else if (value instanceof Fluid fluid) {
-                candidates.add(ComponentStackKey.ofFluid(fluid));
+                candidates.add(StackKey.ofFluid(fluid));
             }
         }
-        List<ComponentStackKey> frozen = candidates.isEmpty() ? List.of() : List.copyOf(candidates);
+        List<StackKey> frozen = candidates.isEmpty() ? List.of() : List.copyOf(candidates);
         if (interner != null) {
             frozen = interner.putTagCandidates(tagKey, frozen);
         }
@@ -889,7 +875,7 @@ public final class CirrusContentBridge {
         boolean catalyst,
         @Nullable CaptureInterner interner
     ) {
-        List<ComponentStackKey> candidates = extractStackListCandidates(typedList.stacks());
+        List<StackKey> candidates = extractStackListCandidates(typedList.stacks());
         if (candidates.isEmpty()) {
             return InputMapping.dropped(DropReason.emptySlotCandidates);
         }
@@ -915,7 +901,7 @@ public final class CirrusContentBridge {
         boolean catalyst,
         @Nullable CaptureInterner interner
     ) {
-        List<ComponentStackKey> candidates = extractStackListCandidates(listContent.stacks());
+        List<StackKey> candidates = extractStackListCandidates(listContent.stacks());
         if (candidates.isEmpty()) {
             return InputMapping.dropped(DropReason.emptySlotCandidates);
         }
@@ -950,28 +936,28 @@ public final class CirrusContentBridge {
         return buildListInput(matchedTag, candidates, amount, catalyst);
     }
 
-    private static List<ComponentStackKey> extractStackListCandidates(Iterable<? extends ContentStack<?, ?>> stacks) {
+    private static List<StackKey> extractStackListCandidates(Iterable<? extends ContentStack<?, ?>> stacks) {
         if (stacks instanceof Collection<? extends ContentStack<?, ?>> col) {
             int size = col.size();
             if (size == 0) {
                 return List.of();
             }
             if (size == 1) {
-                ComponentStackKey key = toConcreteKeyOrNull(col.iterator().next());
+                StackKey key = toConcreteKeyOrNull(col.iterator().next());
                 return key == null ? List.of() : List.of(key);
             }
-            LinkedHashSet<ComponentStackKey> candidates = new LinkedHashSet<>((int) (size / 0.75f) + 2);
+            LinkedHashSet<StackKey> candidates = new LinkedHashSet<>((int) (size / 0.75f) + 2);
             for (ContentStack<?, ?> stack : col) {
-                ComponentStackKey key = toConcreteKeyOrNull(stack);
+                StackKey key = toConcreteKeyOrNull(stack);
                 if (key != null) {
                     candidates.add(key);
                 }
             }
             return candidates.isEmpty() ? List.of() : List.copyOf(candidates);
         }
-        LinkedHashSet<ComponentStackKey> candidates = new LinkedHashSet<>();
+        LinkedHashSet<StackKey> candidates = new LinkedHashSet<>();
         for (ContentStack<?, ?> stack : stacks) {
-            ComponentStackKey key = toConcreteKeyOrNull(stack);
+            StackKey key = toConcreteKeyOrNull(stack);
             if (key != null) {
                 candidates.add(key);
             }
@@ -1013,7 +999,7 @@ public final class CirrusContentBridge {
 
     private static InputMapping buildListInput(
         Optional<TagKey<?>> tag,
-        List<ComponentStackKey> candidates,
+        List<StackKey> candidates,
         long amount,
         boolean catalyst
     ) {
@@ -1024,9 +1010,9 @@ public final class CirrusContentBridge {
         return InputMapping.slot(new RawIngredientSlot(tag, candidates, amount, mode), null);
     }
 
-    private static SlotMatchMode listSlotMatchMode(List<ComponentStackKey> candidates) {
-        for (ComponentStackKey c : candidates) {
-            if (c.hasComponents()) {
+    private static SlotMatchMode listSlotMatchMode(List<StackKey> candidates) {
+        for (StackKey c : candidates) {
+            if (c.hasExtraComponents()) {
                 return SlotMatchMode.identityAndComponent;
             }
         }

@@ -1,6 +1,6 @@
 package dev.vfyjxf.cirrus.production.analytics;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.production.algebra.AnalyzedProductionModel;
 import dev.vfyjxf.cirrus.production.algebra.QuotientGraph;
 import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientClass;
@@ -32,7 +32,7 @@ public record QuotientAnalytics(
 
     public record MergedClassSummary(
         int classId,
-        ComponentStackKey canonicalResource,
+        StackKey canonicalResource,
         int memberCount,
         long maxMultiplierSpan,
         List<String> memberSamples

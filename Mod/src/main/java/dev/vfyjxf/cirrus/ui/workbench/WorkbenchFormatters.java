@@ -1,7 +1,7 @@
 package dev.vfyjxf.cirrus.ui.workbench;
 
-import dev.vfyjxf.cirrus.api.content.value.ComponentStackKey;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import org.jspecify.annotations.Nullable;
 
@@ -26,7 +26,7 @@ public final class WorkbenchFormatters {
 
     private WorkbenchFormatters() {}
 
-    public static boolean isFluid(@Nullable ComponentStackKey resource) {
+    public static boolean isFluid(@Nullable StackKey resource) {
         return resource != null && isFluidContentType(resource.contentTypeId());
     }
 
@@ -100,7 +100,7 @@ public final class WorkbenchFormatters {
         return spacedBucket + " (" + exactMb + ")";
     }
 
-    public static String formatResourceAmount(@Nullable ComponentStackKey resource, long amount) {
+    public static String formatResourceAmount(@Nullable StackKey resource, long amount) {
         return isFluid(resource) ? formatFluidAmount(amount) : formatAmount(amount);
     }
 
@@ -108,7 +108,7 @@ public final class WorkbenchFormatters {
      * Formats an edge/card quantity label: fluids render as {@code 500mB} / {@code 1.5B} (no {@code ×}),
      * while countable items render as {@code ×32} / {@code ×1.2k}.
      */
-    public static String formatResourceFlow(@Nullable ComponentStackKey resource, long amount) {
+    public static String formatResourceFlow(@Nullable StackKey resource, long amount) {
         return isFluid(resource) ? formatFluidAmount(amount) : "\u00d7" + formatAmount(amount);
     }
 
@@ -116,7 +116,7 @@ public final class WorkbenchFormatters {
      * Detailed tooltip quantity readout: fluids show both Buckets and exact mB; items show exact count
      * plus stack breakdown when {@code >= 64}.
      */
-    public static String formatResourceDetailed(@Nullable ComponentStackKey resource, long amount) {
+    public static String formatResourceDetailed(@Nullable StackKey resource, long amount) {
         if (isFluid(resource)) {
             return formatFluidDetailed(amount);
         }
