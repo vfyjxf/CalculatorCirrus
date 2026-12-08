@@ -180,7 +180,7 @@ public final class PlanFlowRecipeCategory implements IRecipeCategory<PlanFlowRec
     private final IDrawable icon;
 
     public PlanFlowRecipeCategory(IGuiHelper guiHelper) {
-        this.icon = JeiTargetButtonHelper.drawable(CirrusTextures.Icon.calculatorJei);
+        this.icon = JeiTargetButtonHelper.drawable(CirrusTextures.Icon.planFlowJei);
     }
 
     public static void onMousePressed(ScreenEvent.MouseButtonPressed.Pre event) {

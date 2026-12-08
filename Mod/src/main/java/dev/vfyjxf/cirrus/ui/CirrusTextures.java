@@ -310,6 +310,7 @@ public final class CirrusTextures {
         public static final ImageTexture calculatorOpenPressed = ImageTexture
                 .sprite(ofMod("icon/calc/calculator_open_pressed"), 16, 16);
         public static final ImageTexture calculatorJei = ImageTexture.sprite(ofMod("icon/calc/calculator_jei"), 16, 16);
+        public static final ImageTexture planFlowJei = ImageTexture.sprite(ofMod("icon/calc/plan_flow_jei"), 16, 16);
 
         public static final class Dock {
             public static final ImageTexture executionUnselect = ImageTexture

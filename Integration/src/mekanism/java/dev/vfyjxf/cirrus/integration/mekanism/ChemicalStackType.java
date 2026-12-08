@@ -8,6 +8,8 @@ import dev.vfyjxf.cloudlib.api.util.Namespace;
 import mekanism.api.MekanismAPI;
 import mekanism.api.chemical.Chemical;
 import mekanism.api.chemical.ChemicalStack;
+import mekanism.common.registries.MekanismBlocks;
+import mekanism.common.util.ChemicalUtil;
 import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.component.DataComponentPatch;
 import net.minecraft.core.component.DataComponentType;
@@ -135,7 +137,7 @@ public final class ChemicalStackType extends BasicStackType<Chemical, ChemicalSt
 
     @Override
     public ItemStack toItemStack(ContentStack<Chemical, ChemicalStack> stack) {
-        return ItemStack.EMPTY;
+        return ChemicalUtil.getFilledVariant(MekanismBlocks.CREATIVE_CHEMICAL_TANK.getItemHolder(), stack.value().getChemicalHolder());
     }
 
     @Override
