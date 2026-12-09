@@ -159,7 +159,6 @@ public class CirrusJeiPlugin implements IModPlugin {
         JeiIntegration.markSystemsNotReady();
     }
 
-
     @Override
     public void registerCategories(IRecipeCategoryRegistration registration) {
         registration.addRecipeCategories(new PlanFlowRecipeCategory(registration.getJeiHelpers().getGuiHelper()));

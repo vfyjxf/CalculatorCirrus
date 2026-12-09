@@ -47,6 +47,7 @@ import dev.vfyjxf.cirrus.api.planning.plan.PlanStep;
 import dev.vfyjxf.cirrus.api.planning.plan.PreparationSummary;
 import dev.vfyjxf.cirrus.api.planning.plan.ProductionPlan;
 import dev.vfyjxf.cirrus.api.planning.plan.ProvisionMachineStep;
+import dev.vfyjxf.cirrus.api.planning.plan.ResourceEquivalence;
 import dev.vfyjxf.cirrus.api.planning.plan.SlotBinding;
 import dev.vfyjxf.cirrus.api.planning.plan.VerificationCertificate;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningDiagnostics;
@@ -58,6 +59,7 @@ import dev.vfyjxf.cirrus.api.planning.service.PlanningStatus;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.planning.engine.PlanningTraceRecorder;
 import dev.vfyjxf.cirrus.production.algebra.AnalyzedProductionModel;
+import dev.vfyjxf.cirrus.production.algebra.CompiledMappingCatalog.TagCoverage;
 import dev.vfyjxf.cirrus.production.belief.BeliefProvenance;
 import dev.vfyjxf.cirrus.production.belief.ProductionBeliefSnapshot;
 import dev.vfyjxf.cirrus.production.belief.ProductionBeliefSnapshot.EcosystemStance;
@@ -67,6 +69,12 @@ import dev.vfyjxf.cirrus.production.decision.StrategicDecision.DecisionCategory;
 import dev.vfyjxf.cirrus.production.decision.StrategicDecision.DecisionChoice;
 import dev.vfyjxf.cirrus.production.decision.StrategicDecision.HandoffTier;
 import dev.vfyjxf.cirrus.production.decision.StrategicDecisionEngine;
+import dev.vfyjxf.cirrus.production.refinement.PlanPolymorphismOverlay;
+import dev.vfyjxf.cirrus.production.refinement.PlanPolymorphismOverlay.LiftedStepFamily;
+import dev.vfyjxf.cirrus.production.refinement.PlanPolymorphismOverlay.MixPolicy;
+import dev.vfyjxf.cirrus.production.refinement.PlanPolymorphismOverlay.ResourceDomain;
+import dev.vfyjxf.cirrus.production.refinement.PlanRefinementPass.RefinementContext;
+import dev.vfyjxf.cirrus.production.refinement.PlanRefinementPipeline;
 import dev.vfyjxf.cirrus.production.solver.BeliefReachabilityIndex;
 import dev.vfyjxf.cirrus.production.solver.BlockerDecision;
 import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan;
@@ -120,6 +128,7 @@ public final class ProductionPlanningService implements PlanningService {
     private final UnifiedProductionSolver solver = new UnifiedProductionSolver();
     private final StrategicDecisionEngine decisionEngine = new StrategicDecisionEngine(solver);
     private final PlanMaterializer materializer = new PlanMaterializer();
+    private final PlanRefinementPipeline refinementPipeline = PlanRefinementPipeline.defaultPipeline();
     private final @Nullable ProductionRuntimeHost telemetrySink;
     private final @Nullable CompiledRecipeGraph compiledView;
     private volatile @Nullable CachedReachability cachedReachability;
@@ -198,7 +207,8 @@ public final class ProductionPlanningService implements PlanningService {
         BeliefReachabilityIndex index = getOrBuildReachability(belief, true);
         ProductionQuery query = buildQuery(request);
         SolvedFlowResult flow = solver.resumeFromCheckpoint(prevCheckpoint, index, query, backend);
-        MaterializedProductionPlan plan = materializer.materialize(model, belief, query, flow);
+        MaterializedProductionPlan rawPlan = materializer.materialize(model, belief, query, flow);
+        MaterializedProductionPlan plan = refinementPipeline.refine(new RefinementContext(model, index, query), rawPlan);
         if (telemetrySink != null) {
             telemetrySink.recordLatestPlan(plan);
         }
@@ -555,6 +565,7 @@ public final class ProductionPlanningService implements PlanningService {
         Map<StackKey, List<String>> acquireProducersByRes = new LinkedHashMap<>();
         Map<StackKey, String> primaryProducerByRes = new LinkedHashMap<>();
 
+        PlanPolymorphismOverlay overlay = plan.polymorphismOverlay();
         int acqIdx = 0;
         for (Map.Entry<StackKey, Long> e : plan.worldResourcesAcquired().entrySet()) {
             if (e.getValue() <= 0L) {
@@ -562,6 +573,7 @@ public final class ProductionPlanningService implements PlanningService {
             }
             toAcquire.merge(e.getKey(), e.getValue(), Long::sum);
             String stepId = "acq_" + (acqIdx++);
+            Optional<ResourceEquivalence> eq = toApiEquivalence(overlay.acquireDomainOf(e.getKey()));
             acquireSteps.add(
                 new AcquireStep(
                     stepId,
@@ -569,7 +581,10 @@ public final class ProductionPlanningService implements PlanningService {
                     e.getKey(),
                     e.getValue(),
                     AcquisitionKind.manualGather,
-                    new CostVector(0.5, 0.0, 0.0, 0.0, 1.0, 0.5)
+                    new CostVector(0.5, 0.0, 0.0, 0.0, 1.0, 0.5),
+                    "",
+                    0.0,
+                    eq
                 )
             );
             acquireProducersByRes.computeIfAbsent(e.getKey(), k -> new ArrayList<>(1)).add(stepId);
@@ -777,7 +792,12 @@ public final class ProductionPlanningService implements PlanningService {
                 }
             }
             UniverseRecipe ur = universe.recipeByKey(ts.recipeKey());
-            Map<Integer, SlotBinding> slotBindings = buildSlotBindings(ur, universe, ts.inputs().keySet());
+            Map<Integer, SlotBinding> slotBindings = buildSlotBindings(
+                ur,
+                universe,
+                ts.inputs().keySet(),
+                overlay.inputSlotDomainsOf(i)
+            );
             Map<Integer, StackKey> catalystBindings = buildCatalystBindings(
                 ur,
                 universe,
@@ -830,6 +850,8 @@ public final class ProductionPlanningService implements PlanningService {
                 0.0,
                 ts.internalQuotientConversion() ? 0.1 : 1.0
             );
+            LiftedStepFamily lifted = overlay.liftedStepOf(i);
+            Optional<ResourceEquivalence> outEq = lifted != null ? toApiEquivalence(lifted.outputDomain()) : Optional.empty();
             craftSteps.add(
                 new CraftStep(
                     stepId,
@@ -840,7 +862,8 @@ public final class ProductionPlanningService implements PlanningService {
                     false,
                     slotBindings,
                     catalystBindings,
-                    stepCost
+                    stepCost,
+                    outEq
                 )
             );
             recipeByStepId.put(stepId, ts.recipeKey());
@@ -1433,10 +1456,27 @@ public final class ProductionPlanningService implements PlanningService {
         return x;
     }
 
+    private static Optional<ResourceEquivalence> toApiEquivalence(@Nullable ResourceDomain domain) {
+        if (domain == null || !domain.isGeneralized()) {
+            return Optional.empty();
+        }
+        TagCoverage cov = domain.tagCoverage();
+        return Optional.of(
+            new ResourceEquivalence(
+                domain.acceptedMembers(),
+                cov != null ? Optional.of(cov.tag()) : Optional.empty(),
+                cov != null ? cov.matchedInTag() : 0,
+                cov != null ? cov.totalInTag() : 0,
+                domain.mixPolicy() == MixPolicy.uniformPerBatch
+            )
+        );
+    }
+
     private static Map<Integer, SlotBinding> buildSlotBindings(
         @Nullable UniverseRecipe ur,
         RecipeUniverse universe,
-        Set<StackKey> consumedInputs
+        Set<StackKey> consumedInputs,
+        Map<Integer, ResourceDomain> slotDomains
     ) {
         Map<Integer, SlotBinding> bindings = new LinkedHashMap<>();
         if (ur == null) {
@@ -1464,9 +1504,21 @@ public final class ProductionPlanningService implements PlanningService {
             if (chosen == null) {
                 chosen = universe.resourceOf(memberIds[0]);
             }
-            bindings.put(i, new SlotBinding(chosen, List.of(chosen)));
+            ResourceDomain dom = slotDomains.get(i);
+            List<StackKey> alts = (dom != null && dom.isGeneralized())
+                    ? dom.acceptedMembers()
+                    : List.of(chosen);
+            bindings.put(i, new SlotBinding(chosen, alts));
         }
         return bindings;
+    }
+
+    private static Map<Integer, SlotBinding> buildSlotBindings(
+        @Nullable UniverseRecipe ur,
+        RecipeUniverse universe,
+        Set<StackKey> consumedInputs
+    ) {
+        return buildSlotBindings(ur, universe, consumedInputs, Map.of());
     }
 
     private static Map<Integer, StackKey> buildCatalystBindings(

@@ -21,8 +21,34 @@ public record CraftStep(
     boolean executedByAutomation,
     Map<Integer, SlotBinding> slotBindings,
     Map<Integer, StackKey> catalystBindings,
-    CostVector stepCost
+    CostVector stepCost,
+    Optional<ResourceEquivalence> outputEquivalence
 ) implements PlanStep {
+
+    public CraftStep(
+        String stepId,
+        List<String> dependsOnStepIds,
+        CompiledRecipeKey recipeKey,
+        long batches,
+        Optional<MachineEntry> chosenMachine,
+        boolean executedByAutomation,
+        Map<Integer, SlotBinding> slotBindings,
+        Map<Integer, StackKey> catalystBindings,
+        CostVector stepCost
+    ) {
+        this(
+            stepId,
+            dependsOnStepIds,
+            recipeKey,
+            batches,
+            chosenMachine,
+            executedByAutomation,
+            slotBindings,
+            catalystBindings,
+            stepCost,
+            Optional.empty()
+        );
+    }
 
     public CraftStep {
         Objects.requireNonNull(stepId, "stepId");
@@ -32,6 +58,7 @@ public record CraftStep(
         Objects.requireNonNull(slotBindings, "slotBindings");
         Objects.requireNonNull(catalystBindings, "catalystBindings");
         Objects.requireNonNull(stepCost, "stepCost");
+        Objects.requireNonNull(outputEquivalence, "outputEquivalence");
         dependsOnStepIds = List.copyOf(dependsOnStepIds);
         slotBindings = sortedIntMap(slotBindings);
         catalystBindings = sortedIntMap(catalystBindings);

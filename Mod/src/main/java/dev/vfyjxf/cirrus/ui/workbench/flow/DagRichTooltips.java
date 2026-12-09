@@ -116,7 +116,7 @@ public final class DagRichTooltips {
                 for (StepNodeCardRenderer.InputAmount entry : visuals.inputAmounts()) {
                     inputs.add(
                         OreUiRichTooltip.ItemBadge.of(
-                            entry.resource(),
+                            entry.displayedResource(),
                             entry.amount() > 0L ? WorkbenchFormatters.formatResourceFlow(entry.resource(), entry.amount()) : null
                         )
                     );
@@ -131,7 +131,7 @@ public final class DagRichTooltips {
                 for (StepNodeCardRenderer.InputAmount entry : visuals.outputAmounts()) {
                     outputs.add(
                         OreUiRichTooltip.ItemBadge.of(
-                            entry.resource(),
+                            entry.displayedResource(),
                             entry.amount() > 0L ? WorkbenchFormatters.formatResourceFlow(entry.resource(), entry.amount()) : null
                         )
                     );
@@ -140,7 +140,7 @@ public final class DagRichTooltips {
                 long outAmt = visuals.outputAmount() > 0L ? visuals.outputAmount() : visuals.count();
                 outputs.add(
                     OreUiRichTooltip.ItemBadge.of(
-                        visuals.primaryOutput(),
+                        visuals.displayedPrimaryOutput(),
                         outAmt > 0L ? WorkbenchFormatters.formatResourceFlow(visuals.primaryOutput(), outAmt) : null
                     )
                 );
@@ -178,8 +178,60 @@ public final class DagRichTooltips {
                 )
             );
         }
+        if (visuals.outputEquivalence() != null && visuals.outputEquivalence().isGeneralized()) {
+            pills.add(
+                OreUiRichTooltip.Pill.colored(
+                    StepNodeCardRenderer.formatEquivalencePill(visuals.outputEquivalence()),
+                    tint.accent()
+                )
+            );
+        }
         if (!pills.isEmpty()) {
             builder.pills(pills);
+        }
+
+        if (visuals.outputEquivalence() != null && visuals.outputEquivalence().isGeneralized()) {
+            var eq = visuals.outputEquivalence();
+            if (eq.displayTag().isPresent()) {
+                String tagStr = "#" + eq.displayTag().get().location();
+                Component tagSummary = eq.isExactTagCover()
+                        ? Component.translatable("cirrus.ui.workbench.flow.node.equiv_tip_tag_exact", tagStr)
+                        : Component.translatable(
+                            "cirrus.ui.workbench.flow.node.equiv_tip_tag_partial",
+                            tagStr,
+                            eq.tagMatchedCount(),
+                            eq.tagTotalCount()
+                        );
+                builder.keyValue(
+                    Component.translatable("cirrus.ui.workbench.flow.node.equiv_tip_section"),
+                    tagSummary,
+                    OreUiRichTooltip.Tone.accent
+                );
+            }
+            Component mixSummary = Component.translatable(
+                eq.uniformPerBatch()
+                        ? "cirrus.ui.workbench.flow.node.equiv_tip_uniform"
+                        : "cirrus.ui.workbench.flow.node.equiv_tip_mixable",
+                eq.acceptedMembers().size()
+            );
+            builder.text(mixSummary, OreUiRichTooltip.Tone.secondary);
+            List<OreUiRichTooltip.ItemEntry> previewEntries = new ArrayList<>();
+            for (StackKey member : eq.acceptedMembers()) {
+                previewEntries.add(
+                    OreUiRichTooltip.ItemEntry.of(
+                        member,
+                        StepNodeCardRenderer.nameOf(member, resolver),
+                        Component.empty(),
+                        OreUiRichTooltip.Tone.primary
+                    )
+                );
+                if (previewEntries.size() >= 6) {
+                    break;
+                }
+            }
+            if (!previewEntries.isEmpty()) {
+                builder.itemList(null, previewEntries, 6);
+            }
         }
 
         if (visuals.machine() != null && !visuals.machine().isEmpty()) {
@@ -1263,6 +1315,9 @@ public final class DagRichTooltips {
     }
 
     public static @Nullable StackKey primaryIconOf(PlanStep step, StepNodeCardRenderer.StepVisuals visuals) {
+        if (visuals.displayedPrimaryOutput() != null) {
+            return visuals.displayedPrimaryOutput();
+        }
         if (visuals.primaryOutput() != null) {
             return visuals.primaryOutput();
         }
@@ -1298,9 +1353,21 @@ public final class DagRichTooltips {
                     : CoPilotPaint.machineName(provision.machine());
         }
         var icon = primaryIconOf(step, visuals);
-        Component base = icon == null
-                ? Component.literal(CoPilotPaint.humanizeId(step.stepId()))
-                : resolver != null ? StepNodeCardRenderer.nameOf(icon, resolver) : CoPilotPaint.resourceName(icon);
+        Component base;
+        if (step instanceof AcquireStep acquire
+                && acquire.equivalence().isPresent()
+                && acquire.equivalence().get().isGeneralized()) {
+            base = StepNodeCardRenderer.formatEquivalenceTitle(acquire.equivalence().get(), resolver);
+        } else
+            if (step instanceof CraftStep craft
+                    && craft.outputEquivalence().isPresent()
+                    && craft.outputEquivalence().get().isGeneralized()) {
+                        base = StepNodeCardRenderer.formatEquivalenceTitle(craft.outputEquivalence().get(), resolver);
+                    } else {
+                        base = icon == null
+                                ? Component.literal(CoPilotPaint.humanizeId(step.stepId()))
+                                : resolver != null ? StepNodeCardRenderer.nameOf(icon, resolver) : CoPilotPaint.resourceName(icon);
+                    }
         long amt = visuals.outputAmount() > 0L ? visuals.outputAmount() : visuals.count();
         if (amt > 1L || (amt > 0L && WorkbenchFormatters.isFluid(icon))) {
             return base.copy().append(Component.literal(" " + WorkbenchFormatters.formatResourceFlow(icon, amt)));
@@ -1321,7 +1388,21 @@ public final class DagRichTooltips {
             return stage + " \u00b7 " + mName.getString();
         }
         if (node.step() instanceof AcquireStep acquire) {
-            return stage + " \u00b7 " + CoPilotPaint.humanizeId(acquire.acquisitionKind().name());
+            String baseSub = stage + " \u00b7 " + CoPilotPaint.humanizeId(acquire.acquisitionKind().name());
+            if (acquire.equivalence().isPresent() && acquire.equivalence().get().isGeneralized()) {
+                return baseSub + " \u00b7 "
+                        + StepNodeCardRenderer.formatEquivalencePill(acquire.equivalence().get()).getString();
+            }
+            return baseSub;
+        }
+        if (node.step() instanceof CraftStep craft
+                && craft.outputEquivalence().isPresent()
+                && craft.outputEquivalence().get().isGeneralized()) {
+            return stage + " \u00b7 "
+                    + Component.translatable(
+                        "cirrus.ui.workbench.flow.node.equiv_pill_family",
+                        craft.outputEquivalence().get().acceptedMembers().size()
+                    ).getString();
         }
         if (node.step() instanceof SetupLineStep setup) {
             return stage + " \u00b7 " + CoPilotPaint.humanizeId(setup.systemId().toString());

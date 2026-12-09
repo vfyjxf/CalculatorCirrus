@@ -2,6 +2,7 @@ package dev.vfyjxf.cirrus.production.solver;
 
 import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
+import dev.vfyjxf.cirrus.production.refinement.PlanPolymorphismOverlay;
 import dev.vfyjxf.cirrus.production.solver.ProductionQuery.PlanningMode;
 import dev.vfyjxf.cirrus.production.solver.SolvedFlowResult.SolveTelemetry;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -126,6 +127,7 @@ public final class MaterializedProductionPlan {
     private final SolveTelemetry telemetry;
     private final String detail;
     private final List<MaterializedCycleLoop> cycleLoops;
+    private final PlanPolymorphismOverlay polymorphismOverlay;
 
     public MaterializedProductionPlan(
         SolvedFlowResult.Status status,
@@ -188,6 +190,50 @@ public final class MaterializedProductionPlan {
         String detail,
         List<MaterializedCycleLoop> cycleLoops
     ) {
+        this(
+            status,
+            mode,
+            transientSteps,
+            ownedStockUsed,
+            worldResourcesAcquired,
+            assumedResources,
+            transientSurplus,
+            newFacilitiesToBuild,
+            steadySteps,
+            steadyWorldInputRates,
+            steadyAssumedRates,
+            steadyByproductRates,
+            steadyMachines,
+            blockerDecisions,
+            conservationAudit,
+            telemetry,
+            detail,
+            cycleLoops,
+            PlanPolymorphismOverlay.empty
+        );
+    }
+
+    public MaterializedProductionPlan(
+        SolvedFlowResult.Status status,
+        PlanningMode mode,
+        List<TransientStep> transientSteps,
+        Map<StackKey, Long> ownedStockUsed,
+        Map<StackKey, Long> worldResourcesAcquired,
+        Map<StackKey, Long> assumedResources,
+        Map<StackKey, Long> transientSurplus,
+        List<StackKey> newFacilitiesToBuild,
+        List<SteadyStateStep> steadySteps,
+        Map<StackKey, Double> steadyWorldInputRates,
+        Map<StackKey, Double> steadyAssumedRates,
+        Map<StackKey, Double> steadyByproductRates,
+        List<SteadyMachineRequirement> steadyMachines,
+        List<BlockerDecision> blockerDecisions,
+        ConservationAudit conservationAudit,
+        SolveTelemetry telemetry,
+        String detail,
+        List<MaterializedCycleLoop> cycleLoops,
+        PlanPolymorphismOverlay polymorphismOverlay
+    ) {
         this.status = Objects.requireNonNull(status, "status");
         this.mode = Objects.requireNonNull(mode, "mode");
         this.transientSteps = List.copyOf(transientSteps);
@@ -206,6 +252,36 @@ public final class MaterializedProductionPlan {
         this.telemetry = Objects.requireNonNull(telemetry, "telemetry");
         this.detail = Objects.requireNonNull(detail, "detail");
         this.cycleLoops = List.copyOf(cycleLoops);
+        this.polymorphismOverlay = Objects.requireNonNull(polymorphismOverlay, "polymorphismOverlay");
+    }
+
+    public PlanPolymorphismOverlay polymorphismOverlay() {
+        return polymorphismOverlay;
+    }
+
+    public MaterializedProductionPlan withPolymorphismOverlay(PlanPolymorphismOverlay overlay) {
+        Objects.requireNonNull(overlay, "overlay");
+        return new MaterializedProductionPlan(
+            status,
+            mode,
+            transientSteps,
+            ownedStockUsed,
+            worldResourcesAcquired,
+            assumedResources,
+            transientSurplus,
+            newFacilitiesToBuild,
+            steadySteps,
+            steadyWorldInputRates,
+            steadyAssumedRates,
+            steadyByproductRates,
+            steadyMachines,
+            blockerDecisions,
+            conservationAudit,
+            telemetry,
+            detail,
+            cycleLoops,
+            overlay
+        );
     }
 
     public List<MaterializedCycleLoop> cycleLoops() {

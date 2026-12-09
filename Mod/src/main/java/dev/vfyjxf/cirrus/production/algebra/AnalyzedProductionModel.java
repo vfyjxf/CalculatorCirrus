@@ -27,6 +27,7 @@ public final class AnalyzedProductionModel {
     private final CreationValueAnalyzer.Result creationValues;
     private final ConservationAnomalyAnalyzer.Result conservationAnalysis;
     private final WormholeSystemDetector.Result wormholeAnalysis;
+    private final CompiledMappingCatalog mappingCatalog;
     private final RecipeRegime[] regimeByQuotientRecipe;
     private final Map<RecipeRegime, Integer> regimeCounts;
     private final long quotientMicros;
@@ -38,6 +39,7 @@ public final class AnalyzedProductionModel {
         CreationValueAnalyzer.Result creationValues,
         ConservationAnomalyAnalyzer.Result conservationAnalysis,
         WormholeSystemDetector.Result wormholeAnalysis,
+        CompiledMappingCatalog mappingCatalog,
         RecipeRegime[] regimeByQuotientRecipe,
         Map<RecipeRegime, Integer> regimeCounts,
         long quotientMicros,
@@ -48,6 +50,7 @@ public final class AnalyzedProductionModel {
         this.creationValues = creationValues;
         this.conservationAnalysis = conservationAnalysis;
         this.wormholeAnalysis = wormholeAnalysis;
+        this.mappingCatalog = mappingCatalog;
         this.regimeByQuotientRecipe = regimeByQuotientRecipe;
         this.regimeCounts = regimeCounts;
         this.quotientMicros = quotientMicros;
@@ -65,6 +68,7 @@ public final class AnalyzedProductionModel {
         CreationValueAnalyzer.Result values = new CreationValueAnalyzer().analyze(qg);
         ConservationAnomalyAnalyzer.Result conservation = new ConservationAnomalyAnalyzer().analyze(qg, values);
         WormholeSystemDetector.Result wormholes = new WormholeSystemDetector().detect(qg, values, conservation);
+        CompiledMappingCatalog mappingCatalog = new MappingRecipeCompiler().compile(universe, qg);
 
         int qRecCount = qg.recipeCount();
         RecipeRegime[] regimes = new RecipeRegime[qRecCount];
@@ -103,6 +107,7 @@ public final class AnalyzedProductionModel {
             values,
             conservation,
             wormholes,
+            mappingCatalog,
             regimes,
             Map.copyOf(counts),
             quotientMicros,
@@ -128,6 +133,10 @@ public final class AnalyzedProductionModel {
 
     public WormholeSystemDetector.Result wormholeAnalysis() {
         return wormholeAnalysis;
+    }
+
+    public CompiledMappingCatalog mappingCatalog() {
+        return mappingCatalog;
     }
 
     public RecipeRegime regimeOf(int quotientRecipeId) {

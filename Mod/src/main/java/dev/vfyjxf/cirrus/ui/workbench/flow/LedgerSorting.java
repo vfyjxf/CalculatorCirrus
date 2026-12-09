@@ -76,6 +76,16 @@ public final class LedgerSorting {
             return 0L;
         }
         InventorySnapshot snapshot = overlaid == null ? InventorySnapshot.empty : overlaid;
+        if (row.equivalence().isPresent() && row.equivalence().get().isGeneralized()) {
+            long total = 0L;
+            for (StackKey member : row.equivalence().get().acceptedMembers()) {
+                long usable = snapshot.usableAmount(member);
+                if (usable > 0L) {
+                    total = (Long.MAX_VALUE / 4L - total < usable) ? Long.MAX_VALUE / 4L : total + usable;
+                }
+            }
+            return total;
+        }
         return snapshot.usableAmount(row.resource());
     }
 

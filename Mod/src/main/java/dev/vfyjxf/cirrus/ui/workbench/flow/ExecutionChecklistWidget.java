@@ -1134,7 +1134,13 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
 
     private @Nullable StackKey iconResourceOf(PlanStep step) {
         return switch (step) {
-            case AcquireStep acquire -> acquire.resource();
+            case AcquireStep acquire -> {
+                if (acquire.equivalence().isPresent() && acquire.equivalence().get().isGeneralized()) {
+                    List<StackKey> members = acquire.equivalence().get().acceptedMembers();
+                    yield members.get((int) Math.floorMod(System.currentTimeMillis() / 1000L, members.size()));
+                }
+                yield acquire.resource();
+            }
             case LinePullStep pull -> pull.resource();
             case SetupLineStep setup -> setup.targetOutput();
             case ProvisionMachineStep provision -> provision.machine().contentKey().orElse(null);
@@ -1160,10 +1166,15 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
 
     private String humanTitleOf(PlanStep step) {
         return switch (step) {
-            case AcquireStep acquire -> CirrusLangs.Workbench.Checklist.stepAcquire.get(
-                CoPilotPaint.resourceName(acquire.resource()).getString() + " "
-                        + WorkbenchFormatters.formatResourceFlow(acquire.resource(), acquire.amount())
-            ).getString();
+            case AcquireStep acquire -> {
+                String label = acquire.equivalence()
+                        .filter(eq -> eq.isGeneralized())
+                        .map(eq -> eq.formatDisplayLabel())
+                        .orElseGet(() -> CoPilotPaint.resourceName(acquire.resource()).getString());
+                yield CirrusLangs.Workbench.Checklist.stepAcquire.get(
+                    label + " " + WorkbenchFormatters.formatResourceFlow(acquire.resource(), acquire.amount())
+                ).getString();
+            }
             case CraftStep craft -> {
                 StepNodeCardRenderer.StepVisuals visuals = StepNodeCardRenderer
                         .resolve(craft, resolvedGraph(), null, false);

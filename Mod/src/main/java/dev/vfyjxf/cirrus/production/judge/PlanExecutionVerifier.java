@@ -4,6 +4,10 @@ import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.production.algebra.AnalyzedProductionModel;
+import dev.vfyjxf.cirrus.production.algebra.CompiledMappingCatalog;
+import dev.vfyjxf.cirrus.production.algebra.CompiledMappingCatalog.CompiledMappingRecipe;
+import dev.vfyjxf.cirrus.production.algebra.CompiledMappingCatalog.MappingEntry;
+import dev.vfyjxf.cirrus.production.algebra.CompiledMappingCatalog.TagCoverage;
 import dev.vfyjxf.cirrus.production.algebra.QuotientGraph;
 import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.InternalConversion;
 import dev.vfyjxf.cirrus.production.algebra.QuotientGraph.QuotientBranch;
@@ -14,6 +18,9 @@ import dev.vfyjxf.cirrus.production.judge.PlanVerificationReport.CheckStage;
 import dev.vfyjxf.cirrus.production.judge.PlanVerificationReport.IssueSeverity;
 import dev.vfyjxf.cirrus.production.judge.PlanVerificationReport.ReplayMetrics;
 import dev.vfyjxf.cirrus.production.judge.PlanVerificationReport.VerificationIssue;
+import dev.vfyjxf.cirrus.production.refinement.PlanPolymorphismOverlay;
+import dev.vfyjxf.cirrus.production.refinement.PlanPolymorphismOverlay.LiftedStepFamily;
+import dev.vfyjxf.cirrus.production.refinement.PlanPolymorphismOverlay.ResourceDomain;
 import dev.vfyjxf.cirrus.production.solver.BeliefReachabilityIndex;
 import dev.vfyjxf.cirrus.production.solver.BlockerDecision;
 import dev.vfyjxf.cirrus.production.solver.BlockerDecision.BlockerKind;
@@ -103,6 +110,11 @@ public final class PlanExecutionVerifier {
 
         // Stage 1: Raw RecipeUniverse stoichiometry, pool, machine, and catalyst verification.
         verifyRecipeMatch(model, plan, issues, acc);
+
+        // Stage 1b: Post-solve polymorphism overlay soundness verification (when refined).
+        if (!plan.polymorphismOverlay().isEmpty()) {
+            verifyPolymorphismOverlay(model, belief, reachability, query, plan, issues);
+        }
 
         // Stage 2: Stateful forward step-by-step execution replay (inventory, facilities, cycles, world sources).
         verifyForwardReplay(model, belief, reachability, query, plan, issues, acc);
@@ -2177,6 +2189,257 @@ public final class PlanExecutionVerifier {
             return totalAmount;
         }
         return safeMul(totalAmount / totalBatches, subBatches);
+    }
+
+    // -------------------------------------------------------------------------
+    // Stage 1b: Post-solve polymorphism overlay soundness verification
+    // -------------------------------------------------------------------------
+
+    private static void verifyPolymorphismOverlay(
+        AnalyzedProductionModel model,
+        ProductionBeliefSnapshot belief,
+        @Nullable BeliefReachabilityIndex reachability,
+        ProductionQuery query,
+        MaterializedProductionPlan plan,
+        List<VerificationIssue> issues
+    ) {
+        PlanPolymorphismOverlay overlay = plan.polymorphismOverlay();
+        RecipeUniverse uni = model.universe();
+        CompiledMappingCatalog catalog = model.mappingCatalog();
+        List<TransientStep> steps = plan.transientSteps();
+
+        // 1. Verify every lifted step family against CompiledMappingCatalog & concrete recipes.
+        for (Map.Entry<Integer, LiftedStepFamily> le : overlay.liftedSteps().entrySet()) {
+            int si = le.getKey();
+            LiftedStepFamily lifted = le.getValue();
+            if (si < 0 || si >= steps.size()) {
+                issues.add(
+                    new VerificationIssue(
+                        CheckStage.recipeMatch,
+                        IssueSeverity.error,
+                        "POLYMORPHISM_INVALID_STEP_INDEX",
+                        si,
+                        lifted.witnessRecipe().shortString(),
+                        "LiftedStepFamily references out-of-range transient step index " + si
+                    )
+                );
+                continue;
+            }
+            TransientStep step = steps.get(si);
+            if (!step.recipeKey().equals(lifted.witnessRecipe())) {
+                issues.add(
+                    new VerificationIssue(
+                        CheckStage.recipeMatch,
+                        IssueSeverity.error,
+                        "POLYMORPHISM_WITNESS_MISMATCH",
+                        si,
+                        lifted.witnessRecipe().shortString(),
+                        "LiftedStepFamily witness recipe does not match step recipe " + step.recipeKey().shortString()
+                    )
+                );
+                continue;
+            }
+            if (lifted.mappingId() < 0 || lifted.mappingId() >= catalog.mappingCount()) {
+                issues.add(
+                    new VerificationIssue(
+                        CheckStage.recipeMatch,
+                        IssueSeverity.error,
+                        "POLYMORPHISM_UNKNOWN_MAPPING",
+                        si,
+                        lifted.witnessRecipe().shortString(),
+                        "LiftedStepFamily references unknown compiled mappingId " + lifted.mappingId()
+                    )
+                );
+                continue;
+            }
+            CompiledMappingRecipe mr = catalog.mappingOf(lifted.mappingId());
+            IntOpenHashSet inIds = toResourceIdSet(uni, lifted.inputDomain().acceptedMembers());
+            IntOpenHashSet outIds = toResourceIdSet(uni, lifted.outputDomain().acceptedMembers());
+
+            IntOpenHashSet coveredIn = new IntOpenHashSet(inIds.size() * 2);
+            IntOpenHashSet coveredOut = new IntOpenHashSet(outIds.size() * 2);
+            boolean witnessCovered = false;
+            for (MappingEntry e : mr.entries()) {
+                UniverseRecipe candUr = uni.recipeOf(e.recipeId());
+                if (belief.bannedRecipes().contains(candUr.key()) || !outIds.contains(e.outputResourceId())) {
+                    continue;
+                }
+                int[] poolMems = uni.poolOf(e.axisPoolId()).memberIdsUnsafe();
+                boolean hasIn = false;
+                for (int rid : poolMems) {
+                    if (inIds.contains(rid)) {
+                        coveredIn.add(rid);
+                        hasIn = true;
+                    }
+                }
+                if (hasIn) {
+                    coveredOut.add(e.outputResourceId());
+                    if (candUr.key().equals(step.recipeKey())) {
+                        witnessCovered = true;
+                    }
+                }
+            }
+            if (!witnessCovered || coveredIn.size() < inIds.size() || coveredOut.size() < outIds.size()) {
+                issues.add(
+                    new VerificationIssue(
+                        CheckStage.recipeMatch,
+                        IssueSeverity.error,
+                        "POLYMORPHISM_UNPROVEN_FAMILY_MEMBER",
+                        si,
+                        lifted.witnessRecipe().shortString(),
+                        "Lifted family has unproven members (witness=" + witnessCovered
+                                + ", coveredIn=" + coveredIn.size() + "/" + inIds.size()
+                                + ", coveredOut=" + coveredOut.size() + "/" + outIds.size() + ")"
+                    )
+                );
+            }
+        }
+
+        // 2. Verify every generalized terminal acquire domain.
+        for (Map.Entry<StackKey, ResourceDomain> ae : overlay.terminalAcquireDomains().entrySet()) {
+            StackKey witness = ae.getKey();
+            ResourceDomain domain = ae.getValue();
+            if (plan.worldResourcesAcquired().getOrDefault(witness, 0L) <= 0L) {
+                issues.add(
+                    new VerificationIssue(
+                        CheckStage.forwardReplay,
+                        IssueSeverity.error,
+                        "POLYMORPHISM_ORPHAN_TERMINAL",
+                        -1,
+                        witness.displayId(),
+                        "Terminal acquire domain references witness absent from worldResourcesAcquired"
+                    )
+                );
+                continue;
+            }
+            if (query.transientDemands().containsKey(witness)) {
+                issues.add(
+                    new VerificationIssue(
+                        CheckStage.forwardReplay,
+                        IssueSeverity.error,
+                        "POLYMORPHISM_GENERALIZED_TARGET",
+                        -1,
+                        witness.displayId(),
+                        "Explicitly requested target resource must not be generalized into an abstract terminal"
+                    )
+                );
+                continue;
+            }
+            if (!domain.isGeneralized() || !domain.acceptedMembers().contains(witness)) {
+                issues.add(
+                    new VerificationIssue(
+                        CheckStage.forwardReplay,
+                        IssueSeverity.error,
+                        "POLYMORPHISM_INVALID_DOMAIN",
+                        -1,
+                        witness.displayId(),
+                        "Terminal acquire domain must contain witness and >= 2 accepted members"
+                    )
+                );
+                continue;
+            }
+            // Check world legality of every accepted member.
+            for (StackKey member : domain.acceptedMembers()) {
+                if (!isLegitimateWorldSource(model, belief, reachability, member)) {
+                    issues.add(
+                        new VerificationIssue(
+                            CheckStage.forwardReplay,
+                            IssueSeverity.error,
+                            "POLYMORPHISM_ILLEGAL_WORLD_MEMBER",
+                            -1,
+                            member.displayId(),
+                            "Terminal domain for " + witness.displayId() + " includes non-eligible world member "
+                                    + member.displayId()
+                        )
+                    );
+                    break;
+                }
+            }
+            // Check every consuming transient step legally accepts every member of this terminal domain.
+            int witnessRid = uni.resourceIdOf(witness);
+            IntOpenHashSet domIds = toResourceIdSet(uni, domain.acceptedMembers());
+            for (int si = 0; si < steps.size(); si++) {
+                TransientStep step = steps.get(si);
+                if (!step.inputs().containsKey(witness)) {
+                    continue;
+                }
+                LiftedStepFamily lifted = overlay.liftedStepOf(si);
+                UniverseRecipe ur = uni.recipeByKey(step.recipeKey());
+                if (ur == null) {
+                    continue;
+                }
+                for (int slotIdx = 0; slotIdx < ur.consumedInputs().size(); slotIdx++) {
+                    ConsumedInputSlot slot = ur.consumedInputs().get(slotIdx);
+                    CandidatePool pool = uni.poolOf(slot.poolId());
+                    if (!intArrayContains(pool.memberIdsUnsafe(), witnessRid)) {
+                        continue;
+                    }
+                    if (lifted != null && slotIdx == lifted.axisInputSlotIndex()) {
+                        IntOpenHashSet liftIn = toResourceIdSet(uni, lifted.inputDomain().acceptedMembers());
+                        if (!liftIn.containsAll(domIds)) {
+                            issues.add(
+                                new VerificationIssue(
+                                    CheckStage.recipeMatch,
+                                    IssueSeverity.error,
+                                    "POLYMORPHISM_CONSUMER_MISMATCH",
+                                    si,
+                                    witness.displayId(),
+                                    "Terminal domain contains member outside lifted consumer input domain"
+                                )
+                            );
+                        }
+                    } else {
+                        IntOpenHashSet poolSet = new IntOpenHashSet(pool.memberIdsUnsafe());
+                        if (!poolSet.containsAll(domIds)) {
+                            issues.add(
+                                new VerificationIssue(
+                                    CheckStage.recipeMatch,
+                                    IssueSeverity.error,
+                                    "POLYMORPHISM_CONSUMER_MISMATCH",
+                                    si,
+                                    witness.displayId(),
+                                    "Terminal domain contains member outside Rule-1 slot candidate pool"
+                                )
+                            );
+                        }
+                    }
+                }
+            }
+            TagCoverage cov = domain.tagCoverage();
+            if (cov != null && cov.exactCover() && cov.matchedInTag() != cov.totalInTag()) {
+                issues.add(
+                    new VerificationIssue(
+                        CheckStage.recipeMatch,
+                        IssueSeverity.error,
+                        "POLYMORPHISM_INCONSISTENT_TAG_COVER",
+                        -1,
+                        witness.displayId(),
+                        "TagCoverage marked exactCover=true with matched=" + cov.matchedInTag()
+                                + " != total=" + cov.totalInTag()
+                    )
+                );
+            }
+        }
+    }
+
+    private static IntOpenHashSet toResourceIdSet(RecipeUniverse uni, List<StackKey> keys) {
+        IntOpenHashSet out = new IntOpenHashSet(keys.size() * 2);
+        for (StackKey k : keys) {
+            int rid = uni.resourceIdOf(k);
+            if (rid >= 0) {
+                out.add(rid);
+            }
+        }
+        return out;
+    }
+
+    private static boolean intArrayContains(int[] arr, int target) {
+        for (int v : arr) {
+            if (v == target) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static long safeAdd(long a, long b) {

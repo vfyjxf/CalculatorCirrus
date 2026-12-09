@@ -30,6 +30,7 @@ import dev.vfyjxf.cirrus.api.planning.plan.CycleLoopStep;
 import dev.vfyjxf.cirrus.api.planning.plan.LinePullStep;
 import dev.vfyjxf.cirrus.api.planning.plan.PlanStep;
 import dev.vfyjxf.cirrus.api.planning.plan.ProvisionMachineStep;
+import dev.vfyjxf.cirrus.api.planning.plan.ResourceEquivalence;
 import dev.vfyjxf.cirrus.api.planning.plan.SetupLineStep;
 import dev.vfyjxf.cirrus.api.planning.plan.SlotBinding;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
@@ -215,14 +216,30 @@ public final class StepNodeCardRenderer {
         StackKey resource,
         long amount,
         @Nullable RecipeContent sourceContent,
-        boolean catalyst
+        boolean catalyst,
+        List<StackKey> alternatives
     ) {
+        public InputAmount {
+            alternatives = alternatives == null ? List.of() : List.copyOf(alternatives);
+        }
+
         public InputAmount(StackKey resource, long amount) {
-            this(resource, amount, null, false);
+            this(resource, amount, null, false, List.of());
         }
 
         public InputAmount(StackKey resource, long amount, @Nullable RecipeContent sourceContent) {
-            this(resource, amount, sourceContent, false);
+            this(resource, amount, sourceContent, false, List.of());
+        }
+
+        public InputAmount(StackKey resource, long amount, @Nullable RecipeContent sourceContent, boolean catalyst) {
+            this(resource, amount, sourceContent, catalyst, List.of());
+        }
+
+        public StackKey displayedResource() {
+            if (alternatives.size() >= 2) {
+                return alternatives.get((int) Math.floorMod(System.currentTimeMillis() / 1000L, alternatives.size()));
+            }
+            return resource;
         }
     }
 
@@ -308,8 +325,72 @@ public final class StepNodeCardRenderer {
         Map<StackKey, Long> netDelta,
         List<InputAmount> outputAmounts,
         List<ProjectionContextEntry> projectionContexts,
-        @Nullable Analysis cycleAnalysis
+        @Nullable Analysis cycleAnalysis,
+        @Nullable ResourceEquivalence outputEquivalence
     ) {
+
+        public StepVisuals(
+            @Nullable StackKey primaryOutput,
+            List<StackKey> outputs,
+            List<StackKey> inputs,
+            List<InputAmount> inputAmounts,
+            List<StackKey> catalysts,
+            List<ValueTelemetry> recipeValues,
+            @Nullable RecipeAdvisory advisory,
+            @Nullable MachineEntry machine,
+            List<MachineEntry> compatibleMachines,
+            boolean machineSpecialized,
+            boolean auto,
+            boolean hardPinned,
+            long batchCount,
+            long count,
+            long outputAmount,
+            @Nullable AcquisitionKind acquisitionKind,
+            @Nullable Namespace systemId,
+            @Nullable String lineId,
+            long iterations,
+            Map<StackKey, Long> workingSeed,
+            Map<StackKey, Long> netDelta,
+            List<InputAmount> outputAmounts,
+            List<ProjectionContextEntry> projectionContexts,
+            @Nullable Analysis cycleAnalysis
+        ) {
+            this(
+                primaryOutput,
+                outputs,
+                inputs,
+                inputAmounts,
+                catalysts,
+                recipeValues,
+                advisory,
+                machine,
+                compatibleMachines,
+                machineSpecialized,
+                auto,
+                hardPinned,
+                batchCount,
+                count,
+                outputAmount,
+                acquisitionKind,
+                systemId,
+                lineId,
+                iterations,
+                workingSeed,
+                netDelta,
+                outputAmounts,
+                projectionContexts,
+                cycleAnalysis,
+                null
+            );
+        }
+
+        public @Nullable StackKey displayedPrimaryOutput() {
+            if (outputEquivalence != null && outputEquivalence.isGeneralized()) {
+                List<StackKey> members = outputEquivalence.acceptedMembers();
+                return members.get((int) Math.floorMod(System.currentTimeMillis() / 1000L, members.size()));
+            }
+            return primaryOutput;
+        }
 
         public StepVisuals {
             outputs = outputs == null ? List.of() : List.copyOf(outputs);
@@ -396,7 +477,8 @@ public final class StepNodeCardRenderer {
                 netDelta,
                 outputAmounts,
                 projectionContexts,
-                cycleAnalysis
+                cycleAnalysis,
+                outputEquivalence
             );
         }
 
@@ -791,7 +873,14 @@ public final class StepNodeCardRenderer {
                         inputAmounts
                     );
                     collectRecipeValues(recipe.recipeValues(), batches, recipeValues);
-                    collectOutputs(recipe.outputs(), originalProjection, batches, outputs, outputAmounts);
+                    collectOutputs(
+                        recipe.outputs(),
+                        originalProjection,
+                        batches,
+                        craft.outputEquivalence().orElse(null),
+                        outputs,
+                        outputAmounts
+                    );
                     if (!recipe.outputs().isEmpty()) {
                         outputAmount = safeMul(recipe.outputs().get(0).amountPerBatch(), Math.max(1L, batches));
                     }
@@ -826,7 +915,7 @@ public final class StepNodeCardRenderer {
                         inputAmounts
                     );
                     collectRecipeValues(recipe.recipeValues(), batches, recipeValues);
-                    collectOutputs(recipe.outputs(), originalProjection, batches, outputs, outputAmounts);
+                    collectOutputs(recipe.outputs(), originalProjection, batches, null, outputs, outputAmounts);
                     if (!recipe.outputs().isEmpty()) {
                         outputAmount = safeMul(recipe.outputs().get(0).amountPerBatch(), Math.max(1L, batches));
                     }
@@ -867,6 +956,11 @@ public final class StepNodeCardRenderer {
         }
         StackKey primary = outputs.isEmpty() ? inferredOutput : outputs.get(0);
         normalizeAndSortRecipeValues(recipeValues, step, batches);
+        ResourceEquivalence outputEq = switch (step) {
+            case AcquireStep acquire -> acquire.equivalence().orElse(null);
+            case CraftStep craft -> craft.outputEquivalence().orElse(null);
+            default -> null;
+        };
         return new StepVisuals(
             primary,
             outputs,
@@ -891,7 +985,8 @@ public final class StepNodeCardRenderer {
             step instanceof CycleLoopStep loop ? loop.netDeltaPerIteration() : Map.of(),
             outputAmounts,
             projectionContexts,
-            cycleAnalysis
+            cycleAnalysis,
+            outputEq
         );
     }
 
@@ -960,6 +1055,7 @@ public final class StepNodeCardRenderer {
         List<OutputSlot> slots,
         @Nullable RecipeProjection originalProjection,
         long batches,
+        @Nullable ResourceEquivalence primaryOutputEquivalence,
         List<StackKey> outputs,
         List<InputAmount> outputAmounts
     ) {
@@ -971,20 +1067,30 @@ public final class StepNodeCardRenderer {
                 continue;
             }
             long total = safeMul(slot.amountPerBatch(), safeBatches);
-            RecipeContent sourceContent = matchOriginalOutput(originalProjection, i, res, total);
+            List<StackKey> outAlts = (i == 0 && primaryOutputEquivalence != null && primaryOutputEquivalence.isGeneralized())
+                    ? primaryOutputEquivalence.acceptedMembers()
+                    : List.of();
+            RecipeContent sourceContent = !outAlts.isEmpty()
+                    ? synthesizeStackListContent(outAlts, total)
+                    : matchOriginalOutput(originalProjection, i, res, total);
+            if (sourceContent == null) {
+                sourceContent = matchOriginalOutput(originalProjection, i, res, total);
+            }
             int existing = outputs.indexOf(res);
             if (existing < 0) {
                 outputs.add(res);
-                outputAmounts.add(new InputAmount(res, total, sourceContent, false));
+                outputAmounts.add(new InputAmount(res, total, sourceContent, false, outAlts));
             } else {
                 InputAmount prev = outputAmounts.get(existing);
+                List<StackKey> mergedAlts = !prev.alternatives().isEmpty() ? prev.alternatives() : outAlts;
                 outputAmounts.set(
                     existing,
                     new InputAmount(
                         res,
                         safeAdd(prev.amount(), total),
                         prev.sourceContent() != null ? prev.sourceContent() : sourceContent,
-                        false
+                        false,
+                        mergedAlts
                     )
                 );
             }
@@ -1006,16 +1112,42 @@ public final class StepNodeCardRenderer {
                 continue;
             }
             long total = safeMul(slot.amountPerBatch(), safeBatches);
-            RecipeContent sourceContent = resolveSlotSourceContent(originalProjection, slot, chosen, total);
+            SlotBinding binding = bindings.get(slot.slotIndex());
+            List<StackKey> bindingAlts = (binding != null && binding.equivalentAlternatives().size() >= 2)
+                    ? binding.equivalentAlternatives()
+                    : List.of();
+            RecipeContent sourceContent = !bindingAlts.isEmpty()
+                    ? synthesizeStackListContent(bindingAlts, total)
+                    : resolveSlotSourceContent(originalProjection, slot, chosen, total);
+            if (sourceContent == null) {
+                sourceContent = resolveSlotSourceContent(originalProjection, slot, chosen, total);
+            }
             int existing = inputs.indexOf(chosen);
             if (existing < 0) {
                 inputs.add(chosen);
-                inputAmounts.add(new InputAmount(chosen, total, sourceContent, false));
+                inputAmounts.add(new InputAmount(chosen, total, sourceContent, false, bindingAlts));
             } else {
                 InputAmount prev = inputAmounts.get(existing);
-                outputOrMergeInput(inputAmounts, existing, chosen, prev, total, sourceContent);
+                outputOrMergeInput(inputAmounts, existing, chosen, prev, total, sourceContent, bindingAlts);
             }
         }
+    }
+
+    private static @Nullable RecipeContent synthesizeStackListContent(List<StackKey> members, long totalAmount) {
+        if (members.size() < 2) {
+            return null;
+        }
+        int limit = Math.min(32, members.size());
+        List<ContentStack<?, ?>> stacks = new ArrayList<>(limit);
+        for (int i = 0; i < limit; i++) {
+            ContentStack<?, ?> stack = CoPilotPaint.stackOf(members.get(i), 1L);
+            if (stack != null && stack.notEmpty()) {
+                stacks.add(stack);
+            }
+        }
+        return stacks.size() >= 2
+                ? InputContent.fromStackList(stacks, Math.max(1L, totalAmount), RecipeContent.MAX_CHANCE)
+                : null;
     }
 
     private static void outputOrMergeInput(
@@ -1024,14 +1156,16 @@ public final class StepNodeCardRenderer {
         StackKey chosen,
         InputAmount prev,
         long delta,
-        @Nullable RecipeContent sourceContent
+        @Nullable RecipeContent sourceContent,
+        List<StackKey> bindingAlts
     ) {
         long mergedAmount = safeAdd(prev.amount(), delta);
         RecipeContent mergedContent = prev.sourceContent() != null ? prev.sourceContent() : sourceContent;
         if (mergedContent != null && mergedContent.notEmpty() && mergedAmount > 0L) {
             mergedContent = mergedContent.copyWithAmount(mergedAmount);
         }
-        inputAmounts.set(existing, new InputAmount(chosen, mergedAmount, mergedContent, prev.catalyst()));
+        List<StackKey> mergedAlts = !prev.alternatives().isEmpty() ? prev.alternatives() : bindingAlts;
+        inputAmounts.set(existing, new InputAmount(chosen, mergedAmount, mergedContent, prev.catalyst(), mergedAlts));
     }
 
     private static void collectCatalysts(
@@ -1667,7 +1801,9 @@ public final class StepNodeCardRenderer {
         int slotX = rightX + pad;
         int slotY = innerY + Math.max(pad / 2, (innerH - slotDim) / 2);
 
-        StackKey iconRes = DagRichTooltips.primaryIconOf(node.step(), visuals);
+        StackKey iconRes = visuals.displayedPrimaryOutput() != null
+                ? visuals.displayedPrimaryOutput()
+                : DagRichTooltips.primaryIconOf(node.step(), visuals);
         long amount = visuals.outputAmount() > 0L ? visuals.outputAmount() : visuals.count();
         if (amount <= 0L) {
             amount = Math.max(1L, visuals.batchCount());
@@ -1699,11 +1835,13 @@ public final class StepNodeCardRenderer {
         if (outs.size() > 1) {
             qtyText = qtyText + " +" + (outs.size() - 1);
         }
-        Component title = iconRes != null
-                ? nameOf(iconRes, resolver)
-                : node.step() instanceof ProvisionMachineStep prov
-                        ? machineNameOf(prov.machine(), resolver)
-                        : Component.literal(CoPilotPaint.humanizeId(node.stepId()));
+        Component title = (visuals.outputEquivalence() != null && visuals.outputEquivalence().isGeneralized())
+                ? formatEquivalenceTitle(visuals.outputEquivalence(), resolver)
+                : iconRes != null
+                        ? nameOf(iconRes, resolver)
+                        : node.step() instanceof ProvisionMachineStep prov
+                                ? machineNameOf(prov.machine(), resolver)
+                                : Component.literal(CoPilotPaint.humanizeId(node.stepId()));
 
         int lineGap = 11;
         int blockY = innerY + Math.max(3, (innerH - (lineGap + 9)) / 2);
@@ -2170,8 +2308,13 @@ public final class StepNodeCardRenderer {
     ) {
         int slotX = x + textInset;
         int slotY = bodyTop + Math.max(2, (bodyHeight - slotSmall) / 2);
+        ResourceEquivalence eq = visuals.outputEquivalence();
+        boolean generalized = eq != null && eq.isGeneralized();
         drawSlot(canvas, palette, slotX, slotY, slotSmall, fade);
-        drawResource(canvas, visuals.primaryOutput(), resolver, palette, slotX + 1, slotY + 1, slotSmall - 2);
+        if (generalized) {
+            canvas.strokeRect(slotX, slotY, slotSmall, slotSmall, withAlpha(tint.accent(), fade * 0.75f), 1);
+        }
+        drawResource(canvas, visuals.displayedPrimaryOutput(), resolver, palette, slotX + 1, slotY + 1, slotSmall - 2);
         int textX = slotX + slotSmall + 6;
         int textW = Math.max(8, x + width - textInset - textX);
         int row1Y = bodyTop + Math.max(2, (bodyHeight - 20) / 2);
@@ -2189,8 +2332,22 @@ public final class StepNodeCardRenderer {
         long amount = Math.max(1L, visuals.count());
         String qty = WorkbenchFormatters.formatResourceFlow(visuals.primaryOutput(), amount);
         emitText(canvas, qty, textX, row2Y, withAlpha(tint.accent(), fade));
-        if (textX + canvas.font().width(qty) + 6 + timeW <= x + width - textInset) {
-            emitText(canvas, time, x + width - textInset - timeW, row2Y, withAlpha(palette.textMuted(), fade));
+        int afterQty = textX + canvas.font().width(qty) + 4;
+        int row2Right = x + width - textInset;
+        if (generalized && eq != null) {
+            Component pill = formatEquivalencePill(eq);
+            int pillW = canvas.font().width(pill) + 6;
+            int pillH = 10;
+            if (afterQty + pillW <= row2Right) {
+                int pillY = row2Y - 1;
+                canvas.fill(afterQty, pillY, pillW, pillH, withAlpha(tint.accent(), fade * 0.20f));
+                canvas.strokeRect(afterQty, pillY, pillW, pillH, withAlpha(tint.accent(), fade * 0.65f), 1);
+                emitText(canvas, pill, afterQty + 3, row2Y, withAlpha(tint.accent(), fade));
+                afterQty += pillW + 4;
+            }
+        }
+        if (afterQty + 2 + timeW <= row2Right) {
+            emitText(canvas, time, row2Right - timeW, row2Y, withAlpha(palette.textMuted(), fade));
         }
     }
 
@@ -3073,6 +3230,21 @@ public final class StepNodeCardRenderer {
                 cursorRight = pillX - 3;
             }
         }
+        ResourceEquivalence craftEq = visuals.outputEquivalence();
+        if (craftEq != null && craftEq.isGeneralized()) {
+            Component famLabel = Component.translatable(
+                "cirrus.ui.workbench.flow.node.equiv_pill_family",
+                craftEq.acceptedMembers().size()
+            );
+            int pillW = canvas.font().width(famLabel) + 4;
+            if (cursorRight - pillW - 4 > cursorLeft) {
+                int pillX = cursorRight - pillW;
+                canvas.fill(pillX, hy + 2, pillW, Math.max(8, hh - 4), withAlpha(tint.accent(), fade * 0.22f));
+                canvas.strokeRect(pillX, hy + 2, pillW, Math.max(8, hh - 4), withAlpha(tint.accent(), fade * 0.68f), 1);
+                emitText(canvas, famLabel, pillX + 2, hdrTextY, withAlpha(tint.accent(), fade));
+                cursorRight = pillX - 3;
+            }
+        }
         Component headerTitle = hasMachine && machine != null
                 ? machineNameOf(machine, resolver)
                 : Component.translatable(keyHandCraft);
@@ -3753,7 +3925,14 @@ public final class StepNodeCardRenderer {
                 withAlpha(palette.focusRing(), fade)
             );
         } else if (inputs.size() == 1 && cursor + 18 < x + width) {
-            String singleName = nameOf(inputs.get(0).resource(), resolver).getString();
+            InputAmount only = inputs.get(0);
+            String singleName = only.alternatives().size() >= 2
+                    ? Component.translatable(
+                        "cirrus.ui.workbench.flow.node.equiv_any_named",
+                        nameOf(only.resource(), resolver).getString(),
+                        only.alternatives().size()
+                    ).getString()
+                    : nameOf(only.resource(), resolver).getString();
             String fitted = ellipsize(canvas.font(), singleName, x + width - cursor - 5);
             emitText(canvas, fitted, cursor + 5, textY, withAlpha(palette.textSecondary(), fade));
         }
@@ -3787,7 +3966,7 @@ public final class StepNodeCardRenderer {
 
         drawSlot(canvas, palette, rightX, slotY, slotSmall, fade);
         canvas.strokeRect(rightX, slotY, slotSmall, slotSmall, withAlpha(tint.accent(), fade * 0.78f), 1);
-        drawResource(canvas, visuals.primaryOutput(), resolver, palette, rightX + 1, slotY + 1, slotSmall - 2);
+        drawResource(canvas, visuals.displayedPrimaryOutput(), resolver, palette, rightX + 1, slotY + 1, slotSmall - 2);
         emitSlotAmount(canvas, rightX, slotY, slotSmall, visuals.primaryOutput(), outAmt, palette);
 
         String glyph = "⇄";
@@ -4595,7 +4774,7 @@ public final class StepNodeCardRenderer {
         int slotX = x + textInset;
         int slotY = bodyTop + Math.max(2, (bodyH - slotLarge) / 2);
         drawSlot(canvas, palette, slotX, slotY, slotLarge, fade);
-        drawResource(canvas, visuals.primaryOutput(), resolver, palette, slotX + 1, slotY + 1, slotLarge - 2);
+        drawResource(canvas, visuals.displayedPrimaryOutput(), resolver, palette, slotX + 1, slotY + 1, slotLarge - 2);
         int textX = slotX + slotLarge + 6;
         int textW = Math.max(8, x + width - textInset - textX);
         Component title = titleOf(node, visuals, resolver);
@@ -4641,7 +4820,7 @@ public final class StepNodeCardRenderer {
         int slotX = x + textInset;
         int slotY = bodyTop + Math.max(2, (bodyHeight - slotSmall) / 2);
         drawSlot(canvas, palette, slotX, slotY, slotSmall, fade);
-        drawResource(canvas, visuals.primaryOutput(), resolver, palette, slotX + 1, slotY + 1, slotSmall - 2);
+        drawResource(canvas, visuals.displayedPrimaryOutput(), resolver, palette, slotX + 1, slotY + 1, slotSmall - 2);
         int textX = slotX + slotSmall + 6;
         int textW = Math.max(8, x + width - textInset - textX);
         Component title = titleOf(node, visuals, resolver);
@@ -4771,9 +4950,10 @@ public final class StepNodeCardRenderer {
         int slotY,
         int slotDim
     ) {
+        StackKey displayKey = item.displayedResource();
         ContentPresentation presentation = drawPresentedResource(
             canvas,
-            item.resource(),
+            displayKey,
             item.sourceContent(),
             item.amount(),
             side,
@@ -4957,7 +5137,42 @@ public final class StepNodeCardRenderer {
         return CoPilotPaint.stackOf(resource, 1L);
     }
 
+    public static Component formatEquivalenceTitle(
+        ResourceEquivalence equivalence,
+        @Nullable PlanVisualResolver resolver
+    ) {
+        if (equivalence.displayTag().isPresent()) {
+            String tagStr = "#" + equivalence.displayTag().get().location();
+            if (equivalence.isExactTagCover()) {
+                return Component.translatable("cirrus.ui.workbench.flow.node.equiv_any_tag", tagStr);
+            }
+            return Component.translatable(
+                "cirrus.ui.workbench.flow.node.equiv_any_tag_partial",
+                tagStr,
+                equivalence.tagMatchedCount(),
+                equivalence.tagTotalCount()
+            );
+        }
+        StackKey witness = equivalence.acceptedMembers().getFirst();
+        String baseName = nameOf(witness, resolver).getString();
+        return Component.translatable(
+            "cirrus.ui.workbench.flow.node.equiv_any_named",
+            baseName,
+            equivalence.acceptedMembers().size()
+        );
+    }
+
+    public static Component formatEquivalencePill(ResourceEquivalence equivalence) {
+        String key = equivalence.uniformPerBatch()
+                ? "cirrus.ui.workbench.flow.node.equiv_pill_uniform"
+                : "cirrus.ui.workbench.flow.node.equiv_pill_mixable";
+        return Component.translatable(key, equivalence.acceptedMembers().size());
+    }
+
     public static Component titleOf(DagNodeBox node, StepVisuals visuals, @Nullable PlanVisualResolver resolver) {
+        if (visuals != null && visuals.outputEquivalence() != null && visuals.outputEquivalence().isGeneralized()) {
+            return formatEquivalenceTitle(visuals.outputEquivalence(), resolver);
+        }
         StackKey resource = visuals == null ? null : visuals.primaryOutput();
         if (resource != null) {
             return nameOf(resource, resolver);

@@ -1214,14 +1214,15 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
                 OreUiPaint.raisedCard(canvas, rx, ry, rw, cardH, palette, rowHover, false);
                 int slotX = rx + 6;
                 int slotY = ry + Math.max(3, (cardH - 2 - slotSize) / 2);
-                renderSlot(canvas, palette, row.resource(), slotX, slotY);
+                StackKey displayedKey = displayedAcquireResource(row);
+                renderSlot(canvas, palette, displayedKey, slotX, slotY);
                 hotspots.add(
                     new Hotspot(
                         slotX,
                         slotY,
                         slotSize,
                         slotSize,
-                        () -> JeiPlanBookmarkBridge.showRecipesFor(row.resource())
+                        () -> JeiPlanBookmarkBridge.showRecipesFor(displayedKey)
                     )
                 );
 
@@ -1278,7 +1279,7 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
                 int textX = rx + slotSize + 12;
                 int titleRight = Math.max(textX + 24, haveAllX - 6);
                 if (font != null) {
-                    String displayName = CoPilotPaint.resourceName(row.resource()).getString();
+                    String displayName = displayedAcquireName(row);
                     canvas.text(
                         ChromeText.fitText(displayName, Math.max(8, titleRight - textX), font::width, "..."),
                         textX,
@@ -1383,14 +1384,15 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
                 OreUiPaint.raisedCard(canvas, x, y, w, cardH, palette, hovered, false);
                 int slotX = x + 6;
                 int slotY = y + Math.max(3, (cardH - 2 - slotSize) / 2);
-                renderSlot(canvas, palette, row.resource(), slotX, slotY);
+                StackKey displayedKey = displayedAcquireResource(row);
+                renderSlot(canvas, palette, displayedKey, slotX, slotY);
                 hotspots.add(
                     new Hotspot(
                         slotX,
                         slotY,
                         slotSize,
                         slotSize,
-                        () -> JeiPlanBookmarkBridge.showRecipesFor(row.resource())
+                        () -> JeiPlanBookmarkBridge.showRecipesFor(displayedKey)
                     )
                 );
 
@@ -1416,7 +1418,7 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
                 int titleW = Math.max(8, w - (slotSize + 20) - pctPillW);
                 int textW = Math.max(8, w - (slotSize + 16));
                 if (font != null) {
-                    String displayName = CoPilotPaint.resourceName(row.resource()).getString();
+                    String displayName = displayedAcquireName(row);
                     canvas.text(
                         ChromeText.fitText(displayName, titleW, font::width, "..."),
                         textX,
@@ -1466,9 +1468,26 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
         });
     }
 
+    private static StackKey displayedAcquireResource(AcquireRow row) {
+        if (row.equivalence().isPresent() && row.equivalence().get().isGeneralized()) {
+            List<StackKey> members = row.equivalence().get().acceptedMembers();
+            int idx = (int) Math.floorMod(System.currentTimeMillis() / 1000L, members.size());
+            return members.get(idx);
+        }
+        return row.resource();
+    }
+
+    private static String displayedAcquireName(AcquireRow row) {
+        if (row.equivalence().isPresent() && row.equivalence().get().isGeneralized()) {
+            return StepNodeCardRenderer.formatEquivalenceTitle(row.equivalence().get(), null).getString();
+        }
+        return CoPilotPaint.resourceName(row.resource()).getString();
+    }
+
     private OreUiRichTooltip acquireRowTooltip(AcquireRow row, long have, long missing, double ratio) {
-        Component name = CoPilotPaint.resourceName(row.resource());
-        OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(name).icon(row.resource())
+        StackKey iconKey = displayedAcquireResource(row);
+        Component name = Component.literal(displayedAcquireName(row));
+        OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(name).icon(iconKey)
                 .badge(
                     missing > 0L ? "MISSING " + WorkbenchFormatters.formatResourceAmount(row.resource(), missing) : "READY",
                     missing > 0L ? OreUiRichTooltip.Tone.costH : OreUiRichTooltip.Tone.positive
@@ -1481,6 +1500,16 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
                             + "%)",
                     missing > 0L ? OreUiRichTooltip.Tone.costH : OreUiRichTooltip.Tone.positive
                 );
+        if (row.equivalence().isPresent() && row.equivalence().get().isGeneralized()) {
+            var eq = row.equivalence().get();
+            String eqDetail = eq.acceptedMembers().size() + " equivalent"
+                    + (eq.uniformPerBatch() ? " (uniform per batch)" : " (mixable)");
+            builder.keyValue(
+                Component.literal("Equivalence"),
+                Component.literal(eqDetail),
+                OreUiRichTooltip.Tone.accent
+            );
+        }
         if (WorkbenchFormatters.isFluid(row.resource())) {
             builder.keyValue(
                 Component.translatable("cirrus.ui.workbench.flow.sub.amount"),

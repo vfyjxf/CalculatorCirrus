@@ -19,6 +19,8 @@ import dev.vfyjxf.cirrus.production.judge.PlanQualityVerdict;
 import dev.vfyjxf.cirrus.production.judge.PlanQualityVerdict.OverallVerdict;
 import dev.vfyjxf.cirrus.production.judge.PlanQualityVerdict.StopVerdict;
 import dev.vfyjxf.cirrus.production.judge.PlanVerificationReport;
+import dev.vfyjxf.cirrus.production.refinement.PlanRefinementPass.RefinementContext;
+import dev.vfyjxf.cirrus.production.refinement.PlanRefinementPipeline;
 import dev.vfyjxf.cirrus.production.solver.BeliefReachabilityIndex;
 import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan;
 import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan.TransientStep;
@@ -346,7 +348,11 @@ public final class ProductionOfflineHarness {
 
                         long t0 = System.nanoTime();
                         SolvedFlowResult flow = solver.solve(index, query, backend);
-                        MaterializedProductionPlan plan = materializer.materialize(model, sc.belief(), query, flow);
+                        MaterializedProductionPlan rawPlan = materializer.materialize(model, sc.belief(), query, flow);
+                        MaterializedProductionPlan plan = PlanRefinementPipeline.defaultPipeline().refine(
+                            new RefinementContext(model, index, query),
+                            rawPlan
+                        );
                         double wallMs = (System.nanoTime() - t0) / 1_000_000.0;
 
                         SimulationOutcome sim = null;
@@ -477,6 +483,28 @@ public final class ProductionOfflineHarness {
                         row.add("telemetry", tel.toJson());
                         row.add("judge", verdict.toJson());
                         row.add("verification", verification.toJson());
+                        if (!plan.polymorphismOverlay().isEmpty()) {
+                            JsonObject polyObj = new JsonObject();
+                            polyObj.addProperty("terminalDomains", plan.polymorphismOverlay().terminalAcquireDomains().size());
+                            polyObj.addProperty("liftedSteps", plan.polymorphismOverlay().liftedSteps().size());
+                            JsonArray termArr = new JsonArray();
+                            for (var te : plan.polymorphismOverlay().terminalAcquireDomains().entrySet()) {
+                                JsonObject tItem = new JsonObject();
+                                tItem.addProperty("witness", te.getKey().displayId());
+                                tItem.addProperty("members", te.getValue().acceptedMembers().size());
+                                tItem.addProperty("mixPolicy", te.getValue().mixPolicy().name());
+                                var cov = te.getValue().tagCoverage();
+                                if (cov != null) {
+                                    tItem.addProperty("tag", "#" + cov.tag().location());
+                                    tItem.addProperty("tagMatched", cov.matchedInTag());
+                                    tItem.addProperty("tagTotal", cov.totalInTag());
+                                    tItem.addProperty("exact", cov.exactCover());
+                                }
+                                termArr.add(tItem);
+                            }
+                            polyObj.add("terminals", termArr);
+                            row.add("polymorphism", polyObj);
+                        }
 
                         recWriter.write(compactGson.toJson(row));
                         recWriter.newLine();
@@ -525,6 +553,8 @@ public final class ProductionOfflineHarness {
             manifest.addProperty("rawRecipes", universe.recipeCount());
             manifest.addProperty("quotientClasses", model.quotientGraph().classCount());
             manifest.addProperty("quotientRecipes", model.quotientGraph().recipeCount());
+            manifest.addProperty("compiledMappings", model.mappingCatalog().mappingCount());
+            manifest.addProperty("mappingCompileMicros", model.mappingCatalog().compileMicros());
             manifest.addProperty("totalCases", totalCases);
             manifest.addProperty("feasibleCases", feasibleCases);
             manifest.addProperty("conditionalCases", conditionalCases);

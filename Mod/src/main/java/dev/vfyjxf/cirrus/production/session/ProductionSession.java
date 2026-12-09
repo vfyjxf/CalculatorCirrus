@@ -16,6 +16,8 @@ import dev.vfyjxf.cirrus.production.belief.ScanCandidateExtractor;
 import dev.vfyjxf.cirrus.production.belief.ScanObservation;
 import dev.vfyjxf.cirrus.production.decision.StrategicDecision;
 import dev.vfyjxf.cirrus.production.decision.StrategicDecisionEngine;
+import dev.vfyjxf.cirrus.production.refinement.PlanRefinementPass.RefinementContext;
+import dev.vfyjxf.cirrus.production.refinement.PlanRefinementPipeline;
 import dev.vfyjxf.cirrus.production.solver.BeliefReachabilityIndex;
 import dev.vfyjxf.cirrus.production.solver.BlockerDecision;
 import dev.vfyjxf.cirrus.production.solver.MaterializedProductionPlan;
@@ -348,7 +350,11 @@ public final class ProductionSession {
 
         SolvedFlowResult flow = solver.resumeFromCheckpoint(latestCheckpoint, index, query, backend);
         this.latestCheckpoint = flow.checkpoint();
-        MaterializedProductionPlan plan = materializer.materialize(model, index.belief(), query, flow);
+        MaterializedProductionPlan rawPlan = materializer.materialize(model, index.belief(), query, flow);
+        MaterializedProductionPlan plan = PlanRefinementPipeline.defaultPipeline().refine(
+            new RefinementContext(model, index, query),
+            rawPlan
+        );
         this.latestPlan = plan;
         return plan;
     }

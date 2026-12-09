@@ -270,7 +270,24 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
                     addSlotRows(rows, template.slotBindings(), resolveRecipe(template.recipeKey()));
                 }
             }
-            case AcquireStep acquire -> rows.add(new SlotRow(SlotKind.input, 0, acquire.resource(), List.of()));
+            case AcquireStep acquire -> {
+                List<StackKey> alts = acquire.equivalence()
+                        .filter(eq -> eq.isGeneralized())
+                        .map(eq -> {
+                            List<StackKey> out = new ArrayList<>();
+                            for (StackKey m : eq.acceptedMembers()) {
+                                if (!m.equals(acquire.resource())) {
+                                    out.add(m);
+                                    if (out.size() >= 8) {
+                                        break;
+                                    }
+                                }
+                            }
+                            return List.copyOf(out);
+                        })
+                        .orElse(List.of());
+                rows.add(new SlotRow(SlotKind.input, 0, acquire.resource(), alts));
+            }
             default -> {}
         }
         return List.copyOf(rows.subList(0, Math.min(maxSlotRows, rows.size())));

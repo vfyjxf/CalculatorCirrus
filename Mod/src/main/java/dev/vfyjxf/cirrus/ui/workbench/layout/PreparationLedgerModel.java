@@ -10,16 +10,19 @@ import dev.vfyjxf.cirrus.api.planning.plan.PlanStep;
 import dev.vfyjxf.cirrus.api.planning.plan.PreparationSummary;
 import dev.vfyjxf.cirrus.api.planning.plan.ProductionPlan;
 import dev.vfyjxf.cirrus.api.planning.plan.ProvisionMachineStep;
+import dev.vfyjxf.cirrus.api.planning.plan.ResourceEquivalence;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
@@ -44,12 +47,25 @@ public record PreparationLedgerModel(
         long availableStock,
         long reservedStock,
         double costShare,
-        List<String> stepIds
+        List<String> stepIds,
+        Optional<ResourceEquivalence> equivalence
     ) {
+
+        public AcquireRow(
+            StackKey resource,
+            long neededAmount,
+            long availableStock,
+            long reservedStock,
+            double costShare,
+            List<String> stepIds
+        ) {
+            this(resource, neededAmount, availableStock, reservedStock, costShare, stepIds, Optional.empty());
+        }
 
         public AcquireRow {
             Objects.requireNonNull(resource, "resource");
             Objects.requireNonNull(stepIds, "stepIds");
+            Objects.requireNonNull(equivalence, "equivalence");
             stepIds = List.copyOf(stepIds);
         }
 
@@ -110,17 +126,21 @@ public record PreparationLedgerModel(
 
         List<AcquireRow> acquireRows = acquireRows(
             preparation.toAcquireFromWorld(),
-            snapshot,
-            plan.steps(),
-            resourceCost,
-            totalCost
-        );
-        List<AcquireRow> stockConsumedRows = acquireRows(
             preparation.consumedFromInventory(),
             snapshot,
             plan.steps(),
             resourceCost,
-            totalCost
+            totalCost,
+            true
+        );
+        List<AcquireRow> stockConsumedRows = acquireRows(
+            preparation.consumedFromInventory(),
+            StockLedger.empty,
+            snapshot,
+            plan.steps(),
+            resourceCost,
+            totalCost,
+            false
         );
         List<MachinePrepRow> machineRows = machineRows(preparation, plan.steps());
 
@@ -193,28 +213,71 @@ public record PreparationLedgerModel(
 
     private static List<AcquireRow> acquireRows(
         StockLedger ledger,
+        StockLedger alreadyConsumedFromInventory,
         InventorySnapshot snapshot,
         List<PlanStep> steps,
         Map<StackKey, Double> resourceCost,
-        double totalCost
+        double totalCost,
+        boolean resolveEquivalence
     ) {
+        Map<StackKey, ResourceEquivalence> eqByRes = Map.of();
+        if (resolveEquivalence) {
+            Map<StackKey, ResourceEquivalence> map = new HashMap<>();
+            for (PlanStep step : steps) {
+                if (step instanceof AcquireStep acquire
+                        && acquire.equivalence().isPresent()
+                        && acquire.equivalence().get().isGeneralized()) {
+                    map.putIfAbsent(acquire.resource(), acquire.equivalence().get());
+                }
+            }
+            eqByRes = map;
+        }
         List<AcquireRow> rows = new ArrayList<>(ledger.entries().size());
         for (var entry : ledger.entries().entrySet()) {
             StackKey resource = entry.getKey();
             double cost = resourceCost.getOrDefault(resource, 0.0);
             double share = totalCost <= 0.0 ? 0.0 : Math.max(0.0, Math.min(1.0, cost / totalCost));
+            ResourceEquivalence eq = eqByRes.get(resource);
+            long avail;
+            long reserved;
+            if (eq != null && eq.isGeneralized()) {
+                long sumAvail = 0L;
+                long sumReserved = 0L;
+                for (StackKey member : eq.acceptedMembers()) {
+                    sumAvail = safeAdd(sumAvail, snapshot.available().amountOf(member));
+                    long memReserved = safeAdd(
+                        snapshot.reserved().amountOf(member),
+                        alreadyConsumedFromInventory.amountOf(member)
+                    );
+                    sumReserved = safeAdd(sumReserved, memReserved);
+                }
+                avail = sumAvail;
+                reserved = sumReserved;
+            } else {
+                avail = snapshot.available().amountOf(resource);
+                reserved = snapshot.reserved().amountOf(resource);
+            }
             rows.add(
                 new AcquireRow(
                     resource,
                     entry.getValue(),
-                    snapshot.available().amountOf(resource),
-                    snapshot.reserved().amountOf(resource),
+                    avail,
+                    reserved,
                     share,
-                    stepIdsFor(steps, resource)
+                    stepIdsFor(steps, resource),
+                    Optional.ofNullable(eq)
                 )
             );
         }
         return rows;
+    }
+
+    private static long safeAdd(long a, long b) {
+        try {
+            return Math.addExact(a, b);
+        } catch (ArithmeticException overflow) {
+            return Long.MAX_VALUE / 4L;
+        }
     }
 
     private static List<String> stepIdsFor(List<PlanStep> steps, StackKey resource) {
@@ -250,7 +313,12 @@ public record PreparationLedgerModel(
         String needle = query == null ? "" : query.trim().toLowerCase(Locale.ROOT);
         List<AcquireRow> filtered = new ArrayList<>(rows.size());
         for (AcquireRow row : rows) {
-            if (needle.isEmpty() || row.resource().displayId().toLowerCase(Locale.ROOT).contains(needle)) {
+            boolean matches = needle.isEmpty()
+                    || row.resource().displayId().toLowerCase(Locale.ROOT).contains(needle)
+                    || row.equivalence()
+                            .map(eq -> eq.formatDisplayLabel().toLowerCase(Locale.ROOT).contains(needle))
+                            .orElse(false);
+            if (matches) {
                 filtered.add(row);
             }
         }
