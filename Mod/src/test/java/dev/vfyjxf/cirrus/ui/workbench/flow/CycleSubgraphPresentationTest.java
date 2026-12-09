@@ -937,15 +937,15 @@ final class CycleSubgraphPresentationTest {
             scene.layout();
             root.applyLayout();
 
-            // 1. Collapsed mode unchanged: hovering card body still triggers loop tooltip
+            // 1. Collapsed mode: hovering card header triggers full loop tooltip, while blank footer space stays neutral
             DagNodeBox collapsedBox = dag.dagLayout().nodes().get(0);
             assertFalse(collapsedBox.expandedLoop());
             dag.camera().setZoom(1.0f);
             dag.camera().centerOnWorld(collapsedBox.centerX(), collapsedBox.centerY(), 900, 650);
-            float[] collapsedBody = dag.camera().worldToScreen(collapsedBox.x() + 10.0f, collapsedBox.maxY() - 6.0f);
+            float[] collapsedHeader = dag.camera().worldToScreen(collapsedBox.x() + 24.0f, collapsedBox.y() + 10.0f);
             assertNotNull(
-                dag.richTooltipAt(collapsedBody[0], collapsedBody[1]),
-                "collapsed loop card body must keep its full loop tooltip"
+                dag.richTooltipAt(collapsedHeader[0], collapsedHeader[1]),
+                "collapsed loop card header must show its full loop tooltip"
             );
 
             // 2. Expand loop subgraph

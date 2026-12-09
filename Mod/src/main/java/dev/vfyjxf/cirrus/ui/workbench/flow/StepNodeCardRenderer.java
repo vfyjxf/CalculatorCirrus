@@ -195,6 +195,10 @@ public final class StepNodeCardRenderer {
     }
 
     public sealed interface CardSubRegion {
+        record CardHeader() implements CardSubRegion {}
+
+        record EquivalenceBadge(ResourceEquivalence equivalence) implements CardSubRegion {}
+
         record MachineAnchor(MachineEntry machine) implements CardSubRegion {}
 
         record FlowBridge() implements CardSubRegion {}
@@ -217,22 +221,33 @@ public final class StepNodeCardRenderer {
         long amount,
         @Nullable RecipeContent sourceContent,
         boolean catalyst,
-        List<StackKey> alternatives
+        List<StackKey> alternatives,
+        @Nullable String tagLabel
     ) {
         public InputAmount {
             alternatives = alternatives == null ? List.of() : List.copyOf(alternatives);
         }
 
         public InputAmount(StackKey resource, long amount) {
-            this(resource, amount, null, false, List.of());
+            this(resource, amount, null, false, List.of(), null);
         }
 
         public InputAmount(StackKey resource, long amount, @Nullable RecipeContent sourceContent) {
-            this(resource, amount, sourceContent, false, List.of());
+            this(resource, amount, sourceContent, false, List.of(), null);
         }
 
         public InputAmount(StackKey resource, long amount, @Nullable RecipeContent sourceContent, boolean catalyst) {
-            this(resource, amount, sourceContent, catalyst, List.of());
+            this(resource, amount, sourceContent, catalyst, List.of(), null);
+        }
+
+        public InputAmount(
+            StackKey resource,
+            long amount,
+            @Nullable RecipeContent sourceContent,
+            boolean catalyst,
+            List<StackKey> alternatives
+        ) {
+            this(resource, amount, sourceContent, catalyst, alternatives, null);
         }
 
         public StackKey displayedResource() {
@@ -1070,6 +1085,9 @@ public final class StepNodeCardRenderer {
             List<StackKey> outAlts = (i == 0 && primaryOutputEquivalence != null && primaryOutputEquivalence.isGeneralized())
                     ? primaryOutputEquivalence.acceptedMembers()
                     : List.of();
+            String outTagLabel = (i == 0 && primaryOutputEquivalence != null && primaryOutputEquivalence.isGeneralized())
+                    ? formatEquivalenceTagLabel(primaryOutputEquivalence)
+                    : null;
             RecipeContent sourceContent = !outAlts.isEmpty()
                     ? synthesizeStackListContent(outAlts, total)
                     : matchOriginalOutput(originalProjection, i, res, total);
@@ -1079,10 +1097,11 @@ public final class StepNodeCardRenderer {
             int existing = outputs.indexOf(res);
             if (existing < 0) {
                 outputs.add(res);
-                outputAmounts.add(new InputAmount(res, total, sourceContent, false, outAlts));
+                outputAmounts.add(new InputAmount(res, total, sourceContent, false, outAlts, outTagLabel));
             } else {
                 InputAmount prev = outputAmounts.get(existing);
                 List<StackKey> mergedAlts = !prev.alternatives().isEmpty() ? prev.alternatives() : outAlts;
+                String mergedTag = prev.tagLabel() != null ? prev.tagLabel() : outTagLabel;
                 outputAmounts.set(
                     existing,
                     new InputAmount(
@@ -1090,7 +1109,8 @@ public final class StepNodeCardRenderer {
                         safeAdd(prev.amount(), total),
                         prev.sourceContent() != null ? prev.sourceContent() : sourceContent,
                         false,
-                        mergedAlts
+                        mergedAlts,
+                        mergedTag
                     )
                 );
             }
@@ -1116,6 +1136,7 @@ public final class StepNodeCardRenderer {
             List<StackKey> bindingAlts = (binding != null && binding.equivalentAlternatives().size() >= 2)
                     ? binding.equivalentAlternatives()
                     : List.of();
+            String slotTagLabel = resolveInputTagLabel(slot, bindingAlts);
             RecipeContent sourceContent = !bindingAlts.isEmpty()
                     ? synthesizeStackListContent(bindingAlts, total)
                     : resolveSlotSourceContent(originalProjection, slot, chosen, total);
@@ -1125,19 +1146,40 @@ public final class StepNodeCardRenderer {
             int existing = inputs.indexOf(chosen);
             if (existing < 0) {
                 inputs.add(chosen);
-                inputAmounts.add(new InputAmount(chosen, total, sourceContent, false, bindingAlts));
+                inputAmounts.add(new InputAmount(chosen, total, sourceContent, false, bindingAlts, slotTagLabel));
             } else {
                 InputAmount prev = inputAmounts.get(existing);
-                outputOrMergeInput(inputAmounts, existing, chosen, prev, total, sourceContent, bindingAlts);
+                outputOrMergeInput(inputAmounts, existing, chosen, prev, total, sourceContent, bindingAlts, slotTagLabel);
             }
         }
+    }
+
+    private static @Nullable String formatEquivalenceTagLabel(ResourceEquivalence eq) {
+        if (eq.displayTag().isEmpty()) {
+            return null;
+        }
+        String tag = "#" + eq.displayTag().get().location();
+        return eq.isExactTagCover()
+                ? tag
+                : tag + " (" + eq.tagMatchedCount() + "/" + eq.tagTotalCount() + ")";
+    }
+
+    private static @Nullable String resolveInputTagLabel(InputSlot slot, List<StackKey> bindingAlts) {
+        if (slot.tagKey().isEmpty()) {
+            return null;
+        }
+        String tag = "#" + slot.tagKey().get().location();
+        if (!bindingAlts.isEmpty() && !slot.candidates().isEmpty() && bindingAlts.size() < slot.candidates().size()) {
+            return tag + " (" + bindingAlts.size() + "/" + slot.candidates().size() + ")";
+        }
+        return tag;
     }
 
     private static @Nullable RecipeContent synthesizeStackListContent(List<StackKey> members, long totalAmount) {
         if (members.size() < 2) {
             return null;
         }
-        int limit = Math.min(32, members.size());
+        int limit = Math.min(256, members.size());
         List<ContentStack<?, ?>> stacks = new ArrayList<>(limit);
         for (int i = 0; i < limit; i++) {
             ContentStack<?, ?> stack = CoPilotPaint.stackOf(members.get(i), 1L);
@@ -1157,7 +1199,8 @@ public final class StepNodeCardRenderer {
         InputAmount prev,
         long delta,
         @Nullable RecipeContent sourceContent,
-        List<StackKey> bindingAlts
+        List<StackKey> bindingAlts,
+        @Nullable String slotTagLabel
     ) {
         long mergedAmount = safeAdd(prev.amount(), delta);
         RecipeContent mergedContent = prev.sourceContent() != null ? prev.sourceContent() : sourceContent;
@@ -1165,7 +1208,11 @@ public final class StepNodeCardRenderer {
             mergedContent = mergedContent.copyWithAmount(mergedAmount);
         }
         List<StackKey> mergedAlts = !prev.alternatives().isEmpty() ? prev.alternatives() : bindingAlts;
-        inputAmounts.set(existing, new InputAmount(chosen, mergedAmount, mergedContent, prev.catalyst(), mergedAlts));
+        String mergedTag = prev.tagLabel() != null ? prev.tagLabel() : slotTagLabel;
+        inputAmounts.set(
+            existing,
+            new InputAmount(chosen, mergedAmount, mergedContent, prev.catalyst(), mergedAlts, mergedTag)
+        );
     }
 
     private static void collectCatalysts(
@@ -2293,6 +2340,81 @@ public final class StepNodeCardRenderer {
         }
     }
 
+    private record AcquireCardGeometry(
+        DagHitTester.RectF slotRect,
+        DagHitTester.RectF titleRect,
+        int row1Y,
+        int row2Y,
+        int textX,
+        int textW,
+        String qtyText,
+        DagHitTester.@Nullable RectF equivPillRect,
+        @Nullable Component equivPillLabel,
+        DagHitTester.@Nullable RectF timeRect,
+        Component timeLabel
+    ) {}
+
+    private static AcquireCardGeometry computeAcquireCardGeometry(
+        DagNodeBox node,
+        StepVisuals visuals,
+        int x,
+        int bodyTop,
+        int width,
+        int bodyHeight,
+        @Nullable Font font
+    ) {
+        int slotX = x + textInset;
+        int slotY = bodyTop + Math.max(2, (bodyHeight - slotSmall) / 2);
+        DagHitTester.RectF slotRect = new DagHitTester.RectF(slotX, slotY, slotSmall, slotSmall);
+        int textX = slotX + slotSmall + 6;
+        int row2Right = x + width - textInset;
+        int textW = Math.max(8, row2Right - textX);
+        int row1Y = bodyTop + Math.max(2, (bodyHeight - 20) / 2);
+        int row2Y = row1Y + 12;
+        DagHitTester.RectF titleRect = new DagHitTester.RectF(textX, row1Y, textW, 9);
+
+        long amount = Math.max(1L, visuals.count());
+        String qty = WorkbenchFormatters.formatResourceFlow(visuals.primaryOutput(), amount);
+        int afterQty = textX + textWidth(font, qty) + 4;
+
+        ResourceEquivalence eq = visuals.outputEquivalence();
+        boolean generalized = eq != null && eq.isGeneralized();
+        DagHitTester.RectF equivPillRect = null;
+        Component equivPillLabel = null;
+        if (generalized && eq != null) {
+            Component pill = formatEquivalencePill(eq);
+            int pillW = textWidth(font, pill) + 6;
+            int pillH = 10;
+            if (afterQty + pillW <= row2Right) {
+                equivPillRect = new DagHitTester.RectF(afterQty, row2Y - 1, pillW, pillH);
+                equivPillLabel = pill;
+                afterQty += pillW + 4;
+            }
+        }
+
+        Component time = formatStepTime(node);
+        DagHitTester.RectF timeRect = null;
+        if (!time.getString().isEmpty()) {
+            int timeW = textWidth(font, time);
+            if (afterQty + 2 + timeW <= row2Right) {
+                timeRect = new DagHitTester.RectF(row2Right - timeW, row2Y, timeW, 9);
+            }
+        }
+        return new AcquireCardGeometry(
+            slotRect,
+            titleRect,
+            row1Y,
+            row2Y,
+            textX,
+            textW,
+            qty,
+            equivPillRect,
+            equivPillLabel,
+            timeRect,
+            time
+        );
+    }
+
     private static void drawAcquireCard(
         SceneCanvas canvas,
         DagNodeBox node,
@@ -2306,8 +2428,9 @@ public final class StepNodeCardRenderer {
         int bodyHeight,
         float fade
     ) {
-        int slotX = x + textInset;
-        int slotY = bodyTop + Math.max(2, (bodyHeight - slotSmall) / 2);
+        AcquireCardGeometry geom = computeAcquireCardGeometry(node, visuals, x, bodyTop, width, bodyHeight, canvas.font());
+        int slotX = Math.round(geom.slotRect().x());
+        int slotY = Math.round(geom.slotRect().y());
         ResourceEquivalence eq = visuals.outputEquivalence();
         boolean generalized = eq != null && eq.isGeneralized();
         drawSlot(canvas, palette, slotX, slotY, slotSmall, fade);
@@ -2315,39 +2438,32 @@ public final class StepNodeCardRenderer {
             canvas.strokeRect(slotX, slotY, slotSmall, slotSmall, withAlpha(tint.accent(), fade * 0.75f), 1);
         }
         drawResource(canvas, visuals.displayedPrimaryOutput(), resolver, palette, slotX + 1, slotY + 1, slotSmall - 2);
-        int textX = slotX + slotSmall + 6;
-        int textW = Math.max(8, x + width - textInset - textX);
-        int row1Y = bodyTop + Math.max(2, (bodyHeight - 20) / 2);
-        int row2Y = row1Y + 12;
         Component title = titleOf(node, visuals, resolver);
         emitText(
             canvas,
-            ellipsize(canvas.font(), title.getString(), textW),
-            textX,
-            row1Y,
+            ellipsize(canvas.font(), title.getString(), geom.textW()),
+            geom.textX(),
+            geom.row1Y(),
             withAlpha(palette.textPrimary(), fade)
         );
-        Component time = formatStepTime(node);
-        int timeW = canvas.font().width(time);
-        long amount = Math.max(1L, visuals.count());
-        String qty = WorkbenchFormatters.formatResourceFlow(visuals.primaryOutput(), amount);
-        emitText(canvas, qty, textX, row2Y, withAlpha(tint.accent(), fade));
-        int afterQty = textX + canvas.font().width(qty) + 4;
-        int row2Right = x + width - textInset;
-        if (generalized && eq != null) {
-            Component pill = formatEquivalencePill(eq);
-            int pillW = canvas.font().width(pill) + 6;
-            int pillH = 10;
-            if (afterQty + pillW <= row2Right) {
-                int pillY = row2Y - 1;
-                canvas.fill(afterQty, pillY, pillW, pillH, withAlpha(tint.accent(), fade * 0.20f));
-                canvas.strokeRect(afterQty, pillY, pillW, pillH, withAlpha(tint.accent(), fade * 0.65f), 1);
-                emitText(canvas, pill, afterQty + 3, row2Y, withAlpha(tint.accent(), fade));
-                afterQty += pillW + 4;
-            }
+        emitText(canvas, geom.qtyText(), geom.textX(), geom.row2Y(), withAlpha(tint.accent(), fade));
+        if (geom.equivPillRect() != null && geom.equivPillLabel() != null) {
+            int pillX = Math.round(geom.equivPillRect().x());
+            int pillY = Math.round(geom.equivPillRect().y());
+            int pillW = Math.round(geom.equivPillRect().width());
+            int pillH = Math.round(geom.equivPillRect().height());
+            canvas.fill(pillX, pillY, pillW, pillH, withAlpha(tint.accent(), fade * 0.20f));
+            canvas.strokeRect(pillX, pillY, pillW, pillH, withAlpha(tint.accent(), fade * 0.65f), 1);
+            emitText(canvas, geom.equivPillLabel(), pillX + 3, geom.row2Y(), withAlpha(tint.accent(), fade));
         }
-        if (afterQty + 2 + timeW <= row2Right) {
-            emitText(canvas, time, row2Right - timeW, row2Y, withAlpha(palette.textMuted(), fade));
+        if (geom.timeRect() != null) {
+            emitText(
+                canvas,
+                geom.timeLabel(),
+                Math.round(geom.timeRect().x()),
+                geom.row2Y(),
+                withAlpha(palette.textMuted(), fade)
+            );
         }
     }
 
@@ -2570,19 +2686,26 @@ public final class StepNodeCardRenderer {
         int capBottom = y + height - 3;
         int bodyH = Math.max(16, capBottom - bodyTop);
         if (worldY < bodyTop) {
+            if (!(kind == StepKind.cycleLoop && node.expandedLoop())
+                    && worldX >= x + inset
+                    && worldX <= x + width - inset
+                    && worldY >= headerY
+                    && worldY <= headerY + activeHeaderH) {
+                return new CardSubRegion.CardHeader();
+            }
             return null;
         }
 
         return switch (kind) {
             case craft -> null;
-            case acquire -> hitTestSimpleResourceCard(node, visuals, SlotRole.acquireTarget, x, bodyTop, width, bodyH, worldX, worldY);
-            case linePull -> hitTestSimpleResourceCard(node, visuals, SlotRole.linePullTarget, x, bodyTop, width, bodyH, worldX, worldY);
+            case acquire -> hitTestAcquireCard(node, visuals, x, bodyTop, width, bodyH, font, worldX, worldY);
+            case linePull -> hitTestLinePullCard(node, visuals, x, bodyTop, width, bodyH, font, worldX, worldY);
             case convert -> hitTestConvertSubRegion(visuals, x, bodyTop, width, capBottom, worldX, worldY);
             case cycleLoop -> node.expandedLoop()
                     ? hitTestExpandedCycleBaySlot(node, visuals, worldX, worldY)
-                    : hitTestCycleSubRegion(node, visuals, safeScroll, x, bodyTop, width, capBottom, worldX, worldY);
-            case provision -> hitTestProvisionSubRegion(node, x, bodyTop, width, worldX, worldY);
-            case setup -> hitTestSetupSubRegion(node, visuals, x, bodyTop, width, capBottom, worldX, worldY);
+                    : hitTestCycleSubRegion(node, visuals, safeScroll, font, x, bodyTop, width, capBottom, worldX, worldY);
+            case provision -> hitTestProvisionSubRegion(node, font, x, bodyTop, width, worldX, worldY);
+            case setup -> hitTestSetupSubRegion(node, visuals, font, x, bodyTop, width, capBottom, worldX, worldY);
         };
     }
 
@@ -2620,6 +2743,76 @@ public final class StepNodeCardRenderer {
         return null;
     }
 
+    /**
+     * Exact world-space bounds of the single centered slot inside a Swiss Bento input/output well.
+     * Shared by both {@link #drawSingleBentoSlot} and {@link #hitTestCraftSubRegion}.
+     */
+    static DagHitTester.RectF singleBentoSlotRect(DagHitTester.RectF wellRect) {
+        int x = Math.round(wellRect.x());
+        int y = Math.round(wellRect.y());
+        int width = Math.round(wellRect.width());
+        int height = Math.round(wellRect.height());
+        int slotDim = (width >= 22 && height >= 22) ? 20 : 18;
+        int sx = x + Math.max(0, (width - slotDim) / 2);
+        int sy = y + Math.max(0, (height - slotDim) / 2);
+        return new DagHitTester.RectF(sx, sy, slotDim, slotDim);
+    }
+
+    /**
+     * Tight world-space hit-box centered on the pixel chevron inside the IO flow bridge.
+     */
+    static DagHitTester.RectF flowBridgeHitRect(DagHitTester.RectF bridgeRect, IoTopologyMode topology) {
+        float cx = Math.round(bridgeRect.x()) + Math.round(bridgeRect.width()) / 2.0f;
+        float cy = Math.round(bridgeRect.y()) + Math.round(bridgeRect.height()) / 2.0f;
+        if (topology == IoTopologyMode.dualHeavyStacked) {
+            float hitW = Math.min(bridgeRect.width(), 24.0f);
+            float hitH = Math.min(bridgeRect.height(), 10.0f);
+            return new DagHitTester.RectF(cx - hitW * 0.5f, cy - hitH * 0.5f, hitW, hitH);
+        }
+        float hitW = Math.min(bridgeRect.width(), 14.0f);
+        float hitH = Math.min(bridgeRect.height(), 16.0f);
+        return new DagHitTester.RectF(cx - hitW * 0.5f, cy - hitH * 0.5f, hitW, hitH);
+    }
+
+    /**
+     * Exact world-space bounds of the {@code Family · N} equivalence pill inside a CraftStep header,
+     * or {@code null} when the step is not generalized or the pill does not fit.
+     */
+    static DagHitTester.@Nullable RectF craftHeaderFamilyPillRect(
+        SwissBentoCardGeometry.CraftLayout lay,
+        StepVisuals visuals,
+        int cycleSeqWidth,
+        @Nullable Font font
+    ) {
+        ResourceEquivalence craftEq = visuals.outputEquivalence();
+        if (craftEq == null || !craftEq.isGeneralized()) {
+            return null;
+        }
+        int hx = Math.round(lay.headerRect().x());
+        int hy = Math.round(lay.headerRect().y());
+        int hw = Math.round(lay.headerRect().width());
+        int hh = Math.round(lay.headerRect().height());
+        int cursorLeft = hx + 4 + Math.max(0, cycleSeqWidth) + (visuals.hardPinned() ? 9 : 0);
+        int cursorRight = hx + hw - 4;
+        if (visuals.auto()) {
+            Component autoLabel = Component.translatable(keyAuto);
+            int autoW = textWidth(font, autoLabel) + 4;
+            if (cursorRight - autoW - 4 > cursorLeft) {
+                cursorRight = cursorRight - autoW - 3;
+            }
+        }
+        Component famLabel = Component.translatable(
+            "cirrus.ui.workbench.flow.node.equiv_pill_family",
+            craftEq.acceptedMembers().size()
+        );
+        int pillW = textWidth(font, famLabel) + 4;
+        if (cursorRight - pillW - 4 > cursorLeft) {
+            int pillX = cursorRight - pillW;
+            return new DagHitTester.RectF(pillX, hy + 2, pillW, Math.max(8, hh - 4));
+        }
+        return null;
+    }
+
     private static @Nullable CardSubRegion hitTestCraftSubRegion(
         DagNodeBox node,
         StepVisuals visuals,
@@ -2650,12 +2843,17 @@ public final class StepNodeCardRenderer {
             font
         );
 
-        // Header stays neutral so hovering it falls back to the whole-card tooltip.
+        // Header: dedicated [Family · N] pill gets its own interactive equivalence tooltip; rest of header shows step summary.
         if (lay.headerRect().contains(worldX, worldY)) {
-            return null;
+            ResourceEquivalence craftEq = visuals.outputEquivalence();
+            DagHitTester.RectF famPill = craftHeaderFamilyPillRect(lay, visuals, 0, font);
+            if (craftEq != null && famPill != null && famPill.contains(worldX, worldY)) {
+                return new CardSubRegion.EquivalenceBadge(craftEq);
+            }
+            return new CardSubRegion.CardHeader();
         }
 
-        // Left Swiss Machine Spine: machine anchor & compact catalyst slot
+        // Left Swiss Machine Spine: machine anchor & compact catalyst slot (blank spine area returns null).
         MachineEntry machine = visuals.machine();
         if (machine != null && !machine.isEmpty() && lay.machineSlotRect().contains(worldX, worldY)) {
             return new CardSubRegion.MachineAnchor(machine);
@@ -2664,16 +2862,19 @@ public final class StepNodeCardRenderer {
             return new CardSubRegion.ResourceSlot(visuals.catalysts().get(0), 1L, SlotRole.catalyst, 0);
         }
 
-        // IO Body: flow bridge, input well, output well
-        if (lay.flowBridgeRect().contains(worldX, worldY)) {
+        // IO Body: tight chevron flow bridge, exact slot bounds inside input/output wells.
+        if (flowBridgeHitRect(lay.flowBridgeRect(), lay.topology()).contains(worldX, worldY)) {
             return new CardSubRegion.FlowBridge();
         }
         List<InputAmount> inList = visuals.inputAmounts();
         List<InputAmount> outList = resolvedOutputs(visuals);
         if (lay.inputWellRect().contains(worldX, worldY)) {
             if (lay.topology() == IoTopologyMode.symmetricPair && !inList.isEmpty()) {
-                InputAmount first = inList.get(0);
-                return new CardSubRegion.ResourceSlot(first.resource(), first.amount(), SlotRole.input, 0);
+                if (singleBentoSlotRect(lay.inputWellRect()).contains(worldX, worldY)) {
+                    InputAmount first = inList.get(0);
+                    return new CardSubRegion.ResourceSlot(first.resource(), first.amount(), SlotRole.input, 0);
+                }
+                return null;
             }
             CardSubRegion inHit = hitTestSlotGrid(
                 inList,
@@ -2694,8 +2895,11 @@ public final class StepNodeCardRenderer {
         }
         if (lay.outputWellRect().contains(worldX, worldY)) {
             if (outList.size() == 1) {
-                InputAmount only = outList.get(0);
-                return new CardSubRegion.ResourceSlot(only.resource(), only.amount(), SlotRole.output, 0);
+                if (singleBentoSlotRect(lay.outputWellRect()).contains(worldX, worldY)) {
+                    InputAmount only = outList.get(0);
+                    return new CardSubRegion.ResourceSlot(only.resource(), only.amount(), SlotRole.output, 0);
+                }
+                return null;
             }
             CardSubRegion outHit = hitTestSlotGrid(
                 outList,
@@ -2715,60 +2919,87 @@ public final class StepNodeCardRenderer {
             }
         }
 
-        // Full-width unified ValueType band (Time ALWAYS #1)
+        // Full-width unified ValueType band (Time ALWAYS #1): exact pill X/Y & horizontal clip bounds only!
         if (lay.hasValues() && lay.valueBandRect().contains(worldX, worldY)) {
-            int innerLeft = Math.round(lay.valueBandRect().x()) + 5;
-            int stripW = Math.max(8, Math.round(lay.valueBandRect().width()) - 10);
+            int vx = Math.round(lay.valueBandRect().x());
+            int vy = Math.round(lay.valueBandRect().y());
+            int vw = Math.round(lay.valueBandRect().width());
+            int vh = Math.round(lay.valueBandRect().height());
+            int innerLeft = vx + 5;
+            int stripW = Math.max(8, vw - 10);
+            int stripH = Math.min(ValueTypeGaugeRenderer.dagPillHeight, vh - 3);
             List<ValueTelemetry> values = visuals.recipeValues();
-            int[] widths = new int[values.size()];
-            int totalW = 0;
-            for (int i = 0; i < values.size(); i++) {
-                ValueTelemetry t = values.get(i);
-                ValueTypeGaugeRenderer.ValueEntry entry = new ValueTypeGaugeRenderer.ValueEntry(
-                    t.typeId().toString(),
-                    t.totalAmount(),
-                    ValueTypeGaugeRenderer.Direction.neutral,
-                    1.0f
-                );
-                int pw = font != null
-                        ? ValueTypeGaugeRenderer.measureDagPillWidth(font, entry)
-                        : 24 + entry.visual().formatCompact(entry.amount()).length() * 6;
-                widths[i] = pw;
-                if (i > 0) {
-                    totalW += ValueTypeGaugeRenderer.dagPillGap;
+            if (!values.isEmpty() && stripW >= 20) {
+                int[] widths = new int[values.size()];
+                int totalW = 0;
+                for (int i = 0; i < values.size(); i++) {
+                    ValueTelemetry t = values.get(i);
+                    ValueTypeGaugeRenderer.ValueEntry entry = new ValueTypeGaugeRenderer.ValueEntry(
+                        t.typeId().toString(),
+                        t.totalAmount(),
+                        ValueTypeGaugeRenderer.Direction.neutral,
+                        1.0f
+                    );
+                    int pw = ValueTypeGaugeRenderer.measureDagPillWidth(font, entry);
+                    widths[i] = pw;
+                    if (i > 0) {
+                        totalW += ValueTypeGaugeRenderer.dagPillGap;
+                    }
+                    totalW += pw;
                 }
-                totalW += pw;
-            }
-            int maxScroll = Math.max(0, totalW - stripW);
-            float clamped = Math.max(0.0f, Math.min(maxScroll, scroll.valueScrollX()));
-            int cursor = innerLeft - Math.round(clamped);
-            for (int i = 0; i < values.size(); i++) {
-                int pw = widths[i];
-                if (worldX >= cursor && worldX <= cursor + pw) {
-                    return new CardSubRegion.ValuePill(values.get(i), i);
+                boolean scrollable = totalW > stripW;
+                int pillY = vy + 2;
+                int pillH = scrollable ? Math.max(9, stripH - 4) : stripH;
+                if (worldY >= pillY && worldY <= pillY + pillH && worldX >= innerLeft && worldX <= innerLeft + stripW) {
+                    int maxScroll = Math.max(0, totalW - stripW);
+                    float clamped = Math.max(0.0f, Math.min(maxScroll, scroll.valueScrollX()));
+                    int cursor = innerLeft - Math.round(clamped);
+                    for (int i = 0; i < values.size(); i++) {
+                        int pw = widths[i];
+                        int clippedLeft = Math.max(innerLeft, cursor);
+                        int clippedRight = Math.min(innerLeft + stripW, cursor + pw);
+                        if (clippedRight > clippedLeft && worldX >= clippedLeft && worldX <= clippedRight) {
+                            return new CardSubRegion.ValuePill(values.get(i), i);
+                        }
+                        cursor += pw + ValueTypeGaugeRenderer.dagPillGap;
+                    }
                 }
-                cursor += pw + ValueTypeGaugeRenderer.dagPillGap;
             }
+            return null;
         }
 
-        // Full-width horizontal scrollable Extension Rail (Growing API tiles)
+        // Full-width horizontal scrollable Extension Rail (Growing API tiles): exact tile X/Y & clip bounds only!
         if (lay.hasExtensions() && lay.extensionRailRect().contains(worldX, worldY)) {
-            int railLeft = Math.round(lay.extensionRailRect().x()) + 4;
-            float clamped = Math.max(0.0f, Math.min(lay.extensionMaxScroll(), scroll.extensionScrollX()));
-            int scrollPx = Math.round(clamped);
-            List<SwissBentoCardGeometry.ExtensionPlacement> placements = lay.extensionPlacements();
-            for (int i = 0; i < placements.size(); i++) {
-                SwissBentoCardGeometry.ExtensionPlacement p = placements.get(i);
-                int tx = railLeft + p.relX() - scrollPx;
-                if (worldX >= tx && worldX <= tx + p.width()) {
-                    if (p.tile().id().equals(StepCardRegistry.builtinAdvisoryExtensionId)
-                            && visuals.advisory() != null
-                            && visuals.advisory() != RecipeAdvisory.none) {
-                        return new CardSubRegion.AdvisoryTag(visuals.advisory());
+            int rx = Math.round(lay.extensionRailRect().x());
+            int ry = Math.round(lay.extensionRailRect().y());
+            int rw = Math.round(lay.extensionRailRect().width());
+            int rh = Math.round(lay.extensionRailRect().height());
+            int railLeft = rx + 4;
+            int innerW = Math.max(8, rw - 8);
+            boolean scrollable = lay.extensionMaxScroll() > 0.5f;
+            int barH = scrollable ? 3 : 0;
+            int chipH = Math.max(11, Math.min(CardExtensionTileRenderer.railChipHeight, rh - 3 - barH));
+            int chipY = ry + 2;
+            if (worldY >= chipY && worldY <= chipY + chipH && worldX >= railLeft && worldX <= railLeft + innerW) {
+                float clamped = Math.max(0.0f, Math.min(lay.extensionMaxScroll(), scroll.extensionScrollX()));
+                int scrollPx = Math.round(clamped);
+                List<SwissBentoCardGeometry.ExtensionPlacement> placements = lay.extensionPlacements();
+                for (int i = 0; i < placements.size(); i++) {
+                    SwissBentoCardGeometry.ExtensionPlacement p = placements.get(i);
+                    int tx = railLeft + p.relX() - scrollPx;
+                    int clippedLeft = Math.max(railLeft, tx);
+                    int clippedRight = Math.min(railLeft + innerW, tx + p.width());
+                    if (clippedRight > clippedLeft && worldX >= clippedLeft && worldX <= clippedRight) {
+                        if (p.tile().id().equals(StepCardRegistry.builtinAdvisoryExtensionId)
+                                && visuals.advisory() != null
+                                && visuals.advisory() != RecipeAdvisory.none) {
+                            return new CardSubRegion.AdvisoryTag(visuals.advisory());
+                        }
+                        return new CardSubRegion.ExtensionTile(p.tile(), i);
                     }
-                    return new CardSubRegion.ExtensionTile(p.tile(), i);
                 }
             }
+            return null;
         }
         return null;
     }
@@ -2838,14 +3069,45 @@ public final class StepNodeCardRenderer {
         return null;
     }
 
-    private static @Nullable CardSubRegion hitTestSimpleResourceCard(
+    private static @Nullable CardSubRegion hitTestAcquireCard(
         DagNodeBox node,
         StepVisuals visuals,
-        SlotRole role,
         int x,
         int bodyTop,
         int width,
         int bodyHeight,
+        @Nullable Font font,
+        float worldX,
+        float worldY
+    ) {
+        AcquireCardGeometry geom = computeAcquireCardGeometry(node, visuals, x, bodyTop, width, bodyHeight, font);
+        if (visuals.primaryOutput() != null && geom.slotRect().contains(worldX, worldY)) {
+            return new CardSubRegion.ResourceSlot(visuals.primaryOutput(), Math.max(1L, visuals.count()), SlotRole.acquireTarget, 0);
+        }
+        ResourceEquivalence eq = visuals.outputEquivalence();
+        if (eq != null && eq.isGeneralized() && geom.equivPillRect() != null && geom.equivPillRect().contains(worldX, worldY)) {
+            return new CardSubRegion.EquivalenceBadge(eq);
+        }
+        if (geom.timeRect() != null && geom.timeRect().contains(worldX, worldY)) {
+            return new CardSubRegion.StepTime(
+                node.step().stepCost().humanActiveSeconds(),
+                node.step().stepCost().passiveWaitSeconds()
+            );
+        }
+        if (geom.titleRect().contains(worldX, worldY)) {
+            return new CardSubRegion.CardHeader();
+        }
+        return null;
+    }
+
+    private static @Nullable CardSubRegion hitTestLinePullCard(
+        DagNodeBox node,
+        StepVisuals visuals,
+        int x,
+        int bodyTop,
+        int width,
+        int bodyHeight,
+        @Nullable Font font,
         float worldX,
         float worldY
     ) {
@@ -2856,17 +3118,27 @@ public final class StepNodeCardRenderer {
                 && worldX <= slotX + slotSmall
                 && worldY >= slotY
                 && worldY <= slotY + slotSmall) {
-            return new CardSubRegion.ResourceSlot(visuals.primaryOutput(), Math.max(1L, visuals.count()), role, 0);
+            return new CardSubRegion.ResourceSlot(visuals.primaryOutput(), Math.max(1L, visuals.count()), SlotRole.linePullTarget, 0);
         }
-        double active = node.step().stepCost().humanActiveSeconds();
-        double wait = node.step().stepCost().passiveWaitSeconds();
-        if (active + wait > 0.05) {
-            int row2Y = role == SlotRole.acquireTarget
-                    ? bodyTop + Math.max(2, (bodyHeight - 20) / 2) + 12
-                    : bodyTop + 21;
-            int timeRegionX = x + width - textInset - 44;
-            if (worldX >= timeRegionX && worldX <= x + width - textInset && worldY >= row2Y - 2 && worldY <= row2Y + 10) {
-                return new CardSubRegion.StepTime(active, wait);
+        int textX = slotX + slotSmall + 6;
+        int rightEdge = x + width - textInset;
+        int textW = Math.max(8, rightEdge - textX);
+        if (worldX >= textX && worldX <= textX + textW && worldY >= bodyTop + 6 && worldY <= bodyTop + 15) {
+            return new CardSubRegion.CardHeader();
+        }
+        Component time = formatStepTime(node);
+        if (!time.getString().isEmpty()) {
+            long amount = Math.max(1L, visuals.count());
+            String qty = WorkbenchFormatters.formatResourceFlow(visuals.primaryOutput(), amount);
+            int timeW = textWidth(font, time);
+            if (textX + textWidth(font, qty) + 6 + timeW <= rightEdge) {
+                int timeX = rightEdge - timeW;
+                if (worldX >= timeX && worldX <= rightEdge && worldY >= bodyTop + 21 && worldY <= bodyTop + 30) {
+                    return new CardSubRegion.StepTime(
+                        node.step().stepCost().humanActiveSeconds(),
+                        node.step().stepCost().passiveWaitSeconds()
+                    );
+                }
             }
         }
         return null;
@@ -2898,7 +3170,9 @@ public final class StepNodeCardRenderer {
                 && worldY <= slotY + slotSmall) {
             return new CardSubRegion.ResourceSlot(visuals.primaryOutput(), outAmt, SlotRole.output, 0);
         }
-        if (worldX > leftX + slotSmall && worldX < rightX && worldY >= bodyTop && worldY <= capBottom) {
+        float midX = x + width * 0.5f;
+        float midY = bodyTop + bodyH * 0.5f;
+        if (worldX >= midX - 9.0f && worldX <= midX + 9.0f && worldY >= midY - 7.0f && worldY <= midY + 7.0f) {
             return new CardSubRegion.FlowBridge();
         }
         return null;
@@ -2908,6 +3182,7 @@ public final class StepNodeCardRenderer {
         DagNodeBox node,
         StepVisuals visuals,
         CardScrollOffsets scroll,
+        @Nullable Font font,
         int x,
         int bodyTop,
         int width,
@@ -2919,8 +3194,10 @@ public final class StepNodeCardRenderer {
         CycleBodyGeometry geom = computeCycleBodyGeometry(x, bodyTop, width, capBottom);
         if (worldY >= geom.footerY()) {
             int machineCount = cycle == null ? 0 : Math.min(3, cycle.distinctMachines().size());
+            int plateLeft = geom.centerX() + geom.centerW() / 2;
             if (cycle != null && machineCount > 0) {
                 DagHitTester.RectF plate = cycleMachinePlate(node, machineCount);
+                plateLeft = Math.round(plate.x());
                 if (plate.contains(worldX, worldY)) {
                     int pitch = cycleMachineIconSize + cycleMachineIconGap;
                     int idx = Math.max(
@@ -2930,13 +3207,34 @@ public final class StepNodeCardRenderer {
                     return new CardSubRegion.MachineAnchor(cycle.distinctMachines().get(idx));
                 }
             }
-            double active = node.step().stepCost().humanActiveSeconds();
-            double wait = node.step().stepCost().passiveWaitSeconds();
-            float timeRight = machineCount > 0
-                    ? cycleMachinePlate(node, machineCount).x() - 4.0f
-                    : x + width * 0.5f;
-            if (active + wait > 0.05 && worldX >= x + textInset && worldX <= timeRight) {
-                return new CardSubRegion.StepTime(active, wait);
+            Component time = formatStepTime(node);
+            if (!time.getString().isEmpty()) {
+                int leftEdge = x + textInset;
+                int rightEdge = x + width - textInset;
+                int timeMaxW;
+                if (machineCount > 0) {
+                    timeMaxW = Math.max(8, plateLeft - 4 - leftEdge);
+                } else {
+                    String rightFoot = (cycle != null && cycle.primaryNetPerIter() > 0L)
+                            ? "+" + Component.translatable(
+                                keyCyclePerRound,
+                                WorkbenchFormatters.formatAmount(cycle.primaryNetPerIter())
+                            ).getString()
+                            : "";
+                    int rawRightW = rightFoot.isEmpty() ? 0 : textWidth(font, rightFoot) + 6;
+                    timeMaxW = Math.max(8, rightEdge - leftEdge - rawRightW);
+                }
+                int exactTimeW = Math.min(timeMaxW, textWidth(font, time));
+                int footTextY = geom.footerY() + 1 + Math.max(0, (cycleFooterHeight - 1 - 9) / 2);
+                if (worldX >= leftEdge
+                        && worldX <= leftEdge + exactTimeW
+                        && worldY >= footTextY
+                        && worldY <= footTextY + 9) {
+                    return new CardSubRegion.StepTime(
+                        node.step().stepCost().humanActiveSeconds(),
+                        node.step().stepCost().passiveWaitSeconds()
+                    );
+                }
             }
             return null;
         }
@@ -3039,6 +3337,7 @@ public final class StepNodeCardRenderer {
 
     private static @Nullable CardSubRegion hitTestProvisionSubRegion(
         DagNodeBox node,
+        @Nullable Font font,
         int x,
         int bodyTop,
         int width,
@@ -3054,14 +3353,26 @@ public final class StepNodeCardRenderer {
         if (worldX >= slotX && worldX <= slotX + slotLarge && worldY >= slotY && worldY <= slotY + slotLarge) {
             return new CardSubRegion.MachineAnchor(provision.machine());
         }
-        double active = node.step().stepCost().humanActiveSeconds();
-        double wait = node.step().stepCost().passiveWaitSeconds();
-        if (active + wait > 0.05
-                && worldX >= x + width - textInset - 44
-                && worldX <= x + width - textInset
-                && worldY >= bodyTop + 15
-                && worldY <= bodyTop + 27) {
-            return new CardSubRegion.StepTime(active, wait);
+        int textX = slotX + slotLarge + 6;
+        int rightEdge = x + width - textInset;
+        int textW = Math.max(8, rightEdge - textX);
+        if (worldX >= textX && worldX <= textX + textW && worldY >= bodyTop + 4 && worldY <= bodyTop + 13) {
+            return new CardSubRegion.CardHeader();
+        }
+        Component time = formatStepTime(node);
+        if (!time.getString().isEmpty()) {
+            Component buildCount = CirrusLangs.Workbench.Flow.buildCount
+                    .get(WorkbenchFormatters.formatAmount(provision.countToBuild()));
+            int timeW = textWidth(font, time);
+            if (textX + textWidth(font, buildCount) + 6 + timeW <= rightEdge) {
+                int timeX = rightEdge - timeW;
+                if (worldX >= timeX && worldX <= rightEdge && worldY >= bodyTop + 17 && worldY <= bodyTop + 26) {
+                    return new CardSubRegion.StepTime(
+                        node.step().stepCost().humanActiveSeconds(),
+                        node.step().stepCost().passiveWaitSeconds()
+                    );
+                }
+            }
         }
         return null;
     }
@@ -3069,6 +3380,7 @@ public final class StepNodeCardRenderer {
     private static @Nullable CardSubRegion hitTestSetupSubRegion(
         DagNodeBox node,
         StepVisuals visuals,
+        @Nullable Font font,
         int x,
         int bodyTop,
         int width,
@@ -3087,6 +3399,26 @@ public final class StepNodeCardRenderer {
                 && worldY >= slotY
                 && worldY <= slotY + slotLarge) {
             return new CardSubRegion.ResourceSlot(visuals.primaryOutput(), Math.max(1L, visuals.count()), SlotRole.output, 0);
+        }
+        int textX = slotX + slotLarge + 6;
+        int rightEdge = x + width - textInset;
+        int textW = Math.max(8, rightEdge - textX);
+        if (worldX >= textX && worldX <= textX + textW && worldY >= bodyTop + 4 && worldY <= bodyTop + 13) {
+            return new CardSubRegion.CardHeader();
+        }
+        Component time = formatStepTime(node);
+        if (!time.getString().isEmpty()) {
+            int exactTimeW = Math.min(Math.max(8, width - textInset * 2), textWidth(font, time));
+            int footTextY = footerY + 1 + Math.max(0, (footerH - 1 - 9) / 2);
+            if (worldX >= x + textInset
+                    && worldX <= x + textInset + exactTimeW
+                    && worldY >= footTextY
+                    && worldY <= footTextY + 9) {
+                return new CardSubRegion.StepTime(
+                    node.step().stepCost().humanActiveSeconds(),
+                    node.step().stepCost().passiveWaitSeconds()
+                );
+            }
         }
         return null;
     }
@@ -3201,6 +3533,7 @@ public final class StepNodeCardRenderer {
         drawBand(canvas, hx, hy, hw, hh, palette, fade, true);
         int hdrTextY = ChromeText.centeredY(hy, hh, canvas);
         int cursorLeft = hx + 4;
+        int cycleSeqWidth = 0;
         if (state.cycleStepIndex() >= 0) {
             String seqText = state.cycleBatchesPerIter() > 1L
                     ? "#" + (state.cycleStepIndex() + 1) + "\u00b7\u00d7" + WorkbenchFormatters.formatAmount(state.cycleBatchesPerIter())
@@ -3210,7 +3543,8 @@ public final class StepNodeCardRenderer {
             canvas.fill(cursorLeft, hy + 2, pillW, Math.max(8, hh - 4), withAlpha(seqAccent, fade * 0.22f));
             canvas.strokeRect(cursorLeft, hy + 2, pillW, Math.max(8, hh - 4), withAlpha(seqAccent, fade * 0.75f), 1);
             emitText(canvas, seqText, cursorLeft + 2, hdrTextY, withAlpha(seqAccent, fade));
-            cursorLeft += pillW + 3;
+            cycleSeqWidth = pillW + 3;
+            cursorLeft += cycleSeqWidth;
         }
         if (visuals.hardPinned()) {
             ChromeButtons.lock(canvas, cursorLeft, hy + (hh - 7) / 2, 7, withAlpha(palette.ruleHardPin(), fade));
@@ -3231,19 +3565,20 @@ public final class StepNodeCardRenderer {
             }
         }
         ResourceEquivalence craftEq = visuals.outputEquivalence();
-        if (craftEq != null && craftEq.isGeneralized()) {
+        DagHitTester.RectF famPill = craftHeaderFamilyPillRect(lay, visuals, cycleSeqWidth, canvas.font());
+        if (craftEq != null && famPill != null) {
             Component famLabel = Component.translatable(
                 "cirrus.ui.workbench.flow.node.equiv_pill_family",
                 craftEq.acceptedMembers().size()
             );
-            int pillW = canvas.font().width(famLabel) + 4;
-            if (cursorRight - pillW - 4 > cursorLeft) {
-                int pillX = cursorRight - pillW;
-                canvas.fill(pillX, hy + 2, pillW, Math.max(8, hh - 4), withAlpha(tint.accent(), fade * 0.22f));
-                canvas.strokeRect(pillX, hy + 2, pillW, Math.max(8, hh - 4), withAlpha(tint.accent(), fade * 0.68f), 1);
-                emitText(canvas, famLabel, pillX + 2, hdrTextY, withAlpha(tint.accent(), fade));
-                cursorRight = pillX - 3;
-            }
+            int pillX = Math.round(famPill.x());
+            int pillY = Math.round(famPill.y());
+            int pillW = Math.round(famPill.width());
+            int pillH = Math.round(famPill.height());
+            canvas.fill(pillX, pillY, pillW, pillH, withAlpha(tint.accent(), fade * 0.22f));
+            canvas.strokeRect(pillX, pillY, pillW, pillH, withAlpha(tint.accent(), fade * 0.68f), 1);
+            emitText(canvas, famLabel, pillX + 2, hdrTextY, withAlpha(tint.accent(), fade));
+            cursorRight = pillX - 3;
         }
         Component headerTitle = hasMachine && machine != null
                 ? machineNameOf(machine, resolver)
@@ -3404,9 +3739,10 @@ public final class StepNodeCardRenderer {
         int height,
         float fade
     ) {
-        int slotDim = (width >= 22 && height >= 22) ? 20 : 18;
-        int sx = x + Math.max(0, (width - slotDim) / 2);
-        int sy = y + Math.max(0, (height - slotDim) / 2);
+        DagHitTester.RectF slotRect = singleBentoSlotRect(new DagHitTester.RectF(x, y, width, height));
+        int sx = Math.round(slotRect.x());
+        int sy = Math.round(slotRect.y());
+        int slotDim = Math.round(slotRect.width());
         drawSlot(canvas, palette, sx, sy, slotDim, fade);
         drawInputAmountSlot(canvas, entry, side, resolver, palette, sx, sy, slotDim);
     }
@@ -5294,6 +5630,45 @@ public final class StepNodeCardRenderer {
             case SetupLineStep setup -> setup.systemId();
             default -> null;
         };
+    }
+
+    private static int textWidth(@Nullable Font font, Component component) {
+        if (component == null) {
+            return 0;
+        }
+        if (font != null) {
+            return font.width(component);
+        }
+        String str = component.getString();
+        // Headless unit tests without loaded lang tables resolve TranslatableContents to raw dot-separated keys;
+        // estimate using the trailing key segment so pill visibility matches real localized text length.
+        if (str.startsWith("cirrus.") && str.indexOf(' ') < 0) {
+            int lastDot = str.lastIndexOf('.');
+            String tail = lastDot >= 0 ? str.substring(lastDot + 1) : str;
+            return Math.min(12, Math.max(4, tail.length())) * 6;
+        }
+        return estimateTextWidth(str);
+    }
+
+    private static int textWidth(@Nullable Font font, String text) {
+        if (text == null || text.isEmpty()) {
+            return 0;
+        }
+        return font != null ? font.width(text) : estimateTextWidth(text);
+    }
+
+    private static int estimateTextWidth(String text) {
+        int w = 0;
+        for (int i = 0; i < text.length();) {
+            int cp = text.codePointAt(i);
+            Character.UnicodeScript script = Character.UnicodeScript.of(cp);
+            w += (script == Character.UnicodeScript.HAN
+                    || script == Character.UnicodeScript.HIRAGANA
+                    || script == Character.UnicodeScript.KATAKANA
+                    || script == Character.UnicodeScript.HANGUL) ? 9 : 6;
+            i += Character.charCount(cp);
+        }
+        return w;
     }
 
     public static String ellipsize(Font font, String text, int maxWidth) {

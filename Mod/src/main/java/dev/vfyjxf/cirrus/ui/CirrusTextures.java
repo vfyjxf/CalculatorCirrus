@@ -539,6 +539,23 @@ public final class CirrusTextures {
                     .sprite(ofMod("icon/workbench/loop_focus"), 8, 8);
         }
 
+        public static final class ContentBadge {
+            public static final ImageTexture tag = ImageTexture.sprite(ofMod("content_badge/badge_tag"), 9, 9);
+            public static final ImageTexture multi = ImageTexture.sprite(ofMod("content_badge/badge_multi"), 9, 9);
+            public static final ImageTexture compFilter = ImageTexture
+                    .sprite(ofMod("content_badge/badge_comp_filter"), 9, 9);
+            public static final ImageTexture compStrict = ImageTexture
+                    .sprite(ofMod("content_badge/badge_comp_strict"), 9, 9);
+            public static final ImageTexture fluid = ImageTexture.sprite(ofMod("content_badge/badge_fluid"), 9, 9);
+            public static final ImageTexture durability = ImageTexture
+                    .sprite(ofMod("content_badge/badge_durability"), 9, 9);
+            public static final ImageTexture energy = ImageTexture.sprite(ofMod("content_badge/badge_energy"), 9, 9);
+            public static final ImageTexture intersect = ImageTexture
+                    .sprite(ofMod("content_badge/badge_intersect"), 9, 9);
+            public static final ImageTexture exclude = ImageTexture.sprite(ofMod("content_badge/badge_exclude"), 9, 9);
+            public static final ImageTexture custom = ImageTexture.sprite(ofMod("content_badge/badge_custom"), 9, 9);
+        }
+
         public static final NineSliceTexture scrollBarVertical = NineSliceTexture
                 .sprite(ofMod("icon/scrollbar"), 7, 8, 2, 4, 3, 3);
     }

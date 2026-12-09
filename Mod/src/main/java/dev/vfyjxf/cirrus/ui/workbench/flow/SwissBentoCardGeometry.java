@@ -290,9 +290,7 @@ public final class SwissBentoCardGeometry {
                 ValueTypeGaugeRenderer.Direction.neutral,
                 1.0f
             );
-            int pw = font != null
-                    ? ValueTypeGaugeRenderer.measureDagPillWidth(font, entry)
-                    : 24 + entry.visual().formatCompact(entry.amount()).length() * 6;
+            int pw = ValueTypeGaugeRenderer.measureDagPillWidth(font, entry);
             if (i > 0) {
                 totalW += ValueTypeGaugeRenderer.dagPillGap;
             }

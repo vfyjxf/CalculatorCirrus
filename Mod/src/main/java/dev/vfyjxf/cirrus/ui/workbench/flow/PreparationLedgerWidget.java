@@ -1500,15 +1500,9 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
                             + "%)",
                     missing > 0L ? OreUiRichTooltip.Tone.costH : OreUiRichTooltip.Tone.positive
                 );
+        boolean addedEquivGrid = false;
         if (row.equivalence().isPresent() && row.equivalence().get().isGeneralized()) {
-            var eq = row.equivalence().get();
-            String eqDetail = eq.acceptedMembers().size() + " equivalent"
-                    + (eq.uniformPerBatch() ? " (uniform per batch)" : " (mixable)");
-            builder.keyValue(
-                Component.literal("Equivalence"),
-                Component.literal(eqDetail),
-                OreUiRichTooltip.Tone.accent
-            );
+            addedEquivGrid = DagRichTooltips.appendEquivalenceSection(builder, row.equivalence().get(), null, 10, 4);
         }
         if (WorkbenchFormatters.isFluid(row.resource())) {
             builder.keyValue(
@@ -1522,7 +1516,15 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
                     Component.translatable("cirrus.ui.workbench.ledger.used_in"),
                     Component.translatable("cirrus.ui.workbench.ledger.steps_count", row.stepIds().size()),
                     OreUiRichTooltip.Tone.secondary
-                ).footer(Component.translatable("cirrus.ui.workbench.ledger.locate_footer")).build();
+                )
+                .footer(
+                    Component.translatable(
+                        addedEquivGrid
+                                ? "cirrus.ui.workbench.recipe.pin_candidates_footer"
+                                : "cirrus.ui.workbench.ledger.locate_footer"
+                    )
+                )
+                .build();
     }
 
     private void renderStockRows(SceneCanvas canvas, CirrusPalette palette, @Nullable Font font, Card card) {

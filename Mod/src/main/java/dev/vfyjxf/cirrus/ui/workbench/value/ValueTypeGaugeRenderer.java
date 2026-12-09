@@ -150,10 +150,11 @@ public final class ValueTypeGaugeRenderer {
     /**
      * DAG style: compact horizontal telemetry capsule with icon, value text, and thin bottom progress bar.
      */
-    public static int measureDagPillWidth(Font font, ValueEntry entry) {
+    public static int measureDagPillWidth(@Nullable Font font, ValueEntry entry) {
         ValueTypeVisual visual = entry.visual();
         String text = visual.formatCompact(entry.amount());
-        return 4 + 9 + 3 + Math.max(12, font.width(text)) + 5;
+        int textW = font != null ? font.width(text) : text.length() * 6;
+        return 4 + 9 + 3 + Math.max(12, textW) + 5;
     }
 
     @FunctionalInterface

@@ -4548,36 +4548,41 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                         wx,
                         wy
                     );
-                    if (subRegion != null) {
-                        DagSpatialIndex spatialIdx = activeSpatialIndex(result);
-                        int up = spatialIdx.upstreamCount(node.stepId());
-                        int down = spatialIdx.downstreamCount(node.stepId());
-                        return switch (subRegion) {
-                            case StepNodeCardRenderer.CardSubRegion.MachineAnchor anchor -> DagRichTooltips.machineSelector(
-                                node,
-                                data.machine() == null ? data.withActiveMachine(anchor.machine()) : data,
-                                resolver,
-                                palette,
-                                picked -> handleMachineTooltipPick(node, picked)
-                            );
-                            case StepNodeCardRenderer.CardSubRegion.ResourceSlot slot ->
-                                DagRichTooltips.cardSlotTooltip(node, data, slot, resolver, palette);
-                            case StepNodeCardRenderer.CardSubRegion.FlowBridge ignored ->
-                                DagRichTooltips.cardFlowTooltip(node, data, resolver, palette, up, down);
-                            case StepNodeCardRenderer.CardSubRegion.ValuePill pill ->
-                                DagRichTooltips.cardValueTooltip(node, data, pill.telemetry(), palette);
-                            case StepNodeCardRenderer.CardSubRegion.StepTime time ->
-                                DagRichTooltips.cardStepTimeTooltip(node, time.activeSeconds(), time.waitSeconds(), palette);
-                            case StepNodeCardRenderer.CardSubRegion.AdvisoryTag adv ->
-                                DagRichTooltips.cardAdvisoryTooltip(node, adv.advisory(), palette);
-                            case StepNodeCardRenderer.CardSubRegion.ContextTag ctx ->
-                                DagRichTooltips.cardContextTooltip(node, ctx.entry(), palette);
-                            case StepNodeCardRenderer.CardSubRegion.ExtensionTile ext ->
-                                DagRichTooltips.cardExtensionTooltip(node, ext.tile(), palette);
-                        };
+                    if (subRegion == null) {
+                        return null;
                     }
+                    DagSpatialIndex spatialIdx = activeSpatialIndex(result);
+                    int up = spatialIdx.upstreamCount(node.stepId());
+                    int down = spatialIdx.downstreamCount(node.stepId());
+                    return switch (subRegion) {
+                        case StepNodeCardRenderer.CardSubRegion.CardHeader ignored ->
+                            stepRichTooltip(result, node, palette, true);
+                        case StepNodeCardRenderer.CardSubRegion.EquivalenceBadge eq ->
+                            DagRichTooltips.cardEquivalenceTooltip(node, data, eq.equivalence(), resolver, palette);
+                        case StepNodeCardRenderer.CardSubRegion.MachineAnchor anchor -> DagRichTooltips.machineSelector(
+                            node,
+                            data.machine() == null ? data.withActiveMachine(anchor.machine()) : data,
+                            resolver,
+                            palette,
+                            picked -> handleMachineTooltipPick(node, picked)
+                        );
+                        case StepNodeCardRenderer.CardSubRegion.ResourceSlot slot ->
+                            DagRichTooltips.cardSlotTooltip(node, data, slot, resolver, palette);
+                        case StepNodeCardRenderer.CardSubRegion.FlowBridge ignored ->
+                            DagRichTooltips.cardFlowTooltip(node, data, resolver, palette, up, down);
+                        case StepNodeCardRenderer.CardSubRegion.ValuePill pill ->
+                            DagRichTooltips.cardValueTooltip(node, data, pill.telemetry(), palette);
+                        case StepNodeCardRenderer.CardSubRegion.StepTime time ->
+                            DagRichTooltips.cardStepTimeTooltip(node, time.activeSeconds(), time.waitSeconds(), palette);
+                        case StepNodeCardRenderer.CardSubRegion.AdvisoryTag adv ->
+                            DagRichTooltips.cardAdvisoryTooltip(node, adv.advisory(), palette);
+                        case StepNodeCardRenderer.CardSubRegion.ContextTag ctx ->
+                            DagRichTooltips.cardContextTooltip(node, ctx.entry(), palette);
+                        case StepNodeCardRenderer.CardSubRegion.ExtensionTile ext ->
+                            DagRichTooltips.cardExtensionTooltip(node, ext.tile(), palette);
+                    };
                 }
-                return stepRichTooltip(result, node, palette, allowSubRegions);
+                return stepRichTooltip(result, node, palette, false);
             }
         }
 

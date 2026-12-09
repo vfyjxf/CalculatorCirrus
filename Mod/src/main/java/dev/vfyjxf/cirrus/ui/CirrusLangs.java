@@ -168,14 +168,33 @@ public final class CirrusLangs {
     public static final class Content {
         public static final LangEntry fluidContainer = ui("content.fluid_container");
         public static final LangEntry fluidContainerDesc = ui("content.fluid_container.desc");
+        public static final LangEntry fluidContainerReturnEmpty = ui("content.fluid_container.return_empty");
         public static final LangEntry durabilityCost = ui("content.durability_cost");
         public static final LangEntry durabilityCostName = ui("content.durability_cost.name");
         public static final LangEntry durabilityCostDesc = ui("content.durability_cost.desc");
         public static final LangEntry durabilityCostUses = ui("content.durability_cost.uses");
+        public static final LangEntry durabilitySingleCost = ui("content.durability.single_cost");
+        public static final LangEntry durabilityFullUses = ui("content.durability.full_uses");
+        public static final LangEntry durabilityWholeTool = ui("content.durability.whole_tool");
         public static final LangEntry energyToolCost = ui("content.energy_tool_cost");
         public static final LangEntry energyToolCostName = ui("content.energy_tool_cost.name");
         public static final LangEntry energyToolCostDesc = ui("content.energy_tool_cost.desc");
         public static final LangEntry energyToolCostUses = ui("content.energy_tool_cost.uses");
+        public static final LangEntry energySingleCost = ui("content.energy.single_cost");
+        public static final LangEntry energyFullUses = ui("content.energy.full_uses");
+        public static final LangEntry tagTitle = ui("content.tag.title");
+        public static final LangEntry tagEmpty = ui("content.tag.empty");
+        public static final LangEntry alternativesTitle = ui("content.alternatives.title");
+        public static final LangEntry compoundTitle = ui("content.compound.title");
+        public static final LangEntry intersectionTitle = ui("content.intersection.title");
+        public static final LangEntry differenceTitle = ui("content.difference.title");
+        public static final LangEntry differenceBaseScope = ui("content.difference.base_scope");
+        public static final LangEntry dataComponentFilter = ui("content.data_component.filter");
+        public static final LangEntry dataComponentExact = ui("content.data_component.exact");
+        public static final LangEntry dataComponentRemoved = ui("content.data_component.removed");
+        public static final LangEntry customRuleTitle = ui("content.custom_rule.title");
+        public static final LangEntry chanceTitle = ui("content.chance.title");
+        public static final LangEntry chanceExpected = ui("content.chance.expected");
 
         private Content() {}
     }
@@ -1853,14 +1872,33 @@ public final class CirrusLangs {
             Summary.specs,
             Content.fluidContainer,
             Content.fluidContainerDesc,
+            Content.fluidContainerReturnEmpty,
             Content.durabilityCost,
             Content.durabilityCostName,
             Content.durabilityCostDesc,
             Content.durabilityCostUses,
+            Content.durabilitySingleCost,
+            Content.durabilityFullUses,
+            Content.durabilityWholeTool,
             Content.energyToolCost,
             Content.energyToolCostName,
             Content.energyToolCostDesc,
             Content.energyToolCostUses,
+            Content.energySingleCost,
+            Content.energyFullUses,
+            Content.tagTitle,
+            Content.tagEmpty,
+            Content.alternativesTitle,
+            Content.compoundTitle,
+            Content.intersectionTitle,
+            Content.differenceTitle,
+            Content.differenceBaseScope,
+            Content.dataComponentFilter,
+            Content.dataComponentExact,
+            Content.dataComponentRemoved,
+            Content.customRuleTitle,
+            Content.chanceTitle,
+            Content.chanceExpected,
             Calculator.open,
             Calculator.Jei.Open.tooltip,
             Calculator.Jei.Target.tooltip,

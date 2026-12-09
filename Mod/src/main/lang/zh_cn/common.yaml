@@ -3,16 +3,35 @@ cirrus:
     set_value: 设置值
   ui:
     content:
+      alternatives.title: 可替换原料
+      chance.expected: 期望 %s / 次
+      chance.title: 产出概率
+      compound.title: 满足任一条件
+      custom_rule.title: 自定义规则
+      data_component.exact: 严格组件匹配
+      data_component.filter: 组件过滤
+      data_component.removed: （已移除）
+      difference.base_scope: 基础范围：%s
+      difference.title: 排除特定变体
+      durability.full_uses: 满耐久可用
+      durability.single_cost: 单次消耗
+      durability.whole_tool: 将耗尽整件工具
       durability_cost: 耐久消耗要求
       durability_cost.desc: 需要此工具，每次合成消耗 %s 点耐久
       durability_cost.name: '%s（消耗 %s 耐久）'
       durability_cost.uses: 每个工具可合成 %s 次（最大耐久 %s）
+      energy.full_uses: 满电可用
+      energy.single_cost: 单次耗电
       energy_tool_cost: 电力工具消耗要求
       energy_tool_cost.desc: 需要此电力工具，每次合成消耗 %s FE
       energy_tool_cost.name: '%s（消耗 %s FE）'
       energy_tool_cost.uses: 每次满电可合成 %s 次（容量 %s FE）
       fluid_container: 流体容器
       fluid_container.desc: 任意装有所需流体的容器
+      fluid_container.return_empty: 合成后返还空容器
+      intersection.title: 同时满足约束
+      tag.empty: 空标签（无匹配项）
+      tag.title: 标签原料
     launcher:
       dock:
         calculator_hint: 按 [%s] 打开 · 悬停物品长按 [%s] 筛选配方

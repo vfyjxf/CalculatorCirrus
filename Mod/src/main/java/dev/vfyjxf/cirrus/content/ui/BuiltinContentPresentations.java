@@ -30,17 +30,33 @@ import dev.vfyjxf.cirrus.api.recipe.content.complex.FallbackComplexContent;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.FluidContainerContent;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.IntersectionContent;
 import dev.vfyjxf.cirrus.api.register.ContentPresentationRegister;
+import dev.vfyjxf.cirrus.content.ui.tooltip.FluidRequirementTooltipComponent;
+import dev.vfyjxf.cirrus.content.ui.tooltip.MeterProgressTooltipComponent;
+import dev.vfyjxf.cirrus.content.ui.tooltip.RuleHeaderTooltipComponent;
+import dev.vfyjxf.cirrus.content.ui.tooltip.ScrollableCandidateGridTooltipComponent;
+import dev.vfyjxf.cirrus.content.ui.tooltip.ScrollableConstraintListTooltipComponent;
 import dev.vfyjxf.cirrus.recipe.content.DurabilityContentVisual;
 import dev.vfyjxf.cirrus.recipe.content.EnergyToolContentVisual;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
+import dev.vfyjxf.cirrus.ui.CirrusTextures;
+import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.component.DataComponentPatch;
+import net.minecraft.core.component.DataComponentType;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
 import org.jspecify.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 
 /**
  * Built-in, independently replaceable {@link RecipeContentPresentation} resolvers covering every
@@ -131,15 +147,30 @@ public final class BuiltinContentPresentations {
             ContentStack sample = firstEnumeratedStack(content);
             ContentPresentation base = registry.resolveForContentType(contentType, sample, context);
             boolean emptyTag = content.values().isEmpty();
-            int candidateCount = content.values().size();
             String tagLabel = "#" + content.tagKey().location();
             ContentPresentation withOverlay = base.withOverlay(ContentOverlayVisuals.tagBadge(emptyTag))
                     .withTooltipAugmenter((tooltip, raw, ctx) -> {
-                        tooltip.add(Component.literal("Tag: " + tagLabel));
+                        tooltip.add(
+                            new RuleHeaderTooltipComponent(
+                                CirrusTextures.Icon.ContentBadge.tag,
+                                CirrusLangs.Content.tagTitle.component(),
+                                Component.literal(tagLabel)
+                            ),
+                            Tooltip.body
+                        );
                         if (emptyTag) {
-                            tooltip.add(Component.literal("Empty tag (no matching entries)"));
-                        } else if (candidateCount > 1) {
-                            tooltip.add(Component.literal(candidateCount + " tag entries"));
+                            tooltip.add(
+                                CirrusLangs.Content.tagEmpty.component().withStyle(ChatFormatting.GRAY),
+                                Tooltip.body
+                            );
+                        } else {
+                            List<ScrollableCandidateGridTooltipComponent.CandidateEntry> entries = collectNormalEntries(
+                                content,
+                                -1
+                            );
+                            if (!entries.isEmpty()) {
+                                tooltip.add(new ScrollableCandidateGridTooltipComponent(entries), Tooltip.body);
+                            }
                         }
                     });
             return applyChanceDecoration(withOverlay, context);
@@ -155,11 +186,24 @@ public final class BuiltinContentPresentations {
             int count = content.size();
             if (count > 1) {
                 base = base.withOverlay(ContentOverlayVisuals.candidateCountBadge(count, false))
-                        .withTooltipAugmenter(
-                            (tooltip, raw, ctx) -> tooltip.add(
-                                Component.literal("Accepts any of " + count + " alternatives")
-                            )
-                        );
+                        .withTooltipAugmenter((tooltip, raw, ctx) -> {
+                            tooltip.add(
+                                new RuleHeaderTooltipComponent(
+                                    CirrusTextures.Icon.ContentBadge.multi,
+                                    CirrusLangs.Content.alternativesTitle.component(),
+                                    null
+                                ),
+                                Tooltip.body
+                            );
+                            int activeIdx = currentCycleIndex(content.stacks().size());
+                            List<ScrollableCandidateGridTooltipComponent.CandidateEntry> entries = fromStacks(
+                                content.stacks(),
+                                activeIdx
+                            );
+                            if (!entries.isEmpty()) {
+                                tooltip.add(new ScrollableCandidateGridTooltipComponent(entries), Tooltip.body);
+                            }
+                        });
             }
             return applyChanceDecoration(base, context);
         };
@@ -206,16 +250,24 @@ public final class BuiltinContentPresentations {
                 for (Namespace typeId : distinctTypes.keySet()) {
                     typeNames.add(registry.derivedOrRegisteredGroup(typeId).displayText());
                 }
+                Component typeHint = heterogeneous ? Component.literal(String.join(" / ", typeNames)) : null;
                 base = base.withOverlay(ContentOverlayVisuals.candidateCountBadge(count, heterogeneous))
                         .withTooltipAugmenter((tooltip, raw, ctx) -> {
-                            if (heterogeneous) {
-                                tooltip.add(
-                                    Component.literal(
-                                        "Accepts any of " + count + " alternatives (" + String.join(", ", typeNames) + ")"
-                                    )
-                                );
-                            } else {
-                                tooltip.add(Component.literal("Accepts any of " + count + " alternatives"));
+                            tooltip.add(
+                                new RuleHeaderTooltipComponent(
+                                    CirrusTextures.Icon.ContentBadge.multi,
+                                    CirrusLangs.Content.alternativesTitle.component(),
+                                    typeHint
+                                ),
+                                Tooltip.body
+                            );
+                            int activeIdx = currentCycleIndex(content.stacks().size());
+                            List<ScrollableCandidateGridTooltipComponent.CandidateEntry> entries = fromStacks(
+                                content.stacks(),
+                                activeIdx
+                            );
+                            if (!entries.isEmpty()) {
+                                tooltip.add(new ScrollableCandidateGridTooltipComponent(entries), Tooltip.body);
                             }
                         });
             }
@@ -236,12 +288,49 @@ public final class BuiltinContentPresentations {
             })
                     .withManagesAmountOverlay(true)
                     .withTooltipAugmenter((tooltip, raw, ctx) -> {
-                        tooltip.add(CirrusLangs.Content.durabilityCost.component(), Tooltip.title);
-                        tooltip.add(CirrusLangs.Content.durabilityCostDesc.component(content.durabilityCost()));
+                        boolean whole = content.consumesWholeTool();
+                        String costLabel = DurabilityContentVisual.formatCompactCost(content.durabilityCost());
+                        int subtitleColor = whole
+                                ? ContentOverlayVisuals.alertRed
+                                : ContentOverlayVisuals.accentBlue;
+                        tooltip.add(
+                            new RuleHeaderTooltipComponent(
+                                CirrusTextures.Icon.ContentBadge.durability,
+                                CirrusLangs.Content.durabilityCost.component(),
+                                Component.literal(costLabel),
+                                subtitleColor
+                            ),
+                            Tooltip.body
+                        );
+                        List<MeterProgressTooltipComponent.MetricRow> rows = new ArrayList<>(2);
+                        rows.add(
+                            new MeterProgressTooltipComponent.MetricRow(
+                                CirrusLangs.Content.durabilitySingleCost.component(),
+                                Component.literal(costLabel),
+                                true
+                            )
+                        );
                         int maxDur = content.maxDurability();
-                        if (maxDur > 0) {
-                            tooltip.add(CirrusLangs.Content.durabilityCostUses.component(content.usesPerTool(), maxDur));
+                        float ratio = 1.0f;
+                        if (whole) {
+                            rows.add(
+                                new MeterProgressTooltipComponent.MetricRow(
+                                    CirrusLangs.Content.durabilityFullUses.component(),
+                                    CirrusLangs.Content.durabilityWholeTool.component(),
+                                    true
+                                )
+                            );
+                        } else if (maxDur > 0) {
+                            rows.add(
+                                new MeterProgressTooltipComponent.MetricRow(
+                                    CirrusLangs.Content.durabilityFullUses.component(),
+                                    Component.literal(content.usesPerTool() + "× (" + maxDur + ")"),
+                                    false
+                                )
+                            );
+                            ratio = Math.min(1.0f, (float) content.durabilityCost() / (float) maxDur);
                         }
+                        tooltip.add(new MeterProgressTooltipComponent(rows, ratio, whole), Tooltip.body);
                     });
         };
     }
@@ -255,12 +344,41 @@ public final class BuiltinContentPresentations {
             })
                     .withManagesAmountOverlay(true)
                     .withTooltipAugmenter((tooltip, raw, ctx) -> {
-                        tooltip.add(CirrusLangs.Content.energyToolCost.component(), Tooltip.title);
-                        tooltip.add(CirrusLangs.Content.energyToolCostDesc.component(content.energyCost()));
+                        boolean whole = content.consumesWholeTool();
+                        String costLabel = EnergyToolContentVisual.formatCompactCost(content.energyCost()) + " FE";
+                        int subtitleColor = whole
+                                ? ContentOverlayVisuals.alertRed
+                                : ContentOverlayVisuals.accentBlue;
+                        tooltip.add(
+                            new RuleHeaderTooltipComponent(
+                                CirrusTextures.Icon.ContentBadge.energy,
+                                CirrusLangs.Content.energyToolCost.component(),
+                                Component.literal(costLabel),
+                                subtitleColor
+                            ),
+                            Tooltip.body
+                        );
+                        List<MeterProgressTooltipComponent.MetricRow> rows = new ArrayList<>(2);
+                        rows.add(
+                            new MeterProgressTooltipComponent.MetricRow(
+                                CirrusLangs.Content.energySingleCost.component(),
+                                Component.literal(costLabel),
+                                true
+                            )
+                        );
                         long maxCap = content.maxCapacity();
+                        float ratio = 1.0f;
                         if (maxCap > 0L) {
-                            tooltip.add(CirrusLangs.Content.energyToolCostUses.component(content.usesPerTool(), maxCap));
+                            rows.add(
+                                new MeterProgressTooltipComponent.MetricRow(
+                                    CirrusLangs.Content.energyFullUses.component(),
+                                    Component.literal(content.usesPerTool() + "×"),
+                                    false
+                                )
+                            );
+                            ratio = Math.min(1.0f, (float) ((double) content.energyCost() / (double) maxCap));
                         }
+                        tooltip.add(new MeterProgressTooltipComponent(rows, ratio, whole), Tooltip.body);
                     });
         };
     }
@@ -274,11 +392,30 @@ public final class BuiltinContentPresentations {
                     : resolveByDomain(content, context, registry);
             ContentPresentation decorated = base.withOverlay(ContentOverlayVisuals.fluidContainerStrip())
                     .withTooltipAugmenter((tooltip, raw, ctx) -> {
-                        tooltip.add(CirrusLangs.Content.fluidContainer.component(), Tooltip.title);
-                        tooltip.add(CirrusLangs.Content.fluidContainerDesc.component());
+                        tooltip.add(
+                            new RuleHeaderTooltipComponent(
+                                CirrusTextures.Icon.ContentBadge.fluid,
+                                CirrusLangs.Content.fluidContainer.component(),
+                                null
+                            ),
+                            Tooltip.body
+                        );
+                        List<FluidRequirementTooltipComponent.FluidRow> fluidRows = new ArrayList<>();
                         for (ContentStack<?, ?> required : content.requiredFluids()) {
-                            tooltip.add(Component.literal(describeFluidRequirement(required)));
+                            long amt = Math.max(1L, required.amount());
+                            var location = required.kind().getLocation();
+                            Component name = Component.literal(
+                                location == null ? required.content().toString() : location.toString()
+                            );
+                            fluidRows.add(new FluidRequirementTooltipComponent.FluidRow(required, name, amt + " mB"));
                         }
+                        if (!fluidRows.isEmpty()) {
+                            tooltip.add(new FluidRequirementTooltipComponent(fluidRows), Tooltip.body);
+                        }
+                        tooltip.add(
+                            CirrusLangs.Content.fluidContainerReturnEmpty.component().withStyle(ChatFormatting.GRAY),
+                            Tooltip.footer
+                        );
                     });
             return applyChanceDecoration(decorated, context);
         };
@@ -289,14 +426,24 @@ public final class BuiltinContentPresentations {
         return (content, context, registry) -> {
             ContentPresentation base = registry.resolveForContentType(content.contentType(), null, context);
             boolean strict = content.strict();
-            int patchSize = content.componentPatch().size();
             ContentPresentation decorated = base.withOverlay(ContentOverlayVisuals.dataComponentBadge(strict))
                     .withTooltipAugmenter((tooltip, raw, ctx) -> {
-                        String mode = strict ? "Exact components required" : "Component filter";
-                        if (patchSize > 0) {
-                            tooltip.add(Component.literal(mode + " (" + patchSize + ")"));
-                        } else {
-                            tooltip.add(Component.literal(mode));
+                        VisualTexture badge = strict
+                                ? CirrusTextures.Icon.ContentBadge.compStrict
+                                : CirrusTextures.Icon.ContentBadge.compFilter;
+                        Component title = strict
+                                ? CirrusLangs.Content.dataComponentExact.component()
+                                : CirrusLangs.Content.dataComponentFilter.component();
+                        Component modeTag = Component.literal(strict ? "EXACT" : "FILTER");
+                        int modeColor = strict ? ContentOverlayVisuals.accentBlue : 0xFF8C9BB0;
+                        tooltip.add(new RuleHeaderTooltipComponent(badge, title, modeTag, modeColor), Tooltip.body);
+
+                        List<ScrollableConstraintListTooltipComponent.Row> rows = buildComponentPatchRows(
+                            content.componentPatch(),
+                            strict
+                        );
+                        if (!rows.isEmpty()) {
+                            tooltip.add(new ScrollableConstraintListTooltipComponent(rows), Tooltip.body);
                         }
                     });
             return applyChanceDecoration(decorated, context);
@@ -329,11 +476,30 @@ public final class BuiltinContentPresentations {
             int count = children.size();
             ContentPresentation base = ContentPresentation.of(group, layout)
                     .withOverlay(ContentOverlayVisuals.candidateCountBadge(count, heterogeneous))
-                    .withTooltipAugmenter(
-                        (tooltip, raw, ctx) -> tooltip.add(
-                            Component.literal("Matches any of " + count + " conditions")
-                        )
-                    );
+                    .withTooltipAugmenter((tooltip, raw, ctx) -> {
+                        tooltip.add(
+                            new RuleHeaderTooltipComponent(
+                                CirrusTextures.Icon.ContentBadge.multi,
+                                CirrusLangs.Content.compoundTitle.component(),
+                                null
+                            ),
+                            Tooltip.body
+                        );
+                        List<ScrollableConstraintListTooltipComponent.Row> rows = new ArrayList<>(children.size());
+                        for (InputContent child : children) {
+                            rows.add(
+                                new ScrollableConstraintListTooltipComponent.Row(
+                                    badgeForInput(child),
+                                    describeInputSummary(child),
+                                    null,
+                                    false
+                                )
+                            );
+                        }
+                        if (!rows.isEmpty()) {
+                            tooltip.add(new ScrollableConstraintListTooltipComponent(rows), Tooltip.body);
+                        }
+                    });
             return applyChanceDecoration(base, context);
         };
     }
@@ -352,13 +518,39 @@ public final class BuiltinContentPresentations {
             if (base == null) {
                 base = resolveByDomain(content, context, registry);
             }
-            int count = children.size();
             ContentPresentation decorated = base.withOverlay(ContentOverlayVisuals.intersectionBadge())
-                    .withTooltipAugmenter(
-                        (tooltip, raw, ctx) -> tooltip.add(
-                            Component.literal("Must match all " + count + " constraints")
-                        )
-                    );
+                    .withTooltipAugmenter((tooltip, raw, ctx) -> {
+                        tooltip.add(
+                            new RuleHeaderTooltipComponent(
+                                CirrusTextures.Icon.ContentBadge.intersect,
+                                CirrusLangs.Content.intersectionTitle.component(),
+                                null
+                            ),
+                            Tooltip.body
+                        );
+                        List<ScrollableConstraintListTooltipComponent.Row> rows = new ArrayList<>(children.size());
+                        for (int i = 0; i < children.size(); i++) {
+                            InputContent child = children.get(i);
+                            rows.add(
+                                new ScrollableConstraintListTooltipComponent.Row(
+                                    badgeForInput(child),
+                                    Component.literal((i + 1) + ". ").append(describeInputSummary(child)),
+                                    null,
+                                    false
+                                )
+                            );
+                        }
+                        if (!rows.isEmpty()) {
+                            tooltip.add(new ScrollableConstraintListTooltipComponent(rows), Tooltip.body);
+                        }
+                        List<ScrollableCandidateGridTooltipComponent.CandidateEntry> candidates = collectNormalEntries(
+                            content,
+                            -1
+                        );
+                        if (!candidates.isEmpty()) {
+                            tooltip.add(new ScrollableCandidateGridTooltipComponent(candidates), Tooltip.body);
+                        }
+                    });
             return applyChanceDecoration(decorated, context);
         };
     }
@@ -367,11 +559,28 @@ public final class BuiltinContentPresentations {
         return (content, context, registry) -> {
             ContentPresentation base = registry.resolve(content.required(), context);
             ContentPresentation decorated = base.withOverlay(ContentOverlayVisuals.differenceBadge())
-                    .withTooltipAugmenter(
-                        (tooltip, raw, ctx) -> tooltip.add(
-                            Component.literal("Excludes restricted variants")
-                        )
-                    );
+                    .withTooltipAugmenter((tooltip, raw, ctx) -> {
+                        tooltip.add(
+                            new RuleHeaderTooltipComponent(
+                                CirrusTextures.Icon.ContentBadge.exclude,
+                                CirrusLangs.Content.differenceTitle.component(),
+                                null
+                            ),
+                            Tooltip.body
+                        );
+                        tooltip.add(
+                            CirrusLangs.Content.differenceBaseScope
+                                    .component(describeInputSummary(content.required()))
+                                    .withStyle(ChatFormatting.GRAY),
+                            Tooltip.body
+                        );
+                        List<ScrollableCandidateGridTooltipComponent.CandidateEntry> entries = collectDifferenceEntries(
+                            content
+                        );
+                        if (!entries.isEmpty()) {
+                            tooltip.add(new ScrollableCandidateGridTooltipComponent(entries), Tooltip.body);
+                        }
+                    });
             return applyChanceDecoration(decorated, context);
         };
     }
@@ -380,12 +589,16 @@ public final class BuiltinContentPresentations {
         return (content, context, registry) -> {
             ContentPresentation base = resolveByDomain(content, context, registry);
             String ingredientType = content.ingredient().getClass().getSimpleName();
+            Component subtitle = ingredientType.isEmpty() ? null : Component.literal(ingredientType);
             ContentPresentation decorated = base.withOverlay(ContentOverlayVisuals.fallbackComplexBadge())
                     .withTooltipAugmenter(
                         (tooltip, raw, ctx) -> tooltip.add(
-                            Component.literal(
-                                ingredientType.isEmpty() ? "Custom ingredient condition" : "Custom: " + ingredientType
-                            )
+                            new RuleHeaderTooltipComponent(
+                                CirrusTextures.Icon.ContentBadge.custom,
+                                CirrusLangs.Content.customRuleTitle.component(),
+                                subtitle
+                            ),
+                            Tooltip.body
                         )
                     );
             return applyChanceDecoration(decorated, context);
@@ -396,10 +609,16 @@ public final class BuiltinContentPresentations {
         return (content, context, registry) -> {
             ContentPresentation base = resolveByDomain(content, context, registry);
             String typeName = content.getClass().getSimpleName();
+            Component subtitle = typeName.isEmpty() ? null : Component.literal(typeName);
             ContentPresentation decorated = base.withOverlay(ContentOverlayVisuals.fallbackComplexBadge())
                     .withTooltipAugmenter(
                         (tooltip, raw, ctx) -> tooltip.add(
-                            Component.literal(typeName.isEmpty() ? "Complex ingredient" : "Complex: " + typeName)
+                            new RuleHeaderTooltipComponent(
+                                CirrusTextures.Icon.ContentBadge.custom,
+                                CirrusLangs.Content.customRuleTitle.component(),
+                                subtitle
+                            ),
+                            Tooltip.body
                         )
                     );
             return applyChanceDecoration(decorated, context);
@@ -439,9 +658,24 @@ public final class BuiltinContentPresentations {
         if (context.side() == PresentationSide.output
                 && context.chance() > 0.0d
                 && context.chance() < 0.999d) {
-            int pct = Math.max(1, Math.min(99, (int) Math.round(context.chance() * 100.0d)));
-            return presentation.withOverlay(ContentOverlayVisuals.chanceBadge(context.chance()))
-                    .withTooltipAugmenter((tooltip, raw, ctx) -> tooltip.add(Component.literal("Chance: " + pct + "%")));
+            double chance = context.chance();
+            int pct = Math.max(1, Math.min(99, (int) Math.round(chance * 100.0d)));
+            String expected = String.format(Locale.ROOT, "%.2f", chance);
+            return presentation.withOverlay(ContentOverlayVisuals.chanceBadge(chance))
+                    .withTooltipAugmenter((tooltip, raw, ctx) -> {
+                        List<MeterProgressTooltipComponent.MetricRow> rows = List.of(
+                            new MeterProgressTooltipComponent.MetricRow(
+                                CirrusLangs.Content.chanceTitle.component(),
+                                Component.literal(pct + "% · ")
+                                        .append(CirrusLangs.Content.chanceExpected.component(expected)),
+                                true
+                            )
+                        );
+                        tooltip.add(
+                            new MeterProgressTooltipComponent(rows, (float) chance, false),
+                            Tooltip.extra
+                        );
+                    });
         }
         return presentation;
     }
@@ -458,10 +692,180 @@ public final class BuiltinContentPresentations {
         return null;
     }
 
-    private static String describeFluidRequirement(ContentStack<?, ?> stack) {
-        long amt = Math.max(1L, stack.amount());
-        var location = stack.kind().getLocation();
-        String name = location == null ? stack.content().toString() : location.toString();
-        return name + " (" + amt + " mB)";
+    private static List<ScrollableCandidateGridTooltipComponent.CandidateEntry> collectNormalEntries(
+        InputContent input,
+        int activeIndex
+    ) {
+        if (!input.isEnumerable()) {
+            return List.of();
+        }
+        List<ScrollableCandidateGridTooltipComponent.CandidateEntry> out = new ArrayList<>();
+        int idx = 0;
+        for (ContentVariant variant : input.enumerate()) {
+            if (variant instanceof ContentStack<?, ?> stack && stack.notEmpty()) {
+                var state = (idx == activeIndex)
+                        ? ScrollableCandidateGridTooltipComponent.CellState.active
+                        : ScrollableCandidateGridTooltipComponent.CellState.normal;
+                out.add(new ScrollableCandidateGridTooltipComponent.CandidateEntry(stack.normalize(), state));
+                idx++;
+            }
+        }
+        return out;
+    }
+
+    private static List<ScrollableCandidateGridTooltipComponent.CandidateEntry> fromStacks(
+        Iterable<? extends ContentStack<?, ?>> stacks,
+        int activeIndex
+    ) {
+        List<ScrollableCandidateGridTooltipComponent.CandidateEntry> out = new ArrayList<>();
+        int idx = 0;
+        for (ContentStack<?, ?> stack : stacks) {
+            if (stack == null || stack.isEmpty()) {
+                continue;
+            }
+            var state = (idx == activeIndex)
+                    ? ScrollableCandidateGridTooltipComponent.CellState.active
+                    : ScrollableCandidateGridTooltipComponent.CellState.normal;
+            out.add(new ScrollableCandidateGridTooltipComponent.CandidateEntry(stack.normalize(), state));
+            idx++;
+        }
+        return out;
+    }
+
+    private static List<ScrollableCandidateGridTooltipComponent.CandidateEntry> collectDifferenceEntries(
+        DifferenceComponent diff
+    ) {
+        List<ScrollableCandidateGridTooltipComponent.CandidateEntry> out = new ArrayList<>();
+        if (diff.required().isEnumerable()) {
+            for (ContentVariant variant : diff.required().enumerate()) {
+                if (variant instanceof ContentStack<?, ?> stack && stack.notEmpty()) {
+                    boolean rejected = diff.rejected().satisfy(stack);
+                    var state = rejected
+                            ? ScrollableCandidateGridTooltipComponent.CellState.excluded
+                            : ScrollableCandidateGridTooltipComponent.CellState.normal;
+                    out.add(new ScrollableCandidateGridTooltipComponent.CandidateEntry(stack.normalize(), state));
+                }
+            }
+        } else if (diff.rejected().isEnumerable()) {
+            for (ContentVariant variant : diff.rejected().enumerate()) {
+                if (variant instanceof ContentStack<?, ?> stack && stack.notEmpty()) {
+                    out.add(
+                        new ScrollableCandidateGridTooltipComponent.CandidateEntry(
+                            stack.normalize(),
+                            ScrollableCandidateGridTooltipComponent.CellState.excluded
+                        )
+                    );
+                }
+            }
+        }
+        return out;
+    }
+
+    private static List<ScrollableConstraintListTooltipComponent.Row> buildComponentPatchRows(
+        DataComponentPatch patch,
+        boolean strict
+    ) {
+        if (patch.isEmpty()) {
+            return List.of();
+        }
+        List<ScrollableConstraintListTooltipComponent.Row> rows = new ArrayList<>(patch.size());
+        for (Map.Entry<DataComponentType<?>, Optional<?>> entry : patch.entrySet()) {
+            ResourceLocation id = BuiltInRegistries.DATA_COMPONENT_TYPE.getKey(entry.getKey());
+            String keyStr = id != null ? id.getPath() : String.valueOf(entry.getKey());
+            Component valueComp = entry.getValue()
+                    .map(v -> Component.literal(compactValue(v)))
+                    .orElseGet(CirrusLangs.Content.dataComponentRemoved::component);
+            rows.add(
+                new ScrollableConstraintListTooltipComponent.Row(
+                    null,
+                    Component.literal(keyStr),
+                    valueComp,
+                    strict
+                )
+            );
+        }
+        return rows;
+    }
+
+    private static String compactValue(Object value) {
+        String s = String.valueOf(value);
+        return s.length() <= 28 ? s : (s.substring(0, 27) + "\u2026");
+    }
+
+    private static @Nullable VisualTexture badgeForInput(InputContent input) {
+        if (input instanceof TagStackContent<?>) {
+            return CirrusTextures.Icon.ContentBadge.tag;
+        }
+        if (input instanceof StackListContent || input instanceof TypedStackListContent<?, ?> || input instanceof CompoundContent) {
+            return CirrusTextures.Icon.ContentBadge.multi;
+        }
+        if (input instanceof DataComponentContent<?> dc) {
+            return dc.strict()
+                    ? CirrusTextures.Icon.ContentBadge.compStrict
+                    : CirrusTextures.Icon.ContentBadge.compFilter;
+        }
+        if (input instanceof FluidContainerContent) {
+            return CirrusTextures.Icon.ContentBadge.fluid;
+        }
+        if (input instanceof DurabilityContent) {
+            return CirrusTextures.Icon.ContentBadge.durability;
+        }
+        if (input instanceof EnergyToolContent) {
+            return CirrusTextures.Icon.ContentBadge.energy;
+        }
+        if (input instanceof IntersectionContent) {
+            return CirrusTextures.Icon.ContentBadge.intersect;
+        }
+        if (input instanceof DifferenceComponent) {
+            return CirrusTextures.Icon.ContentBadge.exclude;
+        }
+        if (input instanceof ComplexContent) {
+            return CirrusTextures.Icon.ContentBadge.custom;
+        }
+        return null;
+    }
+
+    private static Component describeInputSummary(InputContent input) {
+        if (input instanceof TagStackContent<?> tag) {
+            return Component.literal("#" + tag.tagKey().location());
+        }
+        if (input instanceof StackContent<?, ?> stack && stack.content() != null && stack.content().notEmpty()) {
+            var loc = stack.content().kind().getLocation();
+            return Component.literal(loc != null ? loc.toString() : stack.content().content().toString());
+        }
+        if (input instanceof DataComponentContent<?> dc) {
+            return dc.strict()
+                    ? CirrusLangs.Content.dataComponentExact.component()
+                    : CirrusLangs.Content.dataComponentFilter.component();
+        }
+        if (input instanceof FluidContainerContent) {
+            return CirrusLangs.Content.fluidContainer.component();
+        }
+        if (input instanceof DurabilityContent) {
+            return CirrusLangs.Content.durabilityCost.component();
+        }
+        if (input instanceof EnergyToolContent) {
+            return CirrusLangs.Content.energyToolCost.component();
+        }
+        if (input instanceof IntersectionContent) {
+            return CirrusLangs.Content.intersectionTitle.component();
+        }
+        if (input instanceof DifferenceComponent) {
+            return CirrusLangs.Content.differenceTitle.component();
+        }
+        if (input instanceof CompoundContent) {
+            return CirrusLangs.Content.compoundTitle.component();
+        }
+        if (input instanceof StackListContent || input instanceof TypedStackListContent<?, ?>) {
+            return CirrusLangs.Content.alternativesTitle.component();
+        }
+        return CirrusLangs.Content.customRuleTitle.component();
+    }
+
+    private static int currentCycleIndex(int size) {
+        if (size <= 1) {
+            return 0;
+        }
+        return (int) ((System.currentTimeMillis() / 1000L) % size);
     }
 }

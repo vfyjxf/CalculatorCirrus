@@ -3,16 +3,35 @@ cirrus:
     set_value: Set Value
   ui:
     content:
+      alternatives.title: Interchangeable Ingredient
+      chance.expected: Expected %s / craft
+      chance.title: Output Chance
+      compound.title: Matches Any Condition
+      custom_rule.title: Custom Rule
+      data_component.exact: Exact Components
+      data_component.filter: Component Filter
+      data_component.removed: (removed)
+      difference.base_scope: 'Base: %s'
+      difference.title: Excludes Variants
+      durability.full_uses: Full Tool Uses
+      durability.single_cost: Cost / Craft
+      durability.whole_tool: Consumes whole tool
       durability_cost: Durability Requirement
       durability_cost.desc: Requires this tool and consumes %s durability per craft
       durability_cost.name: '%s (-%s Durability)'
       durability_cost.uses: '%s crafts per tool (%s max durability)'
+      energy.full_uses: Full Charge Uses
+      energy.single_cost: Cost / Craft
       energy_tool_cost: Powered Tool Requirement
       energy_tool_cost.desc: Requires this powered tool and consumes %s FE per craft
       energy_tool_cost.name: '%s (-%s FE)'
       energy_tool_cost.uses: '%s crafts per charge (%s FE capacity)'
-      fluid_container: Fluid container
+      fluid_container: Fluid Container
       fluid_container.desc: Any container holding the required fluid
+      fluid_container.return_empty: Returns empty container after craft
+      intersection.title: Must Satisfy All
+      tag.empty: Empty tag (no matching entries)
+      tag.title: Tag Ingredient
     launcher:
       dock:
         calculator_hint: Press [%s] to open · Hold [%s] on items to filter recipes
