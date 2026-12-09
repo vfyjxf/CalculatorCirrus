@@ -1,6 +1,9 @@
 package dev.vfyjxf.cirrus.ui.execution;
 
 import dev.vfyjxf.cirrus.ui.execution.layout.ExecutionOverlayLayout;
+import dev.vfyjxf.cloudlib.api.math.Rect;
+import dev.vfyjxf.cloudlib.api.ui.base.UiViewportScale;
+import dev.vfyjxf.cloudlib.api.ui.inworld.space.OccupancyBitmap;
 import net.minecraft.client.renderer.Rect2i;
 import org.junit.jupiter.api.Test;
 
@@ -122,5 +125,62 @@ class ExecutionOverlayLayoutTest {
         assertEquals(baseline.getY(), withUnrelated.getY());
         assertEquals(baseline.getWidth(), withUnrelated.getWidth());
         assertEquals(baseline.getHeight(), withUnrelated.getHeight());
+    }
+
+    @Test
+    void panelChainsMultiRowFtbIconsEvenWhenSecondRowStartsBelowTopAnchor() {
+        // Row 1: y=[4, 24), Row 2: y=[32, 52) (starts below topChromeAnchorMax=28, separated by 8px gap)
+        List<Rect2i> multiRowFtb = List.of(
+            new Rect2i(4, 4, 40, 20),
+            new Rect2i(4, 32, 40, 20)
+        );
+        Rect2i bounds = ExecutionOverlayLayout.panelBoundsForStrip(
+            640,
+            360,
+            232,
+            true,
+            220,
+            172,
+            280,
+            multiRowFtb
+        );
+
+        assertEquals(52 + ExecutionOverlayLayout.stencilVerticalGap, bounds.getY());
+    }
+
+    @Test
+    void bitmapColumnScanClearsFtbRegardlessOfRightSideJeiSearchAndGridChanges() {
+        OccupancyBitmap beforeSearchClick = new OccupancyBitmap(640, 360, 4);
+        // Two rows of FTB icons at top-left
+        beforeSearchClick.mark(new Rect(4, 4, 16, 16));
+        beforeSearchClick.mark(new Rect(24, 4, 16, 16));
+        beforeSearchClick.mark(new Rect(4, 24, 16, 16));
+        // Heavy JEI right-side item grid (80 separate items) + search bar
+        for (int row = 0; row < 10; row++) {
+            for (int col = 0; col < 8; col++) {
+                beforeSearchClick.mark(new Rect(460 + col * 18, 20 + row * 18, 16, 16));
+            }
+        }
+        beforeSearchClick.mark(new Rect(460, 332, 140, 20));
+
+        OccupancyBitmap afterSearchClick = new OccupancyBitmap(640, 360, 4);
+        // Same FTB icons at top-left, but JEI search filtered right side down to 3 items + focused border
+        afterSearchClick.mark(new Rect(4, 4, 16, 16));
+        afterSearchClick.mark(new Rect(24, 4, 16, 16));
+        afterSearchClick.mark(new Rect(4, 24, 16, 16));
+        afterSearchClick.mark(new Rect(460, 20, 16, 16));
+        afterSearchClick.mark(new Rect(478, 20, 16, 16));
+        afterSearchClick.mark(new Rect(458, 330, 144, 24));
+
+        UiViewportScale identity = UiViewportScale.identity(640, 360, 2.0);
+        List<Rect2i> obsBefore = ExecutionOverlayLayout.extractColumnChromeFromBitmap(beforeSearchClick, 6, 220, identity);
+        List<Rect2i> obsAfter = ExecutionOverlayLayout.extractColumnChromeFromBitmap(afterSearchClick, 6, 220, identity);
+
+        Rect2i boundsBefore = ExecutionOverlayLayout.panelBoundsForStrip(640, 360, 232, true, 220, 172, 280, obsBefore);
+        Rect2i boundsAfter = ExecutionOverlayLayout.panelBoundsForStrip(640, 360, 232, true, 220, 172, 280, obsAfter);
+
+        assertEquals(boundsBefore.getY(), boundsAfter.getY());
+        assertEquals(boundsBefore.getHeight(), boundsAfter.getHeight());
+        assertTrue(boundsAfter.getY() >= 40 + ExecutionOverlayLayout.stencilVerticalGap);
     }
 }

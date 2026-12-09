@@ -4,8 +4,10 @@ import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.execution.layout.ExecutionOverlayLayout;
 import dev.vfyjxf.cirrus.ui.execution.overlay.ExecutionOverlayOpenState;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiSlotAmount;
+import dev.vfyjxf.cloudlib.api.math.Rect;
 import dev.vfyjxf.cloudlib.api.ui.base.UiDensityPolicy;
 import dev.vfyjxf.cloudlib.api.ui.base.UiViewportScale;
+import dev.vfyjxf.cloudlib.api.ui.inworld.space.OccupancyBitmap;
 import net.minecraft.client.renderer.Rect2i;
 import org.junit.jupiter.api.Test;
 
@@ -155,6 +157,26 @@ class CirrusQuickLaunchAndEdgeDockTest {
 
         assertEquals(CirrusEdgeDockOverlay.screenMargin, dock.getX());
         assertEquals(360 - CirrusEdgeDockOverlay.dockHeight - CirrusEdgeDockOverlay.screenMargin, dock.getY());
+    }
+
+    @Test
+    void bottomBandBitmapExtractionPreservesJeiButtonsWithoutRightGridDistortion() {
+        OccupancyBitmap bitmap = new OccupancyBitmap(640, 360, 4);
+        // JEI bottom-left buttons
+        bitmap.mark(new Rect(6, 334, 20, 20));
+        bitmap.mark(new Rect(30, 334, 20, 20));
+        // JEI right-side ingredient grid (should not distort bottom-left runs)
+        for (int row = 0; row < 8; row++) {
+            for (int col = 0; col < 8; col++) {
+                bitmap.mark(new Rect(460 + col * 18, 20 + row * 18, 16, 16));
+            }
+        }
+        UiViewportScale identity = UiViewportScale.identity(640, 360, 2.0);
+        List<Rect2i> bottomRuns = CirrusEdgeDockOverlay.extractBottomBandObstacles(bitmap, identity);
+        Rect2i dock = CirrusEdgeDockOverlay.resolveDockRect(640, 360, List.of(), List.of(), bottomRuns);
+
+        assertTrue(dock.getX() >= 50 + CirrusEdgeDockOverlay.widgetGap);
+        assertTrue(dock.getX() < 200);
     }
 
     @Test

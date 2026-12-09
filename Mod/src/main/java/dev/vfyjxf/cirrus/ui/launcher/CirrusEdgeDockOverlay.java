@@ -22,6 +22,7 @@ import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenExclusionLease;
 import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenExclusionQuery;
 import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenOccupancySnapshot;
 import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenRegionSensor;
+import dev.vfyjxf.cloudlib.api.ui.inworld.space.OccupancyBitmap;
 import dev.vfyjxf.cloudlib.api.ui.texture.ImageTexture;
 import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
@@ -579,17 +580,85 @@ public final class CirrusEdgeDockOverlay {
     }
 
     private static List<Rect2i> collectStencilObstacles(Screen screen, UiViewportScale scale) {
-        ScreenOccupancySnapshot snapshot = null;
+        ScreenOccupancySnapshot snapshot;
         ScreenExclusionLease lease = activeStencilLease;
         if (lease != null && lease.isActive() && leasedScreen == screen) {
             snapshot = lease.latest().orElse(null);
         } else {
             snapshot = ScreenRegionSensor.instance().latest(screen).orElse(null);
         }
-        if (snapshot == null || !snapshot.hasStencilData() || snapshot.isEmpty()) {
+        if (snapshot == null || !snapshot.hasStencilData()) {
             return List.of();
         }
-        return snapshot.rect2isInScale(scale);
+        return extractBottomBandObstacles(snapshot.bitmap(), scale);
+    }
+
+    /**
+     * Extracts horizontal bottom-toolbar obstacle runs directly from the raw stencil
+     * {@link OccupancyBitmap} so global {@code maxRects} merging of unrelated JEI items never
+     * distorts bottom-bar button bounds.
+     */
+    public static List<Rect2i> extractBottomBandObstacles(OccupancyBitmap bitmap, UiViewportScale scale) {
+        int cellSize = bitmap.cellSize();
+        int cols = bitmap.cellsWide();
+        int rows = bitmap.cellsHigh();
+        if (cols <= 0 || rows <= 0) {
+            return List.of();
+        }
+        int bandVanillaHeight = Math.max(
+            bottomToolbarZoneVanillaPx + 16,
+            (int) Math.ceil((dockHeight * 2 + screenMargin) * (double) scale.renderScale())
+        );
+        int startRow = Math.max(0, rows - (bandVanillaHeight + cellSize - 1) / cellSize);
+
+        // Find contiguous horizontal column spans occupied inside the bottom band, tracking each
+        // span's tight vertical [minRow, maxRow] so vertical alignment stays exact.
+        List<Rect2i> result = new ArrayList<>();
+        int cx = 0;
+        while (cx < cols) {
+            int colMinRow = Integer.MAX_VALUE;
+            int colMaxRow = -1;
+            for (int cy = startRow; cy < rows; cy++) {
+                if (bitmap.isCellOccupied(cx, cy)) {
+                    if (cy < colMinRow) {
+                        colMinRow = cy;
+                    }
+                    colMaxRow = cy;
+                }
+            }
+            if (colMaxRow < 0) {
+                cx++;
+                continue;
+            }
+            int runStart = cx;
+            int runMinRow = colMinRow;
+            int runMaxRow = colMaxRow;
+            cx++;
+            while (cx < cols) {
+                int cMin = Integer.MAX_VALUE;
+                int cMax = -1;
+                for (int cy = startRow; cy < rows; cy++) {
+                    if (bitmap.isCellOccupied(cx, cy)) {
+                        if (cy < cMin) {
+                            cMin = cy;
+                        }
+                        cMax = cy;
+                    }
+                }
+                if (cMax < 0) {
+                    break;
+                }
+                runMinRow = Math.min(runMinRow, cMin);
+                runMaxRow = Math.max(runMaxRow, cMax);
+                cx++;
+            }
+            int vx = runStart * cellSize;
+            int vw = (cx - runStart) * cellSize;
+            int vy = runMinRow * cellSize;
+            int vh = (runMaxRow - runMinRow + 1) * cellSize;
+            result.add(toLogicalRect(vx, vy, vw, vh, scale));
+        }
+        return result;
     }
 
     public static Rect2i calculatorButtonRect(Rect2i dock) {

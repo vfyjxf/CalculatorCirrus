@@ -166,7 +166,7 @@ public class ExecutionOverlayRoot extends CompositeWidget<Widget> {
         if (screenW <= 0 || screenH <= 0) {
             return;
         }
-        Rect2i next = ExecutionOverlayLayout.panelBounds(containerScreen, screenW, screenH);
+        Rect2i next = ExecutionOverlayLayout.panelBounds(containerScreen, screenW, screenH, scale);
         ScreenOccupancySnapshot snap = ScreenRegionSensor.instance().latest(containerScreen).orElse(null);
         lastStencilVersion = snap == null ? -1L : snap.version();
         if (next.getX() != panelBounds.getX()
