@@ -464,16 +464,18 @@ cirrus:
           layout_swimlane.keywords: 布局, 泳道
           layout_tb: 纵向布局
           layout_tb.keywords: 布局, 纵向, 垂直
-          preset_balanced: 策略：均衡默认
-          preset_balanced.keywords: 预设, 均衡, 策略
-          strategy_open_editor: 策略：自定义权重与预设
-          strategy_open_editor.keywords: 自定义, 权重, 预设, 策略
-          strategy_toggle_build_channels: 策略：切换新建机器 / 产线
-          strategy_toggle_build_channels.keywords: 机器, 信道, 新建, 策略
-          strategy_toggle_exotic: 策略：切换奇异 / 商店路线
-          strategy_toggle_exotic.keywords: 奇异, 商店, 转化, 策略
-          strategy_toggle_stock_wakeup: 策略：切换库存唤醒回收
-          strategy_toggle_stock_wakeup.keywords: 回收, 库存唤醒, 策略
+          preset_balanced: 模式：均衡
+          preset_balanced.keywords: 模式, 预设, 均衡, 策略
+          preset_few_machines: 模式：少造机器
+          preset_few_machines.keywords: 模式, 预设, 策略, 机器, 少造机器
+          preset_few_steps: 模式：最少步骤
+          preset_few_steps.keywords: 模式, 预设, 策略, 步骤, 最短, 快速
+          preset_one_off: 模式：临时手搓
+          preset_one_off.keywords: 模式, 预设, 策略, 手搓, 单次, 临时
+          preset_save_materials: 模式：节省原料
+          preset_save_materials.keywords: 模式, 预设, 策略, 原料, 省料, 材料
+          preset_stay_at_base: 模式：留在基地
+          preset_stay_at_base.keywords: 模式, 预设, 策略, 基地, 宅家, 不出门
           theme_toggle: 切换主题
           theme_toggle.keywords: 主题, 暗色, 亮色, 切换主题
           view_checklist: 执行检查清单
@@ -524,13 +526,14 @@ cirrus:
           layout_lr: 横向
           layout_tb: 纵向
           section_actions: 规划快捷操作
-          section_strategy: 策略控制
+          section_strategy: 规划模式
           section_view_layout: 视图与布局
           strategy_balanced: 均衡
-          strategy_custom: 自定义…
-          strategy_exotic: 奇异
-          strategy_new_mach: 建新机
-          strategy_wakeup: 唤醒回收
+          strategy_few_machines: 少造机器
+          strategy_few_steps: 最少步骤
+          strategy_one_off: 临时手搓
+          strategy_save_materials: 节省原料
+          strategy_stay_at_base: 留在基地
           view_checklist: 执行清单
           view_flowchart: 流程图
           view_materials: 材料清单
@@ -649,6 +652,23 @@ cirrus:
         live_stock_on_desc: 按设定数量规划成品，并用背包/箱子里已有的物品扣减原料和半成品（成品本身不扣）。
         plan_now: 立即规划
         preset: 预设
+        preset_active_badge: 当前
+        preset_apply_footer: 点击应用此规划模式
+        preset_balanced: 均衡
+        preset_balanced_desc: 在新建机器、原料消耗与合成步骤之间保持均衡。
+        preset_few_machines: 少造机器
+        preset_few_machines_desc: 优先复用已有设备，尽量减少需要新建的机器数量。
+        preset_few_steps: 最少步骤
+        preset_few_steps_desc: 优先选择中间步骤更少、链路更短的合成方案。
+        preset_mode_badge: 模式
+        preset_mode_title: 规划模式
+        preset_one_off: 临时手搓
+        preset_one_off_desc: 尽量不造新机器、不跨新模组，适合临时单次合成。
+        preset_save_materials: 节省原料
+        preset_save_materials_desc: 倾向更高产出倍率的产线，尽量减少原始材料消耗。
+        preset_stay_at_base: 留在基地
+        preset_stay_at_base_desc: 大幅提高野外采集代价，优先用基地内可合成的路线。
+        preset_switch_footer: 点击切换规划模式
         quick_add: 快捷添加
         redo: 重做
         refresh_stock: 刷新库存

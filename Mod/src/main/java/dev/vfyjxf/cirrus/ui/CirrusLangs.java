@@ -428,6 +428,23 @@ public final class CirrusLangs {
             public static final LangEntry basket = ui("workbench.topbar.basket");
             public static final LangEntry addTarget = ui("workbench.topbar.add_target");
             public static final LangEntry preset = ui("workbench.topbar.preset");
+            public static final LangEntry presetModeTitle = ui("workbench.topbar.preset_mode_title");
+            public static final LangEntry presetModeBadge = ui("workbench.topbar.preset_mode_badge");
+            public static final LangEntry presetActiveBadge = ui("workbench.topbar.preset_active_badge");
+            public static final LangEntry presetSwitchFooter = ui("workbench.topbar.preset_switch_footer");
+            public static final LangEntry presetApplyFooter = ui("workbench.topbar.preset_apply_footer");
+            public static final LangEntry presetBalanced = ui("workbench.topbar.preset_balanced");
+            public static final LangEntry presetBalancedDesc = ui("workbench.topbar.preset_balanced_desc");
+            public static final LangEntry presetOneOff = ui("workbench.topbar.preset_one_off");
+            public static final LangEntry presetOneOffDesc = ui("workbench.topbar.preset_one_off_desc");
+            public static final LangEntry presetFewMachines = ui("workbench.topbar.preset_few_machines");
+            public static final LangEntry presetFewMachinesDesc = ui("workbench.topbar.preset_few_machines_desc");
+            public static final LangEntry presetSaveMaterials = ui("workbench.topbar.preset_save_materials");
+            public static final LangEntry presetSaveMaterialsDesc = ui("workbench.topbar.preset_save_materials_desc");
+            public static final LangEntry presetStayAtBase = ui("workbench.topbar.preset_stay_at_base");
+            public static final LangEntry presetStayAtBaseDesc = ui("workbench.topbar.preset_stay_at_base_desc");
+            public static final LangEntry presetFewSteps = ui("workbench.topbar.preset_few_steps");
+            public static final LangEntry presetFewStepsDesc = ui("workbench.topbar.preset_few_steps_desc");
             public static final LangEntry customWeights = ui("workbench.topbar.custom_weights");
             public static final LangEntry liveStock = ui("workbench.topbar.live_stock");
             public static final LangEntry liveStockOnDesc = ui("workbench.topbar.live_stock_on_desc");
@@ -513,26 +530,22 @@ public final class CirrusLangs {
                 public static final LangEntry layoutSwimlaneKeywords = ui("workbench.palette.cmd.layout_swimlane.keywords");
                 public static final LangEntry presetBalanced = ui("workbench.palette.cmd.preset_balanced");
                 public static final LangEntry presetBalancedKeywords = ui("workbench.palette.cmd.preset_balanced.keywords");
-                public static final LangEntry strategyToggleBuildChannels = ui(
-                    "workbench.palette.cmd.strategy_toggle_build_channels"
+                public static final LangEntry presetOneOff = ui("workbench.palette.cmd.preset_one_off");
+                public static final LangEntry presetOneOffKeywords = ui("workbench.palette.cmd.preset_one_off.keywords");
+                public static final LangEntry presetFewMachines = ui("workbench.palette.cmd.preset_few_machines");
+                public static final LangEntry presetFewMachinesKeywords = ui(
+                    "workbench.palette.cmd.preset_few_machines.keywords"
                 );
-                public static final LangEntry strategyToggleBuildChannelsKeywords = ui(
-                    "workbench.palette.cmd.strategy_toggle_build_channels.keywords"
+                public static final LangEntry presetSaveMaterials = ui("workbench.palette.cmd.preset_save_materials");
+                public static final LangEntry presetSaveMaterialsKeywords = ui(
+                    "workbench.palette.cmd.preset_save_materials.keywords"
                 );
-                public static final LangEntry strategyToggleExotic = ui("workbench.palette.cmd.strategy_toggle_exotic");
-                public static final LangEntry strategyToggleExoticKeywords = ui(
-                    "workbench.palette.cmd.strategy_toggle_exotic.keywords"
+                public static final LangEntry presetStayAtBase = ui("workbench.palette.cmd.preset_stay_at_base");
+                public static final LangEntry presetStayAtBaseKeywords = ui(
+                    "workbench.palette.cmd.preset_stay_at_base.keywords"
                 );
-                public static final LangEntry strategyToggleStockWakeup = ui(
-                    "workbench.palette.cmd.strategy_toggle_stock_wakeup"
-                );
-                public static final LangEntry strategyToggleStockWakeupKeywords = ui(
-                    "workbench.palette.cmd.strategy_toggle_stock_wakeup.keywords"
-                );
-                public static final LangEntry strategyOpenEditor = ui("workbench.palette.cmd.strategy_open_editor");
-                public static final LangEntry strategyOpenEditorKeywords = ui(
-                    "workbench.palette.cmd.strategy_open_editor.keywords"
-                );
+                public static final LangEntry presetFewSteps = ui("workbench.palette.cmd.preset_few_steps");
+                public static final LangEntry presetFewStepsKeywords = ui("workbench.palette.cmd.preset_few_steps.keywords");
                 public static final LangEntry themeToggle = ui("workbench.palette.cmd.theme_toggle");
                 public static final LangEntry themeToggleKeywords = ui("workbench.palette.cmd.theme_toggle.keywords");
                 public static final LangEntry zenToggle = ui("workbench.palette.cmd.zen_toggle");
@@ -582,10 +595,11 @@ public final class CirrusLangs {
                 public static final LangEntry layoutTb = ui("workbench.palette.hub.layout_tb");
                 public static final LangEntry layoutLane = ui("workbench.palette.hub.layout_lane");
                 public static final LangEntry strategyBalanced = ui("workbench.palette.hub.strategy_balanced");
-                public static final LangEntry strategyNewMach = ui("workbench.palette.hub.strategy_new_mach");
-                public static final LangEntry strategyExotic = ui("workbench.palette.hub.strategy_exotic");
-                public static final LangEntry strategyWakeup = ui("workbench.palette.hub.strategy_wakeup");
-                public static final LangEntry strategyCustom = ui("workbench.palette.hub.strategy_custom");
+                public static final LangEntry strategyOneOff = ui("workbench.palette.hub.strategy_one_off");
+                public static final LangEntry strategyFewMachines = ui("workbench.palette.hub.strategy_few_machines");
+                public static final LangEntry strategySaveMaterials = ui("workbench.palette.hub.strategy_save_materials");
+                public static final LangEntry strategyStayAtBase = ui("workbench.palette.hub.strategy_stay_at_base");
+                public static final LangEntry strategyFewSteps = ui("workbench.palette.hub.strategy_few_steps");
                 public static final LangEntry actionDeepenSub = ui("workbench.palette.hub.action_deepen_sub");
                 public static final LangEntry actionExportSub = ui("workbench.palette.hub.action_export_sub");
                 public static final LangEntry actionRecompileSub = ui("workbench.palette.hub.action_recompile_sub");
@@ -1772,6 +1786,8 @@ public final class CirrusLangs {
             public static final LangEntry tipResetDesc = ui("execution.cockpit.tip_reset_desc");
             public static final LangEntry tipSpeedTitle = ui("execution.cockpit.tip_speed_title");
             public static final LangEntry tipSpeedDesc = ui("execution.cockpit.tip_speed_desc");
+            public static final LangEntry tipSpeedPinFooter = ui("execution.cockpit.tip_speed_pin_footer");
+            public static final LangEntry tipSpeedSliderHeading = ui("execution.cockpit.tip_speed_slider_heading");
             public static final LangEntry tipSaveCpTitle = ui("execution.cockpit.tip_save_cp_title");
             public static final LangEntry tipSaveCpDesc = ui("execution.cockpit.tip_save_cp_desc");
             public static final LangEntry tipResumeCpTitle = ui("execution.cockpit.tip_resume_cp_title");

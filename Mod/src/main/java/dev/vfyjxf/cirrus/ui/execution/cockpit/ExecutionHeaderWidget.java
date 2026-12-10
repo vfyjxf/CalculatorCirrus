@@ -35,7 +35,8 @@ import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.minWidth;
  */
 public final class ExecutionHeaderWidget extends Widget implements OreUiTooltipProvider {
 
-    public static final int baseHeight = 44;
+    public static final int baseHeight = 46;
+    private static final int compactBaseHeight = 40;
     public static final int queueRowHeight = 18;
     private static final int pad = 6;
     private static final int slotSize = 18;
@@ -120,9 +121,13 @@ public final class ExecutionHeaderWidget extends Widget implements OreUiTooltipP
         });
     }
 
+    private int baseRowHeight() {
+        return cockpit.isCompactHeight() ? compactBaseHeight : baseHeight;
+    }
+
     public void syncHeight() {
         boolean wantQueue = ExecutionQueueStore.size() > 1;
-        int base = cockpit.isCompactHeight() ? 38 : baseHeight;
+        int base = baseRowHeight();
         int targetH = wantQueue ? base + queueRowHeight : base;
         if (wantQueue != showingQueueRow || height() == 0 || height() != targetH) {
             showingQueueRow = wantQueue;
@@ -175,7 +180,7 @@ public final class ExecutionHeaderWidget extends Widget implements OreUiTooltipP
             minusRect = null;
         }
         if (showingQueueRow) {
-            int qy = (cockpit.isCompactHeight() ? 38 : baseHeight) + 1;
+            int qy = baseRowHeight() + 1;
             qRemoveRect = new Rect(Math.max(pad, w - pad - 14), qy, 14, 14);
             qNextRect = new Rect(Math.max(pad, qRemoveRect.x() - 17), qy, 14, 14);
             qPrevRect = new Rect(Math.max(pad, qNextRect.x() - 16), qy, 14, 14);
@@ -223,7 +228,7 @@ public final class ExecutionHeaderWidget extends Widget implements OreUiTooltipP
             return OreUiRichTooltip.builder(CirrusLangs.Execution.Cockpit.queueRemove.get())
                     .badge("REMOVE", OreUiRichTooltip.Tone.warning).build();
         }
-        if (showingQueueRow && localY >= baseHeight) {
+        if (showingQueueRow && localY >= baseRowHeight()) {
             return OreUiRichTooltip.builder(CirrusLangs.Execution.Cockpit.queueTip.get(ExecutionQueueStore.size()))
                     .badge("QUEUE", OreUiRichTooltip.Tone.accent)
                     .text(CirrusLangs.Execution.Cockpit.queueTipDesc.get(), OreUiRichTooltip.Tone.secondary).build();
@@ -372,27 +377,39 @@ public final class ExecutionHeaderWidget extends Widget implements OreUiTooltipP
             drawSmallButton(canvas, p, closeRect, "\u00d7", false, mouseX, mouseY, true);
         }
 
-        // Row 2: Live Stage Progress Bar + Status Badge
+        // Row 2: Clean Telemetry Strip (caption + inline status dot/label + dedicated slim progress rail)
         ExecutionStageModel model = cockpit.stageModel();
-        int row2Y = 25;
-        StatusInfo status = resolveStatus(p, model);
-        int badgeW = ChromeText.width(canvas, status.label()) + 10;
-        int badgeX = w - pad - badgeW;
-        OreUiPaint.tagPill(canvas, badgeX, row2Y + 1, 13, status.label(), status.color(), p);
+        int base = baseRowHeight();
+        boolean compact = cockpit.isCompactHeight();
+        int innerW = Math.max(16, w - pad * 2);
+        canvas.fill(pad, 23, innerW, 1, OreUiPaint.withAlpha(OreUiPaint.cardDivider(p), 0.72f));
 
-        int barX = pad;
-        int barW = Math.max(24, badgeX - pad - 6);
-        int barH = 14;
-        OreUiPaint.searchField(canvas, barX, row2Y, barW, barH, p, false);
-        float targetRatio = (float) model.progressRatio();
-        float shownRatio = smoothProgress.update(targetRatio, 16f);
-        int fillW = Math.round((barW - 2) * Math.max(0f, Math.min(1f, shownRatio)));
-        if (fillW > 0) {
-            int barColor = model.completed() ? p.costS() : (model.paused() ? p.costH() : p.focusRing());
-            float fillAlpha = OreUiPaint.isDark(p) ? 0.24f : 0.30f;
-            canvas.fill(barX + 1, row2Y + 1, fillW, barH - 3, OreUiPaint.withAlpha(barColor, fillAlpha));
-            canvas.fill(barX + 1, row2Y + barH - 3, fillW, 2, barColor);
+        int textRowY = compact ? 24 : 26;
+        int textRowH = compact ? 10 : 11;
+        int textBaseY = ChromeText.centeredY(textRowY, textRowH, canvas);
+
+        StatusInfo status = resolveStatus(p, model);
+        int dotSize = 4;
+        int dotGap = 4;
+        int statusTextW = ChromeText.width(canvas, status.label());
+        int statusTotalW = dotSize + dotGap + statusTextW;
+        int statusX = Math.max(pad + 24, w - pad - statusTotalW);
+        int dotY = textRowY + (textRowH - dotSize) / 2;
+        if (status.live()) {
+            canvas.fill(
+                statusX - 1,
+                dotY - 1,
+                dotSize + 2,
+                dotSize + 2,
+                OreUiPaint.withAlpha(status.color(), OreUiPaint.isDark(p) ? 0.24f : 0.20f)
+            );
         }
+        canvas.fill(statusX, dotY, dotSize, dotSize, status.color());
+        if (status.color() != p.textMuted()) {
+            canvas.fill(statusX, dotY, 1, 1, OreUiPaint.withAlpha(0xFFFFFFFF, 0.42f));
+        }
+        ChromeText.draw(canvas, status.label(), statusX + dotSize + dotGap, textBaseY, status.color());
+
         Component progressComp = model.isEmpty()
                 ? (cockpit.calculating()
                         ? CirrusLangs.Execution.Cockpit.progressPlanning.get()
@@ -402,25 +419,67 @@ public final class ExecutionHeaderWidget extends Widget implements OreUiTooltipP
                     model.totalStageCount(),
                     Math.round(model.progressRatio() * 100.0)
                 );
+        int captionColor = model.isEmpty()
+                ? (cockpit.calculating() ? p.textSecondary() : p.textMuted())
+                : p.textPrimary();
         ChromeText.drawFitted(
             canvas,
             progressComp,
-            barX + 5,
-            ChromeText.centeredY(row2Y, barH, canvas),
-            Math.max(12, barW - 10),
-            p.textPrimary()
+            pad,
+            textBaseY,
+            Math.max(16, statusX - pad - 8),
+            captionColor
         );
+
+        int trackY = compact ? 35 : 39;
+        int trackH = compact ? 2 : 3;
+        canvas.fill(pad, trackY, innerW, trackH, p.recessedSurface());
+        canvas.fill(pad, trackY, innerW, 1, OreUiPaint.withAlpha(p.hairlineBorder(), 0.72f));
+
+        float targetRatio = (float) model.progressRatio();
+        float shownRatio = smoothProgress.update(targetRatio, 16f);
+        if (model.isEmpty() && cockpit.calculating()) {
+            int pulseW = Math.max(18, innerW / 4);
+            double phase = (System.currentTimeMillis() % 1100L) / 1100.0;
+            int pulseX = pad + (int) Math.round((innerW - pulseW) * phase);
+            canvas.fill(pulseX, trackY, pulseW, trackH, p.focusRing());
+        } else {
+            int fillW = Math.round(innerW * Math.max(0f, Math.min(1f, shownRatio)));
+            if (fillW > 0) {
+                int barColor = model.completed()
+                        ? p.costS()
+                        : (cockpit.hitBreakpointStageIndex() != null || cockpit.missingMaterialCount() > 0)
+                                ? p.ruleHardBan()
+                                : (model.paused() ? p.costH() : p.focusRing());
+                canvas.fill(pad, trackY, fillW, trackH, barColor);
+                if (trackH >= 3) {
+                    canvas.fill(pad, trackY, fillW, 1, OreUiPaint.withAlpha(0xFFFFFFFF, 0.24f));
+                }
+            }
+            int totalSteps = model.totalStageCount();
+            if (totalSteps >= 2 && totalSteps <= 12) {
+                int dividerColor = OreUiPaint.withAlpha(p.dockSurface(), 0.85f);
+                for (int i = 1; i < totalSteps; i++) {
+                    int sx = pad + (i * innerW) / totalSteps;
+                    canvas.fill(sx, trackY, 1, trackH, dividerColor);
+                }
+            }
+        }
 
         // Row 3 (auto-shown when multiple plans are queued): Queue Switcher Strip
         if (showingQueueRow && qPrevRect != null && qNextRect != null && qRemoveRect != null) {
-            canvas.fill(0, baseHeight - 1, w, 1, OreUiPaint.cardDivider(p));
+            canvas.fill(0, base - 1, w, 1, OreUiPaint.cardDivider(p));
             int qSize = ExecutionQueueStore.size();
             int qIdx = Math.max(0, ExecutionQueueStore.activeIndex());
-            Component qPill = CirrusLangs.Execution.Cockpit.queueLabel.get(qIdx + 1, qSize);
-            int pw = OreUiPaint.tagPill(canvas, pad, baseHeight + 2, 13, qPill, p.focusRing(), p);
+            Component qLabel = CirrusLangs.Execution.Cockpit.queueLabel.get(qIdx + 1, qSize);
+            int qLabelW = ChromeText.width(canvas, qLabel);
+            int qRowTextY = ChromeText.centeredY(base + 1, 14, canvas);
+            ChromeText.draw(canvas, qLabel, pad, qRowTextY, p.focusRing());
+            int sepX = pad + qLabelW + 4;
+            canvas.fill(sepX, base + 4, 1, 8, OreUiPaint.withAlpha(p.hairlineBorder(), 0.8f));
 
             ExecutionQueueStore.Entry active = ExecutionQueueStore.activeEntry();
-            int qTextX = pad + pw + 5;
+            int qTextX = sepX + 5;
             int qTextMax = Math.max(16, qPrevRect.x() - qTextX - 4);
             if (active != null) {
                 String rawName = active.displayName().getString();
@@ -433,7 +492,7 @@ public final class ExecutionHeaderWidget extends Widget implements OreUiTooltipP
                     canvas,
                     qName,
                     qTextX,
-                    ChromeText.centeredY(baseHeight + 1, 14, canvas),
+                    qRowTextY,
                     qTextMax,
                     p.textSecondary()
                 );
@@ -444,20 +503,20 @@ public final class ExecutionHeaderWidget extends Widget implements OreUiTooltipP
         }
     }
 
-    private record StatusInfo(Component label, int color) {}
+    private record StatusInfo(Component label, int color, boolean live) {}
 
     private StatusInfo resolveStatus(CirrusPalette p, ExecutionStageModel model) {
         if (cockpit.calculating()) {
-            return new StatusInfo(CirrusLangs.Execution.Cockpit.statusPlanning.get(), p.focusRing());
+            return new StatusInfo(CirrusLangs.Execution.Cockpit.statusPlanning.get(), p.focusRing(), true);
         }
         if (!cockpit.hasTarget() || model.isEmpty()) {
-            return new StatusInfo(CirrusLangs.Execution.Cockpit.statusIdle.get(), p.textMuted());
+            return new StatusInfo(CirrusLangs.Execution.Cockpit.statusIdle.get(), p.textMuted(), false);
         }
         if (model.completed()) {
-            return new StatusInfo(CirrusLangs.Execution.Cockpit.statusDone.get(), p.costS());
+            return new StatusInfo(CirrusLangs.Execution.Cockpit.statusDone.get(), p.costS(), false);
         }
         if (cockpit.hitBreakpointStageIndex() != null) {
-            return new StatusInfo(CirrusLangs.Execution.Cockpit.statusBreakpoint.get(), p.ruleHardBan());
+            return new StatusInfo(CirrusLangs.Execution.Cockpit.statusBreakpoint.get(), p.ruleHardBan(), false);
         }
         ExecutionDriverSnapshot snap = cockpit.snapshot();
         if (model.paused()) {
@@ -466,13 +525,14 @@ public final class ExecutionHeaderWidget extends Widget implements OreUiTooltipP
                 hasMissing
                         ? CirrusLangs.Execution.Cockpit.statusMissing.get()
                         : CirrusLangs.Execution.Cockpit.statusPaused.get(),
-                hasMissing ? p.ruleHardBan() : p.costH()
+                hasMissing ? p.ruleHardBan() : p.costH(),
+                false
             );
         }
         if (snap != null && snap.autoAdvanceEnabled()) {
-            return new StatusInfo(CirrusLangs.Execution.Cockpit.statusRunning.get(), p.focusRing());
+            return new StatusInfo(CirrusLangs.Execution.Cockpit.statusRunning.get(), p.focusRing(), true);
         }
-        return new StatusInfo(CirrusLangs.Execution.Cockpit.statusReady.get(), p.costS());
+        return new StatusInfo(CirrusLangs.Execution.Cockpit.statusReady.get(), p.costS(), false);
     }
 
     private static void drawSmallButton(

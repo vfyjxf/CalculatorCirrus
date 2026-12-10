@@ -50,7 +50,9 @@ public final class ExecutionGraphPanelWidget extends Widget implements OreUiTool
     private static final int slotDim = 18;
 
     private final MainPanel cockpit;
+    private final OreUiMotion.SmoothValue smoothHeight = new OreUiMotion.SmoothValue();
     private boolean collapsed;
+    private boolean animatingCollapse;
     private int lastAppliedHeight = -1;
     private int scrollY;
     private int lastAutoScrolledStage = -1;
@@ -86,7 +88,7 @@ public final class ExecutionGraphPanelWidget extends Widget implements OreUiTool
             int lx = (int) Math.round(local.x());
             int ly = (int) Math.round(local.y());
             if (headerRect != null && headerRect.contains(lx, ly)) {
-                collapsed = !collapsed;
+                setCollapsed(!collapsed);
                 CirrusUiSound.playClickSound();
                 ctx.consume();
                 return EventDispatch.consumed;
@@ -202,20 +204,41 @@ public final class ExecutionGraphPanelWidget extends Widget implements OreUiTool
         return Math.max(0, totalContentHeight(stages) - viewportH);
     }
 
+    public boolean collapsed() {
+        return collapsed;
+    }
+
+    public void setCollapsed(boolean collapsed) {
+        if (this.collapsed != collapsed) {
+            int currentH = height() > 0 ? height() : (this.collapsed ? headerH : 130);
+            smoothHeight.snap(currentH, System.nanoTime());
+            this.collapsed = collapsed;
+            this.animatingCollapse = true;
+        }
+    }
+
     private void syncNaturalHeight(ExecutionStageModel model, boolean historyMode) {
-        int targetH;
+        int expandedH;
         if (historyMode) {
             int histCount = Math.max(1, ExecutionHistoryStore.size());
-            targetH = headerH + 8 + histCount * 42;
-        } else if (collapsed) {
-            targetH = headerH;
+            expandedH = headerH + 8 + histCount * 42;
         } else {
             int bodyH = model.isEmpty() ? 78 : Math.max(78, totalContentHeight(model.stages()) + 6);
-            targetH = headerH + bannerHeight() + 4 + bodyH;
+            expandedH = headerH + bannerHeight() + 4 + bodyH;
         }
-        if (targetH != lastAppliedHeight) {
-            lastAppliedHeight = targetH;
-            useStyle(heightOf(targetH), flexShrink(0), minWidth(0));
+        int desired = (!historyMode && collapsed) ? headerH : expandedH;
+        if (!smoothHeight.initialized()) {
+            smoothHeight.snap(desired, System.nanoTime());
+        }
+        float current = animatingCollapse ? smoothHeight.update(desired, 18.0f) : desired;
+        int animH = Math.max(headerH, Math.min(Math.max(headerH, expandedH), Math.round(current)));
+        if (animatingCollapse && Math.abs(current - desired) <= 0.6f) {
+            animatingCollapse = false;
+            animH = desired;
+        }
+        if (animH != lastAppliedHeight) {
+            lastAppliedHeight = animH;
+            useStyle(heightOf(animH), flexShrink(0), minWidth(0));
         }
     }
 
@@ -358,6 +381,9 @@ public final class ExecutionGraphPanelWidget extends Widget implements OreUiTool
 
     @Override
     protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
+        boolean historyMode = cockpit.showingHistory() || (!cockpit.hasTarget() && ExecutionHistoryStore.size() > 0);
+        ExecutionStageModel model = cockpit.stageModel();
+        syncNaturalHeight(model, historyMode);
         int w = width();
         int h = height();
         if (w <= 0 || h <= 0) {
@@ -373,15 +399,10 @@ public final class ExecutionGraphPanelWidget extends Widget implements OreUiTool
         canvas.fill(0, 0, w, h, p.canvasVoid());
         ExecutionCockpitTheme.drawSectionCardFrame(canvas, w, h, p);
 
-        boolean historyMode = cockpit.showingHistory() || (!cockpit.hasTarget() && ExecutionHistoryStore.size() > 0);
         if (historyMode) {
-            syncNaturalHeight(cockpit.stageModel(), true);
             renderHistoryPanel(canvas, p, w, h, mouseX, mouseY, partialTicks);
             return;
         }
-
-        ExecutionStageModel model = cockpit.stageModel();
-        syncNaturalHeight(model, false);
         // High-contrast OreUI collapsible section header
         WorkbenchThemeMode mode = ExecutionCockpitTheme.mode(this);
         headerRect = new Rect(0, 0, w, headerH);
@@ -422,12 +443,15 @@ public final class ExecutionGraphPanelWidget extends Widget implements OreUiTool
             Math.max(32, titleRight - titleX - 2),
             p.textPrimary()
         );
-        if (collapsed || h <= headerH + 4) {
+        if (h <= headerH + 4) {
             return;
         }
 
         if (cockpit.isCheckpointBannerVisible()) {
-            drawCheckpointBanner(canvas, p, w, headerH + 2, mouseX, mouseY);
+            int bannerClipH = Math.max(0, h - headerH - 1);
+            if (bannerClipH > 0) {
+                canvas.withClip(0, headerH, w, bannerClipH, () -> drawCheckpointBanner(canvas, p, w, headerH + 2, mouseX, mouseY));
+            }
         }
 
         int listTop = listStartY();

@@ -1,5 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.chrome;
 
+import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
@@ -36,8 +37,6 @@ import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiMotion;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiRecipeGrid;
 import dev.vfyjxf.cirrus.ui.workbench.state.CommandPaletteEngine;
-import dev.vfyjxf.cirrus.ui.workbench.state.PaletteAction;
-import dev.vfyjxf.cirrus.ui.workbench.state.PaletteItem;
 import dev.vfyjxf.cirrus.ui.workbench.state.PlannerWorkbenchController;
 import dev.vfyjxf.cirrus.ui.workbench.state.PromptSubjectResolver;
 import dev.vfyjxf.cirrus.ui.workbench.state.ResolvedPrompt;
@@ -129,6 +128,57 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
 
     private record GuidedOptionHit(Rect cardRect, Rect applyRect, int optionIndex) {}
 
+    private static final class CachedRecipeCard {
+        final RecipeEntryView view;
+        final Component machineLabel;
+        final Component metaLabel;
+        final Component namespaceLabel;
+        final Component ioSummaryLabel;
+        private @Nullable List<OreUiRecipeGrid.SlotEntry> inputs;
+        private @Nullable List<OreUiRecipeGrid.SlotEntry> outputs;
+        private boolean machineIconResolved;
+        private @Nullable ContentStack<?, ?> machineIconStack;
+
+        CachedRecipeCard(RecipeEntryView view) {
+            this.view = view;
+            this.machineLabel = Component.literal(view.machineName());
+            String meta = view.estWaitSeconds() > 0.05
+                    ? CirrusLangs.Workbench.Flow.timeWait
+                            .get(WorkbenchFormatters.formatSeconds(view.estWaitSeconds()))
+                            .getString() + " \u00b7 " + view.namespace()
+                    : view.namespace();
+            this.metaLabel = Component.literal(meta);
+            this.namespaceLabel = Component.literal(view.namespace());
+            this.ioSummaryLabel = Component.literal(view.inputCount() + " in \u00b7 " + view.recipe().outputs().size() + " out");
+        }
+
+        List<OreUiRecipeGrid.SlotEntry> inputs() {
+            if (inputs == null) {
+                inputs = OreUiRecipeGrid.resolvedInputsOf(view.recipe());
+            }
+            return inputs;
+        }
+
+        List<OreUiRecipeGrid.SlotEntry> outputs() {
+            if (outputs == null) {
+                outputs = OreUiRecipeGrid.resolvedOutputsOf(view.recipe());
+            }
+            return outputs;
+        }
+
+        @Nullable
+        ContentStack<?, ?> machineIconStack() {
+            if (!machineIconResolved) {
+                if (!view.handCraft() && !view.recipe().machineRequirement().compatibleMachines().isEmpty()) {
+                    StackKey key = view.recipe().machineRequirement().compatibleMachines().get(0).contentKey().orElse(null);
+                    machineIconStack = key == null ? null : CoPilotPaint.stackOf(key, 1L);
+                }
+                machineIconResolved = true;
+            }
+            return machineIconStack;
+        }
+    }
+
     private final WorkbenchShellContext shellContext;
     private Mode mode = Mode.recipeCompare;
     private boolean open;
@@ -162,6 +212,22 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
     private @Nullable Rect guidedNextRect;
     private @Nullable Rect guidedSkipRect;
     private @Nullable Rect searchFieldRect;
+    private @Nullable Rect catalogScrollbarRect;
+    private boolean draggingCatalogScrollbar;
+    private @Nullable CompiledRecipeGraph cachedCatalogGraph;
+    private @Nullable String cachedCatalogQuery;
+    private List<CommandPaletteEngine.CatalogEntry> cachedCatalogEntries = List.of();
+    private @Nullable CompiledRecipeGraph cachedRecipeGraph;
+    private @Nullable ProductionPlan cachedRecipePlan;
+    private @Nullable StackKey cachedRecipeTarget;
+    private @Nullable Mode cachedRecipeMode;
+    private @Nullable FilterMode cachedRecipeFilter;
+    private @Nullable SortMode cachedRecipeSort;
+    private @Nullable String cachedRecipeQuery;
+    private List<CachedRecipeCard> cachedRecipeCards = List.of();
+    private @Nullable StackKey cachedTargetStackKey;
+    private long cachedTargetStackAmount = -1L;
+    private @Nullable ContentStack<?, ?> cachedTargetStack;
 
     public RecipeAssistantPopupWidget(WorkbenchShellContext shellContext) {
         this.shellContext = Objects.requireNonNull(shellContext, "shellContext");
@@ -251,16 +317,19 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
             if (!open || scrollY == 0.0) {
                 return EventDispatch.pass;
             }
-            int delta = scrollY > 0.0 ? -1 : 1;
+            int dir = scrollY > 0.0 ? -1 : 1;
             var local = sceneToLocal(mouseX, mouseY);
-            if (mode == Mode.targetCatalogPicker && local.x < catalogPaneWidth()) {
-                int max = Math.max(0, catalogItems().size() - catalogVisibleRows());
-                catalogScroll = Math.max(0, Math.min(max, catalogScroll + delta));
+            if (mode == Mode.targetCatalogPicker && local.x < catalogPaneWidth() + pad) {
+                int total = resolveCatalogEntries().size();
+                int visible = catalogVisibleRows();
+                int step = total > visible * 2 ? 3 : 1;
+                int max = Math.max(0, total - visible);
+                catalogScroll = Math.max(0, Math.min(max, catalogScroll + dir * step));
                 ctx.consume();
                 return EventDispatch.consumed;
             }
-            int maxScroll = Math.max(0, candidates().size() - visibleCapacity());
-            scrollOffset = Math.max(0, Math.min(maxScroll, scrollOffset + delta));
+            int maxScroll = Math.max(0, resolveRecipeCards().size() - 1);
+            scrollOffset = Math.max(0, Math.min(maxScroll, scrollOffset + dir));
             ctx.consume();
             return EventDispatch.consumed;
         });
@@ -268,8 +337,32 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
             if (!open) {
                 return EventDispatch.pass;
             }
+            if (input.isLeftClick() && mode == Mode.targetCatalogPicker && catalogScrollbarRect != null) {
+                var local = input.mouseRelative(this);
+                if (catalogScrollbarRect.contains(local.x(), local.y())) {
+                    draggingCatalogScrollbar = true;
+                    updateCatalogScrollFromTrackY(local.y());
+                }
+            }
             ctx.consume();
             return EventDispatch.consumed;
+        });
+        onMouseDragged((input, deltaX, deltaY, ctx) -> {
+            if (!open || !draggingCatalogScrollbar) {
+                return EventDispatch.pass;
+            }
+            var local = input.mouseRelative(this);
+            updateCatalogScrollFromTrackY(local.y());
+            ctx.consume();
+            return EventDispatch.consumed;
+        });
+        onMouseReleased((input, ctx) -> {
+            if (draggingCatalogScrollbar) {
+                draggingCatalogScrollbar = false;
+                ctx.consume();
+                return EventDispatch.consumed;
+            }
+            return EventDispatch.pass;
         });
         onMouseClick((input, clickCount, ctx) -> {
             if (!open) {
@@ -343,8 +436,8 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         this.catalogSelectedIndex = 0;
         this.scrollOffset = 0;
         this.pickerAmount = 1L;
-        List<StackKey> items = catalogItems();
-        this.targetResource = items.isEmpty() ? null : items.get(0);
+        List<CommandPaletteEngine.CatalogEntry> items = resolveCatalogEntries();
+        this.targetResource = items.isEmpty() ? null : items.get(0).resource();
         this.open = true;
         this.openedAtMillis = System.currentTimeMillis();
         setVisible(true);
@@ -374,6 +467,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
 
     public void hide() {
         this.open = false;
+        this.draggingCatalogScrollbar = false;
         this.lastHoveredGuidedOption = -1;
         if (previewListener != null) {
             previewListener.onPreview(null);
@@ -398,20 +492,52 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         this.pickerAmount = Math.max(1L, Math.min(999_999L, amount));
     }
 
+    private List<CommandPaletteEngine.CatalogEntry> resolveCatalogEntries() {
+        CompiledRecipeGraph graph = shellContext.activeGraph();
+        if (graph == cachedCatalogGraph && Objects.equals(searchQuery, cachedCatalogQuery)) {
+            return cachedCatalogEntries;
+        }
+        cachedCatalogGraph = graph;
+        cachedCatalogQuery = searchQuery;
+        cachedCatalogEntries = CommandPaletteEngine.queryCatalogEntries(searchQuery, graph, Integer.MAX_VALUE);
+        return cachedCatalogEntries;
+    }
+
     public List<StackKey> catalogItems() {
-        List<PaletteItem> items = CommandPaletteEngine.queryResources(searchQuery, shellContext.activeGraph(), 1000);
-        List<StackKey> out = new ArrayList<>(items.size());
-        for (PaletteItem item : items) {
-            StackKey res = switch (item.primaryAction()) {
-                case PaletteAction.SetTarget setTarget -> setTarget.resource();
-                case PaletteAction.AddToBasket add -> add.resource();
-                default -> item.iconResource();
-            };
-            if (res != null) {
-                out.add(res);
-            }
+        List<CommandPaletteEngine.CatalogEntry> entries = resolveCatalogEntries();
+        List<StackKey> out = new ArrayList<>(entries.size());
+        for (CommandPaletteEngine.CatalogEntry entry : entries) {
+            out.add(entry.resource());
         }
         return List.copyOf(out);
+    }
+
+    private void updateCatalogScrollFromTrackY(double localY) {
+        if (catalogScrollbarRect == null || catalogScrollbarRect.height() <= 0) {
+            return;
+        }
+        int total = resolveCatalogEntries().size();
+        int visible = catalogVisibleRows();
+        int maxScroll = Math.max(0, total - visible);
+        if (maxScroll <= 0) {
+            catalogScroll = 0;
+            return;
+        }
+        double ratio = (localY - catalogScrollbarRect.y()) / (double) catalogScrollbarRect.height();
+        ratio = Math.max(0.0, Math.min(1.0, ratio));
+        catalogScroll = (int) Math.round(ratio * maxScroll);
+    }
+
+    private @Nullable ContentStack<?, ?> resolvedTargetStack() {
+        if (targetResource == null) {
+            return null;
+        }
+        if (!targetResource.equals(cachedTargetStackKey) || cachedTargetStackAmount != pickerAmount) {
+            cachedTargetStackKey = targetResource;
+            cachedTargetStackAmount = pickerAmount;
+            cachedTargetStack = CoPilotPaint.stackOf(targetResource, pickerAmount);
+        }
+        return cachedTargetStack;
     }
 
     public List<ResolvedPrompt> guidedPrompts() {
@@ -438,11 +564,11 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
     public boolean commitPickedTarget(boolean appendToBasket, @Nullable CompiledRecipeKey pinRecipeKey) {
         StackKey chosen = targetResource;
         if (chosen == null) {
-            List<StackKey> items = catalogItems();
+            List<CommandPaletteEngine.CatalogEntry> items = resolveCatalogEntries();
             if (items.isEmpty()) {
                 return false;
             }
-            chosen = items.get(0);
+            chosen = items.get(0).resource();
         }
         TargetDemand demand = new TargetDemand(chosen, Math.max(1L, pickerAmount));
         List<TargetDemand> nextTargets;
@@ -520,14 +646,14 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
     }
 
     private void moveCatalogSelection(int delta) {
-        List<StackKey> items = catalogItems();
+        List<CommandPaletteEngine.CatalogEntry> items = resolveCatalogEntries();
         if (items.isEmpty()) {
             catalogSelectedIndex = 0;
             targetResource = null;
             return;
         }
         catalogSelectedIndex = Math.floorMod(catalogSelectedIndex + delta, items.size());
-        targetResource = items.get(catalogSelectedIndex);
+        targetResource = items.get(catalogSelectedIndex).resource();
         scrollOffset = 0;
         int cap = catalogVisibleRows();
         if (catalogSelectedIndex < catalogScroll) {
@@ -557,8 +683,8 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         if (mode == Mode.targetCatalogPicker) {
             this.catalogScroll = 0;
             this.catalogSelectedIndex = 0;
-            List<StackKey> items = catalogItems();
-            this.targetResource = items.isEmpty() ? null : items.get(0);
+            List<CommandPaletteEngine.CatalogEntry> items = resolveCatalogEntries();
+            this.targetResource = items.isEmpty() ? null : items.get(0).resource();
         }
     }
 
@@ -590,20 +716,40 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         this.persistToWorld = persistToWorld;
     }
 
-    public List<RecipeEntryView> candidates() {
+    private List<CachedRecipeCard> resolveRecipeCards() {
         CompiledRecipeGraph graph = shellContext.activeGraph();
+        WorkbenchUiSnapshot snapshot = shellContext.activeSnapshot();
+        ProductionPlan plan = snapshot.selectedPlan().orElse(null);
+        String effectiveQuery = mode == Mode.targetCatalogPicker ? "" : searchQuery;
+        if (graph == cachedRecipeGraph
+                && plan == cachedRecipePlan
+                && Objects.equals(targetResource, cachedRecipeTarget)
+                && mode == cachedRecipeMode
+                && filterMode == cachedRecipeFilter
+                && sortMode == cachedRecipeSort
+                && Objects.equals(effectiveQuery, cachedRecipeQuery)) {
+            return cachedRecipeCards;
+        }
+        cachedRecipeGraph = graph;
+        cachedRecipePlan = plan;
+        cachedRecipeTarget = targetResource;
+        cachedRecipeMode = mode;
+        cachedRecipeFilter = filterMode;
+        cachedRecipeSort = sortMode;
+        cachedRecipeQuery = effectiveQuery;
+
         if (graph == null || targetResource == null) {
-            return List.of();
+            cachedRecipeCards = List.of();
+            return cachedRecipeCards;
         }
         List<CompiledRecipe> raw = graph.producersOf(targetResource);
         if (raw.isEmpty()) {
-            return List.of();
+            cachedRecipeCards = List.of();
+            return cachedRecipeCards;
         }
-        WorkbenchUiSnapshot snapshot = shellContext.activeSnapshot();
-        ProductionPlan plan = snapshot.selectedPlan().orElse(null);
         CompiledRecipeKey activeKey = activeRecipeFor(plan, graph, targetResource);
         Set<MachineEntry> provisionedMachines = provisionedMachinesOf(plan);
-        String needle = searchQuery.trim().toLowerCase(Locale.ROOT);
+        String needle = effectiveQuery.trim().toLowerCase(Locale.ROOT);
 
         List<RecipeEntryView> filtered = new ArrayList<>(raw.size());
         for (CompiledRecipe recipe : raw) {
@@ -619,7 +765,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
             double estWork = estimateWorkSeconds(recipe, hand);
             double estWait = estimateWaitSeconds(recipe, hand);
 
-            if (!matchesFilter(hand, inCount)) {
+            if (mode != Mode.targetCatalogPicker && !matchesFilter(hand, inCount)) {
                 continue;
             }
             if (!needle.isEmpty() && !matchesSearch(recipe, machineName, ns, needle)) {
@@ -641,7 +787,21 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
                     .thenComparingDouble(RecipeEntryView::estWorkSeconds);
         };
         filtered.sort(order);
-        return List.copyOf(filtered);
+        List<CachedRecipeCard> cards = new ArrayList<>(filtered.size());
+        for (RecipeEntryView view : filtered) {
+            cards.add(new CachedRecipeCard(view));
+        }
+        cachedRecipeCards = List.copyOf(cards);
+        return cachedRecipeCards;
+    }
+
+    public List<RecipeEntryView> candidates() {
+        List<CachedRecipeCard> cards = resolveRecipeCards();
+        List<RecipeEntryView> out = new ArrayList<>(cards.size());
+        for (CachedRecipeCard card : cards) {
+            out.add(card.view);
+        }
+        return List.copyOf(out);
     }
 
     public boolean pinRecipe(CompiledRecipeKey key) {
@@ -670,16 +830,16 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
     }
 
     public boolean pinSelected() {
-        List<RecipeEntryView> list = candidates();
+        List<CachedRecipeCard> list = resolveRecipeCards();
         if (list.isEmpty()) {
             return false;
         }
         int idx = Math.max(0, Math.min(list.size() - 1, selectedIndex));
-        return pinRecipe(list.get(idx).recipe().key());
+        return pinRecipe(list.get(idx).view.recipe().key());
     }
 
     private void moveSelection(int delta) {
-        List<RecipeEntryView> list = candidates();
+        List<CachedRecipeCard> list = resolveRecipeCards();
         if (list.isEmpty()) {
             selectedIndex = 0;
             return;
@@ -778,17 +938,17 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
             if (addBasketBtnRect != null && addBasketBtnRect.contains(localX, localY)) {
                 return commitPickedTarget(true, null);
             }
-            List<RecipeEntryView> list = candidates();
+            List<CachedRecipeCard> list = resolveRecipeCards();
             for (int i = 0; i < cardRects.size(); i++) {
                 int dataIndex = scrollOffset + i;
                 if (dataIndex >= list.size()) {
                     break;
                 }
                 if (i < banRects.size() && banRects.get(i).contains(localX, localY)) {
-                    return commitPickedTarget(true, list.get(dataIndex).recipe().key());
+                    return commitPickedTarget(true, list.get(dataIndex).view.recipe().key());
                 }
                 if (i < pinRects.size() && pinRects.get(i).contains(localX, localY)) {
-                    return commitPickedTarget(false, list.get(dataIndex).recipe().key());
+                    return commitPickedTarget(false, list.get(dataIndex).view.recipe().key());
                 }
                 if (cardRects.get(i).contains(localX, localY)) {
                     selectedIndex = dataIndex;
@@ -811,17 +971,17 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
                 return true;
             }
         }
-        List<RecipeEntryView> list = candidates();
+        List<CachedRecipeCard> list = resolveRecipeCards();
         for (int i = 0; i < cardRects.size(); i++) {
             int dataIndex = scrollOffset + i;
             if (dataIndex >= list.size()) {
                 break;
             }
             if (i < banRects.size() && banRects.get(i).contains(localX, localY)) {
-                return banRecipe(list.get(dataIndex).recipe().key());
+                return banRecipe(list.get(dataIndex).view.recipe().key());
             }
             if (i < pinRects.size() && pinRects.get(i).contains(localX, localY)) {
-                return pinRecipe(list.get(dataIndex).recipe().key());
+                return pinRecipe(list.get(dataIndex).view.recipe().key());
             }
             if (cardRects.get(i).contains(localX, localY)) {
                 selectedIndex = dataIndex;
@@ -836,14 +996,14 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         if (!open) {
             return null;
         }
-        List<RecipeEntryView> list = candidates();
+        List<CachedRecipeCard> list = resolveRecipeCards();
         for (int i = 0; i < cardRects.size(); i++) {
             int dataIndex = scrollOffset + i;
             if (dataIndex >= list.size()) {
                 break;
             }
             if (cardRects.get(i).contains((int) localX, (int) localY)) {
-                RecipeEntryView view = list.get(dataIndex);
+                RecipeEntryView view = list.get(dataIndex).view;
                 List<OreUiRichTooltip.ItemBadge> ins = new ArrayList<>();
                 for (InputSlot in : view.recipe().inputs()) {
                     if (!in.candidates().isEmpty()) {
@@ -934,7 +1094,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
             Math.max(60, w - 180),
             p.textPrimary()
         );
-        List<StackKey> items = catalogItems();
+        List<CommandPaletteEngine.CatalogEntry> items = resolveCatalogEntries();
         ChromeText.drawFitted(
             canvas,
             Component.translatable("cirrus.ui.workbench.assistant.picker_subtitle"),
@@ -955,7 +1115,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         int leftW = catalogPaneWidth();
         int leftX = pad;
 
-        // Left pane: search field + scrollable full-catalog item list
+        // Left pane: search field + virtualized scrollable full-catalog item list
         int searchH = 18;
         searchFieldRect = new Rect(leftX, bodyTop, leftW, searchH);
         OreUiPaint.searchField(canvas, leftX, bodyTop, leftW, searchH, p, focused());
@@ -981,7 +1141,10 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         int visible = Math.max(1, (listH - 4) / rowH);
         int maxCatScroll = Math.max(0, items.size() - visible);
         catalogScroll = Math.max(0, Math.min(maxCatScroll, catalogScroll));
-        CompiledRecipeGraph graph = shellContext.activeGraph();
+        boolean showCatalogBar = maxCatScroll > 0;
+        int rowW = showCatalogBar ? leftW - 10 : leftW - 4;
+        catalogScrollbarRect = showCatalogBar ? new Rect(leftX + leftW - 7, listTop + 2, 5, Math.max(8, listH - 4)) : null;
+
         if (items.isEmpty()) {
             ChromeText.drawFitted(
                 canvas,
@@ -993,9 +1156,10 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
             );
         } else {
             for (int i = 0; i < visible && catalogScroll + i < items.size(); i++) {
-                StackKey res = items.get(catalogScroll + i);
+                CommandPaletteEngine.CatalogEntry entry = items.get(catalogScroll + i);
+                StackKey res = entry.resource();
                 int ry = listTop + 2 + i * rowH;
-                Rect r = new Rect(leftX + 2, ry, leftW - 4, rowH - 1);
+                Rect r = new Rect(leftX + 2, ry, rowW, rowH - 1);
                 catalogHits.add(new CatalogItemHit(r, res));
                 boolean selected = res.equals(targetResource);
                 boolean hover = r.contains(mouseX, mouseY);
@@ -1006,13 +1170,18 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
                     canvas.fill(r.x(), r.y(), r.width(), r.height(), p.cardSurfaceHover());
                 }
                 OreUiPaint.slot(canvas, r.x() + 3, r.y() + 2, 17, p);
-                ChromeButtons.drawMiniItem(canvas, res, p, r.x() + 4, r.y() + 3, 15);
-                int recCount = graph == null ? 0 : graph.producersOf(res).size();
-                String badge = recCount > 0 ? recCount + "r" : "Raw";
-                int bw = ChromeText.width(canvas, Component.literal(badge)) + 6;
+                ContentStack<?, ?> iconStack = entry.previewStack();
+                if (iconStack != null && !iconStack.isEmpty()) {
+                    CoPilotPaint.renderStack(canvas, iconStack, r.x() + 4, r.y() + 3, 15);
+                } else {
+                    canvas.fill(r.x() + 4, r.y() + 3, 15, 15, p.recessedSurface());
+                    canvas.strokeRect(r.x() + 4, r.y() + 3, 15, 15, p.hairlineBorder(), 1);
+                }
+                Component badge = entry.badgeText();
+                int bw = ChromeText.width(canvas, badge) + 6;
                 ChromeText.drawFitted(
                     canvas,
-                    CoPilotPaint.resourceName(res),
+                    entry.displayName(),
                     r.x() + 24,
                     ChromeText.centeredY(r.y(), r.height(), canvas),
                     Math.max(16, r.width() - 28 - bw),
@@ -1020,11 +1189,14 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
                 );
                 ChromeText.drawRight(
                     canvas,
-                    Component.literal(badge),
+                    badge,
                     r.right() - 4,
                     ChromeText.centeredY(r.y(), r.height(), canvas),
-                    recCount > 0 ? p.costS() : p.textMuted()
+                    entry.producerCount() > 0 ? p.costS() : p.textMuted()
                 );
+            }
+            if (catalogScrollbarRect != null) {
+                drawSlimScrollbar(canvas, p, catalogScrollbarRect, catalogScroll, visible, items.size(), draggingCatalogScrollbar);
             }
         }
 
@@ -1045,11 +1217,16 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         }
 
         int topBarY = bodyTop + 5;
-        CoPilotPaint
-                .renderSlotItem(canvas, CoPilotPaint.stackOf(targetResource, pickerAmount), rightX + 6, topBarY, 22, p);
+        CoPilotPaint.renderSlotItem(canvas, resolvedTargetStack(), rightX + 6, topBarY, 22, p);
+        Component selectedTitle = CoPilotPaint.resourceName(targetResource);
+        if (catalogSelectedIndex >= 0
+                && catalogSelectedIndex < items.size()
+                && items.get(catalogSelectedIndex).resource().equals(targetResource)) {
+            selectedTitle = items.get(catalogSelectedIndex).displayName();
+        }
         ChromeText.drawFitted(
             canvas,
-            CoPilotPaint.resourceName(targetResource),
+            selectedTitle,
             rightX + 34,
             topBarY + 1,
             Math.max(40, rightW - 170),
@@ -1101,8 +1278,8 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         }
         canvas.fill(rightX + 4, qtyY + 18, rightW - 8, 1, OreUiPaint.cardDivider(p));
 
-        // Recipes list for selected item
-        List<RecipeEntryView> recipes = candidates();
+        // Recipes list for selected item (lazily materialized for viewport cards only)
+        List<CachedRecipeCard> recipes = resolveRecipeCards();
         int recTop = qtyY + 23;
         if (recipes.isEmpty()) {
             ChromeText.drawFitted(
@@ -1114,17 +1291,20 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
                 p.textMuted()
             );
         } else {
-            int gridMaxW = Math.max(60, rightW - 22);
+            scrollOffset = Math.max(0, Math.min(Math.max(0, recipes.size() - 1), scrollOffset));
+            boolean showRecBar = recipes.size() > 3;
+            int cardW = showRecBar ? rightW - 16 : rightW - 10;
+            int gridMaxW = Math.max(60, cardW - 12);
             int maxGridRows = recipes.size() <= 2 ? 2 : 1;
             int ry = recTop;
             for (int dataIndex = scrollOffset; dataIndex < recipes.size(); dataIndex++) {
-                RecipeEntryView view = recipes.get(dataIndex);
-                List<OreUiRecipeGrid.SlotEntry> inputs = OreUiRecipeGrid.inputsOf(view.recipe());
-                List<OreUiRecipeGrid.SlotEntry> outputs = OreUiRecipeGrid.outputsOf(view.recipe());
+                CachedRecipeCard cached = recipes.get(dataIndex);
+                List<OreUiRecipeGrid.SlotEntry> inputs = cached.inputs();
+                List<OreUiRecipeGrid.SlotEntry> outputs = cached.outputs();
                 OreUiRecipeGrid.Layout grid = OreUiRecipeGrid
                         .measure(inputs.size(), outputs.size(), OreUiRecipeGrid.compactSlotSize, gridMaxW, maxGridRows);
                 int dynH = 22 + grid.height() + 20;
-                Rect card = new Rect(rightX + 5, ry, rightW - 10, dynH);
+                Rect card = new Rect(rightX + 5, ry, cardW, dynH);
                 if (card.bottom() > bodyBottom - 3 && !cardRects.isEmpty()) {
                     break;
                 }
@@ -1143,7 +1323,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
                 int r1Y = card.y() + 4;
                 ChromeText.drawFitted(
                     canvas,
-                    Component.literal(view.machineName()),
+                    cached.machineLabel,
                     card.x() + 6,
                     r1Y + 2,
                     Math.max(40, card.width() - 128),
@@ -1159,14 +1339,9 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
                 int fy = card.y() + 20;
                 OreUiRecipeGrid.render(canvas, inputs, outputs, grid, card.x() + 6, fy, p);
                 int my = fy + grid.height() + 4;
-                String meta = view.estWaitSeconds() > 0.05
-                        ? CirrusLangs.Workbench.Flow.timeWait
-                                .get(WorkbenchFormatters.formatSeconds(view.estWaitSeconds()))
-                                .getString() + " \u00b7 " + view.namespace()
-                        : view.namespace();
                 ChromeText.drawFitted(
                     canvas,
-                    Component.literal(meta),
+                    cached.metaLabel,
                     card.x() + 6,
                     my,
                     card.width() - 12,
@@ -1174,8 +1349,39 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
                 );
                 ry += dynH + 4;
             }
+            if (recipes.size() > cardRects.size() && bodyBottom - recTop > 16) {
+                Rect recTrack = new Rect(rightX + rightW - 7, recTop, 5, Math.max(8, bodyBottom - recTop - 4));
+                drawSlimScrollbar(canvas, p, recTrack, scrollOffset, Math.max(1, cardRects.size()), recipes.size(), false);
+            }
         }
         renderFooter(canvas, p, w, h, mouseX, mouseY);
+    }
+
+    private static void drawSlimScrollbar(
+        SceneCanvas canvas,
+        CirrusPalette p,
+        Rect track,
+        int scroll,
+        int visible,
+        int total,
+        boolean active
+    ) {
+        if (total <= visible || track.height() <= 4) {
+            return;
+        }
+        canvas.fill(track.x(), track.y(), track.width(), track.height(), p.recessedSurface());
+        int maxScroll = Math.max(1, total - visible);
+        int thumbH = Math.max(14, (int) Math.round(track.height() * (visible / (double) total)));
+        thumbH = Math.min(track.height(), thumbH);
+        int travel = Math.max(0, track.height() - thumbH);
+        int thumbY = track.y() + (int) Math.round(travel * (Math.min(maxScroll, Math.max(0, scroll)) / (double) maxScroll));
+        canvas.fill(
+            track.x() + 1,
+            thumbY,
+            Math.max(2, track.width() - 2),
+            thumbH,
+            active ? p.focusRing() : p.hairlineBorder()
+        );
     }
 
     private void renderGuidedDecisions(SceneCanvas canvas, CirrusPalette p, int w, int h, int mouseX, int mouseY) {
@@ -1602,7 +1808,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         banRects.clear();
         int top = headerHeight + filterBarHeight + 5;
         int bottom = h - footerHeight - 5;
-        List<RecipeEntryView> list = candidates();
+        List<CachedRecipeCard> list = resolveRecipeCards();
         if (list.isEmpty()) {
             OreUiPaint.searchField(canvas, pad, top, w - pad * 2, Math.max(36, bottom - top), p, false);
             ChromeText.draw(
@@ -1616,9 +1822,9 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         }
 
         RecipeEntryView activeBaseline = null;
-        for (RecipeEntryView v : list) {
-            if (v.active()) {
-                activeBaseline = v;
+        for (CachedRecipeCard c : list) {
+            if (c.view.active()) {
+                activeBaseline = c.view;
                 break;
             }
         }
@@ -1627,9 +1833,10 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
         int gridMaxW = Math.max(64, w - pad * 2 - 14);
         int y = top;
         for (int dataIndex = scrollOffset; dataIndex < list.size(); dataIndex++) {
-            RecipeEntryView view = list.get(dataIndex);
-            List<OreUiRecipeGrid.SlotEntry> inputs = OreUiRecipeGrid.inputsOf(view.recipe());
-            List<OreUiRecipeGrid.SlotEntry> outputs = OreUiRecipeGrid.outputsOf(view.recipe());
+            CachedRecipeCard cached = list.get(dataIndex);
+            RecipeEntryView view = cached.view;
+            List<OreUiRecipeGrid.SlotEntry> inputs = cached.inputs();
+            List<OreUiRecipeGrid.SlotEntry> outputs = cached.outputs();
             OreUiRecipeGrid.Layout grid = OreUiRecipeGrid
                     .measure(inputs.size(), outputs.size(), OreUiRecipeGrid.defaultSlotSize, gridMaxW, maxGridRows);
             int dynCardH = 22 + grid.height() + 23;
@@ -1644,15 +1851,12 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
 
             int row1Y = card.y() + 5;
             int mx = card.x() + 7;
-            if (!view.handCraft() && !view.recipe().machineRequirement().compatibleMachines().isEmpty()) {
-                StackKey machineKey = view.recipe().machineRequirement().compatibleMachines().get(0)
-                        .contentKey().orElse(null);
-                if (machineKey != null) {
-                    ChromeButtons.drawMiniItem(canvas, machineKey, p, mx, row1Y, 12);
-                    mx += 16;
-                }
+            ContentStack<?, ?> machStack = cached.machineIconStack();
+            if (machStack != null && !machStack.isEmpty()) {
+                CoPilotPaint.renderStack(canvas, machStack, mx, row1Y, 12);
+                mx += 16;
             }
-            Component machComp = Component.literal(view.machineName());
+            Component machComp = cached.machineLabel;
             ChromeText.drawFitted(canvas, machComp, mx, row1Y + 2, 130, p.textPrimary());
             mx += Math.min(132, ChromeText.width(canvas, machComp) + 8);
 
@@ -1666,7 +1870,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
                 mx,
                 row1Y,
                 OreUiPaint.minPillHeight,
-                Component.literal(view.namespace()),
+                cached.namespaceLabel,
                 p.textMuted(),
                 p
             );
@@ -1759,7 +1963,7 @@ public class RecipeAssistantPopupWidget extends Widget implements OreUiTooltipPr
                 mc,
                 my,
                 OreUiPaint.minPillHeight,
-                Component.literal(view.inputCount() + " in \u00b7 " + view.recipe().outputs().size() + " out"),
+                cached.ioSummaryLabel,
                 p.textSecondary(),
                 p
             );

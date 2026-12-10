@@ -36,6 +36,7 @@ import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionGraphPanelWidget;
 import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionHeaderWidget;
 import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionMaterialsOptionsPopoverWidget;
 import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionMaterialsPanelWidget;
+import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionSpeedPopoverWidget;
 import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionStageModel;
 import dev.vfyjxf.cirrus.ui.execution.page.RecipeActiveContext;
 import dev.vfyjxf.cirrus.ui.execution.state.ExecutionOverlayViewState;
@@ -100,6 +101,7 @@ public class MainPanel extends CompositeWidget<Widget> implements ExecutionOverl
     private final ExecutionGraphPanelWidget graphPanel;
     private final ExecutionDiagnosticsDrawerWidget diagnosticsDrawer;
     private final ExecutionMaterialsOptionsPopoverWidget materialsOptionsPopover;
+    private final ExecutionSpeedPopoverWidget speedPopover;
     private final ExecutionAuditLog auditLog = new ExecutionAuditLog();
 
     private @Nullable ExecutionDriver driver;
@@ -151,6 +153,7 @@ public class MainPanel extends CompositeWidget<Widget> implements ExecutionOverl
         setFocusable(true);
         onMouseClicked((input, ctx) -> {
             closeMaterialsOptionsPopover();
+            closeSpeedPopover();
             ctx.consume();
             return EventDispatch.consumed;
         });
@@ -186,6 +189,7 @@ public class MainPanel extends CompositeWidget<Widget> implements ExecutionOverl
         drawerSpacer.useStyle(heightOf(ExecutionDiagnosticsDrawerWidget.collapsedHeight), flexShrink(0), minWidth(0));
         diagnosticsDrawer = addWidget(new ExecutionDiagnosticsDrawerWidget(this));
         materialsOptionsPopover = addWidget(new ExecutionMaterialsOptionsPopoverWidget(this));
+        speedPopover = addWidget(new ExecutionSpeedPopoverWidget(this));
     }
 
     public static int preferredPanelWidth(int availableWidth) {
@@ -223,11 +227,16 @@ public class MainPanel extends CompositeWidget<Widget> implements ExecutionOverl
         return materialsOptionsPopover;
     }
 
+    public ExecutionSpeedPopoverWidget speedPopover() {
+        return speedPopover;
+    }
+
     public boolean isMaterialsOptionsOpen() {
         return materialsOptionsPopover != null && materialsOptionsPopover.isOpen();
     }
 
     public void toggleMaterialsOptionsPopover() {
+        closeSpeedPopover();
         if (materialsOptionsPopover != null) {
             materialsOptionsPopover.toggle();
         }
@@ -236,6 +245,23 @@ public class MainPanel extends CompositeWidget<Widget> implements ExecutionOverl
     public void closeMaterialsOptionsPopover() {
         if (materialsOptionsPopover != null && materialsOptionsPopover.isOpen()) {
             materialsOptionsPopover.setOpen(false);
+        }
+    }
+
+    public boolean isSpeedPopoverOpen() {
+        return speedPopover != null && speedPopover.isOpen();
+    }
+
+    public void toggleSpeedPopover() {
+        closeMaterialsOptionsPopover();
+        if (speedPopover != null) {
+            speedPopover.toggle();
+        }
+    }
+
+    public void closeSpeedPopover() {
+        if (speedPopover != null && speedPopover.isOpen()) {
+            speedPopover.setOpen(false);
         }
     }
 
@@ -814,7 +840,10 @@ public class MainPanel extends CompositeWidget<Widget> implements ExecutionOverl
     }
 
     public void setSpeedRate(double rate) {
-        speedRate = Math.max(0.25d, Math.min(60.0d, rate));
+        speedRate = Math.max(
+            ExecutionControlDeckWidget.minSpeedRate,
+            Math.min(ExecutionControlDeckWidget.maxSpeedRate, rate)
+        );
         try {
             ExecutionOverlayClientConfig.setOverlayRate(Math.max(1L, Math.round(speedRate)));
         } catch (RuntimeException | LinkageError ignored) {}

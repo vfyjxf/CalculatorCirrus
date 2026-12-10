@@ -203,8 +203,10 @@ cirrus:
         tip_save_cp_title: 保存当前进度
         tip_skip_desc: 如果这一步你已经自己做好了，可以直接跳到下一步。
         tip_skip_title: 跳过这一步
-        tip_speed_cycle_desc: 左键提速 · 右键降速 · 滚轮切换执行速率。
+        tip_speed_cycle_desc: 左键打开滑块与数字调速面板 · 右键循环切档 · 滚轮微调。
         tip_speed_desc: 调整自动合成节奏。低速适合观察与防卡顿，MAX 适合大批量快速合成。
+        tip_speed_pin_footer: 按住 [Shift] 固定后可拖动滑块或直接输入速率
+        tip_speed_slider_heading: 执行速率 (次/秒)
         tip_speed_title: '执行速度: %s'
         tip_step_desc: 一次跑完当前这一步合成。
         tip_step_title: 执行一步

@@ -683,7 +683,7 @@ public final class ExecutionMaterialsPanelWidget extends Widget implements OreUi
             drawExpandingSearch(canvas, mode, p, anim, mouseX, mouseY);
         }
 
-        if (collapsed || h <= headerH + 4) {
+        if (h <= headerH + 4) {
             return;
         }
 

@@ -735,29 +735,66 @@ public final class CirrusContentBridge {
         return OutputMapping.dropped(DropReason.unknownKind);
     }
 
+    private record RegisteredResourceCache(
+        @Nullable RegistryAccess access,
+        int contentTypeCount,
+        int itemCount,
+        List<StackKey> resources
+    ) {}
+
+    private static volatile @Nullable RegisteredResourceCache registeredResourceCache;
+
     public static List<StackKey> enumerateRegisteredResources() {
+        RegistryAccess currentAccess = null;
+        try {
+            currentAccess = Games.registryAccess();
+        } catch (RuntimeException | LinkageError ignored) {}
+        int contentTypeCount = -1;
+        ContentApi contentApi = null;
+        try {
+            contentApi = ContentApi.instance();
+            contentTypeCount = contentApi.contentTypes().size();
+        } catch (RuntimeException | LinkageError ignored) {}
+        int itemCount = -1;
+        try {
+            itemCount = BuiltInRegistries.ITEM.size();
+        } catch (RuntimeException | LinkageError ignored) {}
+
+        RegisteredResourceCache cached = registeredResourceCache;
+        if (cached != null
+                && cached.access() == currentAccess
+                && cached.contentTypeCount() == contentTypeCount
+                && cached.itemCount() == itemCount
+                && !cached.resources().isEmpty()) {
+            return cached.resources();
+        }
+
         LinkedHashSet<StackKey> out = new LinkedHashSet<>();
-        try {
-            ContentApi contentApi = ContentApi.instance();
-            for (ContentType<?> contentType : contentApi.contentTypes()) {
-                if (!contentType.hasRegistry() || !contentApi.hasStackType(contentType)) {
-                    continue;
+        if (contentApi != null) {
+            try {
+                for (ContentType<?> contentType : contentApi.contentTypes()) {
+                    if (!contentType.hasRegistry() || !contentApi.hasStackType(contentType)) {
+                        continue;
+                    }
+                    collectRegistryResources(contentApi, contentType, out);
                 }
-                collectRegistryResources(contentApi, contentType, out);
-            }
-            if (!out.isEmpty()) {
-                return List.copyOf(out);
-            }
-        } catch (RuntimeException | LinkageError ignored) {}
-        try {
-            for (ResourceLocation id : BuiltInRegistries.ITEM.keySet()) {
-                Item item = BuiltInRegistries.ITEM.get(id);
-                if (item != null && !item.getDefaultInstance().isEmpty()) {
-                    out.add(StackKey.ofItem(item));
+            } catch (RuntimeException | LinkageError ignored) {}
+        }
+        if (out.isEmpty()) {
+            try {
+                for (ResourceLocation id : BuiltInRegistries.ITEM.keySet()) {
+                    Item item = BuiltInRegistries.ITEM.get(id);
+                    if (item != null && !item.getDefaultInstance().isEmpty()) {
+                        out.add(StackKey.ofItem(item));
+                    }
                 }
-            }
-        } catch (RuntimeException | LinkageError ignored) {}
-        return List.copyOf(out);
+            } catch (RuntimeException | LinkageError ignored) {}
+        }
+        List<StackKey> result = List.copyOf(out);
+        if (!result.isEmpty()) {
+            registeredResourceCache = new RegisteredResourceCache(currentAccess, contentTypeCount, itemCount, result);
+        }
+        return result;
     }
 
     @SuppressWarnings("unchecked")

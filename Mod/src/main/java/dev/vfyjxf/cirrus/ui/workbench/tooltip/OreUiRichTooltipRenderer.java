@@ -11,6 +11,7 @@ import dev.vfyjxf.cirrus.ui.widget.common.ContentPresentationRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.CoPilotPaint;
+import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiMotion;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiRecipeGrid;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiSlotAmount;
@@ -24,6 +25,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -435,15 +437,54 @@ public final class OreUiRichTooltipRenderer {
         public static final ConstraintListRenderState passive = new ConstraintListRenderState(0f, -1, false, false);
     }
 
+    public record NumberSliderGeometry(
+        Rect blockBounds,
+        Rect trackRect,
+        Rect decButtonRect,
+        Rect incButtonRect,
+        Rect inputRect,
+        List<Rect> presetRects,
+        OreUiRichTooltip.Block.NumberSlider block
+    ) {
+
+        public double valueForPointerX(double pointerX) {
+            int usableX = trackRect.x() + 4;
+            int usableW = Math.max(1, trackRect.width() - 8);
+            double t = (pointerX - usableX) / (double) usableW;
+            return block.fractionToValue(t);
+        }
+
+        public int presetIndexAt(double px, double py) {
+            for (int i = 0; i < presetRects.size(); i++) {
+                if (presetRects.get(i).contains(px, py)) {
+                    return i;
+                }
+            }
+            return -1;
+        }
+    }
+
+    public record NumberSliderRenderState(
+        boolean draggingSlider,
+        boolean editingInput,
+        String inputDraft,
+        boolean inputInvalid,
+        int mouseX,
+        int mouseY
+    ) {
+        public static final NumberSliderRenderState passive = new NumberSliderRenderState(false, false, "", false, -1, -1);
+    }
+
     public record RenderResult(
         Placement placement,
         @Nullable GridGeometry interactiveGrid,
         @Nullable RecipeFlowGeometry interactiveRecipeFlow,
-        @Nullable ConstraintListGeometry interactiveConstraintList
+        @Nullable ConstraintListGeometry interactiveConstraintList,
+        @Nullable NumberSliderGeometry interactiveNumberSlider
     ) {
 
         public RenderResult(Placement placement, @Nullable GridGeometry interactiveGrid) {
-            this(placement, interactiveGrid, null, null);
+            this(placement, interactiveGrid, null, null, null);
         }
 
         public RenderResult(
@@ -451,7 +492,16 @@ public final class OreUiRichTooltipRenderer {
             @Nullable GridGeometry interactiveGrid,
             @Nullable RecipeFlowGeometry interactiveRecipeFlow
         ) {
-            this(placement, interactiveGrid, interactiveRecipeFlow, null);
+            this(placement, interactiveGrid, interactiveRecipeFlow, null, null);
+        }
+
+        public RenderResult(
+            Placement placement,
+            @Nullable GridGeometry interactiveGrid,
+            @Nullable RecipeFlowGeometry interactiveRecipeFlow,
+            @Nullable ConstraintListGeometry interactiveConstraintList
+        ) {
+            this(placement, interactiveGrid, interactiveRecipeFlow, interactiveConstraintList, null);
         }
     }
 
@@ -551,6 +601,10 @@ public final class OreUiRichTooltipRenderer {
                     int headingW = grid.heading() == null ? 0 : textWidth(font, grid.heading());
                     yield Math.max(gm.frameWidth(), headingW);
                 }
+                case OreUiRichTooltip.Block.NumberSlider slider -> {
+                    int headingW = slider.heading() == null ? 0 : textWidth(font, slider.heading()) + 64;
+                    yield Math.max(232, headingW);
+                }
                 case OreUiRichTooltip.Block.FooterHint footer -> textWidth(font, footer.hint());
             };
             contentWidth = Math.max(contentWidth, Math.min(maxContentW, wanted));
@@ -610,6 +664,11 @@ public final class OreUiRichTooltipRenderer {
                     int headingH = grid.heading() != null && !grid.heading().getString().isEmpty() ? 11 : 0;
                     yield headingH + gm.frameHeight();
                 }
+                case OreUiRichTooltip.Block.NumberSlider slider -> {
+                    int headingH = slider.heading() != null && !slider.heading().getString().isEmpty() ? 12 : 0;
+                    int presetH = slider.presets().isEmpty() ? 0 : 20;
+                    yield headingH + 18 + presetH + 2;
+                }
                 case OreUiRichTooltip.Block.FooterHint footer -> {
                     hasFooter = true;
                     int lines = Math.max(1, wrapCount(font, footer.hint(), innerContentW));
@@ -651,6 +710,7 @@ public final class OreUiRichTooltipRenderer {
             GridRenderState.passive,
             RecipeFlowRenderState.passive,
             ConstraintListRenderState.passive,
+            NumberSliderRenderState.passive,
             null,
             false,
             palette
@@ -712,6 +772,30 @@ public final class OreUiRichTooltipRenderer {
         @Nullable Component footerOverride,
         CirrusPalette palette
     ) {
+        return renderPinned(
+            canvas,
+            tooltip,
+            lockedBox,
+            gridState,
+            recipeFlowState,
+            constraintListState,
+            NumberSliderRenderState.passive,
+            footerOverride,
+            palette
+        );
+    }
+
+    public static RenderResult renderPinned(
+        SceneCanvas canvas,
+        OreUiRichTooltip tooltip,
+        Placement lockedBox,
+        GridRenderState gridState,
+        RecipeFlowRenderState recipeFlowState,
+        ConstraintListRenderState constraintListState,
+        NumberSliderRenderState sliderState,
+        @Nullable Component footerOverride,
+        CirrusPalette palette
+    ) {
         return renderInternal(
             canvas,
             tooltip,
@@ -723,6 +807,7 @@ public final class OreUiRichTooltipRenderer {
             gridState == null ? GridRenderState.passive : gridState,
             recipeFlowState == null ? RecipeFlowRenderState.passive : recipeFlowState,
             constraintListState == null ? ConstraintListRenderState.passive : constraintListState,
+            sliderState == null ? NumberSliderRenderState.passive : sliderState,
             footerOverride,
             true,
             palette
@@ -740,12 +825,13 @@ public final class OreUiRichTooltipRenderer {
         GridRenderState gridState,
         RecipeFlowRenderState recipeFlowState,
         ConstraintListRenderState constraintListState,
+        NumberSliderRenderState sliderState,
         @Nullable Component footerOverride,
         boolean pinned,
         CirrusPalette palette
     ) {
         if (canvas == null || tooltip == null || tooltip.isEmpty() || palette == null) {
-            return new RenderResult(new Placement(0, 0, 0, 0), null, null, null);
+            return new RenderResult(new Placement(0, 0, 0, 0), null, null, null, null);
         }
         Font font = ChromeText.font(canvas);
         int dynamicMaxW = forcedBox != null
@@ -880,6 +966,7 @@ public final class OreUiRichTooltipRenderer {
         GridGeometry interactiveGeometry = null;
         RecipeFlowGeometry interactiveRecipeFlow = null;
         ConstraintListGeometry interactiveConstraintList = null;
+        NumberSliderGeometry interactiveNumberSlider = null;
 
         for (int i = 0; i < tooltip.blocks().size(); i++) {
             OreUiRichTooltip.Block block = tooltip.blocks().get(i);
@@ -933,6 +1020,21 @@ public final class OreUiRichTooltipRenderer {
                 if (list.isInteractive() && interactiveConstraintList == null) {
                     interactiveConstraintList = listGeom;
                 }
+            } else if (block instanceof OreUiRichTooltip.Block.NumberSlider slider) {
+                NumberSliderGeometry sliderGeom = drawNumberSlider(
+                    canvas,
+                    slider,
+                    x + padX,
+                    cursorY,
+                    contentW,
+                    bh,
+                    sliderState,
+                    pinned,
+                    palette
+                );
+                if (slider.isInteractive() && interactiveNumberSlider == null) {
+                    interactiveNumberSlider = sliderGeom;
+                }
             } else {
                 drawBlock(canvas, block, x + padX, cursorY, contentW, bh, palette);
             }
@@ -961,7 +1063,13 @@ public final class OreUiRichTooltipRenderer {
             }
         }
 
-        return new RenderResult(box, interactiveGeometry, interactiveRecipeFlow, interactiveConstraintList);
+        return new RenderResult(
+            box,
+            interactiveGeometry,
+            interactiveRecipeFlow,
+            interactiveConstraintList,
+            interactiveNumberSlider
+        );
     }
 
     private static void drawBlock(
@@ -1060,8 +1168,261 @@ public final class OreUiRichTooltipRenderer {
             case OreUiRichTooltip.Block.ItemList list -> drawItemList(canvas, list, x, y, width, palette);
             case OreUiRichTooltip.Block.RecipeFlowRows ignored -> {}
             case OreUiRichTooltip.Block.ItemGrid ignored -> {}
+            case OreUiRichTooltip.Block.NumberSlider ignored -> {}
             case OreUiRichTooltip.Block.FooterHint ignored -> {}
         }
+    }
+
+    private static NumberSliderGeometry drawNumberSlider(
+        SceneCanvas canvas,
+        OreUiRichTooltip.Block.NumberSlider slider,
+        int x,
+        int y,
+        int width,
+        int height,
+        NumberSliderRenderState state,
+        boolean pinned,
+        CirrusPalette palette
+    ) {
+        OreUiRichTooltip.NumberSliderInteraction interaction = slider.interaction();
+        double liveValue = interaction == null ? slider.min() : slider.clamp(interaction.value());
+        double fraction = slider.valueToFraction(liveValue);
+        int accent = slider.tone().resolve(palette);
+        int cursorY = y;
+
+        if (slider.heading() != null && !slider.heading().getString().isEmpty()) {
+            ChromeText.draw(canvas, slider.heading(), x, cursorY + 1, palette.textSecondary());
+            String rangeText = formatSliderNumber(slider.min()) + "–" + formatSliderNumber(slider.max());
+            ChromeText.drawRight(canvas, Component.literal(rangeText), x + width, cursorY + 1, palette.textMuted());
+            cursorY += 12;
+        }
+
+        int rowH = 16;
+        int btnW = 16;
+        int inputW = 54;
+        int gap = 3;
+        int trackW = Math.max(48, width - btnW * 2 - inputW - gap * 3);
+
+        Rect decRect = new Rect(x, cursorY, btnW, rowH);
+        Rect trackRect = new Rect(decRect.right() + gap, cursorY, trackW, rowH);
+        Rect incRect = new Rect(trackRect.right() + gap, cursorY, btnW, rowH);
+        Rect inputRect = new Rect(incRect.right() + gap, cursorY, Math.max(36, x + width - (incRect.right() + gap)), rowH);
+
+        boolean decHov = pinned && decRect.contains(state.mouseX(), state.mouseY());
+        boolean incHov = pinned && incRect.contains(state.mouseX(), state.mouseY());
+        boolean trackHov = pinned && (state.draggingSlider() || trackRect.contains(state.mouseX(), state.mouseY()));
+        boolean inputHov = pinned && inputRect.contains(state.mouseX(), state.mouseY());
+
+        // Minus button
+        OreUiPaint.raisedButton(canvas, decRect.x(), decRect.y(), decRect.width(), decRect.height(), palette, false, decHov, false, false);
+        ChromeText.draw(
+            canvas,
+            Component.literal("-"),
+            decRect.x() + (decRect.width() - ChromeText.width(canvas, Component.literal("-"))) / 2,
+            ChromeText.centeredButtonY(decRect.y(), decRect.height(), canvas),
+            OreUiPaint.buttonTextColor(palette, decHov)
+        );
+
+        // Recessed OreUI slider track with preset ticks and 3D thumb knob
+        int grooveH = 6;
+        int grooveY = trackRect.y() + (trackRect.height() - grooveH) / 2;
+        OreUiPaint.searchField(canvas, trackRect.x(), grooveY, trackRect.width(), grooveH, palette, trackHov);
+        int fillW = Math.max(0, (int) Math.round((trackRect.width() - 2) * fraction));
+        if (fillW > 0) {
+            int fillColor = state.draggingSlider() ? OreUiPaint.lighten(accent, 0.14f) : accent;
+            canvas.fill(trackRect.x() + 1, grooveY + 1, fillW, grooveH - 2, fillColor);
+        }
+        int tickCol = OreUiPaint.withAlpha(palette.textMuted(), 0.55f);
+        for (OreUiRichTooltip.SliderPreset preset : slider.presets()) {
+            double pt = slider.valueToFraction(preset.value());
+            int tx = trackRect.x() + 4 + (int) Math.round((trackRect.width() - 8) * pt);
+            canvas.fill(tx, grooveY - 2, 1, 2, tickCol);
+            canvas.fill(tx, grooveY + grooveH, 1, 2, tickCol);
+        }
+        int knobW = 8;
+        int knobH = 14;
+        int knobX = trackRect.x() + (int) Math.round((trackRect.width() - knobW) * fraction);
+        int knobY = trackRect.y() + (trackRect.height() - knobH) / 2;
+        OreUiPaint.raisedButton(
+            canvas,
+            knobX,
+            knobY,
+            knobW,
+            knobH,
+            palette,
+            state.draggingSlider(),
+            trackHov,
+            false,
+            false
+        );
+        if (state.draggingSlider() || trackHov) {
+            canvas.strokeRect(knobX, knobY, knobW, knobH, palette.focusRing(), 1);
+        }
+
+        // Plus button
+        OreUiPaint.raisedButton(canvas, incRect.x(), incRect.y(), incRect.width(), incRect.height(), palette, false, incHov, false, false);
+        ChromeText.draw(
+            canvas,
+            Component.literal("+"),
+            incRect.x() + (incRect.width() - ChromeText.width(canvas, Component.literal("+"))) / 2,
+            ChromeText.centeredButtonY(incRect.y(), incRect.height(), canvas),
+            OreUiPaint.buttonTextColor(palette, incHov)
+        );
+
+        // Editable numeric input box
+        OreUiPaint.searchField(canvas, inputRect.x(), inputRect.y(), inputRect.width(), inputRect.height(), palette, state.editingInput() || inputHov);
+        if (state.editingInput() && state.inputInvalid()) {
+            canvas.strokeRect(inputRect.x(), inputRect.y(), inputRect.width(), inputRect.height(), palette.ruleHardBan(), 1);
+        }
+        String displayNum = state.editingInput()
+                ? state.inputDraft()
+                : (interaction != null ? interaction.formatEditable(liveValue) : formatSliderNumber(liveValue));
+        Component numComp = Component.literal(displayNum);
+        int textY = ChromeText.centeredY(inputRect.y(), inputRect.height(), canvas);
+        int textColor = state.editingInput() && state.inputInvalid()
+                ? palette.ruleHardBan()
+                : (state.editingInput() ? palette.textPrimary() : accent);
+        ChromeText.drawFitted(canvas, numComp, inputRect.x() + 5, textY, Math.max(12, inputRect.width() - 10), textColor);
+        if (state.editingInput() && ((OreUiMotion.nowMs() / 530L) % 2L == 0L)) {
+            int caretX = Math.min(inputRect.right() - 4, inputRect.x() + 5 + ChromeText.width(canvas, numComp));
+            canvas.fill(caretX, inputRect.y() + 3, 1, inputRect.height() - 6, palette.focusRing());
+        }
+
+        cursorY += 18;
+        List<Rect> presetRects = new ArrayList<>(slider.presets().size());
+        if (!slider.presets().isEmpty()) {
+            cursorY += 4;
+            int count = slider.presets().size();
+            int pGap = 3;
+            int pW = Math.max(24, (width - pGap * (count - 1)) / count);
+            int px = x;
+            for (int i = 0; i < count; i++) {
+                OreUiRichTooltip.SliderPreset preset = slider.presets().get(i);
+                int cw = (i == count - 1) ? Math.max(pW, x + width - px) : pW;
+                Rect pr = new Rect(px, cursorY, cw, 16);
+                presetRects.add(pr);
+                boolean selected = Math.abs(liveValue - preset.value()) <= 0.05d;
+                boolean hov = pinned && pr.contains(state.mouseX(), state.mouseY());
+                if (selected) {
+                    OreUiPaint.selectedToggle(canvas, pr.x(), pr.y(), pr.width(), pr.height(), palette, hov);
+                } else {
+                    OreUiPaint.raisedButton(canvas, pr.x(), pr.y(), pr.width(), pr.height(), palette, false, hov, false, false);
+                }
+                int lw = ChromeText.width(canvas, preset.label());
+                int lx = pr.x() + Math.max(2, (pr.width() - lw) / 2);
+                int ly = selected
+                        ? ChromeText.centeredY(pr.y() + 1, pr.height() - 1, canvas)
+                        : ChromeText.centeredButtonY(pr.y(), pr.height(), canvas);
+                ChromeText.drawFitted(
+                    canvas,
+                    preset.label(),
+                    lx,
+                    ly,
+                    Math.max(10, pr.width() - 4),
+                    selected ? OreUiPaint.selectedSoftTextColor(palette) : OreUiPaint.buttonTextColor(palette, hov)
+                );
+                px += cw + pGap;
+            }
+        }
+
+        return new NumberSliderGeometry(
+            new Rect(x, y, width, height),
+            trackRect,
+            decRect,
+            incRect,
+            inputRect,
+            List.copyOf(presetRects),
+            slider
+        );
+    }
+
+    public static @Nullable NumberSliderGeometry layoutNumberSlider(
+        OreUiRichTooltip tooltip,
+        Placement lockedBox,
+        @Nullable Font font
+    ) {
+        if (tooltip == null || lockedBox == null) {
+            return null;
+        }
+        int dynamicMaxW = Math.max(minWidth, Math.min(maxWidth, lockedBox.width()));
+        Measured measured = measure(tooltip, font, dynamicMaxW);
+        int x = lockedBox.x();
+        int y = lockedBox.y();
+        int contentW = Math.max(16, lockedBox.width() - padX * 2);
+        int cursorY = y + 2 + measured.headerHeight() + 1 + bodyPadY;
+        int drawnNonFooter = 0;
+        for (int i = 0; i < tooltip.blocks().size(); i++) {
+            OreUiRichTooltip.Block block = tooltip.blocks().get(i);
+            int bh = measured.blockHeights().get(i);
+            if (block instanceof OreUiRichTooltip.Block.FooterHint) {
+                continue;
+            }
+            if (drawnNonFooter > 0) {
+                cursorY += blockGap;
+            }
+            if (block instanceof OreUiRichTooltip.Block.NumberSlider slider && slider.isInteractive()) {
+                return computeNumberSliderGeometry(slider, x + padX, cursorY, contentW, bh);
+            }
+            cursorY += bh;
+            drawnNonFooter++;
+        }
+        return null;
+    }
+
+    private static NumberSliderGeometry computeNumberSliderGeometry(
+        OreUiRichTooltip.Block.NumberSlider slider,
+        int x,
+        int y,
+        int width,
+        int height
+    ) {
+        int cursorY = y;
+        if (slider.heading() != null && !slider.heading().getString().isEmpty()) {
+            cursorY += 12;
+        }
+        int rowH = 16;
+        int btnW = 16;
+        int inputW = 54;
+        int gap = 3;
+        int trackW = Math.max(48, width - btnW * 2 - inputW - gap * 3);
+        Rect decRect = new Rect(x, cursorY, btnW, rowH);
+        Rect trackRect = new Rect(decRect.right() + gap, cursorY, trackW, rowH);
+        Rect incRect = new Rect(trackRect.right() + gap, cursorY, btnW, rowH);
+        Rect inputRect = new Rect(incRect.right() + gap, cursorY, Math.max(36, x + width - (incRect.right() + gap)), rowH);
+        cursorY += 18;
+        List<Rect> presetRects = new ArrayList<>(slider.presets().size());
+        if (!slider.presets().isEmpty()) {
+            cursorY += 4;
+            int count = slider.presets().size();
+            int pGap = 3;
+            int pW = Math.max(24, (width - pGap * (count - 1)) / count);
+            int px = x;
+            for (int i = 0; i < count; i++) {
+                int cw = (i == count - 1) ? Math.max(pW, x + width - px) : pW;
+                presetRects.add(new Rect(px, cursorY, cw, 16));
+                px += cw + pGap;
+            }
+        }
+        return new NumberSliderGeometry(
+            new Rect(x, y, width, height),
+            trackRect,
+            decRect,
+            incRect,
+            inputRect,
+            List.copyOf(presetRects),
+            slider
+        );
+    }
+
+    private static String formatSliderNumber(double value) {
+        double rounded = Math.round(value * 100.0d) / 100.0d;
+        if (Math.abs(rounded - Math.rint(rounded)) < 1e-6d) {
+            return Long.toString(Math.round(rounded));
+        }
+        if (Math.abs(rounded * 10.0d - Math.rint(rounded * 10.0d)) < 1e-6d) {
+            return String.format(Locale.ROOT, "%.1f", rounded);
+        }
+        return String.format(Locale.ROOT, "%.2f", rounded);
     }
 
     private record GridMetrics(

@@ -1,8 +1,6 @@
 package dev.vfyjxf.cirrus.ui.workbench.chrome;
 
 import dev.vfyjxf.cirrus.api.content.value.StackKey;
-import dev.vfyjxf.cirrus.api.planning.cost.CostWeights;
-import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.planning.plan.AcquireStep;
 import dev.vfyjxf.cirrus.api.planning.plan.ConvertStep;
@@ -16,7 +14,6 @@ import dev.vfyjxf.cirrus.api.recipe.database.CustomRecipeDatabase;
 import dev.vfyjxf.cirrus.api.recipe.database.FileRecipeDatabaseRepository;
 import dev.vfyjxf.cirrus.api.recipe.database.RecipeDatabaseWorkspace;
 import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
-import dev.vfyjxf.cirrus.planning.world.StrategyConfig;
 import dev.vfyjxf.cirrus.planning.world.StrategyConfig.StrategyPreset;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
@@ -256,14 +253,11 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
                 presetMenuOpen = false;
             }
             if (!input.isLeftClick()) {
-                if (hits(presetSlot, local.x(), local.y()) && openWeights()) {
-                    context1.consume();
-                    return EventDispatch.consumed;
-                }
                 return EventDispatch.pass;
             }
             if (hits(targetSlot, local.x(), local.y())) {
-                openBasket();
+                openTargetPicker();
+                CirrusUiSound.playClickSound();
                 context1.consume();
                 return EventDispatch.consumed;
             }
@@ -448,7 +442,6 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         boolean showPreset = !compact && availW >= 340f;
         boolean showSecondary = !compact && !(standard && (expanded || anim > 0.1f)) && availW >= 460f;
         boolean showElapsed = false;
-        boolean compactSend = compact || availW < 390f;
 
         float moreW = 18f;
         float searchToggleW = showSearchToggle ? 18f : 0f;
@@ -456,12 +449,12 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         float dbExpandedW = 60f;
         float dbW = showDatabase ? (dbBaseW + (dbExpandedW - dbBaseW) * anim) : 0f;
         float countW = compact || availW < 300f ? 36f : 44f;
-        float presetW = showPreset ? (availW < 420f ? 54f : 68f) : 0f;
+        float presetW = showPreset ? (availW < 420f ? 62f : 82f) : 0f;
         float liveW = showSecondary ? liveStockToggleWidth : 0f;
         float undoW = showSecondary ? 18f : 0f;
         float redoW = showSecondary ? 18f : 0f;
         float elapsedW = showElapsed ? 50f : 0f;
-        float sendW = compactSend ? 24f : (availW < 500f ? 84f : (standard && expanded ? 90f : 108f));
+        float sendW = 24f;
 
         int visibleCount = 4
                 + (showDatabase ? 1 : 0)
@@ -669,11 +662,8 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
             return builder.build();
         }
         if (hits(presetSlot, localX, localY)) {
-            PlanningProfile prof = shellContext.activeSnapshot().profile();
-            return buildPresetTooltip(
-                new StrategyPreset(ChromeProfiles.balancedPresetId, prof.presetName(), prof.strategy()),
-                false
-            );
+            StrategyPreset active = ChromeProfiles.findPresetById(currentPresetId());
+            return buildPresetTooltip(active, false);
         }
         if (hits(liveStock, localX, localY)) {
             boolean enabled = liveStock.toggled();
@@ -717,54 +707,26 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
     }
 
     private OreUiRichTooltip buildPresetTooltip(StrategyPreset preset, boolean fromExpandedCell) {
-        StrategyConfig cfg = fromExpandedCell
-                ? preset.config()
-                : shellContext.activeSnapshot().profile().strategy();
-        CostWeights weights = fromExpandedCell
-                ? CostWeights.fromStrategy(cfg)
-                : shellContext.activeSnapshot().profile().weights();
-        double sum = Math.max(
-            1e-6,
-            weights.humanActiveWeight()
-                    + weights.passiveWaitWeight()
-                    + weights.machineSetupWeight()
-                    + weights.materialScarcityWeight()
-                    + weights.cognitiveFrictionWeight()
-        );
-        String name = preset.displayName();
-        return OreUiRichTooltip.builder(fromExpandedCell ? name : "Strategy Config")
-                .badge(fromExpandedCell ? "PRESET" : name, OreUiRichTooltip.Tone.costC)
-                .meter(
-                    "Material Weight",
-                    weights.materialScarcityWeight() / sum,
-                    CoPilotPaint.decimal(cfg.materialWeight(), 2),
-                    OreUiRichTooltip.Tone.costS
-                )
-                .meter(
-                    "Channel Setup",
-                    weights.machineSetupWeight() / sum,
-                    CoPilotPaint.decimal(cfg.newChannelSetupWeight(), 2),
-                    OreUiRichTooltip.Tone.costK
-                )
-                .meter(
-                    "Step Weight",
-                    weights.cognitiveFrictionWeight() / sum,
-                    CoPilotPaint.decimal(cfg.stepWeight(), 2),
-                    OreUiRichTooltip.Tone.costC
-                )
-                .text(
-                    Component.literal(
-                        "Build New: " + (cfg.allowBuildNewChannels() ? "ON" : "OFF")
-                                + " · Exotic: " + (cfg.allowExoticTransmutation() ? "ON" : "OFF")
-                                + " · Pause Gap: " + Math.round(cfg.closeCostRatioThreshold() * 100.0) + "%"
-                    ),
-                    OreUiRichTooltip.Tone.secondary
-                )
-                .footer(
-                    fromExpandedCell
-                            ? "Click to apply this strategy preset"
-                            : "Click to switch preset · Right-click to customize strategy"
-                ).build();
+        boolean active = ChromeProfiles.isPresetActive(preset, currentPresetId());
+        Component label = ChromeProfiles.presetLabel(preset);
+        Component desc = ChromeProfiles.presetDescription(preset);
+        if (fromExpandedCell) {
+            return OreUiRichTooltip.builder(label)
+                    .badge(
+                        active
+                                ? CirrusLangs.Workbench.Topbar.presetActiveBadge.get()
+                                : CirrusLangs.Workbench.Topbar.presetModeBadge.get(),
+                        active ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.accent
+                    )
+                    .text(desc, OreUiRichTooltip.Tone.secondary)
+                    .footer(CirrusLangs.Workbench.Topbar.presetApplyFooter.get())
+                    .build();
+        }
+        return OreUiRichTooltip.builder(CirrusLangs.Workbench.Topbar.presetModeTitle.get())
+                .badge(label, OreUiRichTooltip.Tone.accent)
+                .text(desc, OreUiRichTooltip.Tone.secondary)
+                .footer(CirrusLangs.Workbench.Topbar.presetSwitchFooter.get())
+                .build();
     }
 
     public List<StrategyPreset> availablePresets() {
@@ -774,10 +736,16 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
     public List<Rect> presetCells() {
         List<StrategyPreset> presets = availablePresets();
         List<Rect> cells = new ArrayList<>(presets.size());
-        int y = Math.max(0, (height() - 16) / 2);
-        int x = Math.max(chipPad, width() - chipPad - presets.size() * presetCellWidth);
+        int count = Math.max(1, presets.size());
+        int gap = 3;
+        int cellH = Math.max(14, Math.min(20, height() - 6));
+        int y = Math.max(0, (height() - cellH) / 2);
+        int maxCellW = Math.max(presetCellWidth, (width() - chipPad * 2 - (count - 1) * gap) / count);
+        int cellW = Math.min(92, maxCellW);
+        int totalW = count * cellW + (count - 1) * gap;
+        int x = Math.max(chipPad, width() - chipPad - totalW);
         for (int index = 0; index < presets.size(); index++) {
-            cells.add(new Rect(x + index * presetCellWidth, y, presetCellWidth - 1, 16));
+            cells.add(new Rect(x + index * (cellW + gap), y, cellW, cellH));
         }
         return cells;
     }
@@ -808,27 +776,20 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
 
     //region interactions
 
-    public boolean openBasket() {
-        TargetBasketPopoverWidget basket = ChromeLookup.find(this, TargetBasketPopoverWidget.class);
-        if (basket == null) {
+    public boolean openTargetPicker() {
+        RecipeAssistantPopupWidget assistant = ChromeLookup.find(this, RecipeAssistantPopupWidget.class);
+        if (assistant == null) {
+            if (shellContext instanceof WorkbenchShellWidget shell) {
+                shell.openTargetCatalogPicker();
+                return true;
+            }
             return false;
         }
-        if (!basket.isOpen() && shellContext instanceof WorkbenchShellWidget shell) {
-            shell.closeTransientOverlays(basket);
+        if (assistant.isOpen() && assistant.mode() == RecipeAssistantPopupWidget.Mode.targetCatalogPicker) {
+            assistant.hide();
+        } else {
+            assistant.openTargetCatalogPicker();
         }
-        basket.toggle();
-        return true;
-    }
-
-    public boolean openWeights() {
-        ProfileWeightsPopoverWidget weights = ChromeLookup.find(this, ProfileWeightsPopoverWidget.class);
-        if (weights == null) {
-            return false;
-        }
-        if (!weights.isOpen() && shellContext instanceof WorkbenchShellWidget shell) {
-            shell.closeTransientOverlays(weights);
-        }
-        weights.toggle();
         return true;
     }
 
@@ -1609,25 +1570,22 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
             false,
             false
         );
-        int barHeight = 2;
-        int barY = rect.bottom() - barHeight - 4;
-        int labelBandHeight = Math.max(8, barY - rect.y() - 2);
+        StrategyPreset active = ChromeProfiles.findPresetById(currentPresetId());
+        int faceH = rect.height() - 2;
+        int ink = OreUiPaint.buttonTextColor(palette, hovered);
         ChromeText.drawFitted(
             canvas,
-            CirrusLangs.Workbench.Topbar.preset.get(),
-            rect.x() + 5,
-            ChromeText.centeredY(rect.y() + 1, labelBandHeight, canvas),
-            rect.width() - 10,
-            OreUiPaint.buttonTextColor(palette, hovered)
+            ChromeProfiles.presetLabel(active),
+            rect.x() + 6,
+            ChromeText.centeredY(rect.y(), faceH, canvas),
+            Math.max(8, rect.width() - 20),
+            ink
         );
-        renderWeightBar(
+        ChromeButtons.caretDown(
             canvas,
-            palette,
-            shellContext.activeSnapshot().profile().weights(),
-            rect.x() + 5,
-            barY,
-            rect.width() - 10,
-            barHeight
+            rect.right() - 12,
+            rect.y() + Math.max(2, (faceH - 4) / 2),
+            ink
         );
     }
 
@@ -1638,58 +1596,33 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         for (int index = 0; index < cells.size() && index < presets.size(); index++) {
             Rect rect = cells.get(index);
             StrategyPreset preset = presets.get(index);
-            boolean active = preset.id().toString().equals(currentId)
-                    || (preset.id().equals(ChromeProfiles.balancedPresetId)
-                            && PlanningProfile.defaultPresetId.equals(currentId));
+            boolean active = ChromeProfiles.isPresetActive(preset, currentId);
             boolean hovered = ChromeText.hit(mouseX, mouseY, rect.x(), rect.y(), rect.width(), rect.height());
-            ChromeButtons.plate(canvas, rect.x(), rect.y(), rect.width(), rect.height(), palette);
             if (active) {
-                canvas.strokeRect(rect.x(), rect.y(), rect.width(), rect.height(), palette.focusRing(), 1);
-            } else if (hovered) {
-                canvas.fill(
-                    rect.x() + 1,
-                    rect.y() + 1,
-                    rect.width() - 2,
-                    rect.height() - 2,
-                    palette.cardSurfaceHover()
+                OreUiPaint.selectedSolid(canvas, rect.x(), rect.y(), rect.width(), rect.height(), palette, hovered);
+            } else {
+                OreUiPaint.raisedButton(
+                    canvas,
+                    rect.x(),
+                    rect.y(),
+                    rect.width(),
+                    rect.height(),
+                    palette,
+                    false,
+                    hovered,
+                    false,
+                    false
                 );
             }
-            int barHeight = 2;
-            int barY = rect.bottom() - barHeight - 1;
+            int faceH = active ? rect.height() : rect.height() - 2;
             ChromeText.drawFitted(
                 canvas,
-                Component.literal(preset.displayName()),
-                rect.x() + 3,
-                ChromeText.centeredY(rect.y() + 1, Math.max(8, barY - rect.y() - 2), canvas),
-                Math.max(10, rect.width() - 6),
-                palette.textPrimary()
+                ChromeProfiles.presetLabel(preset),
+                rect.x() + 5,
+                ChromeText.centeredY(rect.y(), faceH, canvas),
+                Math.max(10, rect.width() - 10),
+                active ? OreUiPaint.selectedSolidTextColor(palette) : OreUiPaint.buttonTextColor(palette, hovered)
             );
-            renderWeightBar(
-                canvas,
-                palette,
-                CostWeights.fromStrategy(preset.config()),
-                rect.x() + 3,
-                barY,
-                rect.width() - 6,
-                barHeight
-            );
-        }
-    }
-
-    private void renderWeightBar(
-        SceneCanvas canvas,
-        CirrusPalette palette,
-        CostWeights weights,
-        int x,
-        int y,
-        int width,
-        int barHeight
-    ) {
-        int cellWidth = Math.max(1, width / ChromeProfiles.weightAxes);
-        for (int axis = 0; axis < ChromeProfiles.weightAxes; axis++) {
-            double weight = ChromeProfiles.axisWeight(weights, axis);
-            int lit = Math.max(1, (int) Math.round(cellWidth * Math.min(1.0, weight / 4.0)));
-            canvas.fill(x + axis * cellWidth, y, lit, barHeight, palette.costColor(axis));
         }
     }
 
@@ -1805,26 +1738,17 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
             false
         );
         int iconSize = 10;
-        int iconX = rect.width() <= 40 ? rect.x() + Math.max(0, (rect.width() - iconSize) / 2) : rect.x() + 4;
-        int shiftY = down ? 2 : 0;
+        int iconX = rect.x() + Math.max(0, (rect.width() - iconSize) / 2);
+        int faceH = Math.max(iconSize, rect.height() - 2);
+        int iconY = rect.y() + Math.max(0, (faceH - iconSize) / 2) + (down ? 2 : 0);
         ChromeButtons.icon(
             canvas,
             CirrusThemeIcons.resolve(CirrusTextures.Icon.play, shellContext.theme()),
             iconX,
-            rect.y() + Math.max(0, (rect.height() - iconSize) / 2) + shiftY,
+            iconY,
             iconSize,
             palette.textOnAccent()
         );
-        if (rect.width() > 40) {
-            ChromeText.drawFitted(
-                canvas,
-                CirrusLangs.Workbench.Topbar.sendExecution.get(),
-                rect.x() + 16,
-                OreUiPaint.oreButtonTextY(rect.y(), rect.height(), down, canvas),
-                rect.width() - 20,
-                palette.textOnAccent()
-            );
-        }
     }
 
     private void renderMore(SceneCanvas canvas, CirrusPalette palette, int mouseX, int mouseY) {

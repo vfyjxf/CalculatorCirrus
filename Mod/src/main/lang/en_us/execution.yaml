@@ -203,8 +203,10 @@ cirrus:
         tip_save_cp_title: Save Progress
         tip_skip_desc: Skip to the next step if you already crafted this item yourself.
         tip_skip_title: Skip This Step
-        tip_speed_cycle_desc: Left-click faster · Right-click slower · Scroll to adjust execution rate.
+        tip_speed_cycle_desc: Click to open speed slider & numeric input · Right-click to cycle · Scroll to adjust.
         tip_speed_desc: Adjust auto-crafting pace. Lower speeds are easier to follow; MAX crafts batches rapidly.
+        tip_speed_pin_footer: Hold [Shift] to drag slider or type exact rate
+        tip_speed_slider_heading: Execution Rate (ops/s)
         tip_speed_title: 'Execution Speed: %s'
         tip_step_desc: Run one full recipe step at a time.
         tip_step_title: Run One Step

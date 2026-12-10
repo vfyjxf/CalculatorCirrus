@@ -285,7 +285,7 @@ class CommandPaletteEngineTest {
         assertEquals(3, layouts.size());
 
         List<PaletteItem> presets = query(">Strategy", plannedSnapshot(), graph, 100);
-        assertEquals(5, presets.size());
+        assertEquals(6, presets.size());
 
         List<PaletteItem> workspaces = query(">WORKSPACE", plannedSnapshot(), graph, 100);
         assertEquals(4, workspaces.size());
@@ -299,7 +299,7 @@ class CommandPaletteEngineTest {
         assertEquals(List.of("cmd:theme.toggle"), ids(query(">DARK THEME", plannedSnapshot(), graph, 10)));
         assertEquals(List.of("cmd:zen.toggle"), ids(query(">zen", plannedSnapshot(), graph, 10)));
         assertEquals(List.of("cmd:zen.toggle"), ids(query(">ZEN", plannedSnapshot(), graph, 10)));
-        assertEquals(List.of("cmd:strategy.toggle_build_channels"), ids(query(">machines", plannedSnapshot(), graph, 10)));
+        assertEquals(List.of("cmd:preset.few_machines"), ids(query(">machines", plannedSnapshot(), graph, 10)));
         assertEquals(List.of("cmd:action.deepen"), ids(query(">deepen", plannedSnapshot(), graph, 10)));
         assertEquals(List.of("cmd:action.recompile"), ids(query(">RECOMPILE", plannedSnapshot(), graph, 10)));
         assertEquals(List.of("cmd:action.export_json"), ids(query(">export", plannedSnapshot(), graph, 10)));
@@ -327,13 +327,13 @@ class CommandPaletteEngineTest {
         try {
             assertEquals(3, query(">视图", plannedSnapshot(), graph, 100).size()); // NOPMD - Chinese translation test
             assertEquals(3, query(">布局", plannedSnapshot(), graph, 100).size()); // NOPMD - Chinese translation test
-            assertEquals(5, query(">策略", plannedSnapshot(), graph, 100).size()); // NOPMD - Chinese translation test
+            assertEquals(6, query(">策略", plannedSnapshot(), graph, 100).size()); // NOPMD - Chinese translation test
             assertEquals(4, query(">工作区", plannedSnapshot(), graph, 100).size()); // NOPMD - Chinese translation test
             List<PaletteItem> dark = query(">暗色", plannedSnapshot(), graph, 10); // NOPMD - Chinese translation test
             assertEquals(List.of("cmd:theme.toggle"), ids(dark));
             assertEquals(zhTranslations.get("cirrus.ui.workbench.palette.cmd.theme_toggle"), dark.get(0).displayText());
             assertEquals(List.of("cmd:zen.toggle"), ids(query(">禅", plannedSnapshot(), graph, 10))); // NOPMD - Chinese translation test
-            assertEquals(List.of("cmd:strategy.toggle_build_channels"), ids(query(">机器", plannedSnapshot(), graph, 10))); // NOPMD - Chinese translation test
+            assertEquals(List.of("cmd:preset.few_machines"), ids(query(">机器", plannedSnapshot(), graph, 10))); // NOPMD - Chinese translation test
             assertEquals(List.of("cmd:action.deepen"), ids(query(">深化", plannedSnapshot(), graph, 10))); // NOPMD - Chinese translation test
             assertEquals(List.of("cmd:action.recompile"), ids(query(">重编译", plannedSnapshot(), graph, 10))); // NOPMD - Chinese translation test
             assertEquals(List.of("cmd:action.export_json"), ids(query(">导出", plannedSnapshot(), graph, 10))); // NOPMD - Chinese translation test

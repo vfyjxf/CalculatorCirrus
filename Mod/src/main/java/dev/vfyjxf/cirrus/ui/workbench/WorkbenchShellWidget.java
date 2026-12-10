@@ -27,10 +27,8 @@ import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeButtons;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.CommandPaletteOverlayWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.DockResizeHandleWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.LeftModeRailWidget;
-import dev.vfyjxf.cirrus.ui.workbench.chrome.ProfileWeightsPopoverWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.RecipeAssistantPopupWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.SessionTabBarWidget;
-import dev.vfyjxf.cirrus.ui.workbench.chrome.TargetBasketPopoverWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ToastStackWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.TopCommandDockWidget;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.LeftPlanDockWidget;
@@ -114,8 +112,6 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
     private final DockResizeHandleWidget rightResizeHandle;
     private final DockExpandTabWidget leftExpandTab;
     private final DockExpandTabWidget rightExpandTab;
-    private final TargetBasketPopoverWidget targetBasket;
-    private final ProfileWeightsPopoverWidget profileWeights;
     private final RecipeAssistantPopupWidget recipeAssistant;
     private final SimilarRecipeBlockPopoverWidget similarRecipeBlocker;
     private final OreUiRichTooltipOverlayWidget tooltipOverlay;
@@ -172,8 +168,6 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
         rightResizeHandle = new DockResizeHandleWidget(this, false);
         leftExpandTab = new DockExpandTabWidget(true);
         rightExpandTab = new DockExpandTabWidget(false);
-        targetBasket = new TargetBasketPopoverWidget(this);
-        profileWeights = new ProfileWeightsPopoverWidget(this);
         recipeAssistant = new RecipeAssistantPopupWidget(this);
         similarRecipeBlocker = new SimilarRecipeBlockPopoverWidget(this);
         tooltipOverlay = new OreUiRichTooltipOverlayWidget(this);
@@ -184,8 +178,6 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
         bottomTimelineStrip.addStyleClass("workbench-timeline");
         commandPalette.addStyleClass("workbench-palette");
         toastStack.addStyleClass("workbench-toast");
-        targetBasket.addStyleClass("workbench-popover");
-        profileWeights.addStyleClass("workbench-popover");
         recipeAssistant.addStyleClass("workbench-popover");
         similarRecipeBlocker.addStyleClass("workbench-popover");
 
@@ -200,8 +192,6 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
         addWidget(rightResizeHandle).useStyle(UIStyles.zIndex(zDock));
         addWidget(leftExpandTab).useStyle(UIStyles.zIndex(zDock));
         addWidget(rightExpandTab).useStyle(UIStyles.zIndex(zDock));
-        addWidget(targetBasket).useStyle(UIStyles.zIndex(zPopover));
-        addWidget(profileWeights).useStyle(UIStyles.zIndex(zPopover));
         addWidget(recipeAssistant).useStyle(UIStyles.zIndex(zPopover));
         addWidget(similarRecipeBlocker).useStyle(UIStyles.zIndex(zPopover));
         addWidget(tooltipOverlay).useStyle(UIStyles.zIndex(zTooltip));
@@ -644,14 +634,6 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
             commandPalette.close();
             closed = true;
         }
-        if (targetBasket != except && targetBasket.isOpen()) {
-            targetBasket.hide();
-            closed = true;
-        }
-        if (profileWeights != except && profileWeights.isOpen()) {
-            profileWeights.hide();
-            closed = true;
-        }
         if (recipeAssistant != except && recipeAssistant.isOpen()) {
             recipeAssistant.hide();
             closed = true;
@@ -1006,8 +988,6 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
         }
         applyRegion(leftExpandTab, WorkbenchShellLayout.Rect.empty, true);
         applyRegion(rightExpandTab, WorkbenchShellLayout.Rect.empty, true);
-        layoutPopover(targetBasket, 0);
-        layoutPopover(profileWeights, 1);
         float assistW = UiScaleMetrics.fitWithin(620f, 0f, appliedWidth, 8f);
         float assistH = UiScaleMetrics.fitWithin(372f, 0f, appliedHeight, 12f);
         float assistX = Math.max(4f, (appliedWidth - assistW) * 0.5f);
@@ -1035,23 +1015,6 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
         if (visibilityFollowsRegion) {
             widget.setVisible(!rect.empty());
         }
-    }
-
-    private void layoutPopover(Widget popover, int index) {
-        WorkbenchShellLayout.Rect anchor = layout.leftDock().empty() ? layout.stage() : layout.leftDock();
-        float preferredW = popover instanceof TargetBasketPopoverWidget
-                ? TargetBasketPopoverWidget.width
-                : ProfileWeightsPopoverWidget.width;
-        float preferredH = popover instanceof TargetBasketPopoverWidget
-                ? TargetBasketPopoverWidget.height
-                : ProfileWeightsPopoverWidget.height;
-        float popW = UiScaleMetrics.fitWithin(preferredW, 0f, appliedWidth, 4f);
-        float popH = UiScaleMetrics.fitWithin(preferredH, 0f, appliedHeight, 4f);
-        float maxX = Math.max(4f, appliedWidth - popW - 4f);
-        float maxY = Math.max(4f, appliedHeight - popH - 4f);
-        float popoverX = Math.max(4f, Math.min(maxX, anchor.x() + 8f + index * 8f));
-        float popoverY = Math.max(4f, Math.min(maxY, layout.sessionTabBar().height() + layout.topDock().height() + 6f));
-        popover.useStyle(positionAbsolute(), insetLeft(popoverX), insetTop(popoverY), sizeOf(popW, popH));
     }
 
     /** Reads the taffy result only; a real size change queues the geometry update after the layout callback. */
@@ -1151,8 +1114,6 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
         bottomTimelineStrip.defaultStyle(dockBg);
         commandPalette.defaultStyle(dockBg);
         toastStack.defaultStyle(cardBg);
-        targetBasket.defaultStyle(cardBg);
-        profileWeights.defaultStyle(cardBg);
         if (leftDock != null) {
             leftDock.defaultStyle(dockBg);
         }

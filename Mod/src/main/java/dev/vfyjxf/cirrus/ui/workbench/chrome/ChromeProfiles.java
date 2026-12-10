@@ -8,12 +8,13 @@ import dev.vfyjxf.cirrus.planning.world.StrategyConfig;
 import dev.vfyjxf.cirrus.planning.world.StrategyConfig.StrategyPreset;
 import dev.vfyjxf.cirrus.planning.world.WorldPlanningProfile;
 import dev.vfyjxf.cirrus.planning.world.WorldPlanningProfileStore;
+import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.util.CirrusNamespaces;
+import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import org.jspecify.annotations.Nullable;
 
 import java.time.Duration;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -105,20 +106,64 @@ public final class ChromeProfiles {
     private ChromeProfiles() {}
 
     /**
-     * Returns the built-in strategy presets followed by all user-saved custom strategy presets
-     * from the active {@link WorldPlanningProfileStore}.
+     * Returns the built-in solver planning modes supported by the active production solver.
      */
     public static List<StrategyPreset> availablePresets() {
-        List<StrategyPreset> out = new ArrayList<>(builtInPresets);
-        WorldPlanningProfileStore store = resolveProfileStore();
-        if (store != null) {
-            for (StrategyPreset custom : store.activeProfile().savedStrategyPresets()) {
-                if (!isBuiltInPresetId(custom.id())) {
-                    out.add(custom);
-                }
-            }
+        return builtInPresets;
+    }
+
+    public static boolean isPresetActive(StrategyPreset preset, @Nullable String currentId) {
+        if (preset == null) {
+            return false;
         }
-        return List.copyOf(out);
+        if (currentId == null || currentId.isBlank() || PlanningProfile.defaultPresetId.equals(currentId)) {
+            return preset.id().equals(balancedPresetId);
+        }
+        return preset.id().toString().equals(currentId) || preset.id().getPath().equals(currentId);
+    }
+
+    public static Component presetLabel(StrategyPreset preset) {
+        if (preset == null || preset.id().equals(balancedPresetId)) {
+            return CirrusLangs.Workbench.Topbar.presetBalanced.get();
+        }
+        if (preset.id().equals(oneOffPresetId)) {
+            return CirrusLangs.Workbench.Topbar.presetOneOff.get();
+        }
+        if (preset.id().equals(fewMachinesPresetId)) {
+            return CirrusLangs.Workbench.Topbar.presetFewMachines.get();
+        }
+        if (preset.id().equals(saveMaterialsPresetId)) {
+            return CirrusLangs.Workbench.Topbar.presetSaveMaterials.get();
+        }
+        if (preset.id().equals(stayAtBasePresetId)) {
+            return CirrusLangs.Workbench.Topbar.presetStayAtBase.get();
+        }
+        if (preset.id().equals(fewStepsPresetId)) {
+            return CirrusLangs.Workbench.Topbar.presetFewSteps.get();
+        }
+        return Component.literal(preset.displayName());
+    }
+
+    public static Component presetDescription(StrategyPreset preset) {
+        if (preset == null || preset.id().equals(balancedPresetId)) {
+            return CirrusLangs.Workbench.Topbar.presetBalancedDesc.get();
+        }
+        if (preset.id().equals(oneOffPresetId)) {
+            return CirrusLangs.Workbench.Topbar.presetOneOffDesc.get();
+        }
+        if (preset.id().equals(fewMachinesPresetId)) {
+            return CirrusLangs.Workbench.Topbar.presetFewMachinesDesc.get();
+        }
+        if (preset.id().equals(saveMaterialsPresetId)) {
+            return CirrusLangs.Workbench.Topbar.presetSaveMaterialsDesc.get();
+        }
+        if (preset.id().equals(stayAtBasePresetId)) {
+            return CirrusLangs.Workbench.Topbar.presetStayAtBaseDesc.get();
+        }
+        if (preset.id().equals(fewStepsPresetId)) {
+            return CirrusLangs.Workbench.Topbar.presetFewStepsDesc.get();
+        }
+        return CirrusLangs.Workbench.Topbar.presetBalancedDesc.get();
     }
 
     private static boolean isBuiltInPresetId(ResourceLocation id) {

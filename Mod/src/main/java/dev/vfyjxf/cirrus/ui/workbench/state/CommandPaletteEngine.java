@@ -149,50 +149,69 @@ public final class CommandPaletteEngine {
             "preset.balanced",
             CirrusLangs.Workbench.Palette.Cmd.presetBalanced,
             CirrusLangs.Workbench.Palette.Cmd.presetBalancedKeywords,
-            "Strategy: Balanced Default",
+            "Mode: Balanced",
+            "mode",
             "preset",
             "strategy",
             "balanced"
         ),
         command(
-            "strategy.toggle_build_channels",
-            CirrusLangs.Workbench.Palette.Cmd.strategyToggleBuildChannels,
-            CirrusLangs.Workbench.Palette.Cmd.strategyToggleBuildChannelsKeywords,
-            "Strategy: Toggle New Machines / Channels",
+            "preset.one_off",
+            CirrusLangs.Workbench.Palette.Cmd.presetOneOff,
+            CirrusLangs.Workbench.Palette.Cmd.presetOneOffKeywords,
+            "Mode: One-Off",
+            "mode",
+            "preset",
+            "strategy",
+            "handcraft",
+            "one-off"
+        ),
+        command(
+            "preset.few_machines",
+            CirrusLangs.Workbench.Palette.Cmd.presetFewMachines,
+            CirrusLangs.Workbench.Palette.Cmd.presetFewMachinesKeywords,
+            "Mode: Few Machines",
+            "mode",
+            "preset",
             "strategy",
             "machines",
-            "channels",
-            "build"
+            "minimal"
         ),
         command(
-            "strategy.toggle_exotic",
-            CirrusLangs.Workbench.Palette.Cmd.strategyToggleExotic,
-            CirrusLangs.Workbench.Palette.Cmd.strategyToggleExoticKeywords,
-            "Strategy: Toggle Exotic / Shop Routes",
-            "strategy",
-            "exotic",
-            "shop",
-            "transmutation"
-        ),
-        command(
-            "strategy.toggle_stock_wakeup",
-            CirrusLangs.Workbench.Palette.Cmd.strategyToggleStockWakeup,
-            CirrusLangs.Workbench.Palette.Cmd.strategyToggleStockWakeupKeywords,
-            "Strategy: Toggle Stock-Wakeup Recycling",
-            "strategy",
-            "stock",
-            "wakeup",
-            "recycle"
-        ),
-        command(
-            "strategy.open_editor",
-            CirrusLangs.Workbench.Palette.Cmd.strategyOpenEditor,
-            CirrusLangs.Workbench.Palette.Cmd.strategyOpenEditorKeywords,
-            "Strategy: Customize Weights & Presets",
-            "strategy",
-            "weights",
+            "preset.save_materials",
+            CirrusLangs.Workbench.Palette.Cmd.presetSaveMaterials,
+            CirrusLangs.Workbench.Palette.Cmd.presetSaveMaterialsKeywords,
+            "Mode: Save Materials",
+            "mode",
             "preset",
-            "custom"
+            "strategy",
+            "materials",
+            "conserve",
+            "frugal"
+        ),
+        command(
+            "preset.stay_at_base",
+            CirrusLangs.Workbench.Palette.Cmd.presetStayAtBase,
+            CirrusLangs.Workbench.Palette.Cmd.presetStayAtBaseKeywords,
+            "Mode: Stay at Base",
+            "mode",
+            "preset",
+            "strategy",
+            "homebound",
+            "base",
+            "stay"
+        ),
+        command(
+            "preset.few_steps",
+            CirrusLangs.Workbench.Palette.Cmd.presetFewSteps,
+            CirrusLangs.Workbench.Palette.Cmd.presetFewStepsKeywords,
+            "Mode: Few Steps",
+            "mode",
+            "preset",
+            "strategy",
+            "steps",
+            "fast",
+            "short"
         ),
         command(
             "theme.toggle",
@@ -305,16 +324,175 @@ public final class CommandPaletteEngine {
         return finalizeItems(items, limit);
     }
 
-    public static List<StackKey> fullCatalog(@Nullable CompiledRecipeGraph graph) {
-        LinkedHashSet<StackKey> catalog = new LinkedHashSet<>();
-        if (graph != null) {
-            catalog.addAll(graph.allProducibleResources());
+    public static final class CatalogEntry {
+        private final StackKey resource;
+        private final boolean inGraph;
+        private final int producerCount;
+        private final String idLower;
+        private final String namespaceLower;
+        private final String pathLower;
+        private final String spacedLower;
+        private final Component badgeText;
+        private volatile @Nullable Language cachedDisplayLang;
+        private volatile @Nullable Component cachedDisplayName;
+        private volatile @Nullable String cachedDisplayNameLower;
+        private volatile boolean stackResolved;
+        private volatile @Nullable ContentStack<?, ?> cachedStack;
+
+        private CatalogEntry(StackKey resource, boolean inGraph, int producerCount) {
+            this.resource = resource;
+            this.inGraph = inGraph;
+            this.producerCount = producerCount;
+            String id = resource.displayId();
+            this.idLower = lower(id);
+            int colon = this.idLower.indexOf(':');
+            this.namespaceLower = colon > 0 ? this.idLower.substring(0, colon) : "minecraft";
+            this.pathLower = colon >= 0 ? this.idLower.substring(colon + 1) : this.idLower;
+            this.spacedLower = this.pathLower.replace('_', ' ').replace('/', ' ');
+            this.badgeText = Component.literal(producerCount > 0 ? producerCount + "r" : "Raw");
         }
-        catalog.addAll(CirrusContentBridge.enumerateRegisteredResources());
-        return List.copyOf(catalog);
+
+        public StackKey resource() {
+            return resource;
+        }
+
+        public boolean inGraph() {
+            return inGraph;
+        }
+
+        public int producerCount() {
+            return producerCount;
+        }
+
+        public Component badgeText() {
+            return badgeText;
+        }
+
+        public @Nullable ContentStack<?, ?> previewStack() {
+            if (!stackResolved) {
+                cachedStack = CoPilotPaint.stackOf(resource, 1L);
+                stackResolved = true;
+            }
+            return cachedStack;
+        }
+
+        public Component displayName() {
+            ensureDisplayName();
+            Component name = cachedDisplayName;
+            return name != null ? name : Component.literal(resource.displayId());
+        }
+
+        private String displayNameLower() {
+            ensureDisplayName();
+            String lowered = cachedDisplayNameLower;
+            return lowered != null ? lowered : "";
+        }
+
+        private void ensureDisplayName() {
+            Language lang = currentLanguage();
+            if (cachedDisplayName != null && cachedDisplayLang == lang) {
+                return;
+            }
+            Component resolved;
+            try {
+                ContentStack<?, ?> stack = previewStack();
+                if (stack != null && !stack.isEmpty()) {
+                    resolved = CoPilotPaint.stackName(stack, Component.literal(CoPilotPaint.humanizeId(resource.displayId())));
+                } else {
+                    resolved = Component.literal(CoPilotPaint.humanizeId(resource.displayId()));
+                }
+            } catch (RuntimeException | LinkageError unavailable) {
+                resolved = Component.literal(CoPilotPaint.humanizeId(resource.displayId()));
+            }
+            cachedDisplayName = resolved;
+            cachedDisplayNameLower = lower(resolved.getString());
+            cachedDisplayLang = lang;
+        }
     }
 
-    public static List<PaletteItem> queryResources(
+    private record CatalogIndex(
+        @Nullable CompiledRecipeGraph graph,
+        long catalogVersion,
+        int graphResourceCount,
+        int graphRecipeCount,
+        List<StackKey> registeredResources,
+        List<CatalogEntry> entries,
+        List<StackKey> orderedResources
+    ) {}
+
+    private static volatile @Nullable CatalogIndex cachedCatalogIndex;
+
+    private static @Nullable Language currentLanguage() {
+        try {
+            return Language.getInstance();
+        } catch (RuntimeException | LinkageError ignored) {
+            return null;
+        }
+    }
+
+    private static CatalogIndex catalogIndex(@Nullable CompiledRecipeGraph graph) {
+        List<StackKey> registered = CirrusContentBridge.enumerateRegisteredResources();
+        long version = graph == null ? -1L : graph.catalogVersion();
+        int graphCount = graph == null ? 0 : graph.allProducibleResources().size();
+        int recipeCount = (graph == null || graph.stats() == null) ? 0 : graph.stats().compiledRecipes();
+        CatalogIndex cached = cachedCatalogIndex;
+        if (cached != null
+                && cached.graph() == graph
+                && cached.catalogVersion() == version
+                && cached.graphResourceCount() == graphCount
+                && cached.graphRecipeCount() == recipeCount
+                && cached.registeredResources() == registered) {
+            return cached;
+        }
+        Set<StackKey> producible = graph == null ? Set.of() : graph.allProducibleResources();
+        LinkedHashSet<StackKey> merged = new LinkedHashSet<>(producible.size() + registered.size());
+        merged.addAll(producible);
+        merged.addAll(registered);
+        List<CatalogEntry> built = new ArrayList<>(merged.size());
+        for (StackKey key : merged) {
+            boolean inGraph = producible.contains(key);
+            int producers = graph == null ? 0 : graph.producersOf(key).size();
+            built.add(new CatalogEntry(key, inGraph, producers));
+        }
+        built.sort((left, right) -> {
+            if (left.inGraph != right.inGraph) {
+                return left.inGraph ? -1 : 1;
+            }
+            boolean leftHasProd = left.producerCount > 0;
+            boolean rightHasProd = right.producerCount > 0;
+            if (leftHasProd != rightHasProd) {
+                return leftHasProd ? -1 : 1;
+            }
+            boolean leftVanilla = "minecraft".equals(left.namespaceLower);
+            boolean rightVanilla = "minecraft".equals(right.namespaceLower);
+            if (leftVanilla != rightVanilla) {
+                return leftVanilla ? -1 : 1;
+            }
+            return left.resource.compareTo(right.resource);
+        });
+        List<CatalogEntry> immutableEntries = List.copyOf(built);
+        List<StackKey> orderedKeys = new ArrayList<>(immutableEntries.size());
+        for (CatalogEntry entry : immutableEntries) {
+            orderedKeys.add(entry.resource);
+        }
+        CatalogIndex next = new CatalogIndex(
+            graph,
+            version,
+            graphCount,
+            recipeCount,
+            registered,
+            immutableEntries,
+            List.copyOf(orderedKeys)
+        );
+        cachedCatalogIndex = next;
+        return next;
+    }
+
+    public static List<StackKey> fullCatalog(@Nullable CompiledRecipeGraph graph) {
+        return catalogIndex(graph).orderedResources();
+    }
+
+    public static List<CatalogEntry> queryCatalogEntries(
         @Nullable String rawInput,
         @Nullable CompiledRecipeGraph graph,
         int limit
@@ -322,47 +500,27 @@ public final class CommandPaletteEngine {
         if (limit <= 0) {
             return List.of();
         }
-        List<StackKey> catalog = fullCatalog(graph);
-        if (catalog.isEmpty()) {
+        CatalogIndex index = catalogIndex(graph);
+        List<CatalogEntry> entries = index.entries();
+        if (entries.isEmpty()) {
             return List.of();
         }
-        Set<StackKey> producible = graph == null ? Set.of() : graph.allProducibleResources();
         String raw = rawInput == null ? "" : rawInput.trim();
         if (raw.isEmpty()) {
-            List<StackKey> all = new ArrayList<>(catalog);
-            all.sort((left, right) -> {
-                boolean leftInGraph = producible.contains(left);
-                boolean rightInGraph = producible.contains(right);
-                if (leftInGraph != rightInGraph) {
-                    return leftInGraph ? -1 : 1;
-                }
-                int leftProducers = graph == null ? 0 : graph.producersOf(left).size();
-                int rightProducers = graph == null ? 0 : graph.producersOf(right).size();
-                if ((leftProducers > 0) != (rightProducers > 0)) {
-                    return leftProducers > 0 ? -1 : 1;
-                }
-                boolean leftVanilla = "minecraft".equals(namespaceOf(left));
-                boolean rightVanilla = "minecraft".equals(namespaceOf(right));
-                if (leftVanilla != rightVanilla) {
-                    return leftVanilla ? -1 : 1;
-                }
-                return left.compareTo(right);
-            });
-            int cap = Math.min(limit, all.size());
-            List<PaletteItem> items = new ArrayList<>(cap);
-            for (int i = 0; i < cap; i++) {
-                items.add(targetItem(all.get(i), resourceBase + (cap - i), categoryResource));
-            }
-            return List.copyOf(items);
+            return limit >= entries.size() ? entries : entries.subList(0, limit);
         }
         String query = lower(raw);
         boolean modOnly = query.startsWith("@");
         String modNeedle = modOnly ? query.substring(1).trim() : "";
-        List<PaletteItem> items = new ArrayList<>();
-        for (StackKey resource : catalog) {
+        String[] tokens = (!modOnly && query.indexOf(' ') >= 0) ? query.split("\\s+") : null;
+
+        record ScoredEntry(CatalogEntry entry, int score) {}
+        List<ScoredEntry> matches = new ArrayList<>();
+        for (int i = 0; i < entries.size(); i++) {
+            CatalogEntry entry = entries.get(i);
             int score;
             if (modOnly) {
-                String ns = namespaceOf(resource);
+                String ns = entry.namespaceLower;
                 if (modNeedle.isEmpty()) {
                     score = scoreSubstring;
                 } else if (ns.equals(modNeedle)) {
@@ -375,16 +533,93 @@ public final class CommandPaletteEngine {
                     score = -1;
                 }
             } else {
-                score = matchResource(query, resource);
+                score = matchCatalogEntry(query, tokens, entry);
             }
             if (score < 0) {
                 continue;
             }
-            int graphBonus = producible.contains(resource) ? 300 : 0;
-            int producerBonus = (graph != null && !graph.producersOf(resource).isEmpty()) ? 120 : 0;
-            items.add(targetItem(resource, resourceBase + score + graphBonus + producerBonus, categoryResource));
+            int graphBonus = entry.inGraph ? 300 : 0;
+            int producerBonus = entry.producerCount > 0 ? 120 : 0;
+            matches.add(new ScoredEntry(entry, score + graphBonus + producerBonus));
         }
-        return finalizeItems(items, limit);
+        if (matches.isEmpty()) {
+            return List.of();
+        }
+        matches.sort(
+            Comparator.comparingInt(ScoredEntry::score).reversed()
+                    .thenComparing(m -> m.entry().resource().canonicalKey())
+        );
+        int cap = Math.min(limit, matches.size());
+        List<CatalogEntry> out = new ArrayList<>(cap);
+        for (int i = 0; i < cap; i++) {
+            out.add(matches.get(i).entry());
+        }
+        return List.copyOf(out);
+    }
+
+    private static int matchCatalogEntry(String query, String @Nullable [] tokens, CatalogEntry entry) {
+        int best = matchPreLowered(query, entry.idLower);
+        best = Math.max(best, matchPreLowered(query, entry.pathLower));
+        if (!entry.spacedLower.equals(entry.pathLower)) {
+            best = Math.max(best, matchPreLowered(query, entry.spacedLower));
+        }
+        String displayLower = entry.displayNameLower();
+        if (!displayLower.isEmpty()) {
+            best = Math.max(best, matchPreLowered(query, displayLower));
+        }
+        if (best >= 0) {
+            return best;
+        }
+        if (tokens != null) {
+            int tokenScore = scoreSubstring;
+            for (String token : tokens) {
+                if (token.isEmpty()) {
+                    continue;
+                }
+                if (!entry.idLower.contains(token)
+                        && !entry.spacedLower.contains(token)
+                        && (displayLower.isEmpty() || !displayLower.contains(token))) {
+                    return -1;
+                }
+                tokenScore -= 8;
+            }
+            return Math.max(100, tokenScore);
+        }
+        return -1;
+    }
+
+    private static int matchPreLowered(String query, String loweredHaystack) {
+        if (query.isEmpty()) {
+            return 0;
+        }
+        if (loweredHaystack.equals(query)) {
+            return scoreExact;
+        }
+        if (loweredHaystack.startsWith(query)) {
+            return scorePrefix;
+        }
+        int index = loweredHaystack.indexOf(query);
+        if (index < 0) {
+            return -1;
+        }
+        return scoreSubstring - Math.min(index, scoreSubstringDecayCap);
+    }
+
+    public static List<PaletteItem> queryResources(
+        @Nullable String rawInput,
+        @Nullable CompiledRecipeGraph graph,
+        int limit
+    ) {
+        List<CatalogEntry> entries = queryCatalogEntries(rawInput, graph, limit);
+        if (entries.isEmpty()) {
+            return List.of();
+        }
+        int cap = entries.size();
+        List<PaletteItem> items = new ArrayList<>(cap);
+        for (int i = 0; i < cap; i++) {
+            items.add(targetItem(entries.get(i).resource(), resourceBase + (cap - i), categoryResource));
+        }
+        return List.copyOf(items);
     }
 
     public static List<String> builtinCommandIds() {

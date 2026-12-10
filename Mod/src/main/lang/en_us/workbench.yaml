@@ -464,16 +464,18 @@ cirrus:
           layout_swimlane.keywords: layout, swimlane, lane
           layout_tb: Vertical Layout
           layout_tb.keywords: layout, vertical, tb
-          preset_balanced: 'Strategy: Balanced Default'
-          preset_balanced.keywords: preset, strategy, balanced
-          strategy_open_editor: 'Strategy: Customize Weights & Presets'
-          strategy_open_editor.keywords: strategy, weights, preset, custom
-          strategy_toggle_build_channels: 'Strategy: Toggle New Machines / Channels'
-          strategy_toggle_build_channels.keywords: strategy, machines, channels, build
-          strategy_toggle_exotic: 'Strategy: Toggle Exotic / Shop Routes'
-          strategy_toggle_exotic.keywords: strategy, exotic, shop, transmutation
-          strategy_toggle_stock_wakeup: 'Strategy: Toggle Stock-Wakeup Recycling'
-          strategy_toggle_stock_wakeup.keywords: strategy, stock, wakeup, recycle
+          preset_balanced: 'Mode: Balanced'
+          preset_balanced.keywords: mode, preset, strategy, balanced
+          preset_few_machines: 'Mode: Few Machines'
+          preset_few_machines.keywords: mode, preset, strategy, machines, minimal
+          preset_few_steps: 'Mode: Few Steps'
+          preset_few_steps.keywords: mode, preset, strategy, steps, fast, short
+          preset_one_off: 'Mode: One-Off'
+          preset_one_off.keywords: mode, preset, strategy, handcraft, one-off
+          preset_save_materials: 'Mode: Save Materials'
+          preset_save_materials.keywords: mode, preset, strategy, materials, conserve, frugal
+          preset_stay_at_base: 'Mode: Stay at Base'
+          preset_stay_at_base.keywords: mode, preset, strategy, homebound, base, stay
           theme_toggle: Toggle Theme
           theme_toggle.keywords: theme, dark, light
           view_checklist: Execution Checklist
@@ -524,13 +526,14 @@ cirrus:
           layout_lr: LR
           layout_tb: TB
           section_actions: PLANNER ACTIONS
-          section_strategy: STRATEGY CONTROLS
+          section_strategy: PLANNING MODE
           section_view_layout: VIEW & LAYOUT
           strategy_balanced: Balanced
-          strategy_custom: Custom...
-          strategy_exotic: Exotic
-          strategy_new_mach: New Mach
-          strategy_wakeup: Wakeup
+          strategy_few_machines: Few Machines
+          strategy_few_steps: Few Steps
+          strategy_one_off: One-Off
+          strategy_save_materials: Save Materials
+          strategy_stay_at_base: Stay at Base
           view_checklist: Checklist
           view_flowchart: Flowchart
           view_materials: Materials
@@ -649,6 +652,23 @@ cirrus:
         live_stock_on_desc: Plans crafting the target amount while using items you already have for ingredients and middle steps (not the final item itself).
         plan_now: Plan Now
         preset: Preset
+        preset_active_badge: ACTIVE
+        preset_apply_footer: Click to apply this planning mode
+        preset_balanced: Balanced
+        preset_balanced_desc: Balances new machines, raw material usage, and crafting steps.
+        preset_few_machines: Few Machines
+        preset_few_machines_desc: Prefers existing machines and simpler setups over building new equipment.
+        preset_few_steps: Few Steps
+        preset_few_steps_desc: Prioritizes shorter crafting chains with fewer intermediate steps.
+        preset_mode_badge: MODE
+        preset_mode_title: Planning Mode
+        preset_one_off: One-Off
+        preset_one_off_desc: Strongly avoids building new machines or entering new mods for a one-time craft.
+        preset_save_materials: Save Materials
+        preset_save_materials_desc: Favors higher-yield processing chains to minimize raw material consumption.
+        preset_stay_at_base: Stay at Base
+        preset_stay_at_base_desc: Strongly penalizes field gathering so crafting stays inside your base.
+        preset_switch_footer: Click to switch planning mode
         quick_add: Quick Add
         redo: Redo
         refresh_stock: Refresh Stock

@@ -26,6 +26,7 @@ import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.HashMap;
 import java.util.Map;
@@ -90,15 +91,22 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
         final OreUiRichTooltip.Block.@Nullable ConstraintList constraintList;
         final OreUiRichTooltip.Block.@Nullable RecipeFlowRows recipeFlow;
         final OreUiRichTooltip.@Nullable RecipeFlowInteraction recipeFlowInteraction;
+        final OreUiRichTooltip.Block.@Nullable NumberSlider numberSlider;
         final OreUiRichTooltipRenderer.Placement lockedBox;
         OreUiRichTooltipRenderer.@Nullable GridGeometry lastGridGeometry;
         OreUiRichTooltipRenderer.@Nullable ConstraintListGeometry lastConstraintGeometry;
         OreUiRichTooltipRenderer.@Nullable RecipeFlowGeometry lastRecipeFlowGeometry;
+        OreUiRichTooltipRenderer.@Nullable NumberSliderGeometry lastNumberSliderGeometry;
         final Map<Integer, SmoothStripScroll> inputStripScrolls = new HashMap<>();
         final Map<Integer, SmoothStripScroll> outputStripScrolls = new HashMap<>();
         boolean draggingScrollbar;
         boolean draggingConstraintScrollbar;
         boolean draggingHScrollbar;
+        boolean draggingSlider;
+        boolean editingNumber;
+        boolean replaceDraftOnNextDigit;
+        String numberDraft = "";
+        boolean numberDraftInvalid;
         int draggingHScrollRow = -1;
         boolean draggingHScrollOutput;
         boolean suppressNextClick;
@@ -112,6 +120,7 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
             OreUiRichTooltip.Block.@Nullable ConstraintList constraintList,
             OreUiRichTooltip.Block.@Nullable RecipeFlowRows recipeFlow,
             OreUiRichTooltip.@Nullable RecipeFlowInteraction recipeFlowInteraction,
+            OreUiRichTooltip.Block.@Nullable NumberSlider numberSlider,
             OreUiRichTooltipRenderer.Placement lockedBox
         ) {
             this.tooltip = tooltip;
@@ -120,6 +129,7 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
             this.constraintList = constraintList;
             this.recipeFlow = recipeFlow;
             this.recipeFlowInteraction = recipeFlowInteraction;
+            this.numberSlider = numberSlider;
             this.lockedBox = lockedBox;
         }
 
@@ -225,6 +235,61 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
             session.pressedSlotIndex = -1;
             session.pressedButton = -1;
             if (input.isLeftClick() || input.isRightClick()) {
+                if (input.isLeftClick() && session.numberSlider != null && session.lastNumberSliderGeometry != null) {
+                    OreUiRichTooltipRenderer.NumberSliderGeometry sGeom = session.lastNumberSliderGeometry;
+                    OreUiRichTooltip.NumberSliderInteraction sliderInt = session.numberSlider.interaction();
+                    if (sliderInt != null) {
+                        if (sGeom.trackRect().contains(local.x(), local.y())) {
+                            commitNumberDraft(session, false);
+                            session.draggingSlider = true;
+                            session.suppressNextClick = true;
+                            double nextVal = sGeom.valueForPointerX(local.x());
+                            sliderInt.onValueChanged(nextVal);
+                            ctx.consume();
+                            return EventDispatch.consumed;
+                        }
+                        if (sGeom.decButtonRect().contains(local.x(), local.y())) {
+                            commitNumberDraft(session, false);
+                            double nextVal = session.numberSlider.nudge(sliderInt.value(), -1);
+                            sliderInt.onValueChanged(nextVal);
+                            CirrusUiSound.playClickSound();
+                            session.suppressNextClick = true;
+                            ctx.consume();
+                            return EventDispatch.consumed;
+                        }
+                        if (sGeom.incButtonRect().contains(local.x(), local.y())) {
+                            commitNumberDraft(session, false);
+                            double nextVal = session.numberSlider.nudge(sliderInt.value(), 1);
+                            sliderInt.onValueChanged(nextVal);
+                            CirrusUiSound.playClickSound();
+                            session.suppressNextClick = true;
+                            ctx.consume();
+                            return EventDispatch.consumed;
+                        }
+                        if (sGeom.inputRect().contains(local.x(), local.y())) {
+                            beginNumberEdit(session, sliderInt);
+                            CirrusUiSound.playClickSound();
+                            session.suppressNextClick = true;
+                            ctx.consume();
+                            return EventDispatch.consumed;
+                        }
+                        int presetIdx = sGeom.presetIndexAt(local.x(), local.y());
+                        if (presetIdx >= 0 && presetIdx < session.numberSlider.presets().size()) {
+                            commitNumberDraft(session, false);
+                            sliderInt.onValueChanged(session.numberSlider.presets().get(presetIdx).value());
+                            CirrusUiSound.playClickSound();
+                            session.suppressNextClick = true;
+                            ctx.consume();
+                            return EventDispatch.consumed;
+                        }
+                        if (session.editingNumber && session.lockedBox.contains(local.x(), local.y())) {
+                            commitNumberDraft(session, true);
+                            session.suppressNextClick = true;
+                            ctx.consume();
+                            return EventDispatch.consumed;
+                        }
+                    }
+                }
                 if (input.isLeftClick() && session.constraintList != null) {
                     OreUiRichTooltipRenderer.ConstraintListGeometry cGeom = session.lastConstraintGeometry;
                     if (cGeom != null && cGeom.isOverScrollbar(local.x(), local.y())) {
@@ -281,7 +346,12 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
                 return EventDispatch.pass;
             }
             FloatPos local = input.mouseRelative(this);
-            if (session.draggingConstraintScrollbar && session.lastConstraintGeometry != null) {
+            if (session.draggingSlider && session.numberSlider != null && session.lastNumberSliderGeometry != null) {
+                OreUiRichTooltip.NumberSliderInteraction sliderInt = session.numberSlider.interaction();
+                if (sliderInt != null) {
+                    sliderInt.onValueChanged(session.lastNumberSliderGeometry.valueForPointerX(local.x()));
+                }
+            } else if (session.draggingConstraintScrollbar && session.lastConstraintGeometry != null) {
                 pinnedConstraintScrollState.jumpTo(0f, session.lastConstraintGeometry.scrollPxForPointerY(local.y()));
             } else if (session.draggingScrollbar) {
                 if (session.lastGridGeometry != null) {
@@ -307,10 +377,15 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
             if (session == null) {
                 return EventDispatch.pass;
             }
+            boolean wasDraggingSlider = session.draggingSlider;
             session.draggingScrollbar = false;
             session.draggingConstraintScrollbar = false;
             session.draggingHScrollbar = false;
+            session.draggingSlider = false;
             session.draggingHScrollRow = -1;
+            if (wasDraggingSlider && !shiftHeldSupplier.getAsBoolean() && !session.editingNumber) {
+                unpinInteractiveTooltip();
+            }
             ctx.consume();
             return EventDispatch.consumed;
         });
@@ -356,6 +431,9 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
                                 && (session.lastRecipeFlowGeometry.isOverVerticalScrollbar(local.x(), local.y())
                                         || session.lastRecipeFlowGeometry.horizontalScrollbarAt(local.x(), local.y()) != null));
                 if (!overScrollbar && !session.lockedBox.contains(local.x(), local.y())) {
+                    if (session.editingNumber) {
+                        commitNumberDraft(session, true);
+                    }
                     dismissInteractiveTooltip();
                 }
             }
@@ -368,10 +446,230 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
                 return EventDispatch.pass;
             }
             FloatPos local = sceneToLocal(mx, my);
+            if (session.numberSlider != null && session.lockedBox.contains(local.x(), local.y()) && scrollY != 0.0) {
+                OreUiRichTooltip.NumberSliderInteraction sliderInt = session.numberSlider.interaction();
+                if (sliderInt != null) {
+                    double nextVal = session.numberSlider.nudge(sliderInt.value(), scrollY > 0.0 ? 1 : -1);
+                    sliderInt.onValueChanged(nextVal);
+                    if (session.editingNumber) {
+                        session.numberDraft = sliderInt.formatEditable(nextVal);
+                        session.numberDraftInvalid = false;
+                        session.replaceDraftOnNextDigit = false;
+                    }
+                    ctx.consume();
+                    return EventDispatch.consumed;
+                }
+            }
             scrollPinnedAt(local.x(), local.y(), scrollX, scrollY);
             ctx.consume();
             return EventDispatch.consumed;
         });
+        onKeyPressed((input, ctx) -> {
+            PinnedSession session = pinnedSession;
+            if (session == null || session.numberSlider == null) {
+                return EventDispatch.pass;
+            }
+            OreUiRichTooltip.NumberSliderInteraction sliderInt = session.numberSlider.interaction();
+            if (sliderInt == null) {
+                return EventDispatch.pass;
+            }
+            int key = input.key().getValue();
+            if (key == GLFW.GLFW_KEY_ESCAPE) {
+                cancelNumberEdit(session);
+                dismissInteractiveTooltip();
+                ctx.consume();
+                return EventDispatch.consumed;
+            }
+            if (key == GLFW.GLFW_KEY_ENTER || key == GLFW.GLFW_KEY_KP_ENTER) {
+                if (session.editingNumber) {
+                    commitNumberDraft(session, true);
+                    CirrusUiSound.playClickSound();
+                    if (!shiftHeldSupplier.getAsBoolean()) {
+                        unpinInteractiveTooltip();
+                    }
+                    ctx.consume();
+                    return EventDispatch.consumed;
+                }
+                return EventDispatch.pass;
+            }
+            if (!session.editingNumber) {
+                return EventDispatch.pass;
+            }
+            if (key == GLFW.GLFW_KEY_BACKSPACE) {
+                session.replaceDraftOnNextDigit = false;
+                if (input.isCtrlDown()) {
+                    session.numberDraft = "";
+                } else if (!session.numberDraft.isEmpty()) {
+                    session.numberDraft = session.numberDraft.substring(0, session.numberDraft.length() - 1);
+                }
+                validateAndPreviewNumberDraft(session, sliderInt);
+                ctx.consume();
+                return EventDispatch.consumed;
+            }
+            if (key == GLFW.GLFW_KEY_UP || key == GLFW.GLFW_KEY_RIGHT) {
+                double nextVal = session.numberSlider.nudge(sliderInt.value(), 1);
+                sliderInt.onValueChanged(nextVal);
+                session.numberDraft = sliderInt.formatEditable(nextVal);
+                session.numberDraftInvalid = false;
+                session.replaceDraftOnNextDigit = false;
+                ctx.consume();
+                return EventDispatch.consumed;
+            }
+            if (key == GLFW.GLFW_KEY_DOWN || key == GLFW.GLFW_KEY_LEFT) {
+                double nextVal = session.numberSlider.nudge(sliderInt.value(), -1);
+                sliderInt.onValueChanged(nextVal);
+                session.numberDraft = sliderInt.formatEditable(nextVal);
+                session.numberDraftInvalid = false;
+                session.replaceDraftOnNextDigit = false;
+                ctx.consume();
+                return EventDispatch.consumed;
+            }
+            // Allow typing digits / decimal even while Shift is still held down.
+            if (input.isShiftDown()) {
+                char mapped = mapNumericKey(key);
+                if (mapped != 0) {
+                    appendNumberChar(session, sliderInt, mapped);
+                    ctx.consume();
+                    return EventDispatch.consumed;
+                }
+            }
+            // Consume other non-modifier keys while editing so Minecraft (E) / JEI (R/U/A) don't intercept them.
+            if (!input.isCtrlDown() && !input.isAltDown()) {
+                ctx.consume();
+                return EventDispatch.consumed;
+            }
+            return EventDispatch.pass;
+        });
+        onCharTyped((codePoint, modifiers, ctx) -> {
+            PinnedSession session = pinnedSession;
+            if (session == null || !session.editingNumber || session.numberSlider == null) {
+                return EventDispatch.pass;
+            }
+            OreUiRichTooltip.NumberSliderInteraction sliderInt = session.numberSlider.interaction();
+            if (sliderInt == null) {
+                return EventDispatch.pass;
+            }
+            if ((codePoint >= '0' && codePoint <= '9') || codePoint == '.') {
+                appendNumberChar(session, sliderInt, (char) codePoint);
+                ctx.consume();
+                return EventDispatch.consumed;
+            }
+            return EventDispatch.pass;
+        });
+    }
+
+    private void beginNumberEdit(PinnedSession session, OreUiRichTooltip.NumberSliderInteraction interaction) {
+        session.editingNumber = true;
+        session.replaceDraftOnNextDigit = true;
+        session.numberDraft = interaction.formatEditable(interaction.value());
+        session.numberDraftInvalid = false;
+        setFocusable(true);
+        if (lifecycle().mounted()) {
+            scene().requestFocus(this);
+        }
+    }
+
+    private void commitNumberDraft(PinnedSession session, boolean applyDraft) {
+        if (!session.editingNumber) {
+            return;
+        }
+        OreUiRichTooltip.Block.NumberSlider slider = session.numberSlider;
+        OreUiRichTooltip.NumberSliderInteraction interaction = slider == null ? null : slider.interaction();
+        if (applyDraft && slider != null && interaction != null) {
+            Double parsed = tryParseDraft(session.numberDraft);
+            if (parsed != null) {
+                interaction.onValueChanged(slider.clamp(parsed));
+            }
+        }
+        cancelNumberEdit(session);
+    }
+
+    private void cancelNumberEdit(PinnedSession session) {
+        session.editingNumber = false;
+        session.replaceDraftOnNextDigit = false;
+        session.numberDraft = "";
+        session.numberDraftInvalid = false;
+        if (lifecycle().mounted() && focused()) {
+            scene().requestUnfocus(this);
+        }
+        setFocusable(false);
+    }
+
+    private static void appendNumberChar(
+        PinnedSession session,
+        OreUiRichTooltip.NumberSliderInteraction interaction,
+        char ch
+    ) {
+        if (session.replaceDraftOnNextDigit) {
+            session.numberDraft = ch == '.' ? "0." : String.valueOf(ch);
+            session.replaceDraftOnNextDigit = false;
+        } else {
+            if (ch == '.' && session.numberDraft.indexOf('.') >= 0) {
+                return;
+            }
+            if (session.numberDraft.length() >= 8) {
+                return;
+            }
+            session.numberDraft = session.numberDraft + ch;
+        }
+        validateAndPreviewNumberDraft(session, interaction);
+    }
+
+    private static void validateAndPreviewNumberDraft(
+        PinnedSession session,
+        OreUiRichTooltip.NumberSliderInteraction interaction
+    ) {
+        OreUiRichTooltip.Block.NumberSlider slider = session.numberSlider;
+        if (slider == null) {
+            return;
+        }
+        Double parsed = tryParseDraft(session.numberDraft);
+        if (parsed == null) {
+            session.numberDraftInvalid = !session.numberDraft.isEmpty();
+            return;
+        }
+        boolean inRange = parsed >= slider.min() - 1e-6d && parsed <= slider.max() + 1e-6d;
+        session.numberDraftInvalid = !inRange;
+        if (inRange) {
+            interaction.onValueChanged(slider.clamp(parsed));
+        }
+    }
+
+    private static @Nullable Double tryParseDraft(String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String trimmed = raw.trim();
+        if (trimmed.isEmpty() || ".".equals(trimmed)) {
+            return null;
+        }
+        try {
+            double v = Double.parseDouble(trimmed);
+            return Double.isFinite(v) ? v : null;
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private static char mapNumericKey(int key) {
+        if (key >= GLFW.GLFW_KEY_0 && key <= GLFW.GLFW_KEY_9) {
+            return (char) ('0' + (key - GLFW.GLFW_KEY_0));
+        }
+        if (key >= GLFW.GLFW_KEY_KP_0 && key <= GLFW.GLFW_KEY_KP_9) {
+            return (char) ('0' + (key - GLFW.GLFW_KEY_KP_0));
+        }
+        if (key == GLFW.GLFW_KEY_PERIOD || key == GLFW.GLFW_KEY_KP_DECIMAL) {
+            return '.';
+        }
+        return 0;
+    }
+
+    public boolean isPinnedNumberInputEditing() {
+        return pinnedSession != null && pinnedSession.editingNumber;
+    }
+
+    public OreUiRichTooltipRenderer.@Nullable NumberSliderGeometry pinnedNumberSliderGeometry() {
+        return pinnedSession == null ? null : pinnedSession.lastNumberSliderGeometry;
     }
 
     public void pinTooltip(@Nullable OreUiRichTooltip tooltip, int anchorX, int anchorY) {
@@ -661,15 +959,20 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
         }
         if (hasPointerPosition) {
             syncPinnedState(lastPointerX, lastPointerY, null, false);
-        } else if (!shiftHeldSupplier.getAsBoolean()) {
+        } else if (!shiftHeldSupplier.getAsBoolean() && !shouldKeepPinnedWithoutShift()) {
             suppressPinUntilShiftReleased = false;
             unpinInteractiveTooltip();
         }
     }
 
+    private boolean shouldKeepPinnedWithoutShift() {
+        PinnedSession session = pinnedSession;
+        return session != null && (session.editingNumber || session.draggingSlider);
+    }
+
     private void syncPinnedState(int mouseX, int mouseY, @Nullable Font font, boolean allowNullFontMeasure) {
         boolean shiftHeld = shiftHeldSupplier.getAsBoolean();
-        if (!shiftHeld) {
+        if (!shiftHeld && !shouldKeepPinnedWithoutShift()) {
             suppressPinUntilShiftReleased = false;
             unpinInteractiveTooltip();
             return;
@@ -702,6 +1005,7 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
         OreUiRichTooltip.Block.ConstraintList constraintList = candidate.interactiveConstraintList();
         OreUiRichTooltip.Block.RecipeFlowRows recipeFlow = grid == null ? candidate.interactiveRecipeFlow() : null;
         OreUiRichTooltip.RecipeFlowInteraction flowInteraction = recipeFlow == null ? null : recipeFlow.interaction();
+        OreUiRichTooltip.Block.NumberSlider numberSlider = candidate.interactiveNumberSlider();
         if (!candidate.hasInteractiveContent()) {
             return;
         }
@@ -742,6 +1046,12 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
                     flowInteraction = prevFlow.interaction();
                 }
             }
+            if (numberSlider != null) {
+                OreUiRichTooltip.Block.NumberSlider prevSlider = prevRendered.interactiveNumberSlider();
+                if (prevSlider != null && prevSlider.interaction() != null) {
+                    numberSlider = prevSlider;
+                }
+            }
         } else {
             if (font == null && !allowNullFontMeasure) {
                 return;
@@ -768,6 +1078,7 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
             constraintList,
             recipeFlow,
             flowInteraction,
+            numberSlider,
             lockedBox
         );
         pinnedScrollState.resetScroll();
@@ -784,6 +1095,10 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
         } else {
             pinnedScrollState.enabled(grid != null);
         }
+        if (numberSlider != null) {
+            pinnedSession.lastNumberSliderGeometry = OreUiRichTooltipRenderer
+                    .layoutNumberSlider(tooltipToPin, lockedBox, font);
+        }
         pinnedConstraintScrollState.enabled(constraintList != null && constraintList.isScrollable());
         setActive(true);
         setInteractive(true);
@@ -793,6 +1108,10 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
         if (pinnedSession == null) {
             return;
         }
+        if (lifecycle().mounted() && focused()) {
+            scene().requestUnfocus(this);
+        }
+        setFocusable(false);
         pinnedSession = null;
         pinnedScrollState.enabled(false);
         pinnedScrollState.resetScroll();
@@ -958,7 +1277,9 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
         boolean constraintScrollable = prevConstraints != null && prevConstraints.isScrollable();
 
         Component pinnedFooter;
-        if (session.grid != null && session.interaction != null) {
+        if (session.numberSlider != null && session.numberSlider.interaction() != null) {
+            pinnedFooter = session.numberSlider.interaction().pinnedFooterHint(session.editingNumber);
+        } else if (session.grid != null && session.interaction != null) {
             pinnedFooter = session.interaction.pinnedFooterHint(gridScrollable || constraintScrollable);
         } else if (session.constraintList != null && constraintScrollable) {
             pinnedFooter = Component.translatable("cirrus.ui.workbench.tooltip.pinned_scroll_list");
@@ -967,6 +1288,17 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
         } else {
             pinnedFooter = Component.translatable("cirrus.ui.workbench.tooltip.pinned_locked");
         }
+
+        OreUiRichTooltipRenderer.NumberSliderRenderState sliderRenderState = session.numberSlider != null
+                ? new OreUiRichTooltipRenderer.NumberSliderRenderState(
+                    session.draggingSlider,
+                    session.editingNumber,
+                    session.numberDraft,
+                    session.numberDraftInvalid,
+                    mouseX,
+                    mouseY
+                )
+                : OreUiRichTooltipRenderer.NumberSliderRenderState.passive;
 
         OreUiRichTooltipRenderer.RenderResult result = OreUiRichTooltipRenderer.renderPinned(
             canvas,
@@ -985,6 +1317,7 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
                 constraintSbHover,
                 session.draggingConstraintScrollbar
             ),
+            sliderRenderState,
             pinnedFooter,
             palette
         );
@@ -996,6 +1329,7 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
         if (result.interactiveConstraintList() != null) {
             syncPinnedConstraintScrollHost(result.interactiveConstraintList());
         }
+        session.lastNumberSliderGeometry = result.interactiveNumberSlider();
         lastRendered = session.tooltip;
         lastPlacement = result.placement();
         lastRenderedSlideY = 0f;

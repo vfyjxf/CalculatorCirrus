@@ -168,14 +168,13 @@ class ChromeCommandPaletteTest {
         assertTrue(ctx.controller().snapshot().canUndo());
 
         CommandPaletteOverlayWidget palette = new CommandPaletteOverlayWidget(ctx);
-        ProfileWeightsPopoverWidget strategyPopover = new ProfileWeightsPopoverWidget(ctx);
         ChromeTestContext.RecordingSink sink = new ChromeTestContext.RecordingSink();
         ChromeSink.install(sink);
         Set<String> executed = new HashSet<>();
 
-        try (ChromeTestContext.Mounted mounted = ChromeTestContext.mount(palette, strategyPopover).layout()) {
+        try (ChromeTestContext.Mounted mounted = ChromeTestContext.mount(palette).layout()) {
             List<String> ids = CommandPaletteEngine.builtinCommandIds();
-            assertEquals(22, ids.size());
+            assertEquals(23, ids.size());
 
             assertTrue(ctx.controller().snapshot().canUndo());
             run(palette, executed, "history.undo");
@@ -200,15 +199,16 @@ class ChromeCommandPaletteTest {
 
             run(palette, executed, "preset.balanced");
             assertEquals(PlanningProfile.defaultPresetId, ctx.controller().state().profile().profileId());
-            assertTrue(ctx.controller().state().profile().strategy().allowBuildNewChannels());
-            run(palette, executed, "strategy.toggle_build_channels");
-            assertFalse(ctx.controller().state().profile().strategy().allowBuildNewChannels());
-            run(palette, executed, "strategy.toggle_exotic");
-            assertTrue(ctx.controller().state().profile().strategy().allowExoticTransmutation());
-            run(palette, executed, "strategy.toggle_stock_wakeup");
-            assertFalse(ctx.controller().state().profile().strategy().allowStockWakeupOverlays());
-            run(palette, executed, "strategy.open_editor");
-            assertTrue(strategyPopover.isOpen());
+            run(palette, executed, "preset.one_off");
+            assertEquals("one_off_handcraft", ctx.controller().state().profile().profileId());
+            run(palette, executed, "preset.few_machines");
+            assertEquals("minimal_new_machines", ctx.controller().state().profile().profileId());
+            run(palette, executed, "preset.save_materials");
+            assertEquals("minimal_raw_resources", ctx.controller().state().profile().profileId());
+            run(palette, executed, "preset.stay_at_base");
+            assertEquals("homebound", ctx.controller().state().profile().profileId());
+            run(palette, executed, "preset.few_steps");
+            assertEquals("minimal_steps", ctx.controller().state().profile().profileId());
 
             run(palette, executed, "theme.toggle");
             assertEquals(List.of(WorkbenchThemeMode.atelierStone), ctx.themeCalls);
@@ -238,8 +238,8 @@ class ChromeCommandPaletteTest {
                 ctx.modeCalls
             );
 
-            assertEquals(new HashSet<>(ids), executed, "all 22 builtin command ids must dispatch");
-            assertEquals(22, executed.size());
+            assertEquals(new HashSet<>(ids), executed, "all 23 builtin command ids must dispatch");
+            assertEquals(23, executed.size());
 
             assertFalse(palette.executeCommand(null));
             assertFalse(palette.executeCommand("  "));

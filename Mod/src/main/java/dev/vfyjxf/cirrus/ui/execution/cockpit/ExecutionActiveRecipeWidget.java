@@ -323,10 +323,16 @@ public final class ExecutionActiveRecipeWidget extends Widget implements OreUiTo
 
         if (stage != null) {
             Component stationComp = stage.stationLabel();
-            int sw = ChromeText.width(canvas, stationComp) + 8;
-            if (rightLimit - sw > 95) {
-                OreUiPaint.tagPill(canvas, rightLimit - sw, (headerH - 13) / 2, 13, stationComp, p.focusRing(), p);
-                rightLimit -= sw + 4;
+            int sw = ChromeText.width(canvas, stationComp);
+            if (rightLimit - sw - 8 > 95) {
+                ChromeText.draw(
+                    canvas,
+                    stationComp,
+                    rightLimit - sw - 2,
+                    ChromeText.centeredY(0, headerH, canvas),
+                    p.textMuted()
+                );
+                rightLimit -= sw + 8;
             }
         }
 
@@ -458,18 +464,31 @@ public final class ExecutionActiveRecipeWidget extends Widget implements OreUiTo
         if (hasSideMeta) {
             int metaX = outX + outW + 8;
             int metaW = Math.max(36, w - pad - metaX);
-            int my = gridY + 2;
+            int shortInputs = cockpit.countMissingInputsForStage(stage);
+            boolean hasDeps = !stage.upstreamStages().isEmpty();
+            Component phaseHint = stage.phaseHint();
+            int metaTotalH = 12 + 11 + (hasDeps ? 11 : 0) + (phaseHint != null ? 11 : 0);
+            int my = Math.max(gridY + 2, gridY + (gridH - metaTotalH) / 2);
+
             ChromeText.drawFitted(canvas, stage.title(), metaX, my, metaW, p.textPrimary());
             my += 12;
 
-            int shortInputs = cockpit.countMissingInputsForStage(stage);
             Component readiness = shortInputs > 0
                     ? CirrusLangs.Execution.Cockpit.stageShort.get(shortInputs)
                     : CirrusLangs.Execution.Cockpit.stageReady.get();
-            OreUiPaint.tagPill(canvas, metaX, my, 13, readiness, shortInputs > 0 ? p.ruleHardBan() : p.costS(), p);
-            my += 16;
+            int readinessColor = shortInputs > 0 ? p.ruleHardBan() : p.costS();
+            drawReadinessGlyph(canvas, metaX, my + 1, shortInputs == 0, readinessColor);
+            ChromeText.drawFitted(
+                canvas,
+                readiness,
+                metaX + 10,
+                my,
+                Math.max(16, metaW - 10),
+                readinessColor
+            );
+            my += 12;
 
-            if (!stage.upstreamStages().isEmpty()) {
+            if (hasDeps) {
                 String deps = formatStageList(stage.upstreamStages());
                 ChromeText.drawFitted(
                     canvas,
@@ -481,16 +500,33 @@ public final class ExecutionActiveRecipeWidget extends Widget implements OreUiTo
                 );
                 my += 11;
             }
-            if (stage.phaseHint() != null) {
+            if (phaseHint != null) {
                 ChromeText.drawFitted(
                     canvas,
-                    stage.phaseHint(),
+                    phaseHint,
                     metaX,
                     my,
                     metaW,
                     stage.status() == ExecutionStageModel.StageStatus.paused ? p.costH() : p.focusRing()
                 );
             }
+        }
+    }
+
+    private static void drawReadinessGlyph(SceneCanvas canvas, int x, int y, boolean ok, int color) {
+        if (ok) {
+            // Crisp 7x6 pixel checkmark (no background box)
+            canvas.fill(x, y + 3, 1, 2, color);
+            canvas.fill(x + 1, y + 4, 1, 2, color);
+            canvas.fill(x + 2, y + 5, 1, 2, color);
+            canvas.fill(x + 3, y + 4, 1, 2, color);
+            canvas.fill(x + 4, y + 3, 1, 2, color);
+            canvas.fill(x + 5, y + 2, 1, 2, color);
+            canvas.fill(x + 6, y + 1, 1, 2, color);
+        } else {
+            // Crisp 7x7 warning exclamation mark (no background box)
+            canvas.fill(x + 2, y, 2, 4, color);
+            canvas.fill(x + 2, y + 5, 2, 2, color);
         }
     }
 

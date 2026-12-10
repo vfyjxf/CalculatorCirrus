@@ -20,6 +20,8 @@ import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Locale;
+
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexShrink;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.heightOf;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.minWidth;
@@ -35,6 +37,8 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
     private static final int pad = 6;
     private static final int gap = 2;
 
+    public static final double minSpeedRate = 0.25d;
+    public static final double maxSpeedRate = 40.0d;
     public static final double[] speedRates = {1.0d, 2.0d, 5.0d, 12.0d, 40.0d};
     public static final String[] speedLabels = {"0.5\u00d7", "1\u00d7", "2\u00d7", "4\u00d7", "MAX"};
 
@@ -56,6 +60,19 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
         setInteractive(true);
         useStyle(heightOf(preferredHeight), flexShrink(0), minWidth(0));
 
+        onMouseClicked((input, ctx) -> {
+            FloatPos local = input.mouseRelative(this);
+            int lx = (int) Math.round(local.x());
+            int ly = (int) Math.round(local.y());
+            computeLayout(width());
+            // Consume press on speedRect so MainPanel does not close-then-reopen the speed popover.
+            if (speedRect != null && speedRect.contains(lx, ly)) {
+                ctx.consume();
+                return EventDispatch.consumed;
+            }
+            return EventDispatch.pass;
+        });
+
         onMouseClick((input, clickCount, ctx) -> {
             FloatPos local = input.mouseRelative(this);
             int lx = (int) Math.round(local.x());
@@ -64,12 +81,13 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
 
             if (speedRect != null && speedRect.contains(lx, ly)) {
                 if (input.isLeftClick()) {
-                    stepSpeed(1);
+                    cockpit.toggleSpeedPopover();
+                    CirrusUiSound.playClickSound();
                     ctx.consume();
                     return EventDispatch.consumed;
                 }
                 if (input.isRightClick()) {
-                    stepSpeed(-1);
+                    stepSpeed(1);
                     ctx.consume();
                     return EventDispatch.consumed;
                 }
@@ -230,6 +248,48 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
         return best;
     }
 
+    public static String formatSpeedPillLabel(double rate) {
+        for (int i = 0; i < speedRates.length; i++) {
+            if (Math.abs(speedRates[i] - rate) <= 0.05d) {
+                return speedLabels[i];
+            }
+        }
+        double rounded = Math.round(rate * 100.0d) / 100.0d;
+        if (rounded >= 10.0d) {
+            return Long.toString(Math.round(rounded)) + "/s";
+        }
+        if (Math.abs(rounded - Math.rint(rounded)) < 1e-6d) {
+            return Long.toString(Math.round(rounded)) + "/s";
+        }
+        if (Math.abs(rounded * 10.0d - Math.rint(rounded * 10.0d)) < 1e-6d) {
+            return String.format(Locale.ROOT, "%.1f", rounded);
+        }
+        return String.format(Locale.ROOT, "%.2f", rounded);
+    }
+
+    public static String formatOpsPerSecond(double rate) {
+        double rounded = Math.round(rate * 100.0d) / 100.0d;
+        if (Math.abs(rounded * 10.0d - Math.rint(rounded * 10.0d)) < 1e-6d) {
+            return String.format(Locale.ROOT, "%.1f ops/s", rounded);
+        }
+        return String.format(Locale.ROOT, "%.2f ops/s", rounded);
+    }
+
+    public @Nullable Rect speedAnchorInPanel(MainPanel panel) {
+        computeLayout(width());
+        if (speedRect == null || !lifecycle().mounted() || !panel.lifecycle().mounted()) {
+            return null;
+        }
+        FloatPos scenePos = localToScene(speedRect.x(), speedRect.y());
+        FloatPos panelPos = panel.sceneToLocal(scenePos.x, scenePos.y);
+        return new Rect((int) Math.round(panelPos.x), (int) Math.round(panelPos.y), speedRect.width(), speedRect.height());
+    }
+
+    private double currentEffectiveSpeedRate() {
+        ExecutionDriverSnapshot snap = cockpit.snapshot();
+        return snap == null ? cockpit.currentSpeedRate() : snap.ratePerSecond();
+    }
+
     @Override
     public @Nullable OreUiRichTooltip richTooltipAt(double localX, double localY) {
         computeLayout(width());
@@ -265,11 +325,12 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
                     .text(CirrusLangs.Execution.Cockpit.tipResetDesc.get(), OreUiRichTooltip.Tone.secondary).build();
         }
         if (speedRect != null && speedRect.contains(localX, localY)) {
-            ExecutionDriverSnapshot snap = cockpit.snapshot();
-            double currentRate = snap == null ? cockpit.currentSpeedRate() : snap.ratePerSecond();
-            int idx = activeSpeedIndex(currentRate);
-            return OreUiRichTooltip.builder(CirrusLangs.Execution.Cockpit.tipSpeedTitle.get(speedLabels[idx]))
-                    .badge(String.format("%.1f ops/s", speedRates[idx]), OreUiRichTooltip.Tone.accent)
+            if (cockpit.isSpeedPopoverOpen()) {
+                return null;
+            }
+            double currentRate = currentEffectiveSpeedRate();
+            return OreUiRichTooltip.builder(CirrusLangs.Execution.Cockpit.tipSpeedTitle.get(formatSpeedPillLabel(currentRate)))
+                    .badge(formatOpsPerSecond(currentRate), OreUiRichTooltip.Tone.accent)
                     .text(CirrusLangs.Execution.Cockpit.tipSpeedCycleDesc.get(), OreUiRichTooltip.Tone.secondary)
                     .build();
         }
@@ -395,33 +456,48 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
             canvas.fill(divider1X, 5, 1, Math.max(4, h - 10), OreUiPaint.cardDivider(p));
         }
 
-        // 5. Compact inline speed pill (click / right-click / scroll)
+        // 5. Compact inline speed pill (left-click opens speed slider popover, right-click cycles, scroll adjusts)
         if (speedRect != null) {
-            ExecutionDriverSnapshot snap = cockpit.snapshot();
-            double currentRate = snap == null ? cockpit.currentSpeedRate() : snap.ratePerSecond();
-            int activeIdx = activeSpeedIndex(currentRate);
+            double currentRate = currentEffectiveSpeedRate();
+            boolean open = cockpit.isSpeedPopoverOpen();
             boolean hov = speedRect.contains(mouseX, mouseY);
-            OreUiPaint.raisedButton(
-                canvas,
-                speedRect.x(),
-                speedRect.y(),
-                speedRect.width(),
-                speedRect.height(),
-                p,
-                false,
-                hov,
-                false,
-                false
-            );
-            Component spd = Component.literal(speedLabels[activeIdx]);
+            if (open) {
+                OreUiPaint.selectedToggle(
+                    canvas,
+                    speedRect.x(),
+                    speedRect.y(),
+                    speedRect.width(),
+                    speedRect.height(),
+                    p,
+                    hov
+                );
+            } else {
+                OreUiPaint.raisedButton(
+                    canvas,
+                    speedRect.x(),
+                    speedRect.y(),
+                    speedRect.width(),
+                    speedRect.height(),
+                    p,
+                    false,
+                    hov,
+                    false,
+                    false
+                );
+            }
+            Component spd = Component.literal(formatSpeedPillLabel(currentRate));
             int tw = ChromeText.width(canvas, spd);
             ChromeText.drawFitted(
                 canvas,
                 spd,
                 speedRect.x() + Math.max(2, (speedRect.width() - tw) / 2),
-                ChromeText.centeredButtonY(speedRect.y(), speedRect.height(), canvas),
+                open
+                        ? ChromeText.centeredY(speedRect.y() + 1, speedRect.height() - 1, canvas)
+                        : ChromeText.centeredButtonY(speedRect.y(), speedRect.height(), canvas),
                 Math.max(8, speedRect.width() - 4),
-                OreUiPaint.isInvertedHover(p, hov) ? p.textOnAccent() : (hov ? p.textPrimary() : p.focusRing())
+                open
+                        ? OreUiPaint.selectedSoftTextColor(p)
+                        : (OreUiPaint.isInvertedHover(p, hov) ? p.textOnAccent() : (hov ? p.textPrimary() : p.focusRing()))
             );
         }
 

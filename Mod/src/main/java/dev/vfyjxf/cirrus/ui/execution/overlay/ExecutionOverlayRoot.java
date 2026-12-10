@@ -17,6 +17,7 @@ import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenOccupancySnapshot;
 import dev.vfyjxf.cloudlib.api.ui.exclusion.ScreenRegionSensor;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
+import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.renderer.Rect2i;
@@ -79,10 +80,10 @@ public class ExecutionOverlayRoot extends CompositeWidget<Widget> {
         panel = addWidget(new MainPanel(driverHandle));
 
         tooltipLayer = addWidget(new OreUiRichTooltipOverlayWidget(() -> ExecutionCockpitTheme.palette(panel), () -> !ExecutionOverlayOpenState.open()));
-        tooltipLayer.setSceneLayer(SceneLayer.overlay);
+        tooltipLayer.setSceneLayer(SceneLayer.floating);
         tooltipLayer.setCoordinateSpace(CoordinateSpace.scene);
         tooltipLayer.useStyle(
-            UIStyle.of(positionAbsolute(), inset(0), sizeOf(Math.max(0, sceneWidth), Math.max(0, sceneHeight)))
+            UIStyle.of(positionAbsolute(), inset(0), sizeOf(Math.max(0, sceneWidth), Math.max(0, sceneHeight)), UIStyles.zIndex(1000))
         );
         tooltipLayer.setInteractive(false);
 
@@ -176,7 +177,7 @@ public class ExecutionOverlayRoot extends CompositeWidget<Widget> {
             panelBounds = next;
             applyRootBounds();
             traceLayer.useStyle(UIStyle.of(positionAbsolute(), inset(0), sizeOf(screenW, screenH)));
-            tooltipLayer.useStyle(UIStyle.of(positionAbsolute(), inset(0), sizeOf(screenW, screenH)));
+            tooltipLayer.useStyle(UIStyle.of(positionAbsolute(), inset(0), sizeOf(screenW, screenH), UIStyles.zIndex(1000)));
         }
     }
 

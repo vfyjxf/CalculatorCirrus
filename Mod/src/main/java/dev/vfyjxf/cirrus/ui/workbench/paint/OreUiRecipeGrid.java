@@ -36,6 +36,10 @@ public final class OreUiRecipeGrid {
             return new SlotEntry(null, stack, amount);
         }
 
+        public static SlotEntry ofResolved(@Nullable StackKey resource, long amount) {
+            return new SlotEntry(resource, resource == null ? null : CoPilotPaint.stackOf(resource, 1L), amount);
+        }
+
         public @Nullable ContentStack<?, ?> resolvedStack() {
             if (stack != null && !stack.isEmpty()) {
                 return stack;
@@ -74,10 +78,27 @@ public final class OreUiRecipeGrid {
         return List.copyOf(list);
     }
 
+    public static List<SlotEntry> resolvedInputsOf(CompiledRecipe recipe) {
+        List<SlotEntry> list = new ArrayList<>(recipe.inputs().size());
+        for (InputSlot slot : recipe.inputs()) {
+            StackKey res = slot.candidates().isEmpty() ? null : slot.candidates().get(0);
+            list.add(SlotEntry.ofResolved(res, Math.max(1L, slot.amountPerBatch())));
+        }
+        return List.copyOf(list);
+    }
+
     public static List<SlotEntry> outputsOf(CompiledRecipe recipe) {
         List<SlotEntry> list = new ArrayList<>(recipe.outputs().size());
         for (OutputSlot slot : recipe.outputs()) {
             list.add(SlotEntry.of(slot.resource(), Math.max(1L, slot.amountPerBatch())));
+        }
+        return List.copyOf(list);
+    }
+
+    public static List<SlotEntry> resolvedOutputsOf(CompiledRecipe recipe) {
+        List<SlotEntry> list = new ArrayList<>(recipe.outputs().size());
+        for (OutputSlot slot : recipe.outputs()) {
+            list.add(SlotEntry.ofResolved(slot.resource(), Math.max(1L, slot.amountPerBatch())));
         }
         return List.copyOf(list);
     }

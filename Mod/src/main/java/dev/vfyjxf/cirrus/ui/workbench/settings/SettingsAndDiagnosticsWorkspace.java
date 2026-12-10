@@ -346,7 +346,7 @@ public class SettingsAndDiagnosticsWorkspace extends CompositeWidget<Widget> {
             String key = sp.id().equals(ChromeProfiles.balancedPresetId)
                     ? PlanningProfile.defaultPresetId
                     : sp.id().toString();
-            presetChoice.option(key, Component.literal(sp.displayName()));
+            presetChoice.option(key, ChromeProfiles.presetLabel(sp));
         }
         presetChoice.value(ExecutionOverlayClientConfig.workbenchDefaultStrategyPreset())
                 .onChanged(ExecutionOverlayClientConfig::setWorkbenchDefaultStrategyPreset);

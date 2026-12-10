@@ -88,7 +88,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
 
     public static final int sidebarExpandedWidth = 216;
     public static final int sidebarCollapsedWidth = 22;
-    public static final int filterStripHeight = 24;
+    public static final int filterStripHeight = 28;
 
     public enum GroupBy {
         system, mod, tag
@@ -100,7 +100,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
     private final CategorySidebar sidebar;
     private final FilterStrip filterStrip;
     private final ContentFocusBanner contentFocusBanner;
-    private static final int contentFocusBannerHeight = 26;
+    private static final int contentFocusBannerHeight = 32;
     private boolean lastHasContentFocus;
 
     private final WidgetGroup<Widget> mainColumn;
@@ -236,7 +236,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
         }
         TargetDemand pending = CalculatorTargetRecipeState.consumePendingDatabaseContent();
         if (pending != null) {
-            databasePage.setContentFocus(pending, DatabasePage.ContentFocusRole.output);
+            databasePage.setContentFocus(pending, DatabasePage.ContentFocusRole.any);
         }
     }
 
@@ -714,10 +714,6 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
         this.sidebarSearchQuery = query == null ? "" : query;
         sidebar.resetTreeScroll();
         sidebar.syncSearchText(this.sidebarSearchQuery);
-    }
-
-    private String activeCategoryLabel() {
-        return databasePage.categoryBreadcrumb(databasePage.activeCategoryFilter());
     }
 
     private final class CategorySidebar extends WidgetGroup<Widget> implements OreUiTooltipProvider {
@@ -1448,8 +1444,6 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
     }
 
     private final class FilterStrip extends Widget {
-        private final List<Rect> traitRects = new ArrayList<>();
-        private @Nullable Rect clearCatRect;
         private @Nullable Rect planTargetRect;
 
         private FilterStrip() {
@@ -1459,12 +1453,6 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
                     return EventDispatch.pass;
                 }
                 FloatPos local = input.mouseRelative(this);
-                if (clearCatRect != null && clearCatRect.contains(local.x(), local.y())) {
-                    databasePage.setActiveCategoryFilter(null);
-                    CirrusUiSound.playClickSound();
-                    ctx.consume();
-                    return EventDispatch.consumed;
-                }
                 if (planTargetRect != null && planTargetRect.contains(local.x(), local.y())) {
                     shellContext.setMode(WorkbenchMode.planner);
                     if (shellContext instanceof WorkbenchShellWidget shell) {
@@ -1473,15 +1461,6 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
                     CirrusUiSound.playClickSound();
                     ctx.consume();
                     return EventDispatch.consumed;
-                }
-                DatabasePage.QuickFeatureFilter[] values = DatabasePage.QuickFeatureFilter.values();
-                for (int i = 0; i < traitRects.size() && i < values.length; i++) {
-                    if (traitRects.get(i).contains(local.x(), local.y())) {
-                        databasePage.setQuickFeatureFilter(values[i]);
-                        CirrusUiSound.playClickSound();
-                        ctx.consume();
-                        return EventDispatch.consumed;
-                    }
                 }
                 return EventDispatch.pass;
             });
@@ -1495,47 +1474,17 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
                 return;
             }
             CirrusPalette p = shellContext.palette();
-            traitRects.clear();
-            clearCatRect = null;
             planTargetRect = null;
             OreUiPaint.raisedCard(canvas, 0, 0, w, h, p, false, false);
 
-            int cx = 6;
-            int pillY = 4;
-            int pillH = Math.max(14, h - 8);
-            boolean filtered = databasePage.activeCategoryFilter() != null;
-            Component crumb = Component.literal(activeCategoryLabel());
-            int crumbMaxW = Math.min(200, Math.max(56, w / 3));
-            Component fittedCrumb = ChromeText.fit(canvas, crumb, crumbMaxW);
-            int crumbW = ChromeText.width(canvas, fittedCrumb) + (filtered ? 22 : 10);
-            if (filtered) {
-                clearCatRect = new Rect(cx, pillY, crumbW, pillH);
-                boolean hov = clearCatRect.contains(mouseX, mouseY);
-                OreUiPaint.selectedToggle(canvas, cx, pillY, crumbW, pillH, p, hov);
-                ChromeText.draw(
-                    canvas,
-                    fittedCrumb,
-                    cx + 5,
-                    ChromeText.centeredY(pillY + 1, pillH - 1, canvas),
-                    OreUiPaint.selectedSoftTextColor(p)
-                );
-                ChromeButtons.cross(
-                    canvas,
-                    cx + crumbW - 10,
-                    pillY + (pillH - 5) / 2,
-                    5,
-                    hov ? p.ruleHardBan() : p.textSecondary()
-                );
-            } else {
-                OreUiPaint.tagPill(canvas, cx, pillY, pillH, fittedCrumb, p.focusRing(), p);
-            }
-            cx += crumbW + 8;
+            int pillH = Math.max(14, Math.min(18, h - 10));
+            int pillY = Math.max(2, (h - 2 - pillH) / 2);
 
             // Right-side "Pick Target in Planner" button + live count
             int rightX = w - 6;
             Component planComp = Component.translatable("cirrus.ui.workbench.database.plan_target");
             int planW = ChromeText.width(canvas, planComp) + 14;
-            if (rightX - planW > cx + 60) {
+            if (rightX - planW > 6) {
                 planTargetRect = new Rect(rightX - planW, pillY, planW, pillH);
                 boolean hov = planTargetRect.contains(mouseX, mouseY);
                 OreUiPaint.raisedButton(
@@ -1562,45 +1511,14 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
             String statStr = databasePage.visibleResultCount() + " / " + databasePage.totalIndexedRecipeCount();
             Component statComp = Component.literal(statStr);
             int statW = ChromeText.width(canvas, statComp);
-            if (rightX - statW > cx + 40) {
+            if (rightX - statW > 6) {
                 ChromeText
                         .drawRight(canvas, statComp, rightX, ChromeText.centeredY(pillY, pillH, canvas), p.textMuted());
-                rightX -= statW + 10;
-            }
-
-            // Quick trait filter pills
-            DatabasePage.QuickFeatureFilter activeFilter = databasePage.quickFeatureFilter();
-            for (DatabasePage.QuickFeatureFilter filter : DatabasePage.QuickFeatureFilter.values()) {
-                Component lbl = Component.literal(filter.label());
-                int fw = ChromeText.width(canvas, lbl) + 12;
-                if (cx + fw > rightX) {
-                    break;
-                }
-                Rect r = new Rect(cx, pillY, fw, pillH);
-                traitRects.add(r);
-                boolean active = filter == activeFilter;
-                boolean hov = r.contains(mouseX, mouseY);
-                if (active) {
-                    OreUiPaint.selectedToggle(canvas, r.x(), r.y(), r.width(), r.height(), p, hov);
-                } else {
-                    OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), p, false, hov, false, false);
-                }
-                ChromeText.draw(
-                    canvas,
-                    lbl,
-                    r.x() + 6,
-                    active
-                            ? ChromeText.centeredY(r.y() + 1, r.height() - 1, canvas)
-                            : ChromeText.centeredButtonY(r.y(), r.height(), canvas),
-                    active ? OreUiPaint.selectedSoftTextColor(p) : OreUiPaint.buttonTextColor(p, hov)
-                );
-                cx += fw + 3;
             }
         }
     }
 
     private final class ContentFocusBanner extends Widget {
-        private int roleOutX, roleOutW;
         private int roleInX, roleInW;
         private int roleAnyX, roleAnyW;
         private int planX, planW;
@@ -1620,12 +1538,6 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
                 double my = local.y();
                 if (my < 2 || my >= height() - 2) {
                     return EventDispatch.pass;
-                }
-                if (mx >= roleOutX && mx < roleOutX + roleOutW) {
-                    CirrusUiSound.playClickSound();
-                    databasePage.setContentFocusRole(DatabasePage.ContentFocusRole.output);
-                    ctx.consume();
-                    return EventDispatch.consumed;
                 }
                 if (mx >= roleInX && mx < roleInX + roleInW) {
                     CirrusUiSound.playClickSound();
@@ -1668,11 +1580,12 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
             int h = height();
 
             OreUiPaint.raisedCard(canvas, 0, 0, w, h, palette, false, true);
-            canvas.fill(1, 2, 2, Math.max(0, h - 4), palette.focusRing());
+            canvas.fill(1, 3, 2, Math.max(0, h - 8), palette.focusRing());
 
+            int innerFaceH = Math.max(18, h - 4);
             int slotSize = 18;
             int slotX = 6;
-            int slotY = (h - slotSize) / 2;
+            int slotY = Math.max(3, (innerFaceH - slotSize) / 2 + 1);
             OreUiPaint.slot(canvas, slotX, slotY, slotSize, palette);
             var stack = CoPilotPaint.stackOf(focus.resource(), 1L);
             if (stack != null && !stack.isEmpty()) {
@@ -1681,43 +1594,39 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
 
             // Right-side action buttons: Clear [x] and Plan
             int btnH = 18;
-            int btnY = (h - btnH) / 2;
+            int btnY = Math.max(3, (innerFaceH - btnH) / 2 + 1);
             String planLabel = CirrusLangs.Launcher.focusPlanAction.string();
             clearW = 18;
-            clearX = w - 5 - clearW;
+            clearX = w - 6 - clearW;
             planW = Math.max(42, font.width(planLabel) + 14);
             planX = clearX - 4 - planW;
 
-            // Role toggle pills: Recipes (Output) | Uses (Input) | All
-            String outLabel = CirrusLangs.Launcher.focusRoleOutput.string();
+            // Role toggle pills: Uses (Input) | All
             String inLabel = CirrusLangs.Launcher.focusRoleInput.string();
             String anyLabel = CirrusLangs.Launcher.focusRoleAny.string();
             roleAnyW = Math.max(30, font.width(anyLabel) + 10);
             roleInW = Math.max(34, font.width(inLabel) + 10);
-            roleOutW = Math.max(34, font.width(outLabel) + 10);
             roleAnyX = planX - 8 - roleAnyW;
             roleInX = roleAnyX - 2 - roleInW;
-            roleOutX = roleInX - 2 - roleOutW;
 
             int textX = slotX + slotSize + 6;
-            int textMaxW = Math.max(24, roleOutX - textX - 6);
+            int textMaxW = Math.max(24, roleInX - textX - 6);
             String title = CoPilotPaint.resourceName(focus.resource()).getString();
             String clipped = font.plainSubstrByWidth(title, textMaxW);
-            canvas.drawString(clipped, textX, (h - font.lineHeight) / 2, palette.textPrimary(), false);
+            canvas.drawString(clipped, textX, ChromeText.centeredY(slotY, slotSize, canvas), palette.textPrimary(), false);
 
             DatabasePage.ContentFocusRole activeRole = databasePage.contentFocusRole();
-            drawRolePill(canvas, font, roleOutX, btnY, roleOutW, btnH, outLabel, activeRole == DatabasePage.ContentFocusRole.output, mouseX, mouseY, palette);
             drawRolePill(canvas, font, roleInX, btnY, roleInW, btnH, inLabel, activeRole == DatabasePage.ContentFocusRole.input, mouseX, mouseY, palette);
             drawRolePill(canvas, font, roleAnyX, btnY, roleAnyW, btnH, anyLabel, activeRole == DatabasePage.ContentFocusRole.any, mouseX, mouseY, palette);
 
             boolean planHov = mouseX >= planX && mouseX < planX + planW && mouseY >= btnY && mouseY < btnY + btnH;
             OreUiPaint.raisedButton(canvas, planX, btnY, planW, btnH, palette, false, planHov, true, false);
-            canvas.drawString(planLabel, planX + (planW - font.width(planLabel)) / 2, btnY + (btnH - font.lineHeight) / 2, palette.textOnAccent(), true);
+            canvas.drawString(planLabel, planX + (planW - font.width(planLabel)) / 2, ChromeText.centeredButtonY(btnY, btnH, canvas), palette.textOnAccent(), true);
 
             boolean clearHov = mouseX >= clearX && mouseX < clearX + clearW && mouseY >= btnY && mouseY < btnY + btnH;
             OreUiPaint.raisedButton(canvas, clearX, btnY, clearW, btnH, palette, false, clearHov, false, false);
             String xLbl = "×";
-            canvas.drawString(xLbl, clearX + (clearW - font.width(xLbl)) / 2, btnY + (btnH - font.lineHeight) / 2, clearHov ? palette.diffRemoved() : palette.textSecondary(), false);
+            canvas.drawString(xLbl, clearX + (clearW - font.width(xLbl)) / 2, ChromeText.centeredButtonY(btnY, btnH, canvas), clearHov ? palette.diffRemoved() : palette.textSecondary(), false);
         }
 
         private void drawRolePill(
@@ -1739,8 +1648,9 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
             } else {
                 OreUiPaint.raisedButton(canvas, x, y, w, h, palette, false, hovered, false, false);
             }
-            int ink = selected ? palette.focusRing() : palette.textSecondary();
-            canvas.drawString(label, x + (w - font.width(label)) / 2, y + (h - font.lineHeight) / 2, ink, false);
+            int ink = selected ? OreUiPaint.selectedSoftTextColor(palette) : OreUiPaint.buttonTextColor(palette, hovered);
+            int textY = selected ? ChromeText.centeredY(y, h, canvas) : ChromeText.centeredButtonY(y, h, canvas);
+            canvas.drawString(label, x + (w - font.width(label)) / 2, textY, ink, false);
         }
     }
 }

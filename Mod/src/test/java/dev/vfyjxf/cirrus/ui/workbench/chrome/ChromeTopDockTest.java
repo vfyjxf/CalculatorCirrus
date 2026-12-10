@@ -130,18 +130,19 @@ class ChromeTopDockTest {
     }
 
     @Test
-    void basketToggleIsReachedThroughTheSceneLookup() {
+    void targetPickerToggleIsReachedThroughTheSceneLookup() {
         ChromeTestContext ctx = new ChromeTestContext();
         TopCommandDockWidget dock = new TopCommandDockWidget(ctx);
-        TargetBasketPopoverWidget basket = new TargetBasketPopoverWidget(ctx);
+        RecipeAssistantPopupWidget picker = new RecipeAssistantPopupWidget(ctx);
 
-        assertFalse(dock.openBasket(), "an unmounted dock cannot resolve its basket neighbour");
+        assertFalse(dock.openTargetPicker(), "an unmounted dock cannot resolve its target picker neighbour");
 
-        try (ChromeTestContext.Mounted mounted = ChromeTestContext.mount(dock, basket)) {
-            assertTrue(dock.openBasket());
-            assertTrue(basket.isOpen());
-            assertTrue(dock.openBasket());
-            assertFalse(basket.isOpen());
+        try (ChromeTestContext.Mounted mounted = ChromeTestContext.mount(dock, picker)) {
+            assertTrue(dock.openTargetPicker());
+            assertTrue(picker.isOpen());
+            assertEquals(RecipeAssistantPopupWidget.Mode.targetCatalogPicker, picker.mode());
+            assertTrue(dock.openTargetPicker());
+            assertFalse(picker.isOpen());
         }
     }
 

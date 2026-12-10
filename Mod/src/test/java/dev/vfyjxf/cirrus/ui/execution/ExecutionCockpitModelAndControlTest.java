@@ -46,10 +46,12 @@ import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionCockpitTheme;
 import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionControlDeckWidget;
 import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionDiagnosticsDrawerWidget;
 import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionMaterialsPanelWidget;
+import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionSpeedPopoverWidget;
 import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionStageModel;
 import dev.vfyjxf.cirrus.ui.execution.overlay.ExecutionOverlayOpenState;
 import dev.vfyjxf.cirrus.ui.execution.overlay.ExecutionOverlayRoot;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
+import dev.vfyjxf.cloudlib.api.math.Rect;
 import dev.vfyjxf.cloudlib.api.ui.base.Scene;
 import dev.vfyjxf.cloudlib.api.ui.base.SceneContext;
 import dev.vfyjxf.cloudlib.api.ui.base.SceneHost;
@@ -70,6 +72,7 @@ import org.eclipse.collections.api.list.ImmutableList;
 import org.eclipse.collections.api.list.MutableList;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.lwjgl.glfw.GLFW;
 
 import java.util.List;
 import java.util.Map;
@@ -777,6 +780,100 @@ class ExecutionCockpitModelAndControlTest {
                 scene.mouseClicked(420, 160, 0),
                 "clicks outside Execution Cockpit must pass through to CraftingScreen"
             );
+        } finally {
+            scene.destroy();
+        }
+    }
+
+    @Test
+    void clickingSpeedButtonOpensDropdownPopoverAndControlsSpeed() {
+        WidgetGroup<Widget> root = new WidgetGroup<>();
+        root.useStyle(UIStyles.sizeOf(640, 360));
+        MainPanel panel = new MainPanel(handle());
+        panel.setSpeedRate(2.0d);
+        panel.useStyle(
+            UIStyles.positionAbsolute(),
+            UIStyles.insetLeft(10),
+            UIStyles.insetTop(10),
+            UIStyles.sizeOf(240, 320)
+        );
+        root.addWidget(panel);
+        Scene scene = new Scene(root);
+        scene.init();
+        scene.mount(SceneContext.create(new SceneHost() {
+            @Override
+            @SuppressWarnings("NullAway")
+            public Font font() {
+                return null;
+            }
+
+            @Override
+            public int width() {
+                return 640;
+            }
+
+            @Override
+            public int height() {
+                return 360;
+            }
+        }));
+        try {
+            scene.setLayoutArea(640, 360);
+            scene.stabilize();
+            scene.layout();
+            root.applyLayout();
+
+            Rect speedAnchor = panel.controlDeck().speedAnchorInPanel(panel);
+            assertNotNull(speedAnchor);
+            Rect panelBounds = panel.absoluteBounds();
+            double clickX = panelBounds.x() + speedAnchor.x() + speedAnchor.width() / 2.0;
+            double clickY = panelBounds.y() + speedAnchor.y() + speedAnchor.height() / 2.0;
+
+            assertFalse(panel.isSpeedPopoverOpen());
+            assertTrue(scene.mouseClicked(clickX, clickY, 0));
+            assertTrue(scene.mouseReleased(clickX, clickY, 0));
+            assertTrue(panel.isSpeedPopoverOpen(), "left-clicking speed button must open dropdown popover and keep it open");
+
+            scene.stabilize();
+            scene.layout();
+            root.applyLayout();
+
+            ExecutionSpeedPopoverWidget pop = panel.speedPopover();
+            Rect popBounds = pop.absoluteBounds();
+            assertTrue(popBounds.width() >= 176);
+
+            // Click '+' stepper -> 2.0 -> 2.5
+            Rect inc = pop.incRect();
+            assertNotNull(inc);
+            assertTrue(scene.mouseClicked(popBounds.x() + inc.x() + inc.width() / 2.0, popBounds.y() + inc.y() + inc.height() / 2.0, 0));
+            assertTrue(scene.mouseReleased(popBounds.x() + inc.x() + inc.width() / 2.0, popBounds.y() + inc.y() + inc.height() / 2.0, 0));
+            assertEquals(2.5d, panel.currentSpeedRate(), 1e-6d);
+
+            // Click MAX preset (index 4) -> 40.0 (matches maxSpeedRate!)
+            Rect maxPreset = pop.presetRect(4);
+            assertNotNull(maxPreset);
+            assertTrue(scene.mouseClicked(popBounds.x() + maxPreset.x() + maxPreset.width() / 2.0, popBounds.y() + maxPreset.y() + maxPreset.height() / 2.0, 0));
+            assertTrue(scene.mouseReleased(popBounds.x() + maxPreset.x() + maxPreset.width() / 2.0, popBounds.y() + maxPreset.y() + maxPreset.height() / 2.0, 0));
+            assertEquals(ExecutionControlDeckWidget.maxSpeedRate, panel.currentSpeedRate(), 1e-6d);
+
+            // Click numeric input box, type "15.5" and press Enter
+            Rect inputBox = pop.inputRect();
+            assertNotNull(inputBox);
+            assertTrue(scene.mouseClicked(popBounds.x() + inputBox.x() + inputBox.width() / 2.0, popBounds.y() + inputBox.y() + inputBox.height() / 2.0, 0));
+            assertTrue(scene.mouseReleased(popBounds.x() + inputBox.x() + inputBox.width() / 2.0, popBounds.y() + inputBox.y() + inputBox.height() / 2.0, 0));
+            assertTrue(pop.isEditingInput());
+            assertTrue(scene.charTyped('1', 0));
+            assertTrue(scene.charTyped('5', 0));
+            assertTrue(scene.charTyped('.', 0));
+            assertTrue(scene.charTyped('5', 0));
+            assertTrue(scene.keyPressed(GLFW.GLFW_KEY_ENTER, 0, 0));
+            assertEquals(15.5d, panel.currentSpeedRate(), 1e-6d);
+            assertFalse(pop.isEditingInput());
+            assertTrue(panel.isSpeedPopoverOpen());
+
+            // Pressing Escape closes the popover
+            assertTrue(scene.keyPressed(GLFW.GLFW_KEY_ESCAPE, 0, 0));
+            assertFalse(panel.isSpeedPopoverOpen());
         } finally {
             scene.destroy();
         }

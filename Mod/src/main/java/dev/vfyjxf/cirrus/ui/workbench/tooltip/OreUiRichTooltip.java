@@ -13,8 +13,10 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 
 public final class OreUiRichTooltip {
 
@@ -376,7 +378,122 @@ public final class OreUiRichTooltip {
             }
         }
 
+        record NumberSlider(
+            @Nullable Component heading,
+            double min,
+            double max,
+            double step,
+            boolean logarithmic,
+            @Nullable Component unitSuffix,
+            List<SliderPreset> presets,
+            Tone tone,
+            @Nullable NumberSliderInteraction interaction
+        ) implements Block {
+
+            public NumberSlider {
+                min = Double.isFinite(min) ? min : 0.0d;
+                max = Double.isFinite(max) && max > min ? max : min + 1.0d;
+                step = Double.isFinite(step) && step > 0.0d ? step : (max - min) / 20.0d;
+                presets = presets == null ? List.of() : List.copyOf(presets);
+                tone = tone == null ? Tone.accent : tone;
+            }
+
+            public boolean isInteractive() {
+                return interaction != null;
+            }
+
+            public double clamp(double value) {
+                if (!Double.isFinite(value)) {
+                    return min;
+                }
+                return Math.max(min, Math.min(max, value));
+            }
+
+            public double valueToFraction(double value) {
+                double clamped = clamp(value);
+                if (logarithmic && min > 0.0d && max > min) {
+                    double ratio = Math.log(clamped / min) / Math.log(max / min);
+                    return Math.max(0.0d, Math.min(1.0d, ratio));
+                }
+                return Math.max(0.0d, Math.min(1.0d, (clamped - min) / (max - min)));
+            }
+
+            public double fractionToValue(double fraction) {
+                double t = Math.max(0.0d, Math.min(1.0d, Double.isFinite(fraction) ? fraction : 0.0d));
+                double raw;
+                if (logarithmic && min > 0.0d && max > min) {
+                    raw = min * Math.pow(max / min, t);
+                    if (raw < 2.0d) {
+                        raw = Math.round(raw * 4.0d) / 4.0d;
+                    } else if (raw < 10.0d) {
+                        raw = Math.round(raw * 2.0d) / 2.0d;
+                    } else {
+                        raw = Math.round(raw);
+                    }
+                } else {
+                    raw = min + (max - min) * t;
+                    raw = min + Math.round((raw - min) / step) * step;
+                }
+                return clamp(raw);
+            }
+
+            public double nudge(double current, int direction) {
+                if (direction == 0) {
+                    return clamp(current);
+                }
+                double delta = step;
+                if (logarithmic) {
+                    double cur = clamp(current);
+                    if (cur < 2.0d || (direction < 0 && cur <= 2.0d)) {
+                        delta = 0.25d;
+                    } else if (cur < 10.0d || (direction < 0 && cur <= 10.0d)) {
+                        delta = 0.5d;
+                    } else {
+                        delta = 1.0d;
+                    }
+                }
+                double next = clamp(current + direction * delta);
+                return Math.round(next * 100.0d) / 100.0d;
+            }
+        }
+
         record FooterHint(Component hint) implements Block {}
+    }
+
+    public record SliderPreset(Component label, double value) {
+        public SliderPreset {
+            Objects.requireNonNull(label, "label");
+        }
+    }
+
+    /**
+     * Interactive hooks for an embedded {@link Block.NumberSlider} once the tooltip is pinned
+     * via {@code Shift} (or kept open while editing the numeric input box).
+     */
+    public interface NumberSliderInteraction {
+
+        double value();
+
+        void onValueChanged(double value);
+
+        default String formatEditable(double value) {
+            double rounded = Math.round(value * 100.0d) / 100.0d;
+            if (Math.abs(rounded - Math.rint(rounded)) < 1e-6d) {
+                return Long.toString(Math.round(rounded));
+            }
+            if (Math.abs(rounded * 10.0d - Math.rint(rounded * 10.0d)) < 1e-6d) {
+                return String.format(Locale.ROOT, "%.1f", rounded);
+            }
+            return String.format(Locale.ROOT, "%.2f", rounded);
+        }
+
+        default Component pinnedFooterHint(boolean editingNumber) {
+            return Component.translatable(
+                editingNumber
+                        ? "cirrus.ui.workbench.tooltip.pinned_slider_typing"
+                        : "cirrus.ui.workbench.tooltip.pinned_slider"
+            );
+        }
     }
 
     /**
@@ -435,6 +552,7 @@ public final class OreUiRichTooltip {
     }
 
     private final Component title;
+    private final @Nullable Supplier<Component> dynamicTitle;
     private final @Nullable Component subtitle;
     private final @Nullable ContentStack<?, ?> iconStack;
     private final @Nullable RecipeContent iconContent;
@@ -442,6 +560,7 @@ public final class OreUiRichTooltip {
     private final int iconVisualIndex;
     private final @Nullable ImageTexture iconTexture;
     private final @Nullable Component badge;
+    private final @Nullable Supplier<Component> dynamicBadge;
     private final Tone accentTone;
     private final @Nullable Integer explicitAccent;
     private final boolean pinnable;
@@ -449,6 +568,7 @@ public final class OreUiRichTooltip {
 
     private OreUiRichTooltip(
         Component title,
+        @Nullable Supplier<Component> dynamicTitle,
         @Nullable Component subtitle,
         @Nullable ContentStack<?, ?> iconStack,
         @Nullable RecipeContent iconContent,
@@ -456,12 +576,14 @@ public final class OreUiRichTooltip {
         int iconVisualIndex,
         @Nullable ImageTexture iconTexture,
         @Nullable Component badge,
+        @Nullable Supplier<Component> dynamicBadge,
         Tone accentTone,
         @Nullable Integer explicitAccent,
         boolean pinnable,
         List<Block> blocks
     ) {
         this.title = Objects.requireNonNull(title, "title");
+        this.dynamicTitle = dynamicTitle;
         this.subtitle = subtitle;
         this.iconStack = iconStack;
         this.iconContent = iconContent;
@@ -469,6 +591,7 @@ public final class OreUiRichTooltip {
         this.iconVisualIndex = iconVisualIndex;
         this.iconTexture = iconTexture;
         this.badge = badge;
+        this.dynamicBadge = dynamicBadge;
         this.accentTone = Objects.requireNonNull(accentTone, "accentTone");
         this.explicitAccent = explicitAccent;
         this.pinnable = pinnable;
@@ -484,6 +607,12 @@ public final class OreUiRichTooltip {
     }
 
     public Component title() {
+        if (dynamicTitle != null) {
+            Component live = dynamicTitle.get();
+            if (live != null) {
+                return live;
+            }
+        }
         return title;
     }
 
@@ -512,6 +641,12 @@ public final class OreUiRichTooltip {
     }
 
     public @Nullable Component badge() {
+        if (dynamicBadge != null) {
+            Component live = dynamicBadge.get();
+            if (live != null) {
+                return live;
+            }
+        }
         return badge;
     }
 
@@ -570,13 +705,31 @@ public final class OreUiRichTooltip {
         return interactiveRecipeFlow() != null;
     }
 
+    public Block.@Nullable NumberSlider interactiveNumberSlider() {
+        for (Block block : blocks) {
+            if (block instanceof Block.NumberSlider slider && slider.isInteractive()) {
+                return slider;
+            }
+        }
+        return null;
+    }
+
+    public boolean hasInteractiveNumberSlider() {
+        return interactiveNumberSlider() != null;
+    }
+
     public boolean hasInteractiveContent() {
-        return pinnable || hasInteractiveGrid() || hasInteractiveConstraintList() || hasInteractiveRecipeFlow();
+        return pinnable
+                || hasInteractiveGrid()
+                || hasInteractiveConstraintList()
+                || hasInteractiveRecipeFlow()
+                || hasInteractiveNumberSlider();
     }
 
     public static final class Builder {
 
         private final Component title;
+        private @Nullable Supplier<Component> dynamicTitle;
         private @Nullable Component subtitle;
         private @Nullable ContentStack<?, ?> iconStack;
         private @Nullable RecipeContent iconContent;
@@ -584,6 +737,7 @@ public final class OreUiRichTooltip {
         private int iconVisualIndex;
         private @Nullable ImageTexture iconTexture;
         private @Nullable Component badge;
+        private @Nullable Supplier<Component> dynamicBadge;
         private Tone accentTone = Tone.accent;
         private @Nullable Integer explicitAccent;
         private boolean pinnable;
@@ -591,6 +745,18 @@ public final class OreUiRichTooltip {
 
         private Builder(Component title) {
             this.title = Objects.requireNonNull(title, "title");
+        }
+
+        public Builder liveTitle(@Nullable Supplier<Component> titleSupplier) {
+            this.dynamicTitle = titleSupplier;
+            return this;
+        }
+
+        public Builder liveBadge(@Nullable Supplier<Component> badgeSupplier, Tone tone) {
+            this.dynamicBadge = badgeSupplier;
+            this.accentTone = tone == null ? Tone.accent : tone;
+            this.explicitAccent = null;
+            return this;
         }
 
         public Builder subtitle(@Nullable Component subtitle) {
@@ -830,6 +996,23 @@ public final class OreUiRichTooltip {
             return itemGrid(heading, items, 10, 4, -1, interaction);
         }
 
+        public Builder numberSlider(
+            @Nullable Component heading,
+            double min,
+            double max,
+            double step,
+            boolean logarithmic,
+            @Nullable Component unitSuffix,
+            List<SliderPreset> presets,
+            Tone tone,
+            @Nullable NumberSliderInteraction interaction
+        ) {
+            blocks.add(
+                new Block.NumberSlider(heading, min, max, step, logarithmic, unitSuffix, presets, tone, interaction)
+            );
+            return this;
+        }
+
         public Builder footer(Component hint) {
             if (hint != null && !hint.getString().isEmpty()) {
                 blocks.add(new Block.FooterHint(hint));
@@ -844,6 +1027,7 @@ public final class OreUiRichTooltip {
         public OreUiRichTooltip build() {
             return new OreUiRichTooltip(
                 title,
+                dynamicTitle,
                 subtitle,
                 iconStack,
                 iconContent,
@@ -851,6 +1035,7 @@ public final class OreUiRichTooltip {
                 iconVisualIndex,
                 iconTexture,
                 badge,
+                dynamicBadge,
                 accentTone,
                 explicitAccent,
                 pinnable,

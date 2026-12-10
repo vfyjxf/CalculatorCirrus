@@ -588,6 +588,8 @@ cirrus:
         pinned_scroll_flow: 悬停查看 · 滚轮滚动浏览 · 松开 [Shift] 关闭
         pinned_scroll_list: 滚轮滚动浏览 · 悬停查看子项 · 松开 [Shift] 关闭
         pinned_scroll_recipe: 悬停查看 · 滚轮滚动 · 左键查配方 · 右键查用途
+        pinned_slider: 拖动滑块 · 点击数字直接输入 · 滚轮微调
+        pinned_slider_typing: 输入数值 · 回车应用 · Esc 取消
       scatter:
         pick_x_axis: X 轴指标
         pick_y_axis: Y 轴指标
@@ -598,7 +600,7 @@ cirrus:
         plan_search_matches: '%s 处匹配'
         plan_search_placeholder: 搜索当前方案内的物品或步骤...
         plan_search_title: 搜索当前方案
-        basket_footer: 点击编辑目标或添加物品
+        basket_footer: 点击浏览物品并选择目标
         basket_title: 目标清单
         no_targets: 还没有添加合成目标。
         off_badge: 关

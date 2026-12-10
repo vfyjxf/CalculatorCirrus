@@ -588,6 +588,8 @@ cirrus:
         pinned_scroll_flow: Hover to inspect · Scroll to browse · Release [Shift] to close
         pinned_scroll_list: Scroll to browse · Hover entries to inspect · Release [Shift] to close
         pinned_scroll_recipe: Hover · Scroll · Left-click recipes · Right-click uses
+        pinned_slider: Drag slider · Click number to type · Scroll to tune
+        pinned_slider_typing: Type number · Enter to apply · Esc to cancel
       scatter:
         pick_x_axis: X Axis Metric
         pick_y_axis: Y Axis Metric
@@ -598,7 +600,7 @@ cirrus:
         plan_search_matches: '%s matches'
         plan_search_placeholder: Search in current plan...
         plan_search_title: Search Plan
-        basket_footer: Click to edit targets or add items
+        basket_footer: Click to browse items and pick target
         basket_title: Target List
         no_targets: No crafting targets yet.
         off_badge: 'OFF'

@@ -38,10 +38,8 @@ import dev.vfyjxf.cirrus.ui.widget.common.CirrusChoiceBoxWidget;
 import dev.vfyjxf.cirrus.ui.widget.common.CirrusSectionWidget;
 import dev.vfyjxf.cirrus.ui.widget.common.CirrusSegmentedControlWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.CommandPaletteOverlayWidget;
-import dev.vfyjxf.cirrus.ui.workbench.chrome.ProfileWeightsPopoverWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.RecipeAssistantPopupWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.SessionTabBarWidget;
-import dev.vfyjxf.cirrus.ui.workbench.chrome.TargetBasketPopoverWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.TopCommandDockWidget;
 import dev.vfyjxf.cirrus.ui.workbench.flow.DagMinimapWidget;
 import dev.vfyjxf.cirrus.ui.workbench.flow.SpatialDagCanvasWidget;
@@ -269,7 +267,7 @@ class WorkbenchLayoutAndMotionContractTest {
             topDock.toggleSearchExpanded();
             relayout(scene);
             assertTrue(topDock.searchField().visible());
-            assertTrue(topDock.sendSlotRect().width() >= 108);
+            assertEquals(24, topDock.sendSlotRect().width());
             assertTrue(topDock.presetSlotRect().width() >= 68);
 
             SessionTabBarWidget tabBar = chrome(shell, SessionTabBarWidget.class);
@@ -334,23 +332,18 @@ class WorkbenchLayoutAndMotionContractTest {
         WorkbenchShellWidget shell = new WorkbenchShellWidget(paneProvider(), headlessTabs(), WorkbenchMode.planner);
         Scene scene = mount(shell, 1280, 720);
         try {
-            TargetBasketPopoverWidget basket = chrome(shell, TargetBasketPopoverWidget.class);
-            ProfileWeightsPopoverWidget weights = chrome(shell, ProfileWeightsPopoverWidget.class);
+            RecipeAssistantPopupWidget picker = shell.recipeAssistant();
 
-            basket.show();
-            assertTrue(basket.isOpen());
-            assertFalse(weights.isOpen());
-
-            weights.show();
-            assertTrue(weights.isOpen());
-            assertFalse(basket.isOpen(), "opening profile weights must close target basket");
+            shell.openTargetCatalogPicker();
+            assertTrue(picker.isOpen());
+            assertEquals(RecipeAssistantPopupWidget.Mode.targetCatalogPicker, picker.mode());
 
             shell.openCommandPalette();
             assertTrue(shell.commandPaletteOpen());
-            assertTrue(weights.isOpen(), "command palette layers above open Z5 popover for Escape peel order");
+            assertTrue(picker.isOpen(), "command palette layers above open Z5 popup for Escape peel order");
             shell.closeCommandPalette();
             assertFalse(shell.commandPaletteOpen());
-            assertTrue(weights.isOpen());
+            assertTrue(picker.isOpen());
         } finally {
             shell.shutdown();
             scene.destroy();
