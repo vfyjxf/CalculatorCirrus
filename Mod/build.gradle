@@ -499,7 +499,7 @@ tasks.register('generateTestModData', JavaExec) {
     systemProperty 'cirrusExportPack', (findProperty('cirrusExportPack') ?: 'atm10-lite')
 }
 
-// Writes the main runtime classpath to build/chainexport/cp.txt so chain-export.sh can
+// Writes the main runtime classpath to build/chainexport/cp.txt so scripts/chain-export.sh can
 // spawn bare JVMs (per-pack parallel workers) without gradle overhead.
 def chainExportRuntimeClasspath = sourceSets.main.runtimeClasspath
 tasks.register('chainExportClasspath') {
@@ -521,7 +521,7 @@ tasks.register('chainExportClasspath') {
 // catalog, compiles the L1 graph and plans the requested targets without launching the game.
 //   ./gradlew :Mod:chainExport -PcirrusChainsPacks=fom -PcirrusChainsOut=../chain-exports
 //   ./gradlew :Mod:chainExport -PcirrusChainsZip=../exports.zip -PcirrusChainsTargets=minecraft:hopper=1
-// chain-export.sh wraps this with parallel per-pack workers.
+// scripts/chain-export.sh wraps this with parallel per-pack workers.
 tasks.register('chainExport', JavaExec) {
     group = 'verification'
     description = 'Runs the offline plan bench over exported pack dumps (no game launch).'
@@ -594,7 +594,7 @@ tasks.named('jmhJar', Jar).configure {
 // cirrusJmhInclude is passed as the positional JMH regex; cirrusJmhResult becomes
 // '-rf json -rff <path>' (relative paths resolve against the repo root); cirrusJmhExtra
 // is split on whitespace and appended so fork/warmup/measurement annotations can be
-// overridden. perf/run-bench.sh wraps this with a score summary.
+// overridden. scripts/run-bench.sh wraps this with a score summary.
 tasks.register('jmhRun', JavaExec) {
     group = 'verification'
     description = 'Runs the JMH benchmarks matching -PcirrusJmhInclude=<regex>, writing JSON to -PcirrusJmhResult=<path>.'
@@ -610,7 +610,7 @@ tasks.register('jmhRun', JavaExec) {
     }
     def result = (findProperty('cirrusJmhResult') ?: '').toString().trim()
     if (result.isEmpty()) {
-        throw new GradleException("jmhRun requires -PcirrusJmhResult=<result json path>, e.g. -PcirrusJmhResult=perf/results/base.json")
+        throw new GradleException("jmhRun requires -PcirrusJmhResult=<result json path>, e.g. -PcirrusJmhResult=build/perf/base.json")
     }
     def resultFile = rootProject.file(result)
     resultFile.parentFile.mkdirs()

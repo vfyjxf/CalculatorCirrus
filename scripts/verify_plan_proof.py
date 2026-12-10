@@ -9,9 +9,9 @@ Design goal (Minimal Trusted Computing Base):
   and checks every step against Layer-0 raw game recipes + strict non-negative bag replay.
 
 Usage:
-  python3 tools/verify_plan_proof.py <proof.json | proofs.jsonl | proofs.jsonl.gz | dir>
-  python3 tools/verify_plan_proof.py <proof_file> --self-test
-  python3 tools/verify_plan_proof.py <proof_file> --audit
+  python3 scripts/verify_plan_proof.py <proof.json | proofs.jsonl | proofs.jsonl.gz | dir>
+  python3 scripts/verify_plan_proof.py <proof_file> --self-test
+  python3 scripts/verify_plan_proof.py <proof_file> --audit
 """
 
 from __future__ import annotations

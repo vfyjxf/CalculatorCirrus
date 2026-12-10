@@ -37,7 +37,7 @@ import java.util.Set;
  *
  * <p>Every raw recipe and candidate pool embedded in the bundle is pulled directly from Layer 0
  * {@link RecipeUniverse} (never from {@code QuotientGraph} or solver internals), allowing an
- * external zero-dependency verifier ({@code tools/verify_plan_proof.py}) to audit exact integer
+ * external zero-dependency verifier ({@code scripts/verify_plan_proof.py}) to audit exact integer
  * stoichiometry, strict causal non-negative bag replay, working-capital cycles, polymorphism
  * lifting soundness, and zero-delta mass conservation without trusting any solver code.
  */

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Usage: perf/run-bench.sh <include-regex> <label> [extra jmh args]
+# Usage: scripts/run-bench.sh <include-regex> <label> [extra jmh args]
 # Runs ./gradlew :Mod:jmhRun for the benchmarks matching <include-regex> and writes
-# perf/results/<label>.json, then prints a one-line score summary per benchmark.
+# build/perf/<label>.json, then prints a one-line score summary per benchmark.
 # Extra args (e.g. -f 1 -wi 0 -i 1 -r 1s -w 1s for a smoke run) are forwarded to
 # -PcirrusJmhExtra; without them the annotation defaults apply.
 # Set CIRRUS_OFFLINE=0 to drop --offline from the Gradle invocation.
@@ -17,8 +17,8 @@ LABEL="$2"
 shift 2
 
 cd "$(dirname "$0")/.."
-mkdir -p perf/results
-RESULT="perf/results/${LABEL}.json"
+mkdir -p build/perf
+RESULT="build/perf/${LABEL}.json"
 
 GRADLE_ARGS=(":Mod:jmhRun" "-PcirrusJmhInclude=${INCLUDE}" "-PcirrusJmhResult=${RESULT}")
 if [ $# -gt 0 ]; then

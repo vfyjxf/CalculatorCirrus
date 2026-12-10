@@ -4,16 +4,16 @@
 # bigger heap. Each worker writes one planning JSON report per pack under OUT_DIR.
 #
 # Usage:
-#   bash chain-export.sh                  # all packs, default parallelism
-#   bash chain-export.sh -j 6             # 6 workers
-#   bash chain-export.sh fom,create-ultimate  # only these packs
-#   bash chain-export.sh -- --targets minecraft:hopper=1,minecraft:stone_bricks=5
-#   bash chain-export.sh -- --compile-only     # L1 compile sweep only (no planning)
-#   EXPORT_DIR=../exports.zip bash chain-export.sh   # zip with exports/<pack>/recipes-*.json
+#   bash scripts/chain-export.sh                  # all packs, default parallelism
+#   bash scripts/chain-export.sh -j 6             # 6 workers
+#   bash scripts/chain-export.sh fom,create-ultimate  # only these packs
+#   bash scripts/chain-export.sh -- --targets minecraft:hopper=1,minecraft:stone_bricks=5
+#   bash scripts/chain-export.sh -- --compile-only     # L1 compile sweep only (no planning)
+#   EXPORT_DIR=../exports.zip bash scripts/chain-export.sh   # zip with exports/<pack>/recipes-*.json
 #
 # Env overrides: EXPORT_DIR, OUT_DIR, PER_PACK, BUDGET_MS, TARGETS
 set -uo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 
 EXPORT_DIR="${EXPORT_DIR:-../exports}"
 OUT_DIR="${OUT_DIR:-../chain-exports}"

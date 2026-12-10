@@ -30,11 +30,9 @@ repo
 .codex
 .vscode/
 
-# python experiments
-experiments/quality/.venv/
-experiments/quality/cache/
-experiments/quality/__pycache__/
-experiments/quality/**/__pycache__/
+# python
+__pycache__/
+*.pyc
 
 # macOS
 .DS_Store
