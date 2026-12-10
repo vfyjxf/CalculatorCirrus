@@ -1,11 +1,15 @@
 modLoader = "javafml"
 loaderVersion = "${loader_version_range}"
 license = "${mod_license}"
+issueTrackerURL = "https://github.com/vfyjxf/CalculatorCirrus/issues"
 
 [[mods]]
 modId = "${mod_id}"
 version = "${mod_version}"
 displayName = "${mod_name}"
+displayURL = "https://github.com/vfyjxf/CalculatorCirrus"
+logoFile = "logo.png"
+logoBlur = true
 authors = "${mod_authors}"
 description = '''${mod_description}'''
 

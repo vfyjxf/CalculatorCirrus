@@ -1,6 +1,7 @@
 modLoader = "javafml"
 loaderVersion = "${loader_version_range}"
 license = "${mod_license}"
+issueTrackerURL = "https://github.com/vfyjxf/CalculatorCirrus/issues"
 
 [[accessTransformers]]
 file = "META-INF/accesstransformer.cfg"
@@ -9,6 +10,9 @@ file = "META-INF/accesstransformer.cfg"
 modId = "cirrus_integration"
 version = "${mod_version}"
 displayName = "Calculator Cirrus Integrations"
+displayURL = "https://github.com/vfyjxf/CalculatorCirrus"
+logoFile = "logo.png"
+logoBlur = true
 authors = "${mod_authors}"
 description = '''Mod integrations for Calculator Cirrus.'''
 

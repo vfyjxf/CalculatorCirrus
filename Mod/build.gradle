@@ -334,6 +334,21 @@ tasks.register('verifyRunIsolation') {
 }
 
 // jar 纯净性：生产 jar 不得包含 uitest / testmod / 开发期测试插件类。
+tasks.named('jar', Jar).configure {
+    from(rootProject.file('LICENSE')) {
+        into ''
+    }
+    manifest {
+        attributes(
+                'Specification-Title': project.mod_name,
+                'Specification-Vendor': project.mod_authors,
+                'Specification-Version': '1',
+                'Implementation-Title': project.mod_id,
+                'Implementation-Version': project.version.toString(),
+                'Implementation-Vendor': project.mod_authors
+        )
+    }
+}
 def productionJar = tasks.named('jar', Jar).flatMap { it.archiveFile }
 tasks.register('verifyJarPurity') {
     group = 'verification'

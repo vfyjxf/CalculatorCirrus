@@ -8,7 +8,6 @@ import dev.vfyjxf.cirrus.ui.workbench.WorkbenchMode;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.CommandPaletteOverlayWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.RecipeAssistantPopupWidget;
-import dev.vfyjxf.cirrus.ui.workbench.chrome.TargetBasketPopoverWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ToastStackWidget;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.LeftPlanDockWidget;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.ParetoScatterPlotWidget;
@@ -294,33 +293,8 @@ public final class WorkbenchThemeVisualScenario {
             }).frames(8).check("palette open", () -> WorkbenchTestKit.shown(CommandPaletteOverlayWidget.class))
                     .screenshot("visual-" + tag + "-05-palette");
 
-            build.action("open target basket popover", ctx -> {
-                sh().closeCommandPalette();
-                TargetBasketPopoverWidget basket = WorkbenchTestKit.first(TargetBasketPopoverWidget.class);
-                if (basket != null) {
-                    basket.show();
-                }
-            }).frames(8).check("basket open", () -> WorkbenchTestKit.shown(TargetBasketPopoverWidget.class))
-                    .screenshot("visual-" + tag + "-06-popover")
-                    .action("click Catalog & Recipes button inside target basket over left dock", ctx -> {
-                        TargetBasketPopoverWidget basket = WorkbenchTestKit.first(TargetBasketPopoverWidget.class);
-                        if (basket != null) {
-                            Rect b = basket.absoluteBounds();
-                            Rect browse = basket.browseCatalogRect();
-                            float bx = (float) (b.x() + browse.x() + browse.width() * 0.5);
-                            float by = (float) (b.y() + browse.y() + browse.height() * 0.5);
-                            ctx.driver().placeCursor(bx, by);
-                            ctx.driver().moveTo(ctx.screenOrThrow(), bx, by);
-                            ctx.driver().mouseDown(ctx.screenOrThrow(), bx, by, 0);
-                            ctx.driver().mouseUp(ctx.screenOrThrow(), bx, by, 0);
-                        }
-                    }).frames(4).check(
-                        "clicking target basket over left dock closes basket and opens recipe assistant",
-                        () -> !WorkbenchTestKit.shown(TargetBasketPopoverWidget.class)
-                                && WorkbenchTestKit.shown(RecipeAssistantPopupWidget.class)
-                    );
-
             build.action("open recipe selection assistant popup for iron ingot", ctx -> {
+                sh().closeCommandPalette();
                 sh().closeTransientOverlays(null);
                 sh().openRecipeAssistant(StackKey.ofItem(Items.IRON_INGOT));
             }).frames(6).check("recipe assistant open", () -> WorkbenchTestKit.shown(RecipeAssistantPopupWidget.class))

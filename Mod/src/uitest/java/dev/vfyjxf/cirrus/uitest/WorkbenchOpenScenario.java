@@ -12,8 +12,8 @@ import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.BottomTimelineStripWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.CommandPaletteOverlayWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.LeftModeRailWidget;
+import dev.vfyjxf.cirrus.ui.workbench.chrome.RecipeAssistantPopupWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.SessionTabBarWidget;
-import dev.vfyjxf.cirrus.ui.workbench.chrome.TargetBasketPopoverWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.TopCommandDockWidget;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.LeftPlanDockWidget;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.RightCoPilotDockWidget;
@@ -178,8 +178,8 @@ public final class WorkbenchOpenScenario {
                     () -> sh().breakpoint() == WorkbenchBreakpoint.classify(sh().width())
                 ).checkEquals("no command palette is open", Boolean.FALSE, () -> sh().commandPaletteOpen())
                 .check("no popover is open", () -> {
-                    TargetBasketPopoverWidget basket = WorkbenchTestKit.first(TargetBasketPopoverWidget.class);
-                    return basket != null && !basket.isOpen();
+                    RecipeAssistantPopupWidget popup = WorkbenchTestKit.first(RecipeAssistantPopupWidget.class);
+                    return popup != null && !popup.isOpen();
                 })
 
                 .group(

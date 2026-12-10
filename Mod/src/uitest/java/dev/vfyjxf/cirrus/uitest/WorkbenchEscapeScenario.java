@@ -2,7 +2,7 @@ package dev.vfyjxf.cirrus.uitest;
 
 import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorScreen;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellWidget;
-import dev.vfyjxf.cirrus.ui.workbench.chrome.TargetBasketPopoverWidget;
+import dev.vfyjxf.cirrus.ui.workbench.chrome.RecipeAssistantPopupWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.TopCommandDockWidget;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.LeftPlanDockWidget;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.RightCoPilotDockWidget;
@@ -177,8 +177,8 @@ public final class WorkbenchEscapeScenario {
         return dock.children().get(0).absoluteBounds();
     }
 
-    private @Nullable TargetBasketPopoverWidget basket() {
-        return WorkbenchTestKit.first(TargetBasketPopoverWidget.class);
+    private @Nullable RecipeAssistantPopupWidget basket() {
+        return WorkbenchTestKit.first(RecipeAssistantPopupWidget.class);
     }
 
     private static void press(TestContext context, int key) {

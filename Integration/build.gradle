@@ -198,6 +198,9 @@ neoForge.ideSyncTask generateModMetadata
 
 tasks.named("jar", Jar) {
     dependsOn integrationSourceSets.collect { it.classesTaskName }
+    from(rootProject.file('LICENSE')) {
+        into ''
+    }
     integrationSourceSets.each { ss ->
         from(ss.output)
     }
