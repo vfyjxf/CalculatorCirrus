@@ -78,7 +78,7 @@ public final class PlanningTraceRecorder {
     private static final DateTimeFormatter fileTimeFmt = DateTimeFormatter.ofPattern("yyyyMMdd_HHmmss_SSS");
     private static final Gson prettyGson = new GsonBuilder().setPrettyPrinting().disableHtmlEscaping().create();
 
-    private static volatile Mode mode = Mode.autoOnFailure;
+    private static volatile Mode mode = Mode.off;
     private static volatile @Nullable Supplier<@Nullable Path> traceDirSupplier;
     private static volatile @Nullable PlanLayoutEnricher planLayoutEnricher;
     private static final AtomicReference<@Nullable TraceSnapshot> lastTrace = new AtomicReference<>();
