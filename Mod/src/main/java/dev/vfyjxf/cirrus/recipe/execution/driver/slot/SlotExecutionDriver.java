@@ -3,6 +3,7 @@ package dev.vfyjxf.cirrus.recipe.execution.driver.slot;
 import dev.vfyjxf.cirrus.api.content.ContentApi;
 import dev.vfyjxf.cirrus.api.content.stock.Stock;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.api.recipe.execution.ExecutionSession;
 import dev.vfyjxf.cirrus.api.recipe.execution.ExecutionTelemetrySnapshot;
@@ -26,6 +27,7 @@ import dev.vfyjxf.cirrus.api.recipe.execution.interaction.InteractionProbeResult
 import dev.vfyjxf.cirrus.api.recipe.execution.util.ExecutionGuidance;
 import dev.vfyjxf.cirrus.api.recipe.execution.util.PauseReasonKey;
 import dev.vfyjxf.cirrus.api.recipe.execution.view.ExecutionFlowViewModel;
+import dev.vfyjxf.cirrus.recipe.execution.ExecutionProgressStore;
 import dev.vfyjxf.cirrus.recipe.execution.ExecutionRuntime;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -46,6 +48,7 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 public class SlotExecutionDriver implements ExecutionDriver {
 
@@ -453,6 +456,7 @@ public class SlotExecutionDriver implements ExecutionDriver {
         );
         stopAutoAdvanceIfSessionCompleted();
         refreshPlanningBaseline();
+        ExecutionProgressStore.onSessionReset(session);
     }
 
     @Override
@@ -498,6 +502,7 @@ public class SlotExecutionDriver implements ExecutionDriver {
         );
         stopAutoAdvanceIfSessionCompleted();
         refreshPlanningBaseline();
+        ExecutionProgressStore.onSessionJumped(session);
     }
 
     @Override
@@ -592,7 +597,12 @@ public class SlotExecutionDriver implements ExecutionDriver {
     }
 
     protected SlotFlow.StepResult pollOpenProgress(SlotFlow.Context context, InteractionStep.OpenInteractionStep step) {
-        return context.access().isOpen() ? SlotFlow.StepResult.success() : SlotFlow.StepResult.blocked();
+        if (!context.access().isOpen()) {
+            return SlotFlow.StepResult.blocked();
+        }
+        return unsupportedRecipePause(step.recipe()) == null
+                ? SlotFlow.StepResult.success()
+                : SlotFlow.StepResult.blocked();
     }
 
     protected SlotFlow.StepResult pollPrepareProgress(
@@ -914,7 +924,7 @@ public class SlotExecutionDriver implements ExecutionDriver {
         if (flow != null && flowContext != null) {
             return advanceWithFlow(current, flowContext, flow);
         }
-        return runtime == null ? completeStep(current, step) : runtime.advance(current);
+        return advanceViaRuntimeOrComplete(current, step);
     }
 
     private ExecutionSession advanceWithFlow(ExecutionSession current, SlotFlow.Context context, SlotFlow flow) {
@@ -935,6 +945,10 @@ public class SlotExecutionDriver implements ExecutionDriver {
         }
         switch (step) {
             case InteractionStep.OpenInteractionStep openInteractionStep -> {
+                PauseReason unsupported = unsupportedRecipePause(openInteractionStep.recipe());
+                if (unsupported != null) {
+                    return pause(current, step, unsupported);
+                }
                 SlotFlow.StepResult result = flow.open(context, openInteractionStep);
                 if (result.completed()) {
                     return completeStep(current, step);
@@ -946,6 +960,10 @@ public class SlotExecutionDriver implements ExecutionDriver {
                 );
             }
             case InteractionStep.PrepareInputsStep prepareInputsStep -> {
+                PauseReason unsupported = unsupportedRecipePause(prepareInputsStep.recipe());
+                if (unsupported != null) {
+                    return pause(current, step, unsupported);
+                }
                 SlotFlow.StepResult result = flow.prepare(context, prepareInputsStep);
                 if (result.completed()) {
                     return completeStep(current, step);
@@ -957,6 +975,10 @@ public class SlotExecutionDriver implements ExecutionDriver {
                 );
             }
             case InteractionStep.ExecuteRecipeStep executeRecipeStep -> {
+                PauseReason unsupported = unsupportedRecipePause(executeRecipeStep.recipe());
+                if (unsupported != null) {
+                    return pause(current, step, unsupported);
+                }
                 InteractionPerformResult result = flow.execute(context, executeRecipeStep);
                 return switch (result) {
                     case InteractionPerformResult.Performed performed -> {
@@ -993,7 +1015,35 @@ public class SlotExecutionDriver implements ExecutionDriver {
             }
             default -> {}
         }
-        return runtime == null ? completeStep(current, step) : runtime.advance(current);
+        return advanceViaRuntimeOrComplete(current, step);
+    }
+
+    private ExecutionSession advanceViaRuntimeOrComplete(ExecutionSession current, InteractionStep step) {
+        if (runtime == null) {
+            return completeStep(current, step);
+        }
+        ExecutionSession advanced = runtime.advance(current);
+        if (advanced != current) {
+            ExecutionProgressStore.onSessionUpdated(advanced);
+        }
+        return advanced;
+    }
+
+    private @Nullable PauseReason unsupportedRecipePause(@Nullable RecipeEntry<?> recipe) {
+        if (recipe == null) {
+            return null;
+        }
+        InteractionProbeResult probe = interactionApi.probe(recipe);
+        if (probe instanceof InteractionProbeResult.Unsupported unsupported) {
+            ExecutionGuidance g = unsupported.guidance() != null
+                    ? unsupported.guidance()
+                    : guidance(
+                        "cirrus.ui.execution.slot.pause.station.wrong_station.summary",
+                        "cirrus.ui.execution.slot.pause.station.wrong_station.detail"
+                    );
+            return new PauseReason(PauseReasons.noAccessibleProcessor, g);
+        }
+        return null;
     }
 
     private PauseReason resolvePauseReason(
@@ -1025,6 +1075,7 @@ public class SlotExecutionDriver implements ExecutionDriver {
             autoAdvanceProgress = 0.0d;
         }
         refreshPlanningBaseline();
+        ExecutionProgressStore.onSessionUpdated(completed);
         return completed;
     }
 
@@ -1851,6 +1902,11 @@ public class SlotExecutionDriver implements ExecutionDriver {
         @Override
         public ExecutionPlanningSnapshot planningSnapshot() {
             return planningSnapshot;
+        }
+
+        @Override
+        public Set<StackKey> providedFacilities() {
+            return delegate.providedFacilities();
         }
     }
 

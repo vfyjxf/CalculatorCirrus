@@ -44,7 +44,7 @@ public class ExecutionOverlay {
                 if (handle == null) {
                     return null;
                 }
-                ExecutionOverlayOpenState.autoPeekIfEligible(
+                ExecutionOverlayOpenState.syncForScreenOpen(
                     ExecutionOverlayClientConfig.executionAutoPeekEnabled(),
                     hasActivePlan(),
                     activePlanVersion()

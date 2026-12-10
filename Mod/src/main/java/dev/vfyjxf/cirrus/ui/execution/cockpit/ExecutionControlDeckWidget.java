@@ -51,6 +51,7 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
     private @Nullable Rect editPathRect;
     private @Nullable Rect saveCpRect;
     private @Nullable Rect resumeCpRect;
+    private @Nullable Rect cancelPlanRect;
     private int divider1X = -1;
     private int divider2X = -1;
     private int appliedDeckHeight = -1;
@@ -152,6 +153,14 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
                 ctx.consume();
                 return EventDispatch.consumed;
             }
+            if (cancelPlanRect != null && cancelPlanRect.contains(lx, ly)) {
+                if (cockpit.canCancelPlan()) {
+                    cockpit.cancelCurrentPlan();
+                    CirrusUiSound.playClickSound();
+                }
+                ctx.consume();
+                return EventDispatch.consumed;
+            }
             return EventDispatch.pass;
         });
 
@@ -188,7 +197,7 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
         int btnH = Math.min(18, Math.max(16, h - 8));
         int y = (h - btnH) / 2;
         int innerRight = Math.max(pad + 40, w - pad);
-        boolean tight = w < 214;
+        boolean tight = w < 226;
         int playW = tight ? 20 : 22;
         int iconW = tight ? 17 : 18;
         int speedW = tight ? 28 : 32;
@@ -211,9 +220,15 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
         speedRect = new Rect(x, y, speedW, btnH);
         int leftEnd = speedRect.right();
 
-        // Right utility group: Edit Path in Calculator, Save Checkpoint, Resume Checkpoint (when available)
+        // Right utility group: Edit Path in Calculator, Save Checkpoint, Resume Checkpoint, Cancel/Delete Plan
         boolean hasCp = cockpit.hasResumableCheckpoint();
         int rx = innerRight;
+        if (rx - iconW >= leftEnd + 4) {
+            cancelPlanRect = new Rect(rx - iconW, y, iconW, btnH);
+            rx = cancelPlanRect.x() - gap;
+        } else {
+            cancelPlanRect = null;
+        }
         if (hasCp && rx - iconW >= leftEnd + 4) {
             resumeCpRect = new Rect(rx - iconW, y, iconW, btnH);
             rx = resumeCpRect.x() - gap;
@@ -231,7 +246,12 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
             divider2X = editPathRect.x() - Math.max(3, Math.min(sepSpace / 2, (editPathRect.x() - leftEnd) / 2));
         } else {
             editPathRect = null;
-            divider2X = -1;
+            int rightStart = saveCpRect != null
+                    ? saveCpRect.x()
+                    : (resumeCpRect != null ? resumeCpRect.x() : (cancelPlanRect != null ? cancelPlanRect.x() : -1));
+            divider2X = rightStart > leftEnd + 4
+                    ? rightStart - Math.max(3, Math.min(sepSpace / 2, (rightStart - leftEnd) / 2))
+                    : -1;
         }
     }
 
@@ -351,6 +371,12 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
                     : CirrusLangs.Execution.Cockpit.tipResumeCpStage.get(cp.stageIndex() + 1, cp.totalStages());
             return OreUiRichTooltip.builder(CirrusLangs.Execution.Cockpit.tipResumeCpTitle.get())
                     .badge("RESUME", OreUiRichTooltip.Tone.positive).text(desc, OreUiRichTooltip.Tone.secondary)
+                    .build();
+        }
+        if (cancelPlanRect != null && cancelPlanRect.contains(localX, localY)) {
+            return OreUiRichTooltip.builder(CirrusLangs.Execution.Cockpit.tipCancelPlanTitle.get())
+                    .badge("DELETE", OreUiRichTooltip.Tone.danger)
+                    .text(CirrusLangs.Execution.Cockpit.tipCancelPlanDesc.get(), OreUiRichTooltip.Tone.secondary)
                     .build();
         }
         return null;
@@ -563,6 +589,36 @@ public final class ExecutionControlDeckWidget extends Widget implements OreUiToo
                 mouseX,
                 mouseY
             );
+        }
+
+        // 9. Cancel / Delete Current Execution Plan (official 10x10 delete/trash icon)
+        if (cancelPlanRect != null) {
+            boolean canCancel = cockpit.canCancelPlan();
+            boolean hov = canCancel && cancelPlanRect.contains(mouseX, mouseY);
+            ExecutionCockpitTheme.drawIconButton(
+                canvas,
+                cancelPlanRect,
+                mode,
+                p,
+                hov && OreUiPaint.isDark(p) ? CirrusTextures.Icon.deleteSelected : CirrusTextures.Icon.delete,
+                10,
+                10,
+                false,
+                false,
+                canCancel,
+                mouseX,
+                mouseY
+            );
+            if (hov) {
+                canvas.strokeRect(
+                    cancelPlanRect.x(),
+                    cancelPlanRect.y(),
+                    cancelPlanRect.width(),
+                    cancelPlanRect.height(),
+                    OreUiPaint.withAlpha(p.ruleHardBan(), 0.72f),
+                    1
+                );
+            }
         }
     }
 }

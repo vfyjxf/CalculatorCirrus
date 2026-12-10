@@ -174,6 +174,7 @@ cirrus:
         stage_ready: Stock OK
         stage_short: Short %s
         stage_station_crafting: Crafting
+        stage_station_crafting_2x2: 2x2 Craft
         stage_station_machine: Recipe
         stage_station_manual: Manual
         stage_station_smelting: Smelting
@@ -189,6 +190,8 @@ cirrus:
         status_planning: Planning
         status_ready: Ready
         status_running: Running
+        tip_cancel_plan_desc: Delete the active execution plan and clear its checkpoint. Closes the overlay if no queued plans remain.
+        tip_cancel_plan_title: Delete Execution Plan
         tip_pause_desc: Pause now and keep your place at the current step.
         tip_pause_title: Pause Auto Execution
         tip_reset_desc: Start over from Step 1 and clear saved progress.
@@ -454,6 +457,13 @@ cirrus:
             no_resolver:
               detail: Paused during input preparation because the executor does not know which slots each input should be placed into.
               summary: 'Cannot prepare inputs automatically: missing slot placement mapping'
+          station:
+            requires_crafting_table:
+              detail: This recipe needs a 3x3 crafting grid and cannot be crafted in the 2x2 inventory grid. Open a Crafting Table to continue.
+              summary: Requires 3x3 Crafting Table
+            wrong_station:
+              detail: The currently open station cannot execute this recipe. Open the required workstation or skip this step.
+              summary: Wrong Crafting Station
           validation:
             missing_input:
               detail: 'Cannot auto-craft here: no input slots available.'

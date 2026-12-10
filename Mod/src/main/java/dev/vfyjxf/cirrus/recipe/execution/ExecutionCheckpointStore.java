@@ -22,10 +22,29 @@ public final class ExecutionCheckpointStore {
         int totalSteps,
         int stageIndex,
         int totalStages,
-        long savedAtEpochMs
+        long savedAtEpochMs,
+        Map<String, Integer> completedByStageKey
     ) {
+        public Checkpoint {
+            completedByStageKey = completedByStageKey == null || completedByStageKey.isEmpty()
+                    ? Map.of()
+                    : Map.copyOf(completedByStageKey);
+        }
+
+        public Checkpoint(
+            String key,
+            long selectionVersion,
+            int stepIndex,
+            int totalSteps,
+            int stageIndex,
+            int totalStages,
+            long savedAtEpochMs
+        ) {
+            this(key, selectionVersion, stepIndex, totalSteps, stageIndex, totalStages, savedAtEpochMs, Map.of());
+        }
+
         public boolean resumable() {
-            return stepIndex > 0 && stepIndex < totalSteps;
+            return (stepIndex > 0 && stepIndex < totalSteps) || !completedByStageKey.isEmpty();
         }
     }
 
@@ -52,6 +71,24 @@ public final class ExecutionCheckpointStore {
         int stageIndex,
         int totalStages
     ) {
+        saveCheckpoint(
+            selection,
+            stepIndex,
+            totalSteps,
+            stageIndex,
+            totalStages,
+            ExecutionProgressStore.snapshotCompleted(selection)
+        );
+    }
+
+    public static void saveCheckpoint(
+        ExecutionTargetRecipeState.@Nullable Selection selection,
+        int stepIndex,
+        int totalSteps,
+        int stageIndex,
+        int totalStages,
+        Map<String, Integer> completedByStageKey
+    ) {
         String key = selectionKey(selection);
         if (key.isEmpty() || selection == null || totalSteps <= 0) {
             return;
@@ -74,7 +111,8 @@ public final class ExecutionCheckpointStore {
                 totalSteps,
                 Math.max(0, stageIndex),
                 Math.max(1, totalStages),
-                System.currentTimeMillis()
+                System.currentTimeMillis(),
+                completedByStageKey
             )
         );
     }
@@ -156,5 +194,6 @@ public final class ExecutionCheckpointStore {
         checkpoints.clear();
         breakpoints.clear();
         completedSelectionVersions.clear();
+        ExecutionProgressStore.clearAll();
     }
 }

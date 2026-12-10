@@ -1784,6 +1784,8 @@ public final class CirrusLangs {
             public static final LangEntry tipSkipDesc = ui("execution.cockpit.tip_skip_desc");
             public static final LangEntry tipResetTitle = ui("execution.cockpit.tip_reset_title");
             public static final LangEntry tipResetDesc = ui("execution.cockpit.tip_reset_desc");
+            public static final LangEntry tipCancelPlanTitle = ui("execution.cockpit.tip_cancel_plan_title");
+            public static final LangEntry tipCancelPlanDesc = ui("execution.cockpit.tip_cancel_plan_desc");
             public static final LangEntry tipSpeedTitle = ui("execution.cockpit.tip_speed_title");
             public static final LangEntry tipSpeedDesc = ui("execution.cockpit.tip_speed_desc");
             public static final LangEntry tipSpeedPinFooter = ui("execution.cockpit.tip_speed_pin_footer");
@@ -1893,6 +1895,7 @@ public final class CirrusLangs {
             public static final LangEntry stageShort = ui("execution.cockpit.stage_short");
             public static final LangEntry stageDeps = ui("execution.cockpit.stage_deps");
             public static final LangEntry stageStationCrafting = ui("execution.cockpit.stage_station_crafting");
+            public static final LangEntry stageStationCrafting2x2 = ui("execution.cockpit.stage_station_crafting_2x2");
             public static final LangEntry stageStationSmelting = ui("execution.cockpit.stage_station_smelting");
             public static final LangEntry stageStationManual = ui("execution.cockpit.stage_station_manual");
             public static final LangEntry stageStationMachine = ui("execution.cockpit.stage_station_machine");

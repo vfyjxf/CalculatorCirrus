@@ -20,6 +20,7 @@ import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
 import dev.vfyjxf.cirrus.recipe.execution.ExecutionAuditLog;
 import dev.vfyjxf.cirrus.recipe.execution.ExecutionCheckpointStore;
 import dev.vfyjxf.cirrus.recipe.execution.ExecutionHistoryStore;
+import dev.vfyjxf.cirrus.recipe.execution.ExecutionProgressStore;
 import dev.vfyjxf.cirrus.recipe.execution.ExecutionQueueStore;
 import dev.vfyjxf.cirrus.recipe.execution.ExecutionTargetRecipeState;
 import dev.vfyjxf.cirrus.recipe.execution.driver.slot.CraftingTableExecutionDriver;
@@ -38,6 +39,7 @@ import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionMaterialsOptionsPopoverWi
 import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionMaterialsPanelWidget;
 import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionSpeedPopoverWidget;
 import dev.vfyjxf.cirrus.ui.execution.cockpit.ExecutionStageModel;
+import dev.vfyjxf.cirrus.ui.execution.overlay.ExecutionOverlayOpenState;
 import dev.vfyjxf.cirrus.ui.execution.page.RecipeActiveContext;
 import dev.vfyjxf.cirrus.ui.execution.state.ExecutionOverlayViewState;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
@@ -427,6 +429,15 @@ public class MainPanel extends CompositeWidget<Widget> implements ExecutionOverl
                         CirrusLangs.Execution.Cockpit.diagWaitingOutputTitle.get(),
                         CirrusLangs.Execution.Cockpit.diagWaitingOutputDetail.get()
                     );
+                } else if (stationOpen && gKey != null && gKey.contains(".station.") && reason.guidance() != null) {
+                    var stationGuidance = reason.guidance();
+                    auditLog.setActiveDiagnostic(
+                        ExecutionAuditLog.Severity.warn,
+                        ExecutionAuditLog.DiagnosticKind.wrongStation,
+                        stageIdx,
+                        stationGuidance.summary(),
+                        stationGuidance.detail()
+                    );
                 } else if (stationOpen && reason.guidance() != null && reason.guidance().summary() != null) {
                     auditLog.setActiveDiagnostic(
                         ExecutionAuditLog.Severity.warn,
@@ -572,6 +583,62 @@ public class MainPanel extends CompositeWidget<Widget> implements ExecutionOverl
         autoPersistProgressCheckpoint();
     }
 
+    public void pauseAndSaveOnHide() {
+        closeSpeedPopover();
+        closeMaterialsOptionsPopover();
+        if (driver != null) {
+            driver.stopAutoAdvance();
+        }
+        autoPersistProgressCheckpoint();
+    }
+
+    public boolean canCancelPlan() {
+        return hasTarget() || ExecutionQueueStore.size() > 0;
+    }
+
+    public void cancelCurrentPlan() {
+        closeSpeedPopover();
+        closeMaterialsOptionsPopover();
+        ExecutionTargetRecipeState.Selection selection = ExecutionTargetRecipeState.current();
+        ExecutionSession session = snapshot == null ? null : snapshot.session();
+        if (selection != null) {
+            boolean done = (session != null && session.completed())
+                    || stageModel.completed()
+                    || ExecutionCheckpointStore.isCompleted(selection);
+            int totalSteps = session == null ? 0 : session.plan().steps().size();
+            int savedStep = done || session == null ? 0 : session.nextStepIndex();
+            int stages = Math.max(1, stageModel.totalStageCount());
+            ExecutionHistoryStore.record(selection, stages, savedStep, totalSteps, done);
+            ExecutionCheckpointStore.clearCheckpoint(selection);
+            ExecutionProgressStore.clear(selection);
+        }
+        cancelPendingSessionBuild();
+        targetTimesDebouncer.clear();
+        if (driver != null) {
+            driver.stopAutoAdvance();
+        }
+        ExecutionQueueStore.Entry active = ExecutionQueueStore.activeEntry();
+        if (active != null) {
+            ExecutionQueueStore.remove(active.id());
+        } else {
+            ExecutionTargetRecipeState.clear();
+        }
+        appliedSelectionVersion = Long.MIN_VALUE;
+        failedSelectionVersion = Long.MIN_VALUE;
+        recordedCompletedVersion = Long.MIN_VALUE;
+        showingHistory = false;
+        inspectedStageIndex = -1;
+        hitBreakpointStageIndex = null;
+        bypassedBreakpointStageIndex = null;
+        snapshot = null;
+        stageModel = ExecutionStageModel.empty;
+        materialMap = Map.of();
+        clearActiveRecipeContext();
+        if (!ExecutionOverlay.hasActivePlan()) {
+            ExecutionOverlayOpenState.setOpen(false);
+        }
+    }
+
     public void archiveAndClearOnClose() {
         ExecutionTargetRecipeState.Selection selection = ExecutionTargetRecipeState.current();
         ExecutionSession session = snapshot == null ? null : snapshot.session();
@@ -601,6 +668,7 @@ public class MainPanel extends CompositeWidget<Widget> implements ExecutionOverl
             driver.stopAutoAdvance();
         }
         ExecutionQueueStore.clearAll();
+        ExecutionProgressStore.clear(selection);
         ExecutionTargetRecipeState.clear();
         appliedSelectionVersion = Long.MIN_VALUE;
         failedSelectionVersion = Long.MIN_VALUE;
@@ -1028,7 +1096,9 @@ public class MainPanel extends CompositeWidget<Widget> implements ExecutionOverl
         bypassedBreakpointStageIndex = null;
         inspectedStageIndex = -1;
         checkpointBannerDismissed = true;
-        ExecutionCheckpointStore.clearCheckpoint(ExecutionTargetRecipeState.current());
+        ExecutionTargetRecipeState.Selection selection = ExecutionTargetRecipeState.current();
+        ExecutionCheckpointStore.clearCheckpoint(selection);
+        ExecutionProgressStore.clear(selection);
         snapshot = driver.snapshot();
         rebuildStageModel();
         lastObservedRawStep = 0;
@@ -1083,13 +1153,31 @@ public class MainPanel extends CompositeWidget<Widget> implements ExecutionOverl
         return ExecutionCheckpointStore.checkpointFor(ExecutionTargetRecipeState.current());
     }
 
+    private int resolveCheckpointResumeStep(
+        ExecutionCheckpointStore.Checkpoint cp,
+        ExecutionSession session
+    ) {
+        int totalSteps = session.plan().steps().size();
+        if (totalSteps <= 0) {
+            return 0;
+        }
+        if (!cp.completedByStageKey().isEmpty()) {
+            return ExecutionProgressStore.resolveResumeStepIndex(cp.completedByStageKey(), false, session.plan());
+        }
+        return cp.stepIndex();
+    }
+
     public boolean hasResumableCheckpoint() {
         ExecutionCheckpointStore.Checkpoint cp = activeCheckpoint();
         if (cp == null || !cp.resumable()) {
             return false;
         }
         ExecutionSession session = snapshot == null ? null : snapshot.session();
-        return session != null && cp.stepIndex() < session.plan().steps().size();
+        if (session == null) {
+            return false;
+        }
+        int targetStep = resolveCheckpointResumeStep(cp, session);
+        return targetStep > 0 && targetStep < session.plan().steps().size();
     }
 
     public boolean isCheckpointBannerVisible() {
@@ -1102,11 +1190,11 @@ public class MainPanel extends CompositeWidget<Widget> implements ExecutionOverl
         }
         ExecutionSession session = snapshot == null ? null : snapshot.session();
         ExecutionCheckpointStore.Checkpoint cp = activeCheckpoint();
-        return session != null
-                && !session.completed()
-                && cp != null
-                && session.nextStepIndex() == 0
-                && cp.stepIndex() > 0;
+        if (session == null || session.completed() || cp == null) {
+            return false;
+        }
+        int targetStep = resolveCheckpointResumeStep(cp, session);
+        return session.nextStepIndex() == 0 && targetStep > 0 && targetStep < session.plan().steps().size();
     }
 
     public void resumeFromCheckpoint() {
@@ -1114,21 +1202,26 @@ public class MainPanel extends CompositeWidget<Widget> implements ExecutionOverl
             return;
         }
         ExecutionCheckpointStore.Checkpoint cp = activeCheckpoint();
-        if (cp == null) {
+        ExecutionSession session = snapshot == null ? null : snapshot.session();
+        if (cp == null || session == null) {
             return;
         }
+        int targetStep = resolveCheckpointResumeStep(cp, session);
         driver.stopAutoAdvance();
         hitBreakpointStageIndex = null;
         bypassedBreakpointStageIndex = null;
         checkpointBannerDismissed = true;
-        driver.jumpToStep(cp.stepIndex());
+        driver.jumpToStep(targetStep);
         snapshot = driver.snapshot();
         rebuildStageModel();
+        lastObservedRawStep = targetStep;
+        lastObservedCompletedStages = stageModel.completedStageCount();
+        int resumedStage = Math.max(0, stageModel.activeStageIndex());
         auditLog.record(
             ExecutionAuditLog.Severity.info,
             ExecutionAuditLog.DiagnosticKind.info,
-            cp.stageIndex(),
-            CirrusLangs.Execution.Cockpit.auditCheckpointResumed.get(cp.stageIndex() + 1),
+            resumedStage,
+            CirrusLangs.Execution.Cockpit.auditCheckpointResumed.get(resumedStage + 1),
             null
         );
     }
@@ -1291,11 +1384,11 @@ public class MainPanel extends CompositeWidget<Widget> implements ExecutionOverl
             bypassedBreakpointStageIndex = null;
             inspectedStageIndex = -1;
             checkpointBannerDismissed = false;
-            lastObservedRawStep = 0;
-            lastObservedCompletedStages = 0;
             auditLog.startSession();
             snapshot = pending.driver().snapshot();
             rebuildStageModel();
+            lastObservedRawStep = session.nextStepIndex();
+            lastObservedCompletedStages = stageModel.completedStageCount();
             syncQueueStatus();
             invalidateActiveRecipeContext();
         }
@@ -1395,7 +1488,10 @@ public class MainPanel extends CompositeWidget<Widget> implements ExecutionOverl
                 .tick(selection.recipe(), selection.times());
         if (commit != null) {
             stopCurrentExecutionForRecalculation();
-            ExecutionTargetRecipeState.Selection updated = ExecutionTargetRecipeState.updateTimes(commit.value());
+            ExecutionTargetRecipeState.Selection updated = ExecutionTargetRecipeState.updateTimes(
+                commit.value(),
+                driver == null ? Set.of() : driver.interaction().providedFacilities()
+            );
             if (updated != null) {
                 ExecutionQueueStore.syncActiveTimesAndPlan(updated.recipe(), updated.times(), updated.pinnedPlan());
             }
@@ -1414,7 +1510,10 @@ public class MainPanel extends CompositeWidget<Widget> implements ExecutionOverl
             return false;
         }
         stopCurrentExecutionForRecalculation();
-        ExecutionTargetRecipeState.Selection updated = ExecutionTargetRecipeState.updateTimes(commit.value());
+        ExecutionTargetRecipeState.Selection updated = ExecutionTargetRecipeState.updateTimes(
+            commit.value(),
+            driver == null ? Set.of() : driver.interaction().providedFacilities()
+        );
         if (updated != null) {
             ExecutionQueueStore.syncActiveTimesAndPlan(updated.recipe(), updated.times(), updated.pinnedPlan());
         }

@@ -5,7 +5,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 
 public final class ExecutionOverlayOpenState {
     private static final List<Runnable> listeners = new CopyOnWriteArrayList<>();
-    private static volatile boolean open = true;
+    private static volatile boolean open = false;
     private static volatile long dismissedPlanVersion = Long.MIN_VALUE;
 
     private ExecutionOverlayOpenState() {}
@@ -45,6 +45,19 @@ public final class ExecutionOverlayOpenState {
 
     public static boolean toggle(long activePlanVersion) {
         return setOpen(!open, activePlanVersion);
+    }
+
+    /**
+     * Synchronizes overlay open state when a compatible container screen opens:
+     * keeps the overlay closed when there is no active execution plan (so JEI's area stays free),
+     * and auto-peeks it open when an active plan exists and was not dismissed for this version.
+     */
+    public static boolean syncForScreenOpen(boolean autoPeekEnabled, boolean hasActivePlan, long activePlanVersion) {
+        if (!hasActivePlan) {
+            setOpen(false);
+            return false;
+        }
+        return autoPeekIfEligible(autoPeekEnabled, true, activePlanVersion);
     }
 
     /**

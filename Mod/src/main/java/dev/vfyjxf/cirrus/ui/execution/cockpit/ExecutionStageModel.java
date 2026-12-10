@@ -9,6 +9,7 @@ import dev.vfyjxf.cirrus.api.recipe.execution.OutputBinding;
 import dev.vfyjxf.cirrus.api.recipe.execution.PauseReason;
 import dev.vfyjxf.cirrus.api.recipe.execution.core.PauseReasons;
 import dev.vfyjxf.cirrus.recipe.execution.ExecutionTargetRecipeState;
+import dev.vfyjxf.cirrus.recipe.execution.interaction.CraftingGridCapability;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
 import net.minecraft.network.chat.Component;
@@ -413,6 +414,15 @@ public record ExecutionStageModel(
     }
 
     private static Component resolveStationLabel(@Nullable RecipeEntry<?> recipe, int rawInputCount) {
+        if (recipe != null) {
+            CraftingGridCapability.GridFit fit = CraftingGridCapability.classify(recipe);
+            if (fit == CraftingGridCapability.GridFit.fits2x2) {
+                return CirrusLangs.Execution.Cockpit.stageStationCrafting2x2.get();
+            }
+            if (fit == CraftingGridCapability.GridFit.requires3x3) {
+                return CirrusLangs.Execution.Cockpit.stageStationCrafting.get();
+            }
+        }
         if (recipe != null && recipe.system() != null && recipe.system().systemId() != null) {
             String path = recipe.system().systemId().toString().toLowerCase(Locale.ROOT);
             if (path.contains("smelt") || path.contains("blast") || path.contains("smok") || path.contains("furnace")) {

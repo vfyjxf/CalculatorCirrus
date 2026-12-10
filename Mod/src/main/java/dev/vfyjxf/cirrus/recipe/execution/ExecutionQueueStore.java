@@ -330,14 +330,13 @@ public final class ExecutionQueueStore {
     }
 
     public static boolean remove(long entryId) {
+        Entry removedEntry = null;
         Entry nextToActivate = null;
         boolean clearTarget = false;
-        boolean removed = false;
         synchronized (lock) {
             for (int i = 0; i < entries.size(); i++) {
                 if (entries.get(i).id() == entryId) {
-                    entries.remove(i);
-                    removed = true;
+                    removedEntry = entries.remove(i);
                     if (activeEntryId == entryId) {
                         if (entries.isEmpty()) {
                             activeEntryId = -1L;
@@ -352,9 +351,10 @@ public final class ExecutionQueueStore {
                 }
             }
         }
-        if (!removed) {
+        if (removedEntry == null) {
             return false;
         }
+        ExecutionProgressStore.clear(removedEntry.recipe(), removedEntry.times(), removedEntry.pinnedPlan());
         if (clearTarget) {
             ExecutionTargetRecipeState.clear();
         } else if (nextToActivate != null) {

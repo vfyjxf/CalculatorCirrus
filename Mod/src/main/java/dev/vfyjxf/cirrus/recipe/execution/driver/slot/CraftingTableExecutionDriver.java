@@ -28,11 +28,13 @@ import dev.vfyjxf.cirrus.api.recipe.execution.driver.context.MenuTypeContext;
 import dev.vfyjxf.cirrus.api.recipe.execution.driver.context.ScreenContext;
 import dev.vfyjxf.cirrus.api.recipe.execution.driver.slot.SlotAccess;
 import dev.vfyjxf.cirrus.api.recipe.execution.driver.slot.SlotLayout;
+import dev.vfyjxf.cirrus.api.recipe.execution.interaction.InteractionProbeResult;
 import dev.vfyjxf.cirrus.api.recipe.execution.overlay.ExecutionOverlayTraceSnapshot;
 import dev.vfyjxf.cirrus.api.recipe.execution.overlay.ExecutionOverlayViewModel;
 import dev.vfyjxf.cirrus.api.recipe.execution.overlay.OverlayMaterialRequirement;
 import dev.vfyjxf.cirrus.api.recipe.execution.overlay.OverlayTargetProgress;
 import dev.vfyjxf.cirrus.helper.RecipeHelper;
+import dev.vfyjxf.cirrus.recipe.execution.interaction.CraftingGridCapability;
 import dev.vfyjxf.cirrus.recipe.execution.interaction.CraftingTableLikeInteraction;
 import dev.vfyjxf.cirrus.ui.CirrusUiAsync;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
@@ -41,13 +43,13 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.screens.inventory.AbstractContainerScreen;
 import net.minecraft.client.gui.screens.inventory.CraftingScreen;
 import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.CraftingMenu;
 import net.minecraft.world.inventory.MenuType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.Ingredient;
-import net.minecraft.world.item.crafting.RecipeHolder;
 import net.minecraft.world.item.crafting.ShapedRecipe;
 import org.eclipse.collections.api.factory.Lists;
 import org.eclipse.collections.api.list.ImmutableList;
@@ -56,6 +58,8 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
+import java.util.function.BooleanSupplier;
+import java.util.function.Supplier;
 
 /**
  * Built-in client driver for vanilla crafting-table style interactions.
@@ -68,7 +72,7 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
     /**
      * Interaction identity used for driver registration and plan side routing.
      */
-    public static final Namespace interactionId = Namespace.ofMc("crafting_table");
+    public static final Namespace interactionId = CraftingGridSpec.craftingTable3x3.interactionId();
     public static final DriverSelector selector = context -> switch (context) {
         case InteractionContext(var id) when interactionId.equals(id) -> MatchResult.pass;
         case InteractionContext ignored -> MatchResult.reject;
@@ -80,14 +84,6 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
         default -> MatchResult.pass;
     };
 
-    private static final int outputSlot = 0;
-    private static final int firstInputSlot = 1;
-    private static final int inputSlotCount = 9;
-    private static final ImmutableList<Integer> gridSlots = Lists.immutable.of(1, 2, 3, 4, 5, 6, 7, 8, 9);
-    private static final int gridWidth = (int) Math.round(Math.sqrt(gridSlots.size()));
-    private static final int firstInventorySlot = 10;
-    private static final int inventorySlotCount = 36;
-    private static final SlotLayout craftingTableLayout = new CraftingTableLayout();
     private static final SlotTrace.Palette tracePalette = new SlotTrace.Palette(
         0xC082C5FF,
         0xB467C887,
@@ -95,6 +91,9 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
         0xA882C5FF
     );
 
+    private final CraftingGridSpec gridSpec;
+    private final BooleanSupplier stationOpenCheck;
+    private final SlotFlow.Context gridTraceContext;
     private @Nullable TrackingSnapshot cachedTrackingSnapshot;
     private @Nullable ExecutionSession cachedTrackingSession;
     private long cachedTrackingFingerprint = Long.MIN_VALUE;
@@ -127,28 +126,69 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
     ) {}
 
     /**
-     * Creates a standard slot-based client driver with built-in crafting table layout/access/placement profile.
+     * Creates a standard slot-based client driver with built-in 3x3 crafting table layout/access/placement profile.
      */
     public CraftingTableExecutionDriver() {
+        this(
+            CraftingGridSpec.craftingTable3x3,
+            CraftingTableExecutionDriver::craftingMenu,
+            CraftingTableExecutionDriver::craftingTableOpen
+        );
+    }
+
+    /**
+     * Creates a crafting-grid client driver parameterized by {@link CraftingGridSpec} (e.g. 3x3 table or 2x2 inventory).
+     */
+    protected CraftingTableExecutionDriver(
+        CraftingGridSpec gridSpec,
+        Supplier<@Nullable AbstractContainerMenu> menuSupplier,
+        BooleanSupplier stationOpenCheck
+    ) {
+        this(gridSpec, new CraftingGridLayout(gridSpec), new CraftingGridAccess(gridSpec.interactionId(), menuSupplier, stationOpenCheck), new CraftingGridPlacementResolver(gridSpec), stationOpenCheck);
+    }
+
+    private CraftingTableExecutionDriver(
+        CraftingGridSpec gridSpec,
+        SlotLayout layout,
+        CraftingGridAccess access,
+        SlotFlow.PlacementResolver placementResolver,
+        BooleanSupplier stationOpenCheck
+    ) {
         super(
             new SlotExecutionDriver.Profile(
-                interactionId,
-                CraftingTableLikeInteraction.automatic(interactionId),
-                craftingTableLayout,
-                new CraftingTableAccess(),
-                new CraftingTableAccess(),
-                new CraftingTablePlacementResolver(),
+                gridSpec.interactionId(),
+                CraftingTableLikeInteraction.automatic(
+                    gridSpec.interactionId(),
+                    gridSpec.gridWidth(),
+                    gridSpec.gridHeight(),
+                    gridSpec.providedFacilities()
+                ),
+                layout,
+                access,
+                access,
+                placementResolver,
                 null
             )
         );
+        this.gridSpec = gridSpec;
+        this.stationOpenCheck = stationOpenCheck;
+        this.gridTraceContext = new SlotFlow.Context(layout, access, access, placementResolver);
     }
 
     public static CraftingTableExecutionDriver create(DriverLookup lookup) {
         return new CraftingTableExecutionDriver();
     }
 
+    public CraftingGridSpec gridSpec() {
+        return gridSpec;
+    }
+
     public boolean isStationOpen() {
-        return interactionOpen();
+        return stationOpenCheck.getAsBoolean();
+    }
+
+    public boolean canExecuteRecipe(@Nullable RecipeEntry<?> recipe) {
+        return recipe != null && interactionApi().probe(recipe) instanceof InteractionProbeResult.Supported;
     }
 
     @Override
@@ -170,7 +210,9 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
         if (current == null || current.completed() || current.paused()) {
             return;
         }
-        if (current.currentStep() instanceof InteractionStep.OpenInteractionStep && interactionOpen()) {
+        if (current.currentStep() instanceof InteractionStep.OpenInteractionStep openStep
+                && isStationOpen()
+                && canExecuteRecipe(openStep.recipe())) {
             advanceSteps(1);
             invalidateTrackingCache();
         }
@@ -317,21 +359,21 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
 
     //region materials and target progress
 
-    private static SlotFlow.Tracking buildTracking(ExecutionSession session) {
-        SlotFlow.Context context = traceContext();
+    private SlotFlow.Tracking buildTracking(ExecutionSession session) {
+        SlotFlow.Context context = gridTraceContext;
         Stock accessibleStock = accessibleItemStock(context);
         TrackingSnapshot snapshot = buildTracking(session, new TrackingInput(context, 0L, accessibleStock));
         ExecutionOverlayViewModel viewModel = ExecutionOverlayViewModel.derive(session);
         return new SlotFlow.Tracking(viewModel, snapshot.materials(), snapshot.targetProgress(), snapshot.trace());
     }
 
-    private static TrackingSnapshot buildTracking(ExecutionSession session, TrackingInput input) {
+    private TrackingSnapshot buildTracking(ExecutionSession session, TrackingInput input) {
         Stock accessibleStock = input.extra() instanceof Stock stock ? stock : Stock.empty();
-        SlotFlow.Context context = input.context() == null ? traceContext() : input.context();
+        SlotFlow.Context context = input.context() == null ? gridTraceContext : input.context();
         return new TrackingSnapshot(
             collectRemainingMaterialRequirements(session, accessibleStock),
             overlayTargetProgress(session, accessibleStock),
-            traceSnapshot(session, context)
+            traceSnapshot(session, context, gridSpec)
         );
     }
 
@@ -543,17 +585,21 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
         return new OverlayTargetProgress(OutputContent.fromItemStack(displayStack, 1), required, current);
     }
 
-    private static ExecutionOverlayTraceSnapshot traceSnapshot(ExecutionSession session, SlotFlow.Context context) {
+    private static ExecutionOverlayTraceSnapshot traceSnapshot(
+        ExecutionSession session,
+        SlotFlow.Context context,
+        CraftingGridSpec spec
+    ) {
         InteractionStep step = session.currentStep();
         if (step == null) {
             return ExecutionOverlayTraceSnapshot.empty();
         }
         return switch (step) {
-            case InteractionStep.OpenInteractionStep openStep -> traceOpenLookahead(session, openStep, context);
-            case InteractionStep.PrepareInputsStep prepareInputsStep -> tracePrepareInputs(prepareInputsStep, context);
-            case InteractionStep.ExecuteRecipeStep executeRecipeStep -> traceExecuteRecipe(executeRecipeStep, context);
+            case InteractionStep.OpenInteractionStep openStep -> traceOpenLookahead(session, openStep, context, spec);
+            case InteractionStep.PrepareInputsStep prepareInputsStep -> tracePrepareInputs(prepareInputsStep, context, spec);
+            case InteractionStep.ExecuteRecipeStep executeRecipeStep -> traceExecuteRecipe(executeRecipeStep, context, spec);
             case InteractionStep.CollectOutputsStep collectOutputsStep ->
-                traceCollectOutputs(session, collectOutputsStep, context);
+                traceCollectOutputs(session, collectOutputsStep, context, spec);
             default -> ExecutionOverlayTraceSnapshot.empty();
         };
     }
@@ -561,8 +607,12 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
     private static ExecutionOverlayTraceSnapshot traceOpenLookahead(
         ExecutionSession session,
         InteractionStep.OpenInteractionStep openStep,
-        SlotFlow.Context context
+        SlotFlow.Context context,
+        CraftingGridSpec spec
     ) {
+        if (!CraftingGridCapability.check(openStep.recipe(), spec.gridWidth(), spec.gridHeight()).supported()) {
+            return ExecutionOverlayTraceSnapshot.empty();
+        }
         ImmutableList<InteractionStep> steps = session.plan().steps();
         int start = Math.max(0, session.nextStepIndex() + 1);
         for (int i = start; i < steps.size(); i++) {
@@ -572,11 +622,11 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
             }
             if (candidate instanceof InteractionStep.PrepareInputsStep prepare
                     && Objects.equals(openStep.recipe(), prepare.recipe())) {
-                return tracePrepareInputs(prepare, context);
+                return tracePrepareInputs(prepare, context, spec);
             }
             if (candidate instanceof InteractionStep.ExecuteRecipeStep execute
                     && Objects.equals(openStep.recipe(), execute.recipe())) {
-                return traceExecuteRecipe(execute, context);
+                return traceExecuteRecipe(execute, context, spec);
             }
         }
         return ExecutionOverlayTraceSnapshot.empty();
@@ -584,9 +634,13 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
 
     private static ExecutionOverlayTraceSnapshot tracePrepareInputs(
         InteractionStep.PrepareInputsStep step,
-        SlotFlow.Context context
+        SlotFlow.Context context,
+        CraftingGridSpec spec
     ) {
-        ImmutableList<SlotFlow.Placement> placements = resolveTracePlacements(step.recipe(), step.inputs(), context);
+        if (!CraftingGridCapability.check(step.recipe(), spec.gridWidth(), spec.gridHeight()).supported()) {
+            return ExecutionOverlayTraceSnapshot.empty();
+        }
+        ImmutableList<SlotFlow.Placement> placements = resolveTracePlacements(step.recipe(), step.inputs(), context, spec);
         if (placements.isEmpty()) {
             return ExecutionOverlayTraceSnapshot.empty();
         }
@@ -603,13 +657,17 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
 
     private static ExecutionOverlayTraceSnapshot traceExecuteRecipe(
         InteractionStep.ExecuteRecipeStep step,
-        SlotFlow.Context context
+        SlotFlow.Context context,
+        CraftingGridSpec spec
     ) {
+        if (!CraftingGridCapability.check(step.recipe(), spec.gridWidth(), spec.gridHeight()).supported()) {
+            return ExecutionOverlayTraceSnapshot.empty();
+        }
         ItemStack output = firstOutputStack(step.recipe(), step.inputs(), step.expectedOutputs());
         if (output.isEmpty()) {
             return ExecutionOverlayTraceSnapshot.empty();
         }
-        ImmutableList<SlotFlow.Placement> placements = resolveTracePlacements(step.recipe(), step.inputs(), context);
+        ImmutableList<SlotFlow.Placement> placements = resolveTracePlacements(step.recipe(), step.inputs(), context, spec);
         return SlotTrace.executeFlow(
             context,
             traceRecipeLabel(step.recipe()),
@@ -624,9 +682,10 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
     private static ExecutionOverlayTraceSnapshot traceCollectOutputs(
         ExecutionSession session,
         InteractionStep.CollectOutputsStep step,
-        SlotFlow.Context context
+        SlotFlow.Context context,
+        CraftingGridSpec spec
     ) {
-        // In a crafting table, taking the output slot crafts and collects atomically.
+        // In a crafting grid, taking the output slot crafts and collects atomically.
         // If no output remains in the output slot, collection is already done — do not show a phantom trace.
         ImmutableList<SlotLayout.Reference> outputSlots = SlotTrace.orderedSlotReferences(context, SlotLayout.Role.output);
         boolean hasLiveOutput = false;
@@ -641,10 +700,15 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
         }
         ItemStack output = firstOutputStack(step.recipe(), Lists.immutable.empty(), step.expectedOutputs());
         // If manual polling advanced to CollectOutputsStep while the player still hasn't clicked the
-        // crafting table result slot (live inputs remain in the grid), show the combined Craft & Collect flow.
+        // crafting result slot (live inputs remain in the grid), show the combined Craft & Collect flow.
         InteractionStep.ExecuteRecipeStep precedingExecute = findPrecedingExecuteStep(session, step);
         if (precedingExecute != null && hasAnyLiveInput(context)) {
-            ImmutableList<SlotFlow.Placement> placements = resolveTracePlacements(precedingExecute.recipe(), precedingExecute.inputs(), context);
+            ImmutableList<SlotFlow.Placement> placements = resolveTracePlacements(
+                precedingExecute.recipe(),
+                precedingExecute.inputs(),
+                context,
+                spec
+            );
             if (!placements.isEmpty()) {
                 return SlotTrace.executeFlow(
                     context,
@@ -705,23 +769,15 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
         return recipe.toString();
     }
 
-    private static SlotFlow.Context traceContext() {
-        return new SlotFlow.Context(
-            craftingTableLayout,
-            new CraftingTableAccess(),
-            new CraftingTableAccess(),
-            new CraftingTablePlacementResolver()
-        );
-    }
-
     private static ImmutableList<SlotFlow.Placement> resolveTracePlacements(
         @Nullable RecipeEntry<?> recipe,
         ImmutableList<InputBinding> inputs,
-        SlotFlow.Context context
+        SlotFlow.Context context,
+        CraftingGridSpec spec
     ) {
-        ImmutableList<GridPlacement> gridPlacements = resolveGridPlacements(recipe, context, inputs, true, true);
+        ImmutableList<GridPlacement> gridPlacements = resolveGridPlacements(recipe, context, inputs, true, true, spec);
         if (gridPlacements.isEmpty()) {
-            gridPlacements = resolveGridPlacements(recipe, context, inputs, true, false);
+            gridPlacements = resolveGridPlacements(recipe, context, inputs, true, false, spec);
         }
         if (gridPlacements.isEmpty()) {
             return Lists.immutable.empty();
@@ -816,16 +872,21 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
 
     //region slot driver
 
-    private static final class CraftingTableLayout implements SlotLayout {
+    private static final class CraftingGridLayout implements SlotLayout {
         private final SlotLayout.Index outputSlots;
         private final SlotLayout.Index inputSlots;
         private final SlotLayout.Index inventorySlots;
         private final SlotLayout.Index emptySlots;
 
-        private CraftingTableLayout() {
-            this.outputSlots = buildIndex(SlotLayout.Role.output, outputSlot, 1);
-            this.inputSlots = buildIndex(SlotLayout.Role.input, firstInputSlot, inputSlotCount);
-            this.inventorySlots = buildIndex(SlotLayout.Role.inventory, firstInventorySlot, inventorySlotCount);
+        private CraftingGridLayout(CraftingGridSpec spec) {
+            this.outputSlots = buildIndex(spec.interactionId(), SlotLayout.Role.output, spec.outputSlot(), 1);
+            this.inputSlots = buildIndexFromList(spec.interactionId(), SlotLayout.Role.input, spec.gridSlots());
+            this.inventorySlots = buildIndex(
+                spec.interactionId(),
+                SlotLayout.Role.inventory,
+                spec.firstInventorySlot(),
+                spec.inventorySlotCount()
+            );
             this.emptySlots = new MapSlotIndex(Collections.emptyMap());
         }
 
@@ -844,19 +905,34 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
         }
     }
 
-    private static SlotLayout.Index buildIndex(SlotLayout.Role role, int firstSlot, int count) {
+    private static SlotLayout.Index buildIndex(Namespace stationId, SlotLayout.Role role, int firstSlot, int count) {
         if (count <= 0) {
             return new MapSlotIndex(Collections.emptyMap());
         }
         Map<SlotLayout.Key, SlotLayout.Reference> mapping = new LinkedHashMap<>();
         for (int i = 0; i < count; i++) {
-            mapping.put(slotKey(role, i), new SlotLayout.Reference.Index(firstSlot + i));
+            mapping.put(slotKey(stationId, role, i), new SlotLayout.Reference.Index(firstSlot + i));
         }
         return new MapSlotIndex(mapping);
     }
 
-    private static SlotLayout.Key slotKey(SlotLayout.Role role, int order) {
-        Namespace id = Namespace.of(interactionId.root(), interactionId.path() + "/" + role.id().path() + "/" + order);
+    private static SlotLayout.Index buildIndexFromList(
+        Namespace stationId,
+        SlotLayout.Role role,
+        ImmutableList<Integer> slotIds
+    ) {
+        if (slotIds.isEmpty()) {
+            return new MapSlotIndex(Collections.emptyMap());
+        }
+        Map<SlotLayout.Key, SlotLayout.Reference> mapping = new LinkedHashMap<>();
+        for (int i = 0; i < slotIds.size(); i++) {
+            mapping.put(slotKey(stationId, role, i), new SlotLayout.Reference.Index(slotIds.get(i)));
+        }
+        return new MapSlotIndex(mapping);
+    }
+
+    private static SlotLayout.Key slotKey(Namespace stationId, SlotLayout.Role role, int order) {
+        Namespace id = Namespace.of(stationId.root(), stationId.path() + "/" + role.id().path() + "/" + order);
         return new SlotLayout.Key(id, order);
     }
 
@@ -885,15 +961,19 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
         }
     }
 
-    private record CraftingTableAccess() implements SlotAccess, SlotAccess.Interaction {
+    private record CraftingGridAccess(
+        Namespace stationId,
+        Supplier<@Nullable AbstractContainerMenu> menuSupplier,
+        BooleanSupplier openCheck
+    ) implements SlotAccess, SlotAccess.Interaction {
         @Override
         public State state() {
-            return new State(interactionOpen(), interactionId, ExecutionSideRequirement.client);
+            return new State(openCheck.getAsBoolean(), stationId, ExecutionSideRequirement.client);
         }
 
         @Override
         public ItemStack stack(SlotLayout.Reference slot) {
-            CraftingMenu menu = craftingMenu();
+            AbstractContainerMenu menu = menuSupplier.get();
             int slotId = slotIndex(slot);
             if (menu == null || slotId < 0 || slotId >= menu.slots.size()) {
                 return ItemStack.EMPTY;
@@ -911,7 +991,7 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
             if (minecraft.player == null || minecraft.gameMode == null) {
                 return false;
             }
-            CraftingMenu menu = craftingMenu();
+            AbstractContainerMenu menu = menuSupplier.get();
             if (menu == null) {
                 return false;
             }
@@ -935,7 +1015,7 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
 
         @Override
         public ItemStack carried() {
-            CraftingMenu menu = craftingMenu();
+            AbstractContainerMenu menu = menuSupplier.get();
             if (menu == null) {
                 return ItemStack.EMPTY;
             }
@@ -961,14 +1041,20 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
         }
     }
 
-    private static final class CraftingTablePlacementResolver implements SlotFlow.PlacementResolver {
+    private static final class CraftingGridPlacementResolver implements SlotFlow.PlacementResolver {
+        private final CraftingGridSpec spec;
+
+        private CraftingGridPlacementResolver(CraftingGridSpec spec) {
+            this.spec = spec;
+        }
+
         @Override
         public ImmutableList<SlotFlow.Placement> resolve(
             SlotFlow.Context context,
             @Nullable RecipeEntry<?> recipe,
             ImmutableList<InputBinding> inputs
         ) {
-            return toSlotPlacements(resolveGridPlacements(recipe, context, inputs));
+            return toSlotPlacements(resolveGridPlacements(recipe, context, inputs, false, true, spec));
         }
     }
 
@@ -979,8 +1065,19 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
         SlotFlow.Context context,
         ImmutableList<InputBinding> inputs
     ) {
+        return resolvePlacementsForTesting(CraftingGridSpec.craftingTable3x3, ingredients, width, height, context, inputs);
+    }
+
+    static ImmutableList<SlotFlow.Placement> resolvePlacementsForTesting(
+        CraftingGridSpec spec,
+        List<Ingredient> ingredients,
+        int width,
+        int height,
+        SlotFlow.Context context,
+        ImmutableList<InputBinding> inputs
+    ) {
         return toSlotPlacements(
-            resolveIngredientGridPlacements(ingredients, width, height, context, inputs, false, true)
+            resolveIngredientGridPlacements(ingredients, width, height, context, inputs, false, true, spec)
         );
     }
 
@@ -990,14 +1087,29 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
         int height,
         ImmutableList<InputBinding> inputs
     ) {
-        return toPreviewSlots(resolveIngredientGridPlacements(ingredients, width, height, null, inputs, true, true));
+        return toPreviewSlots(
+            resolveIngredientGridPlacements(
+                ingredients,
+                width,
+                height,
+                null,
+                inputs,
+                true,
+                true,
+                CraftingGridSpec.craftingTable3x3
+            ),
+            CraftingGridSpec.craftingTable3x3
+        );
     }
 
     public static ImmutableList<RecipePreviewSlot> resolvePreviewSlots(
         @Nullable RecipeEntry<?> recipe,
         ImmutableList<InputBinding> inputs
     ) {
-        return toPreviewSlots(resolveGridPlacements(recipe, null, inputs, true, true));
+        return toPreviewSlots(
+            resolveGridPlacements(recipe, null, inputs, true, true, CraftingGridSpec.craftingTable3x3),
+            CraftingGridSpec.craftingTable3x3
+        );
     }
 
     private static ImmutableList<SlotFlow.Placement> toSlotPlacements(ImmutableList<GridPlacement> gridPlacements) {
@@ -1018,13 +1130,16 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
         return placements.toImmutable();
     }
 
-    private static ImmutableList<RecipePreviewSlot> toPreviewSlots(ImmutableList<GridPlacement> gridPlacements) {
+    private static ImmutableList<RecipePreviewSlot> toPreviewSlots(
+        ImmutableList<GridPlacement> gridPlacements,
+        CraftingGridSpec spec
+    ) {
         if (gridPlacements == null || gridPlacements.isEmpty()) {
             return Lists.immutable.empty();
         }
         MutableList<RecipePreviewSlot> previewSlots = Lists.mutable.empty();
         for (GridPlacement placement : gridPlacements) {
-            int gridIndex = gridSlots.indexOf(placement.slotId());
+            int gridIndex = spec.gridSlots().indexOf(placement.slotId());
             if (gridIndex < 0) {
                 continue;
             }
@@ -1227,52 +1342,32 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
     private static ImmutableList<GridPlacement> resolveGridPlacements(
         @Nullable RecipeEntry<?> recipe,
         SlotFlow.@Nullable Context context,
-        ImmutableList<InputBinding> inputs
-    ) {
-        return resolveGridPlacements(recipe, context, inputs, false, true);
-    }
-
-    private static ImmutableList<GridPlacement> resolveGridPlacements(
-        @Nullable RecipeEntry<?> recipe,
-        SlotFlow.@Nullable Context context,
-        ImmutableList<InputBinding> inputs,
-        boolean ignoreAvailabilityForTemplateSelection
-    ) {
-        return resolveGridPlacements(recipe, context, inputs, ignoreAvailabilityForTemplateSelection, true);
-    }
-
-    private static ImmutableList<GridPlacement> resolveGridPlacements(
-        @Nullable RecipeEntry<?> recipe,
-        SlotFlow.@Nullable Context context,
         ImmutableList<InputBinding> inputs,
         boolean ignoreAvailabilityForTemplateSelection,
-        boolean useBoundInputAmounts
+        boolean useBoundInputAmounts,
+        CraftingGridSpec spec
     ) {
         ImmutableList<GridPlacement> fromRecipe = resolveRecipeGridPlacements(
             recipe,
             context,
             inputs,
             ignoreAvailabilityForTemplateSelection,
-            useBoundInputAmounts
+            useBoundInputAmounts,
+            spec
         );
         if (!fromRecipe.isEmpty()) {
             return fromRecipe;
         }
-        return splitInputRequirementsToGridPlacements(collapseInputRequirements(inputs));
+        CraftingRecipe craftingRecipe = unwrapCraftingRecipe(recipe);
+        if (craftingRecipe != null
+                && !CraftingGridCapability.check(recipe, spec.gridWidth(), spec.gridHeight()).supported()) {
+            return Lists.immutable.empty();
+        }
+        return splitInputRequirementsToGridPlacements(collapseInputRequirements(inputs), spec);
     }
 
     private static @Nullable CraftingRecipe unwrapCraftingRecipe(@Nullable RecipeEntry<?> recipe) {
-        if (recipe == null) {
-            return null;
-        }
-        Object raw = recipe.recipe();
-        if (raw instanceof RecipeHolder<?> holder && holder.value() instanceof CraftingRecipe craftingRecipe) {
-            return craftingRecipe;
-        }
-        if (raw instanceof CraftingRecipe craftingRecipe) {
-            return craftingRecipe;
-        }
-        return null;
+        return CraftingGridCapability.unwrapCraftingRecipe(recipe);
     }
 
     private static ImmutableList<GridPlacement> resolveRecipeGridPlacements(
@@ -1280,7 +1375,8 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
         SlotFlow.@Nullable Context context,
         ImmutableList<InputBinding> inputs,
         boolean ignoreAvailabilityForTemplateSelection,
-        boolean useBoundInputAmounts
+        boolean useBoundInputAmounts,
+        CraftingGridSpec spec
     ) {
         CraftingRecipe craftingRecipe = unwrapCraftingRecipe(recipe);
         if (craftingRecipe == null) {
@@ -1291,7 +1387,8 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
             context,
             inputs,
             ignoreAvailabilityForTemplateSelection,
-            useBoundInputAmounts
+            useBoundInputAmounts,
+            spec
         );
     }
 
@@ -1300,13 +1397,15 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
         SlotFlow.@Nullable Context context,
         ImmutableList<InputBinding> inputs,
         boolean ignoreAvailabilityForTemplateSelection,
-        boolean useBoundInputAmounts
+        boolean useBoundInputAmounts,
+        CraftingGridSpec spec
     ) {
         return resolveIngredientSlotPlacements(
             resolveShapedIngredientSlots(
                 shapedRecipe.getIngredients(),
                 shapedRecipe.getWidth(),
-                shapedRecipe.getHeight()
+                shapedRecipe.getHeight(),
+                spec
             ),
             context,
             inputs,
@@ -1320,10 +1419,11 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
         SlotFlow.@Nullable Context context,
         ImmutableList<InputBinding> inputs,
         boolean ignoreAvailabilityForTemplateSelection,
-        boolean useBoundInputAmounts
+        boolean useBoundInputAmounts,
+        CraftingGridSpec spec
     ) {
         return resolveIngredientSlotPlacements(
-            resolveIngredientSlots(ingredients, context),
+            resolveIngredientSlots(ingredients, context, spec),
             context,
             inputs,
             ignoreAvailabilityForTemplateSelection,
@@ -1336,7 +1436,8 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
         SlotFlow.@Nullable Context context,
         ImmutableList<InputBinding> inputs,
         boolean ignoreAvailabilityForTemplateSelection,
-        boolean useBoundInputAmounts
+        boolean useBoundInputAmounts,
+        CraftingGridSpec spec
     ) {
         if (craftingRecipe instanceof ShapedRecipe shapedRecipe) {
             return resolveShapedPlacements(
@@ -1344,7 +1445,8 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
                 context,
                 inputs,
                 ignoreAvailabilityForTemplateSelection,
-                useBoundInputAmounts
+                useBoundInputAmounts,
+                spec
             );
         }
         return resolveIngredientPlacements(
@@ -1352,7 +1454,8 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
             context,
             inputs,
             ignoreAvailabilityForTemplateSelection,
-            useBoundInputAmounts
+            useBoundInputAmounts,
+            spec
         );
     }
 
@@ -1363,11 +1466,12 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
         SlotFlow.@Nullable Context context,
         ImmutableList<InputBinding> inputs,
         boolean ignoreAvailabilityForTemplateSelection,
-        boolean useBoundInputAmounts
+        boolean useBoundInputAmounts,
+        CraftingGridSpec spec
     ) {
         if (width > 1 || height > 1) {
             return resolveIngredientSlotPlacements(
-                resolveShapedIngredientSlots(ingredients, width, height),
+                resolveShapedIngredientSlots(ingredients, width, height, spec),
                 context,
                 inputs,
                 ignoreAvailabilityForTemplateSelection,
@@ -1379,21 +1483,23 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
             context,
             inputs,
             ignoreAvailabilityForTemplateSelection,
-            useBoundInputAmounts
+            useBoundInputAmounts,
+            spec
         );
     }
 
     private static ImmutableList<IngredientSlot> resolveShapedIngredientSlots(
         List<Ingredient> ingredients,
         int width,
-        int height
+        int height,
+        CraftingGridSpec spec
     ) {
         if (ingredients == null
                 || ingredients.isEmpty()
                 || width <= 0
-                || width > gridWidth
+                || width > spec.gridWidth()
                 || height <= 0
-                || height > gridWidth) {
+                || height > spec.gridHeight()) {
             return Lists.immutable.empty();
         }
         MutableList<IngredientSlot> out = Lists.mutable.empty();
@@ -1407,11 +1513,11 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
                 if (ingredient == null || ingredient.isEmpty()) {
                     continue;
                 }
-                int gridIndex = y * gridWidth + x;
-                if (gridIndex >= gridSlots.size()) {
+                int gridIndex = y * spec.gridWidth() + x;
+                if (gridIndex >= spec.gridSlots().size()) {
                     return Lists.immutable.empty();
                 }
-                out.add(new IngredientSlot(gridSlots.get(gridIndex), ingredient));
+                out.add(new IngredientSlot(spec.gridSlots().get(gridIndex), ingredient));
             }
         }
         return out.toImmutable();
@@ -1419,7 +1525,8 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
 
     private static ImmutableList<IngredientSlot> resolveIngredientSlots(
         List<Ingredient> ingredients,
-        SlotFlow.@Nullable Context context
+        SlotFlow.@Nullable Context context,
+        CraftingGridSpec spec
     ) {
         if (ingredients == null || ingredients.isEmpty()) {
             return Lists.immutable.empty();
@@ -1431,19 +1538,18 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
             }
             normalizedIngredients.add(ingredient);
         }
-        if (normalizedIngredients.isEmpty()) {
+        if (normalizedIngredients.isEmpty() || normalizedIngredients.size() > spec.gridSlots().size()) {
             return Lists.immutable.empty();
         }
 
-        MutableList<IngredientSlot> out = Lists.mutable.empty();
-        MutableList<Integer> remainingSlots = Lists.mutable.ofAll(gridSlots.castToList());
+        MutableList<Integer> remainingSlots = Lists.mutable.ofAll(spec.gridSlots().castToList());
         MutableList<Integer> preservedSlots = Lists.mutable.empty();
 
         if (context != null) {
             // Shapeless recipes should preserve any currently valid grid arrangement instead of
             // forcing ingredients back into the first N slots. Otherwise a valid player/manual
             // placement can be misdetected as a conflict and get cleared unnecessarily.
-            for (int slotId : gridSlots) {
+            for (int slotId : spec.gridSlots()) {
                 ItemStack stack = normalizedPlacementTemplate(slotStack(context, slotId));
                 if (stack.isEmpty()) {
                     continue;
@@ -1846,7 +1952,8 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
     }
 
     private static ImmutableList<GridPlacement> splitInputRequirementsToGridPlacements(
-        ImmutableList<ItemRequirement> requirements
+        ImmutableList<ItemRequirement> requirements,
+        CraftingGridSpec spec
     ) {
         if (requirements == null || requirements.isEmpty()) {
             return Lists.immutable.empty();
@@ -1857,14 +1964,14 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
             if (requirement.template().isEmpty() || requirement.amount() <= 0L) {
                 continue;
             }
-            if (requirement.amount() > gridSlots.size()) {
+            if (requirement.amount() > spec.gridSlots().size()) {
                 return Lists.immutable.empty();
             }
-            if (slotIndex + requirement.amount() > gridSlots.size()) {
+            if (slotIndex + requirement.amount() > spec.gridSlots().size()) {
                 return Lists.immutable.empty();
             }
             for (long index = 0L; index < requirement.amount(); index++) {
-                placements.add(new GridPlacement(gridSlots.get(slotIndex), requirement.template(), 1L, null));
+                placements.add(new GridPlacement(spec.gridSlots().get(slotIndex), requirement.template(), 1L, null));
                 slotIndex++;
             }
         }
@@ -1918,28 +2025,7 @@ public class CraftingTableExecutionDriver extends SlotExecutionDriver {
         return accessibleStock.countMatching(ContentStack.fromStack(normalized));
     }
 
-    private static long countAccessible(ItemStack template) {
-        if (template.isEmpty()) {
-            return 0L;
-        }
-        long total = count(template);
-        CraftingMenu menu = craftingMenu();
-        if (menu == null) {
-            return total;
-        }
-        for (int slotId : gridSlots) {
-            if (slotId < 0 || slotId >= menu.slots.size()) {
-                continue;
-            }
-            ItemStack stack = menu.getSlot(slotId).getItem();
-            if (!stack.isEmpty() && ItemStack.isSameItemSameComponents(stack, template)) {
-                total = safeAdd(total, stack.getCount());
-            }
-        }
-        return total;
-    }
-
-    private static boolean interactionOpen() {
+    private static boolean craftingTableOpen() {
         if (craftingMenu() != null) {
             return true;
         }

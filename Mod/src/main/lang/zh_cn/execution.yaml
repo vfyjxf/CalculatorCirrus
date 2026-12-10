@@ -174,6 +174,7 @@ cirrus:
         stage_ready: 材料已齐
         stage_short: 缺 %s 项
         stage_station_crafting: 工作台
+        stage_station_crafting_2x2: 随身合成
         stage_station_machine: 配方
         stage_station_manual: 手动
         stage_station_smelting: 烧炼
@@ -189,6 +190,8 @@ cirrus:
         status_planning: 规划中
         status_ready: 就绪
         status_running: 执行中
+        tip_cancel_plan_desc: 取消并删除当前执行计划及其进度存档；若队列中已无其他计划，将自动收起执行器面板。
+        tip_cancel_plan_title: 删除当前执行计划
         tip_pause_desc: 立刻暂停自动合成，进度会停在当前这一步。
         tip_pause_title: 暂停自动执行
         tip_reset_desc: 重置进度并清除存档点，从第 1 步重新开始。
@@ -454,6 +457,13 @@ cirrus:
             no_resolver:
               detail: 暂停于准备输入步骤：执行器不知道该把材料放到哪些槽位。
               summary: 无法自动准备输入：缺少槽位放置映射
+          station:
+            requires_crafting_table:
+              detail: 该配方需要 3×3 合成网格，无法在物品栏 2×2 网格中合成，请打开工作台继续。
+              summary: 需要 3×3 工作台
+            wrong_station:
+              detail: 当前打开的界面不支持执行该配方，请切换到对应加工台或跳过此步骤。
+              summary: 当前加工台不支持此配方
           validation:
             missing_input:
               detail: 无法在这里自动合成：找不到可用的输入槽位。

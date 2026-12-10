@@ -18,6 +18,7 @@ import dev.vfyjxf.cirrus.content.renderer.FluidStackRenderer;
 import dev.vfyjxf.cirrus.content.renderer.ItemStackRenderer;
 import dev.vfyjxf.cirrus.content.ui.BuiltinContentPresentations;
 import dev.vfyjxf.cirrus.recipe.execution.driver.slot.CraftingTableExecutionDriver;
+import dev.vfyjxf.cirrus.recipe.execution.driver.slot.PlayerInventoryCraftingExecutionDriver;
 import dev.vfyjxf.cirrus.recipe.handler.EmptyMachineEntryRenderer;
 import dev.vfyjxf.cirrus.recipe.handler.ItemMachineEntryRenderer;
 import dev.vfyjxf.cirrus.recipe.handler.StackMachineEntryRenderer;
@@ -73,5 +74,9 @@ public class InternalClientPlugin implements ClientCirrusPlugin, ModPlugin {
     @Override
     public void registerExecutionDriver(ExecutionDriverRegister register) {
         register.registerClient(CraftingTableExecutionDriver.selector, CraftingTableExecutionDriver::create);
+        register.registerClient(
+            PlayerInventoryCraftingExecutionDriver.selector,
+            PlayerInventoryCraftingExecutionDriver::create
+        );
     }
 }

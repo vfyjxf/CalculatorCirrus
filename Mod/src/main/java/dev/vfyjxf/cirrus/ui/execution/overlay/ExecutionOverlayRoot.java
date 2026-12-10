@@ -69,10 +69,15 @@ public class ExecutionOverlayRoot extends CompositeWidget<Widget> {
         applyRootBounds();
 
         traceLayer = addWidget(new TraceLayerWidget());
-        traceLayer.setSceneLayer(SceneLayer.overlay);
+        traceLayer.setSceneLayer(SceneLayer.floating);
         traceLayer.setCoordinateSpace(CoordinateSpace.scene);
         traceLayer.useStyle(
-            UIStyle.of(positionAbsolute(), inset(0), sizeOf(Math.max(0, sceneWidth), Math.max(0, sceneHeight)))
+            UIStyle.of(
+                positionAbsolute(),
+                inset(0),
+                sizeOf(Math.max(0, sceneWidth), Math.max(0, sceneHeight)),
+                UIStyles.zIndex(-100)
+            )
         );
         traceLayer.setInteractive(false);
         traceLayer.setActive(false);
@@ -100,6 +105,14 @@ public class ExecutionOverlayRoot extends CompositeWidget<Widget> {
 
     public MainPanel panel() {
         return panel;
+    }
+
+    public Widget traceLayer() {
+        return traceLayer;
+    }
+
+    public OreUiRichTooltipOverlayWidget tooltipLayer() {
+        return tooltipLayer;
     }
 
     public Rect2i panelBounds() {
@@ -176,7 +189,9 @@ public class ExecutionOverlayRoot extends CompositeWidget<Widget> {
                 || next.getHeight() != panelBounds.getHeight()) {
             panelBounds = next;
             applyRootBounds();
-            traceLayer.useStyle(UIStyle.of(positionAbsolute(), inset(0), sizeOf(screenW, screenH)));
+            traceLayer.useStyle(
+                UIStyle.of(positionAbsolute(), inset(0), sizeOf(screenW, screenH), UIStyles.zIndex(-100))
+            );
             tooltipLayer.useStyle(UIStyle.of(positionAbsolute(), inset(0), sizeOf(screenW, screenH), UIStyles.zIndex(1000)));
         }
     }
@@ -219,7 +234,7 @@ public class ExecutionOverlayRoot extends CompositeWidget<Widget> {
             if (nextOpen) {
                 ScreenRegionSensor.instance().invalidate();
             } else {
-                panel.archiveAndClearOnClose();
+                panel.pauseAndSaveOnHide();
             }
             stepOpenAnimation();
             animFrom = animProgress;

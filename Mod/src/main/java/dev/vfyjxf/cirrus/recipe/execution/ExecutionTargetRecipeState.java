@@ -6,6 +6,9 @@ import dev.vfyjxf.cirrus.api.content.stock.Stock.ConsumedResource;
 import dev.vfyjxf.cirrus.api.content.value.ContentResource;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.ContentValue;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
+import dev.vfyjxf.cirrus.api.planning.context.FacilitySnapshot;
+import dev.vfyjxf.cirrus.api.planning.context.OwnedMachineGroup;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningBudget;
 import dev.vfyjxf.cirrus.api.planning.context.PlanningContext;
 import dev.vfyjxf.cirrus.api.planning.context.ProgressionState;
@@ -16,6 +19,7 @@ import dev.vfyjxf.cirrus.api.planning.human.GuidanceScope;
 import dev.vfyjxf.cirrus.api.planning.human.RecipeRule;
 import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
 import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
+import dev.vfyjxf.cirrus.api.planning.model.MachineCapabilityId;
 import dev.vfyjxf.cirrus.api.planning.model.StockLedger;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.planning.plan.AcquireStep;
@@ -48,6 +52,7 @@ import dev.vfyjxf.cirrus.api.recipe.execution.interaction.InteractionProbeResult
 import dev.vfyjxf.cirrus.api.recipe.execution.util.ExecutionGuidance;
 import dev.vfyjxf.cirrus.api.recipe.execution.view.ExecutionFlowNode;
 import dev.vfyjxf.cirrus.api.recipe.execution.view.ExecutionFlowViewModel;
+import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.projection.ProjectedRecipe;
 import dev.vfyjxf.cirrus.api.recipe.projection.RecipeProjection;
 import dev.vfyjxf.cirrus.api.recipe.projection.context.ProjectionContexts;
@@ -59,6 +64,7 @@ import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
 import dev.vfyjxf.cirrus.planning.bridge.ExecutionPlanBridge;
 import dev.vfyjxf.cirrus.planning.bridge.PlanningContextFactory;
 import dev.vfyjxf.cirrus.planning.bridge.WorldFacilityRegistry;
+import dev.vfyjxf.cirrus.util.CirrusNamespaces;
 import net.minecraft.client.Minecraft;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
@@ -73,9 +79,11 @@ import org.eclipse.collections.api.set.ImmutableSet;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 
@@ -118,6 +126,7 @@ public final class ExecutionTargetRecipeState {
     private static volatile @Nullable PauseReason cachedPlanPauseReason = null;
     private static volatile long cachedSessionVersion = -1L;
     private static volatile long cachedSessionStateFingerprint = -1L;
+    private static volatile long cachedSessionProgressRevision = -1L;
     private static volatile @Nullable ExecutionInteraction cachedSessionInteraction = null;
     private static volatile @Nullable ExecutionSession cachedSession = null;
 
@@ -134,12 +143,16 @@ public final class ExecutionTargetRecipeState {
     }
 
     public static @Nullable Selection updateTimes(int nextTimes) {
+        return updateTimes(nextTimes, Set.of());
+    }
+
+    public static @Nullable Selection updateTimes(int nextTimes, Set<StackKey> extraFacilities) {
         Selection current = selection;
         if (current == null) {
             return null;
         }
         int normalizedTimes = Math.max(1, nextTimes);
-        ProductionPlan nextPlan = planFullPath(current.recipe(), normalizedTimes).orElse(null);
+        ProductionPlan nextPlan = planFullPath(current.recipe(), normalizedTimes, extraFacilities).orElse(null);
         if (nextPlan == null && current.pinnedPlan() != null) {
             nextPlan = scalePinnedPlan(current.pinnedPlan(), current.times(), normalizedTimes);
         }
@@ -242,8 +255,10 @@ public final class ExecutionTargetRecipeState {
 
     public static ExecutionSession buildSession(Selection selected, ExecutionInteraction interaction) {
         long stateFingerprint = planStateFingerprint(selected, interaction);
+        long progressRevision = ExecutionProgressStore.revisionFor(selected);
         if (selected.version() == cachedSessionVersion
                 && cachedSessionStateFingerprint == stateFingerprint
+                && cachedSessionProgressRevision == progressRevision
                 && Objects.equals(interaction, cachedSessionInteraction)
                 && cachedSession != null) {
             return cachedSession;
@@ -263,8 +278,10 @@ public final class ExecutionTargetRecipeState {
                     baselinePlanningSnapshot,
                     ExecutionOverlayClientConfig.observedStockPolicy()
                 );
+        session = ExecutionProgressStore.applyAndBind(selected, session);
         cachedSessionVersion = selected.version();
         cachedSessionStateFingerprint = stateFingerprint;
+        cachedSessionProgressRevision = ExecutionProgressStore.revisionFor(selected);
         cachedSessionInteraction = interaction;
         cachedSession = session;
         return session;
@@ -300,10 +317,11 @@ public final class ExecutionTargetRecipeState {
     private static PlanBuild composePlan(Selection selected, ExecutionInteraction interaction) {
         ProductionPlan effectivePlan = selected.pinnedPlan();
         if (effectivePlan == null) {
-            effectivePlan = planFullPath(selected.recipe(), selected.times()).orElse(null);
+            effectivePlan = planFullPath(selected.recipe(), selected.times(), interaction.providedFacilities())
+                    .orElse(null);
         }
         if (effectivePlan != null) {
-            Optional<PlanBuild> pinned = composePinnedPlan(effectivePlan, interaction);
+            Optional<PlanBuild> pinned = composePinnedPlan(effectivePlan, selected.recipe(), interaction);
             if (pinned.isPresent()) {
                 return pinned.get();
             }
@@ -317,6 +335,14 @@ public final class ExecutionTargetRecipeState {
     }
 
     public static Optional<ProductionPlan> planFullPath(RecipeEntry<?> recipe, int times) {
+        return planFullPath(recipe, times, Set.of());
+    }
+
+    public static Optional<ProductionPlan> planFullPath(
+        RecipeEntry<?> recipe,
+        int times,
+        Set<StackKey> extraFacilities
+    ) {
         if (recipe == null || times <= 0) {
             return Optional.empty();
         }
@@ -366,6 +392,9 @@ public final class ExecutionTargetRecipeState {
             if (filteredInventory != context.inventory()) {
                 context = context.withInventory(filteredInventory);
             }
+            if (extraFacilities != null && !extraFacilities.isEmpty()) {
+                context = context.withFacilities(mergeFacilities(context.facilities(), extraFacilities));
+            }
             PlanningRequest request = new PlanningRequest(
                 demands,
                 context,
@@ -380,6 +409,36 @@ public final class ExecutionTargetRecipeState {
             }
         } catch (RuntimeException ignored) {}
         return Optional.empty();
+    }
+
+    private static FacilitySnapshot mergeFacilities(FacilitySnapshot base, Set<StackKey> extraFacilities) {
+        ArrayList<OwnedMachineGroup> owned = new ArrayList<>(base.ownedMachines());
+        Set<StackKey> existing = new LinkedHashSet<>();
+        for (OwnedMachineGroup group : owned) {
+            group.machine().contentKey().ifPresent(existing::add);
+        }
+        boolean added = false;
+        for (StackKey key : extraFacilities) {
+            if (key == null || existing.contains(key)) {
+                continue;
+            }
+            MachineEntry machine = MachineEntry.fromKey(key);
+            owned.add(
+                new OwnedMachineGroup(
+                    machine,
+                    new MachineCapabilityId(CirrusNamespaces.ofMod("active_station")),
+                    1,
+                    1.0,
+                    false
+                )
+            );
+            existing.add(key);
+            added = true;
+        }
+        if (!added) {
+            return base;
+        }
+        return new FacilitySnapshot(owned, base.automatedLines(), base.automatedRecipes(), base.unlockedSystems());
     }
 
     private static List<TargetDemand> demandsForRecipe(RecipeEntry<?> recipe, int times) {
@@ -463,23 +522,52 @@ public final class ExecutionTargetRecipeState {
         return Math.max(1L, (long) scaled);
     }
 
-    private static Optional<PlanBuild> composePinnedPlan(ProductionPlan pinnedPlan, ExecutionInteraction interaction) {
+    private static Optional<PlanBuild> composePinnedPlan(
+        ProductionPlan pinnedPlan,
+        RecipeEntry<?> targetRecipe,
+        ExecutionInteraction interaction
+    ) {
         Function<CompiledRecipeKey, Optional<RecipeEntry<?>>> injected = pinnedRecipeResolver;
         if (injected != null) {
-            return translatePinnedPlan(pinnedPlan, interaction, injected);
+            return translatePinnedPlan(pinnedPlan, targetRecipe, interaction, injected);
         }
         return CirrusPlanningRuntime.shared().flatMap(CirrusPlanningRuntime::currentSnapshot)
-                .flatMap(snapshot -> translatePinnedPlan(pinnedPlan, interaction, snapshot::resolveEntry));
+                .flatMap(snapshot -> translatePinnedPlan(pinnedPlan, targetRecipe, interaction, snapshot::resolveEntry));
     }
 
     private static Optional<PlanBuild> translatePinnedPlan(
         ProductionPlan pinnedPlan,
+        RecipeEntry<?> targetRecipe,
         ExecutionInteraction interaction,
         Function<CompiledRecipeKey, Optional<RecipeEntry<?>>> recipeResolver
     ) {
-        ExecutionPlanBridge.ExecutionOutline outline = ExecutionPlanBridge.buildOutline(pinnedPlan, recipeResolver);
-        return new ExecutionTranslator(interaction.interactionApi()).translate(pinnedPlan, outline, recipeResolver)
+        ExecutionPlanConditioner.Environment env = buildConditioningEnvironment(targetRecipe, interaction);
+        ProductionPlan conditioned = ExecutionPlanConditioner.condition(pinnedPlan, env, recipeResolver);
+        ExecutionPlanBridge.ExecutionOutline outline = ExecutionPlanBridge.buildOutline(conditioned, recipeResolver);
+        return new ExecutionTranslator(interaction.interactionApi()).translate(conditioned, outline, recipeResolver)
                 .map(plan -> new PlanBuild(plan, null));
+    }
+
+    private static ExecutionPlanConditioner.Environment buildConditioningEnvironment(
+        @Nullable RecipeEntry<?> targetRecipe,
+        ExecutionInteraction interaction
+    ) {
+        Set<StackKey> availableFacilities = new LinkedHashSet<>(interaction.providedFacilities());
+        WorldFacilityRegistry.installed().ifPresent(registry -> {
+            for (OwnedMachineGroup group : registry.facilitySnapshot().ownedMachines()) {
+                if (group.count() > 0) {
+                    group.machine().contentKey().ifPresent(availableFacilities::add);
+                }
+            }
+        });
+        Set<StackKey> targetResources = new LinkedHashSet<>();
+        if (targetRecipe != null) {
+            for (TargetDemand demand : demandsForRecipe(targetRecipe, 1)) {
+                targetResources.add(demand.resource());
+            }
+        }
+        Stock liveStock = interaction.planningSnapshot().stock();
+        return new ExecutionPlanConditioner.Environment(availableFacilities, liveStock, targetResources);
     }
 
     private static PauseReason planUnavailablePause() {
@@ -607,6 +695,7 @@ public final class ExecutionTargetRecipeState {
         if (selected.pinnedPlan() != null) {
             ExecutionSession carried = carryUnfinishedSuffixSession(selected, currentSession);
             if (carried != null) {
+                ExecutionProgressStore.bindExistingSession(selected, carried);
                 return carried;
             }
         }
@@ -614,6 +703,7 @@ public final class ExecutionTargetRecipeState {
         if (remainingTimes <= 0) {
             ExecutionSession carried = carryUnfinishedSuffixSession(selected, currentSession);
             if (carried != null) {
+                ExecutionProgressStore.bindExistingSession(selected, carried);
                 return carried;
             }
         }
@@ -627,7 +717,7 @@ public final class ExecutionTargetRecipeState {
                 ? new InteractionExecutionPlan(selected.recipe(), 1, Lists.immutable.empty())
                 : buildPlan(remainingSelection, interactionWithSnapshot(interaction, effectiveSnapshot));
         ExecutionFlowNode root = buildFlowRoot(rebuiltPlan, null);
-        return currentSession.paused()
+        ExecutionSession rebuilt = currentSession.paused()
                 ? pausedSession(
                     rebuiltPlan,
                     root,
@@ -641,6 +731,8 @@ public final class ExecutionTargetRecipeState {
                     currentSession.baselinePlanningSnapshot(),
                     currentSession.observedStockPolicy()
                 );
+        ExecutionProgressStore.bindExistingSession(selected, rebuilt);
+        return rebuilt;
     }
 
     private static @Nullable ExecutionSession carryUnfinishedSuffixSession(
@@ -855,7 +947,10 @@ public final class ExecutionTargetRecipeState {
         if (selected == null) {
             return 0L;
         }
-        return 31L * interaction.planningSnapshot().fingerprint() + planStateSource.fingerprint();
+        long fp = 31L * interaction.planningSnapshot().fingerprint() + planStateSource.fingerprint();
+        fp = 31L * fp + interaction.interactionId().hashCode();
+        fp = 31L * fp + interaction.providedFacilities().hashCode();
+        return fp;
     }
 
     private static void clearCaches() {
@@ -866,6 +961,7 @@ public final class ExecutionTargetRecipeState {
         cachedPlanPauseReason = null;
         cachedSessionVersion = -1L;
         cachedSessionStateFingerprint = -1L;
+        cachedSessionProgressRevision = -1L;
         cachedSessionInteraction = null;
         cachedSession = null;
     }
@@ -911,6 +1007,11 @@ public final class ExecutionTargetRecipeState {
         @Override
         public ExecutionPlanningSnapshot planningSnapshot() {
             return planningSnapshot;
+        }
+
+        @Override
+        public Set<StackKey> providedFacilities() {
+            return delegate.providedFacilities();
         }
     }
 }

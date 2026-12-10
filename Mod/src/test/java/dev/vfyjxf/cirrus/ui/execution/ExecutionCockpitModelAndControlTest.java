@@ -55,6 +55,7 @@ import dev.vfyjxf.cloudlib.api.math.Rect;
 import dev.vfyjxf.cloudlib.api.ui.base.Scene;
 import dev.vfyjxf.cloudlib.api.ui.base.SceneContext;
 import dev.vfyjxf.cloudlib.api.ui.base.SceneHost;
+import dev.vfyjxf.cloudlib.api.ui.base.SceneLayer;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
@@ -608,6 +609,59 @@ class ExecutionCockpitModelAndControlTest {
 
         ExecutionOverlayOpenState.setOpen(false);
         assertTrue(root.exclusionBounds().isEmpty(), "closing cockpit must release JEI exclusion bounds immediately");
+    }
+
+    @Test
+    void traceLayerRendersBelowTooltipLayerOnFloatingLayerAndStaysNonInteractive() {
+        ExecutionOverlayOpenState.setOpen(true);
+        ExecutionOverlayRoot root = new ExecutionOverlayRoot(handle(), new Rect2i(6, 6, 260, 600), 1280, 720);
+        assertEquals(SceneLayer.floating, root.traceLayer().sceneLayer());
+        assertEquals(SceneLayer.floating, root.tooltipLayer().sceneLayer());
+        assertTrue(
+            root.traceLayer().zIndex() < root.tooltipLayer().zIndex(),
+            "trace HUD ribbon must render beneath execution overlay tooltips"
+        );
+        assertFalse(root.traceLayer().interactive());
+    }
+
+    @Test
+    void cancelCurrentPlanClearsActivePlanAndClosesOverlayWhenEmptyWhileHidePreservesPlan() {
+        CalculatorSyntheticScenario.Scenario scenario = CalculatorSyntheticScenario.createWorkbenchLike(4);
+        RecipeEntry<?> first = scenario.target();
+        RecipeEntry<?> second = CalculatorSyntheticScenario.createWorkbenchLike(5).target();
+
+        ExecutionQueueStore.enqueue(first, 2, null, 1, true);
+        ExecutionTargetRecipeState.Selection sel1 = ExecutionTargetRecipeState.current();
+        assertNotNull(sel1);
+        ExecutionCheckpointStore.saveCheckpoint(sel1, 2, 6, 1, 2);
+
+        ExecutionOverlayOpenState.setOpen(true);
+        ExecutionOverlayRoot root = new ExecutionOverlayRoot(handle(), new Rect2i(6, 6, 260, 600), 1280, 720);
+
+        // Hiding the overlay keeps the active plan intact (does not silently delete it).
+        ExecutionOverlayOpenState.setOpen(false, ExecutionOverlay.activePlanVersion());
+        assertNotNull(ExecutionTargetRecipeState.current());
+        assertTrue(ExecutionOverlay.hasActivePlan());
+
+        // Re-opening and explicitly cancelling deletes the plan, clears its checkpoint, and closes the overlay.
+        ExecutionOverlayOpenState.setOpen(true);
+        assertTrue(root.panel().canCancelPlan());
+        root.panel().cancelCurrentPlan();
+        assertNull(ExecutionTargetRecipeState.current());
+        assertFalse(ExecutionOverlay.hasActivePlan());
+        assertNull(ExecutionCheckpointStore.checkpointFor(sel1));
+        assertFalse(ExecutionOverlayOpenState.open(), "cancelling last plan must close overlay to free JEI space");
+
+        // When two plans are queued, cancelling the active one advances to the next queued plan and stays open.
+        ExecutionQueueStore.enqueue(first, 1, null, 1, true);
+        ExecutionQueueStore.enqueue(second, 3, null, 1, false);
+        ExecutionOverlayOpenState.setOpen(true);
+        root.panel().cancelCurrentPlan();
+        assertTrue(ExecutionOverlay.hasActivePlan());
+        assertEquals(1, ExecutionQueueStore.size());
+        assertNotNull(ExecutionTargetRecipeState.current());
+        assertEquals(second, ExecutionTargetRecipeState.current().recipe());
+        assertTrue(ExecutionOverlayOpenState.open());
     }
 
     @Test

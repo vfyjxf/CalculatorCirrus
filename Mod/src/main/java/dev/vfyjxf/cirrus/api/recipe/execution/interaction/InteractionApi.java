@@ -1,6 +1,9 @@
 package dev.vfyjxf.cirrus.api.recipe.execution.interaction;
 
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
+
+import java.util.Set;
 
 /**
  * Generic runtime boundary for opening and executing machine interactions.
@@ -24,5 +27,13 @@ public interface InteractionApi {
 
     default ExecutionPlanningSnapshot planningSnapshot() {
         return ExecutionPlanningSnapshot.empty();
+    }
+
+    /**
+     * Machine/station facility keys inherently satisfied because this execution interaction is open
+     * (for example {@code minecraft:crafting_table} when a 3x3 crafting table menu is open).
+     */
+    default Set<StackKey> providedFacilities() {
+        return Set.of();
     }
 }

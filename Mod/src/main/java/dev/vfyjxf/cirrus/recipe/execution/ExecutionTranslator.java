@@ -17,6 +17,7 @@ import dev.vfyjxf.cirrus.api.recipe.execution.interaction.InteractionContext;
 import dev.vfyjxf.cirrus.api.recipe.execution.interaction.InteractionProbeResult;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusCatalogAdapter;
 import dev.vfyjxf.cirrus.planning.bridge.ExecutionPlanBridge;
+import dev.vfyjxf.cirrus.recipe.execution.interaction.CraftingGridCapability;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import org.eclipse.collections.api.factory.Lists;
 import org.eclipse.collections.api.list.ImmutableList;
@@ -220,9 +221,11 @@ public final class ExecutionTranslator {
 
     private Namespace interactionIdOf(RecipeEntry<?> recipe) {
         InteractionProbeResult probe = interactionApi.probe(recipe);
-        return probe instanceof InteractionProbeResult.Supported supported
-                ? supported.interactionId()
-                : recipe.systemId();
+        if (probe instanceof InteractionProbeResult.Supported supported) {
+            return supported.interactionId();
+        }
+        Namespace requiredCrafting = CraftingGridCapability.requiredInteractionId(recipe);
+        return requiredCrafting != null ? requiredCrafting : recipe.systemId();
     }
 
     private int batchSize(

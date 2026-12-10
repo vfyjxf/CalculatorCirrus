@@ -29,7 +29,34 @@ class ExecutionOverlayOpenStateTest {
             assertEquals(2, calls[0]);
         } finally {
             ExecutionOverlayOpenState.removeListener(listener);
+            ExecutionOverlayOpenState.resetDismissedState();
+            ExecutionOverlayOpenState.setOpen(false);
+        }
+    }
+
+    @Test
+    void syncForScreenOpenKeepsOverlayClosedWithoutActivePlanAndPeeksWhenPlanStarts() {
+        try {
+            // Even if previously open, opening a container with no active plan closes it so JEI area stays free.
             ExecutionOverlayOpenState.setOpen(true);
+            assertFalse(ExecutionOverlayOpenState.syncForScreenOpen(true, false, 0L));
+            assertFalse(ExecutionOverlayOpenState.open());
+
+            // Starting a plan auto-peeks when a matching container opens.
+            assertTrue(ExecutionOverlayOpenState.syncForScreenOpen(true, true, 10L));
+            assertTrue(ExecutionOverlayOpenState.open());
+
+            // Dismissing this plan version prevents immediate re-peek until a new plan starts.
+            ExecutionOverlayOpenState.setOpen(false, 10L);
+            assertFalse(ExecutionOverlayOpenState.syncForScreenOpen(true, true, 10L));
+            assertFalse(ExecutionOverlayOpenState.open());
+
+            // A newer plan version auto-peeks again.
+            assertTrue(ExecutionOverlayOpenState.syncForScreenOpen(true, true, 11L));
+            assertTrue(ExecutionOverlayOpenState.open());
+        } finally {
+            ExecutionOverlayOpenState.resetDismissedState();
+            ExecutionOverlayOpenState.setOpen(false);
         }
     }
 }
