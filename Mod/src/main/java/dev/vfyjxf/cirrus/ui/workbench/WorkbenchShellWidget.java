@@ -88,7 +88,7 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
     private static final int zTopChrome = 20;
     private static final int zDock = 30;
     private static final int zBottom = 40;
-    private static final int zPopover = 60;
+    public static final int zPopover = 60;
     private static final int zPalette = 80;
     private static final int zToast = 100;
     private static final int zTooltip = 120;

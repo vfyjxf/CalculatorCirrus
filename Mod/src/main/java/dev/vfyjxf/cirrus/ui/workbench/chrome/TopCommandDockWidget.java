@@ -50,6 +50,7 @@ import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
+import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
 import dev.vfyjxf.cloudlib.api.ui.texture.ColorTexture;
 import dev.vfyjxf.cloudlib.api.ui.texture.ImageTexture;
 import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
@@ -66,6 +67,7 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.alignItemsCenter;
@@ -119,7 +121,6 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
     private float appliedDockHeight;
     private static final long searchAnimDurationMillis = 160L;
 
-    private boolean presetMenuOpen;
     private boolean searchExpanded;
     private boolean pressingSearchToggle;
     private boolean pressingSend;
@@ -134,6 +135,7 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
     private int matchedPlanStepCursor;
     private boolean syncingCount;
     private @Nullable DatabaseSwitcherPopup databasePopup;
+    private @Nullable PresetDropdownPopup presetPopup;
 
     public TopCommandDockWidget(WorkbenchShellContext context) {
         this.shellContext = Objects.requireNonNull(context, "context");
@@ -207,12 +209,11 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         onUnmount(() -> {
             shellContext.removeListener(themeListener);
             closeDatabasePopup();
+            closePresetMenu();
         });
         setClickGroup(this);
         onClickOutside(ignored -> {
-            if (presetMenuOpen) {
-                presetMenuOpen = false;
-            }
+            scheduleClosePresetPopup();
             scheduleCloseDatabasePopup();
             if (searchExpanded && search.text().isEmpty() && !search.focused()) {
                 collapseSearch();
@@ -242,15 +243,8 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
             if (databasePopup != null && !hits(databaseSlot, local.x(), local.y())) {
                 closeDatabasePopup();
             }
-            if (presetMenuOpen) {
-                List<StrategyPreset> presets = availablePresets();
-                int cell = presetCellAt(local.x(), local.y());
-                if (cell >= 0 && cell < presets.size()) {
-                    selectPreset(presets.get(cell));
-                    context1.consume();
-                    return EventDispatch.consumed;
-                }
-                presetMenuOpen = false;
+            if (presetPopup != null && !hits(presetSlot, local.x(), local.y())) {
+                closePresetMenu();
             }
             if (!input.isLeftClick()) {
                 return EventDispatch.pass;
@@ -417,7 +411,7 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         }
         applySlotStyles(breakpoint, appliedDockWidth, appliedDockHeight);
         if (!same) {
-            presetMenuOpen = false;
+            closePresetMenu();
         }
     }
 
@@ -613,13 +607,6 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
 
     @Override
     public @Nullable OreUiRichTooltip richTooltipAt(double localX, double localY) {
-        if (presetMenuOpen) {
-            List<StrategyPreset> presets = availablePresets();
-            int cell = presetCellAt(localX, localY);
-            if (cell >= 0 && cell < presets.size()) {
-                return buildPresetTooltip(presets.get(cell), true);
-            }
-        }
         if (databaseSlot.visible() && hits(databaseSlot, localX, localY)) {
             return OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.topbar.database_title"))
                     .badge(activeDatabaseLabel(), OreUiRichTooltip.Tone.accent)
@@ -733,34 +720,6 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         return ChromeProfiles.availablePresets();
     }
 
-    public List<Rect> presetCells() {
-        List<StrategyPreset> presets = availablePresets();
-        List<Rect> cells = new ArrayList<>(presets.size());
-        int count = Math.max(1, presets.size());
-        int gap = 3;
-        int cellH = Math.max(14, Math.min(20, height() - 6));
-        int y = Math.max(0, (height() - cellH) / 2);
-        int maxCellW = Math.max(presetCellWidth, (width() - chipPad * 2 - (count - 1) * gap) / count);
-        int cellW = Math.min(92, maxCellW);
-        int totalW = count * cellW + (count - 1) * gap;
-        int x = Math.max(chipPad, width() - chipPad - totalW);
-        for (int index = 0; index < presets.size(); index++) {
-            cells.add(new Rect(x + index * (cellW + gap), y, cellW, cellH));
-        }
-        return cells;
-    }
-
-    public int presetCellAt(double localX, double localY) {
-        List<Rect> cells = presetCells();
-        for (int index = 0; index < cells.size(); index++) {
-            Rect rect = cells.get(index);
-            if (localX >= rect.x() && localX < rect.right() && localY >= rect.y() && localY < rect.bottom()) {
-                return index;
-            }
-        }
-        return -1;
-    }
-
     private static boolean hits(Widget slot, double localX, double localY) {
         int width = slot.width();
         int height = slot.height();
@@ -795,7 +754,7 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
 
     public boolean selectPreset(@Nullable StrategyPreset preset) {
         PlannerWorkbenchController controller = shellContext.activeController();
-        presetMenuOpen = false;
+        closePresetMenu();
         if (controller == null || preset == null) {
             return false;
         }
@@ -808,19 +767,85 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
     }
 
     public void togglePresetMenu() {
-        boolean opening = !presetMenuOpen;
-        if (opening && shellContext instanceof WorkbenchShellWidget shell) {
+        if (presetPopup != null) {
+            closePresetMenu();
+            return;
+        }
+        if (!lifecycle().mounted()) {
+            return;
+        }
+        closeDatabasePopup();
+        if (shellContext instanceof WorkbenchShellWidget shell) {
             shell.closeTransientOverlays(this);
         }
-        presetMenuOpen = opening;
+        List<StrategyPreset> presets = availablePresets();
+        String activeId = currentPresetId();
+        PresetDropdownPopup next = new PresetDropdownPopup(
+            shellContext::palette,
+            presets,
+            activeId,
+            preset -> {
+                selectPreset(preset);
+                CirrusUiSound.playClickSound();
+            },
+            preset -> buildPresetTooltip(preset, true)
+        );
+        boolean[] armed = {false};
+        next.setClickGroup(next);
+        next.onClickOutside(ctx -> {
+            if (armed[0]) {
+                scheduleClosePresetPopup();
+            }
+        });
+        scene().nextTick(() -> armed[0] = true);
+        WidgetGroup<?> host = popupHost();
+        Rect anchor = slotRect(presetSlot);
+        FloatPos anchorScene = localToScene(anchor.x(), anchor.bottom());
+        FloatPos anchorHost = host.sceneToLocal(anchorScene.x, anchorScene.y);
+        int hostW = Math.max(180, host.width());
+        int hostH = Math.max(140, host.height());
+        int popupW = Math.min(hostW - 8, Math.max(176, anchor.width()));
+        int popupY = Math.max(4, (int) Math.round(anchorHost.y) + 2);
+        int availBelow = Math.max(PresetDropdownPopup.minPopupHeight(), hostH - popupY - 8);
+        int popupH = PresetDropdownPopup.popupHeight(presets.size(), availBelow);
+        int popupX = Math.max(4, Math.min(hostW - popupW - 4, (int) Math.round(anchorHost.x)));
+        next.ensureActiveVisible(popupH);
+        next.useStyle(
+            positionAbsolute(),
+            insetLeft(popupX),
+            insetTop(popupY),
+            sizeOf(popupW, popupH),
+            UIStyles.zIndex(WorkbenchShellWidget.zPopover)
+        );
+        addRootWidget(host, next);
+        presetPopup = next;
+    }
+
+    public void scheduleClosePresetPopup() {
+        if (presetPopup == null) {
+            return;
+        }
+        if (!lifecycle().mounted()) {
+            closePresetMenu();
+            return;
+        }
+        scene().nextTick(this::closePresetMenu);
     }
 
     public void closePresetMenu() {
-        presetMenuOpen = false;
+        PresetDropdownPopup active = presetPopup;
+        presetPopup = null;
+        if (active != null && active.parent() instanceof WidgetGroup<?> group) {
+            group.remove(active);
+        }
     }
 
     public boolean presetMenuOpen() {
-        return presetMenuOpen;
+        return presetPopup != null;
+    }
+
+    public @Nullable PresetDropdownPopup presetPopup() {
+        return presetPopup;
     }
 
     public String currentPresetId() {
@@ -1186,6 +1211,7 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         if (shellContext instanceof WorkbenchShellWidget shell) {
             shell.closeTransientOverlays(this);
         }
+        closePresetMenu();
         boolean[] armed = {false};
         next.setClickGroup(next);
         next.onClickOutside(ctx -> {
@@ -1194,15 +1220,23 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
             }
         });
         scene().nextTick(() -> armed[0] = true);
+        WidgetGroup<?> host = popupHost();
         Rect anchor = slotRect(databaseSlot);
         FloatPos anchorScene = localToScene(anchor.x(), anchor.bottom());
+        FloatPos anchorHost = host.sceneToLocal(anchorScene.x, anchorScene.y);
         int popupW = Math.max(108, anchor.width());
         int popupH = DatabaseSwitcherPopup.popupHeight(ws.customDatabases().size());
-        int rootW = Math.max(popupW + 8, scene().root().width());
-        int popupX = Math.max(4, Math.min(rootW - popupW - 4, (int) Math.round(anchorScene.x)));
-        int popupY = Math.max(4, (int) Math.round(anchorScene.y) + 2);
-        next.useStyle(positionAbsolute(), insetLeft(popupX), insetTop(popupY), sizeOf(popupW, popupH));
-        addRootWidget(scene().root(), next);
+        int hostW = Math.max(popupW + 8, host.width());
+        int popupX = Math.max(4, Math.min(hostW - popupW - 4, (int) Math.round(anchorHost.x)));
+        int popupY = Math.max(4, (int) Math.round(anchorHost.y) + 2);
+        next.useStyle(
+            positionAbsolute(),
+            insetLeft(popupX),
+            insetTop(popupY),
+            sizeOf(popupW, popupH),
+            UIStyles.zIndex(WorkbenchShellWidget.zPopover)
+        );
+        addRootWidget(host, next);
         databasePopup = next;
     }
 
@@ -1296,10 +1330,6 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         WorkbenchUiSnapshot snapshot = shellContext.activeSnapshot();
         int height = height();
         if (width() <= 0 || height <= 0) {
-            return;
-        }
-        if (presetMenuOpen) {
-            renderPresetCells(canvas, palette, mouseX, mouseY);
             return;
         }
         renderTargetSlot(canvas, palette, snapshot, mouseX, mouseY);
@@ -1557,72 +1587,322 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         if (rect.width() <= 0 || rect.height() <= 0) {
             return;
         }
+        boolean open = presetPopup != null;
         boolean hovered = ChromeText.hit(mouseX, mouseY, rect.x(), rect.y(), rect.width(), rect.height());
-        OreUiPaint.raisedButton(
-            canvas,
-            rect.x(),
-            rect.y(),
-            rect.width(),
-            rect.height(),
-            palette,
-            false,
-            hovered,
-            false,
-            false
-        );
+        if (open) {
+            OreUiPaint.selectedToggle(
+                canvas,
+                rect.x(),
+                rect.y(),
+                rect.width(),
+                rect.height(),
+                palette,
+                hovered
+            );
+        } else {
+            OreUiPaint.raisedButton(
+                canvas,
+                rect.x(),
+                rect.y(),
+                rect.width(),
+                rect.height(),
+                palette,
+                false,
+                hovered,
+                false,
+                false
+            );
+        }
         StrategyPreset active = ChromeProfiles.findPresetById(currentPresetId());
-        int faceH = rect.height() - 2;
-        int ink = OreUiPaint.buttonTextColor(palette, hovered);
+        int faceH = open ? rect.height() : rect.height() - 2;
+        int ink = open
+                ? OreUiPaint.selectedSoftTextColor(palette)
+                : OreUiPaint.buttonTextColor(palette, hovered);
         ChromeText.drawFitted(
             canvas,
             ChromeProfiles.presetLabel(active),
             rect.x() + 6,
-            ChromeText.centeredY(rect.y(), faceH, canvas),
+            ChromeText.centeredY(rect.y() + (open ? 1 : 0), open ? faceH - 1 : faceH, canvas),
             Math.max(8, rect.width() - 20),
             ink
         );
-        ChromeButtons.caretDown(
-            canvas,
-            rect.right() - 12,
-            rect.y() + Math.max(2, (faceH - 4) / 2),
-            ink
-        );
+        int caretX = rect.right() - 12;
+        int caretY = rect.y() + Math.max(2, (faceH - 4) / 2) + (open ? 1 : 0);
+        if (open) {
+            canvas.fill(caretX + 2, caretY, 1, 1, ink);
+            canvas.fill(caretX + 1, caretY + 1, 3, 1, ink);
+            canvas.fill(caretX, caretY + 2, 5, 1, ink);
+        } else {
+            ChromeButtons.caretDown(canvas, caretX, caretY, ink);
+        }
     }
 
-    private void renderPresetCells(SceneCanvas canvas, CirrusPalette palette, int mouseX, int mouseY) {
-        List<StrategyPreset> presets = availablePresets();
-        List<Rect> cells = presetCells();
-        String currentId = currentPresetId();
-        for (int index = 0; index < cells.size() && index < presets.size(); index++) {
-            Rect rect = cells.get(index);
-            StrategyPreset preset = presets.get(index);
-            boolean active = ChromeProfiles.isPresetActive(preset, currentId);
-            boolean hovered = ChromeText.hit(mouseX, mouseY, rect.x(), rect.y(), rect.width(), rect.height());
-            if (active) {
-                OreUiPaint.selectedSolid(canvas, rect.x(), rect.y(), rect.width(), rect.height(), palette, hovered);
-            } else {
-                OreUiPaint.raisedButton(
-                    canvas,
-                    rect.x(),
-                    rect.y(),
-                    rect.width(),
-                    rect.height(),
-                    palette,
-                    false,
-                    hovered,
-                    false,
-                    false
-                );
+    public static final class PresetDropdownPopup extends WidgetGroup<Widget> implements OreUiTooltipProvider {
+        private static final int headerH = 15;
+        private static final int rowH = 26;
+        private static final int padY = 2;
+        private static final int maxVisibleRows = 5;
+        private static final int scrollbarTrackW = 4;
+        private static final int scrollbarPad = 3;
+
+        private final Supplier<CirrusPalette> paletteSupplier;
+        private final List<StrategyPreset> presets;
+        private final String activeId;
+        private final Consumer<StrategyPreset> onPick;
+        private final Function<StrategyPreset, OreUiRichTooltip> tooltipFactory;
+
+        private int scrollOffset;
+        private boolean draggingScrollbar;
+
+        static int minPopupHeight() {
+            return headerH + padY * 2 + rowH * 3;
+        }
+
+        static int popupHeight(int count, int availableHeight) {
+            int contentH = Math.max(1, count) * rowH;
+            int maxListH = Math.min(maxVisibleRows * rowH, Math.max(rowH * 2, availableHeight - headerH - padY * 2));
+            return headerH + padY * 2 + Math.min(contentH, maxListH);
+        }
+
+        private PresetDropdownPopup(
+            Supplier<CirrusPalette> paletteSupplier,
+            List<StrategyPreset> presets,
+            String activeId,
+            Consumer<StrategyPreset> onPick,
+            Function<StrategyPreset, OreUiRichTooltip> tooltipFactory
+        ) {
+            this.paletteSupplier = paletteSupplier;
+            this.presets = List.copyOf(presets);
+            this.activeId = activeId;
+            this.onPick = onPick;
+            this.tooltipFactory = tooltipFactory;
+            setInteractive(true);
+
+            onMouseScrolled((mouseX, mouseY, scrollX, scrollY, ctx) -> {
+                if (maxScroll() > 0 && scrollY != 0.0) {
+                    scrollBy((int) Math.round(-scrollY * (rowH * 0.85)));
+                }
+                ctx.consume();
+                return EventDispatch.consumed;
+            });
+
+            onMouseClicked((input, ctx) -> {
+                if (!input.isLeftClick()) {
+                    return EventDispatch.pass;
+                }
+                FloatPos local = input.mouseRelative(this);
+                int lx = (int) Math.round(local.x());
+                int ly = (int) Math.round(local.y());
+                if (maxScroll() > 0 && isInScrollbarTrack(lx, ly)) {
+                    draggingScrollbar = true;
+                    scrollFromTrackY(ly);
+                    ctx.consume();
+                    return EventDispatch.consumed;
+                }
+                ctx.consume();
+                return EventDispatch.consumed;
+            });
+
+            onMouseDragged((input, deltaX, deltaY, ctx) -> {
+                if (!draggingScrollbar) {
+                    return EventDispatch.pass;
+                }
+                FloatPos local = input.mouseRelative(this);
+                scrollFromTrackY((int) Math.round(local.y()));
+                ctx.consume();
+                return EventDispatch.consumed;
+            });
+
+            onMouseReleased((input, ctx) -> {
+                draggingScrollbar = false;
+                return EventDispatch.pass;
+            });
+
+            onMouseClick((input, clickCount, ctx) -> {
+                if (!input.isLeftClick()) {
+                    return EventDispatch.pass;
+                }
+                FloatPos local = input.mouseRelative(this);
+                int lx = (int) Math.round(local.x());
+                int ly = (int) Math.round(local.y());
+                if (maxScroll() > 0 && isInScrollbarTrack(lx, ly)) {
+                    ctx.consume();
+                    return EventDispatch.consumed;
+                }
+                int idx = rowIndexAt(lx, ly);
+                if (idx >= 0 && idx < this.presets.size()) {
+                    this.onPick.accept(this.presets.get(idx));
+                    ctx.consume();
+                    return EventDispatch.consumed;
+                }
+                ctx.consume();
+                return EventDispatch.consumed;
+            });
+        }
+
+        public int scrollOffset() {
+            return scrollOffset;
+        }
+
+        public int maxScroll() {
+            int listH = Math.max(1, height() - headerH - padY * 2);
+            return Math.max(0, presets.size() * rowH - listH);
+        }
+
+        public void scrollBy(int deltaPx) {
+            scrollOffset = Math.max(0, Math.min(maxScroll(), scrollOffset + deltaPx));
+        }
+
+        void ensureActiveVisible(int popupH) {
+            int listH = Math.max(1, popupH - headerH - padY * 2);
+            int max = Math.max(0, presets.size() * rowH - listH);
+            for (int i = 0; i < presets.size(); i++) {
+                if (ChromeProfiles.isPresetActive(presets.get(i), activeId)) {
+                    int rowTop = i * rowH;
+                    int rowBottom = rowTop + rowH;
+                    if (rowBottom > scrollOffset + listH) {
+                        scrollOffset = Math.min(max, rowBottom - listH);
+                    } else if (rowTop < scrollOffset) {
+                        scrollOffset = Math.max(0, rowTop);
+                    }
+                    break;
+                }
             }
-            int faceH = active ? rect.height() : rect.height() - 2;
+        }
+
+        private int listTop() {
+            return headerH + padY;
+        }
+
+        private int listHeight() {
+            return Math.max(1, height() - headerH - padY * 2);
+        }
+
+        private int contentWidth() {
+            return maxScroll() > 0 ? Math.max(24, width() - scrollbarTrackW - scrollbarPad * 2 - 2) : Math.max(24, width() - 2);
+        }
+
+        private boolean isInScrollbarTrack(int lx, int ly) {
+            int trackX = width() - scrollbarTrackW - scrollbarPad - 2;
+            return lx >= trackX && lx <= width() - 1 && ly >= listTop() && ly < listTop() + listHeight();
+        }
+
+        private void scrollFromTrackY(int ly) {
+            int max = maxScroll();
+            if (max <= 0) {
+                scrollOffset = 0;
+                return;
+            }
+            int top = listTop();
+            int listH = listHeight();
+            int totalH = presets.size() * rowH;
+            int thumbH = Math.max(14, (int) Math.round((double) listH * listH / Math.max(1, totalH)));
+            int travel = Math.max(1, listH - thumbH);
+            double ratio = (ly - top - thumbH * 0.5) / travel;
+            scrollOffset = (int) Math.round(Math.max(0.0, Math.min(1.0, ratio)) * max);
+        }
+
+        public int rowIndexAt(int lx, int ly) {
+            int top = listTop();
+            int bottom = top + listHeight();
+            if (lx < 1 || lx >= 1 + contentWidth() || ly < top || ly >= bottom) {
+                return -1;
+            }
+            int idx = (ly - top + scrollOffset) / rowH;
+            return idx >= 0 && idx < presets.size() ? idx : -1;
+        }
+
+        @Override
+        public @Nullable OreUiRichTooltip richTooltipAt(double localX, double localY) {
+            int idx = rowIndexAt((int) Math.round(localX), (int) Math.round(localY));
+            if (idx >= 0 && idx < presets.size()) {
+                return tooltipFactory.apply(presets.get(idx));
+            }
+            return null;
+        }
+
+        @Override
+        protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
+            CirrusPalette p = paletteSupplier.get();
+            int w = width();
+            int h = height();
+            if (w <= 0 || h <= 0) {
+                return;
+            }
+            scrollOffset = Math.max(0, Math.min(maxScroll(), scrollOffset));
+            OreUiPaint.popover(canvas, 0, 0, w, h, p);
+            OreUiPaint.headerBand(canvas, 1, 1, w - 2, headerH, p, false);
             ChromeText.drawFitted(
                 canvas,
-                ChromeProfiles.presetLabel(preset),
-                rect.x() + 5,
-                ChromeText.centeredY(rect.y(), faceH, canvas),
-                Math.max(10, rect.width() - 10),
-                active ? OreUiPaint.selectedSolidTextColor(palette) : OreUiPaint.buttonTextColor(palette, hovered)
+                CirrusLangs.Workbench.Topbar.presetModeTitle.get(),
+                6,
+                ChromeText.centeredY(1, headerH, canvas),
+                Math.max(12, w - 12),
+                p.textSecondary()
             );
+
+            int top = listTop();
+            int listH = listHeight();
+            int contentW = contentWidth();
+            int hoveredRow = rowIndexAt(mouseX, mouseY);
+
+            canvas.withClip(1, top, contentW, listH, () -> {
+                int rowW = Math.max(16, contentW - 4);
+                for (int i = 0; i < presets.size(); i++) {
+                    int ry = top + i * rowH - scrollOffset;
+                    if (ry + rowH <= top || ry >= top + listH) {
+                        continue;
+                    }
+                    StrategyPreset preset = presets.get(i);
+                    boolean selected = ChromeProfiles.isPresetActive(preset, activeId);
+                    boolean rowHover = i == hoveredRow;
+                    if (selected) {
+                        OreUiPaint.selectedSolid(canvas, 3, ry + 1, rowW, rowH - 2, p, rowHover);
+                    } else if (rowHover) {
+                        OreUiPaint.raisedButton(canvas, 3, ry + 1, rowW, rowH - 2, p, false, true, false, false);
+                    } else if (i > 0) {
+                        canvas.fill(6, ry, Math.max(0, rowW - 6), 1, OreUiPaint.withAlpha(OreUiPaint.cardDivider(p), 0.55f));
+                    }
+
+                    int titleColor = selected
+                            ? OreUiPaint.selectedSolidTextColor(p)
+                            : OreUiPaint.buttonPrimaryTextColor(p, rowHover);
+                    int descColor = selected
+                            ? OreUiPaint.withAlpha(OreUiPaint.selectedSolidTextColor(p), 0.78f)
+                            : (rowHover
+                                    ? OreUiPaint.withAlpha(OreUiPaint.buttonPrimaryTextColor(p, true), 0.75f)
+                                    : p.textMuted());
+                    int textX = 8;
+                    int textMaxW = Math.max(12, rowW - 10);
+                    ChromeText.drawFitted(canvas, ChromeProfiles.presetLabel(preset), textX, ry + 4, textMaxW, titleColor);
+                    ChromeText.drawFitted(
+                        canvas,
+                        ChromeProfiles.presetDescription(preset),
+                        textX,
+                        ry + 14,
+                        textMaxW,
+                        descColor
+                    );
+                }
+            });
+
+            int max = maxScroll();
+            if (max > 0) {
+                int trackX = w - scrollbarTrackW - scrollbarPad;
+                int totalH = presets.size() * rowH;
+                int thumbH = Math.max(14, (int) Math.round((double) listH * listH / Math.max(1, totalH)));
+                int travel = Math.max(1, listH - thumbH);
+                int thumbY = top + (int) Math.round((double) scrollOffset / max * travel);
+                canvas.fill(trackX, top + 1, scrollbarTrackW, Math.max(1, listH - 2), p.recessedSurface());
+                boolean trackHover = draggingScrollbar || isInScrollbarTrack(mouseX, mouseY);
+                canvas.fill(
+                    trackX,
+                    thumbY,
+                    scrollbarTrackW,
+                    thumbH,
+                    trackHover ? p.focusRing() : p.hairlineBorder()
+                );
+            }
         }
     }
 
@@ -1776,6 +2056,13 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         for (int row = 0; row < 3; row++) {
             canvas.fill(lineX, topLine + row * 3, lineWidth, 1, moreInk);
         }
+    }
+
+    private WidgetGroup<?> popupHost() {
+        if (shellContext instanceof WorkbenchShellWidget shell) {
+            return shell;
+        }
+        return scene().root();
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})

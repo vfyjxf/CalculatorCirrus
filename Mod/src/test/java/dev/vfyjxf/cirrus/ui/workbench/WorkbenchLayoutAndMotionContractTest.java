@@ -85,6 +85,8 @@ import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.sizeOf;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -282,6 +284,52 @@ class WorkbenchLayoutAndMotionContractTest {
             assertFalse(topDock.searchField().visible());
             assertEquals(0, topDock.searchRect().width(), "search must collapse cleanly in compact breakpoint");
             assertEquals(24, topDock.sendSlotRect().width());
+        } finally {
+            ExecutionOverlayClientConfig.setWorkbenchLeftDockCollapsed(ExecutionOverlayClientConfig.workbenchLeftDockCollapsedDefault);
+            ExecutionOverlayClientConfig.setWorkbenchRightDockPreference(ExecutionOverlayClientConfig.workbenchRightDockPreferenceDefault);
+            shell.shutdown();
+            scene.destroy();
+        }
+    }
+
+    @Test
+    void presetDropdownOpensVerticallyBelowChipAndScrollsToSelect() {
+        WorkbenchShellWidget shell = new WorkbenchShellWidget(paneProvider(), headlessTabs(), WorkbenchMode.planner);
+        Scene scene = mount(shell, 1280, 720);
+        try {
+            TopCommandDockWidget topDock = chrome(shell, TopCommandDockWidget.class);
+            assertFalse(topDock.presetMenuOpen());
+
+            topDock.togglePresetMenu();
+            relayout(scene);
+            assertTrue(topDock.presetMenuOpen(), "preset dropdown must open");
+
+            TopCommandDockWidget.PresetDropdownPopup popup = topDock.presetPopup();
+            assertNotNull(popup, "preset dropdown widget must be mounted on shell");
+            assertEquals(shell, popup.parent(), "dropdown must mount inside shell stacking context so tooltips render above it");
+            assertTrue(
+                popup.zIndex() < shell.tooltipOverlay().zIndex(),
+                "dropdown zIndex must remain below the workbench tooltip overlay"
+            );
+            Rect chipBounds = topDock.presetSlotRect();
+            assertTrue(popup.posY() > topDock.posY() + chipBounds.y(), "dropdown must open below the preset chip");
+            assertTrue(popup.height() > 100, "dropdown must lay out presets vertically");
+            assertTrue(popup.maxScroll() > 0, "6 presets in a 5-row viewport must be scrollable");
+
+            int beforeScroll = popup.scrollOffset();
+            popup.scrollBy(200);
+            assertEquals(popup.maxScroll(), popup.scrollOffset(), "scroll must clamp at maxScroll");
+            assertTrue(popup.scrollOffset() > beforeScroll, "scroll offset must advance");
+            assertEquals(5, popup.rowIndexAt(popup.width() / 2, popup.height() - 10), "scrolling to bottom must expose last preset");
+
+            popup.scrollBy(-500);
+            assertEquals(0, popup.scrollOffset(), "scroll must clamp at 0");
+            assertEquals(0, popup.rowIndexAt(popup.width() / 2, 20), "top row must hit first preset");
+
+            topDock.closePresetMenu();
+            relayout(scene);
+            assertFalse(topDock.presetMenuOpen(), "preset dropdown must close cleanly");
+            assertNull(topDock.presetPopup());
         } finally {
             ExecutionOverlayClientConfig.setWorkbenchLeftDockCollapsed(ExecutionOverlayClientConfig.workbenchLeftDockCollapsedDefault);
             ExecutionOverlayClientConfig.setWorkbenchRightDockPreference(ExecutionOverlayClientConfig.workbenchRightDockPreferenceDefault);
