@@ -12,12 +12,9 @@ import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContentRenderer;
 import dev.vfyjxf.cirrus.api.recipe.content.StackContent;
 import dev.vfyjxf.cirrus.api.recipe.content.StackListContent;
-import dev.vfyjxf.cirrus.api.recipe.content.TagStackContent;
 import dev.vfyjxf.cirrus.api.recipe.content.TypedStackListContent;
 import dev.vfyjxf.cirrus.api.recipe.content.ValueContent;
-import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.ToolUsageContent;
-import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
@@ -25,6 +22,7 @@ import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiSlotAmount;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiTooltipProvider;
+import dev.vfyjxf.cirrus.ui.workbench.tooltip.RecipeContentRichTooltips;
 import dev.vfyjxf.cirrus.util.NumberUtils;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
@@ -115,9 +113,13 @@ public class RecipeContentSlotWidget extends Widget implements OreUiTooltipProvi
                 return stack;
             }
         }
-        TooltipStack<?> tipStack = ExecutionOverlayContentHelper.tooltipStack(content, visualIndex);
-        if (tipStack != null && tipStack.value() instanceof ItemStack itemStack && !itemStack.isEmpty()) {
-            return ContentStack.fromContent(itemStack.getItem(), Math.max(1L, itemStack.getCount()));
+        try {
+            TooltipStack<?> tipStack = ExecutionOverlayContentHelper.tooltipStack(content, visualIndex);
+            if (tipStack != null && tipStack.value() instanceof ItemStack itemStack && !itemStack.isEmpty()) {
+                return ContentStack.fromContent(itemStack.getItem(), Math.max(1L, itemStack.getCount()));
+            }
+        } catch (IllegalStateException | LinkageError ignored) {
+            return null;
         }
         return null;
     }
@@ -129,100 +131,27 @@ public class RecipeContentSlotWidget extends Widget implements OreUiTooltipProvi
         if (content == null || content.isEmpty()) {
             return null;
         }
-        if (content instanceof DurabilityContent durability) {
-            return durabilityRichTooltip(durability, roleBadge);
+        if (!(content instanceof ValueContent<?>)) {
+            return RecipeContentRichTooltips.build(
+                content,
+                roleBadge,
+                content.amount(),
+                System.currentTimeMillis(),
+                null,
+                null
+            );
         }
+        ValueContent<?> val = (ValueContent<?>) content;
         String name = ExecutionOverlayContentHelper.label(content);
-        ContentStack<?, ?> stack = previewStack(content);
         OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(name);
-        if (stack != null) {
-            builder.icon(stack);
-        }
         if (roleBadge != null && !roleBadge.isBlank()) {
             OreUiRichTooltip.Tone tone = "OUTPUT".equalsIgnoreCase(roleBadge)
                     ? OreUiRichTooltip.Tone.positive
                     : OreUiRichTooltip.Tone.accent;
             builder.badge(roleBadge, tone);
         }
-        if (content instanceof ValueContent<?> val) {
-            builder.keyValue("Amount", NumberUtils.toSuffix(val.amount()), OreUiRichTooltip.Tone.costK);
-        } else if (content.amount() > 0L) {
-            builder.keyValue(
-                "Amount",
-                "\u00d7" + NumberUtils.toSuffix(content.amount()),
-                OreUiRichTooltip.Tone.primary
-            );
-        }
-        if (content.chance() < 0.999f) {
-            int pct = Math.max(1, Math.round(content.chance() * 100f));
-            builder.keyValue("Chance", pct + "%", OreUiRichTooltip.Tone.costC);
-        }
-        if (content instanceof TagStackContent<?> tagContent) {
-            builder.keyValue("Tag", "#" + tagContent.tagKey().location(), OreUiRichTooltip.Tone.secondary);
-        } else if (content instanceof StackListContent listContent && listContent.stacks().size() > 1) {
-            builder.keyValue("Alternatives", listContent.stacks().size() + " items", OreUiRichTooltip.Tone.secondary);
-        } else if (content instanceof TypedStackListContent<?, ?> typedList && typedList.stacks().size() > 1) {
-            builder.keyValue("Alternatives", typedList.stacks().size() + " items", OreUiRichTooltip.Tone.secondary);
-        }
-        if (stack != null && stack.isItem()) {
-            var location = stack.kind().getLocation();
-            if (location != null) {
-                builder.subtitle(location.toString());
-            }
-        }
-        return builder.build();
-    }
-
-    private static OreUiRichTooltip durabilityRichTooltip(
-        DurabilityContent durability,
-        @Nullable String roleBadge
-    ) {
-        RecipeContent underlying = durability.ingredient();
-        String baseName = ExecutionOverlayContentHelper.label(underlying);
-        ContentStack<?, ?> stack = previewStack(underlying);
-        OreUiRichTooltip.Tone durTone = durability.consumesWholeTool()
-                ? OreUiRichTooltip.Tone.danger
-                : OreUiRichTooltip.Tone.warning;
-        String durBadge = "-" + durability.durabilityCost() + " DUR";
-        OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(baseName)
-                .badge(roleBadge == null || roleBadge.isBlank() ? durBadge : roleBadge + " " + durBadge, durTone);
-        if (stack != null) {
-            builder.icon(stack);
-            if (stack.isItem()) {
-                var location = stack.kind().getLocation();
-                if (location != null) {
-                    builder.subtitle(location.toString());
-                }
-            }
-        }
-        builder.keyValue(
-            CirrusLangs.Content.durabilityCost.component().getString(),
-            "-" + durability.durabilityCost() + " / craft",
-            durTone
-        );
-        int maxDur = durability.maxDurability();
-        if (maxDur > 0) {
-            builder.keyValue(
-                "Tool Life",
-                durability.usesPerTool() + " crafts / tool (" + maxDur + " max)",
-                OreUiRichTooltip.Tone.secondary
-            );
-        }
-        if (durability.amount() > 1L) {
-            builder.keyValue(
-                "Tools Required",
-                "\u00d7" + NumberUtils.toSuffix(durability.amount()),
-                OreUiRichTooltip.Tone.primary
-            );
-        }
-        if (underlying instanceof TagStackContent<?> tagContent) {
-            builder.keyValue("Tag", "#" + tagContent.tagKey().location(), OreUiRichTooltip.Tone.secondary);
-        } else if (underlying instanceof StackListContent listContent && listContent.stacks().size() > 1) {
-            builder.keyValue("Alternatives", listContent.stacks().size() + " items", OreUiRichTooltip.Tone.secondary);
-        } else if (underlying instanceof TypedStackListContent<?, ?> typedList && typedList.stacks().size() > 1) {
-            builder.keyValue("Alternatives", typedList.stacks().size() + " items", OreUiRichTooltip.Tone.secondary);
-        }
-        builder.footer(CirrusLangs.Content.durabilityCostDesc.component(durability.durabilityCost()).getString());
+        builder.keyValue("Amount", NumberUtils.toSuffix(val.amount()), OreUiRichTooltip.Tone.costK);
+        RecipeContentRichTooltips.appendChanceBlockIfPresent(builder, content.chance());
         return builder.build();
     }
 

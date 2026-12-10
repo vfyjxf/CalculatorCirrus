@@ -1,8 +1,13 @@
 package dev.vfyjxf.cirrus.ui.workbench.tooltip;
 
+import dev.vfyjxf.cirrus.api.content.ui.DisplaySurface;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
+import dev.vfyjxf.cirrus.api.content.ui.PresentationSide;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
+import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.CirrusThemeIcons;
+import dev.vfyjxf.cirrus.ui.widget.common.ContentPresentationRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.CoPilotPaint;
@@ -11,6 +16,7 @@ import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiRecipeGrid;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiSlotAmount;
 import dev.vfyjxf.cloudlib.api.math.Rect;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
+import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
 import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
 import net.minecraft.util.FormattedCharSequence;
@@ -26,13 +32,18 @@ import java.util.Map;
 public final class OreUiRichTooltipRenderer {
 
     public static final int minWidth = 158;
-    public static final int maxWidth = 316;
+    public static final int maxWidth = 348;
     public static final int padX = 8;
     public static final int headerPadY = 6;
     public static final int bodyPadY = 5;
     public static final int blockGap = 4;
     public static final int lineHeight = 11;
+    public static final int ruleHeaderHeight = 16;
+    public static final int constraintRowHeight = 20;
+    public static final int constraintRowGap = 2;
+    public static final int constraintRowPitch = constraintRowHeight + constraintRowGap;
     public static final int meterHeight = 19;
+    public static final int framedMeterHeight = 29;
     public static final int pillsHeight = 14;
     public static final int pillRowGap = 3;
     public static final int flowSlotSize = 18;
@@ -319,14 +330,128 @@ public final class OreUiRichTooltipRenderer {
         }
     }
 
+    public record ConstraintListGeometry(
+        Rect frameRect,
+        Rect viewportRect,
+        @Nullable Rect scrollbarRect,
+        int visibleRows,
+        int totalRows,
+        int rowPitch,
+        int maxScrollPx,
+        int[] rowTops,
+        int[] rowHeights
+    ) {
+
+        public ConstraintListGeometry(
+            Rect frameRect,
+            Rect viewportRect,
+            @Nullable Rect scrollbarRect,
+            int visibleRows,
+            int totalRows,
+            int rowPitch,
+            int maxScrollPx
+        ) {
+            this(
+                frameRect,
+                viewportRect,
+                scrollbarRect,
+                visibleRows,
+                totalRows,
+                rowPitch,
+                maxScrollPx,
+                uniformRowTops(totalRows, rowPitch),
+                uniformRowHeights(totalRows, constraintRowHeight)
+            );
+        }
+
+        private static int[] uniformRowTops(int totalRows, int rowPitch) {
+            int[] out = new int[Math.max(0, totalRows)];
+            for (int i = 0; i < out.length; i++) {
+                out[i] = i * rowPitch;
+            }
+            return out;
+        }
+
+        private static int[] uniformRowHeights(int totalRows, int h) {
+            int[] out = new int[Math.max(0, totalRows)];
+            for (int i = 0; i < out.length; i++) {
+                out[i] = h;
+            }
+            return out;
+        }
+
+        public boolean isScrollable() {
+            return maxScrollPx > 0;
+        }
+
+        public boolean isOverScrollbar(double px, double py) {
+            Rect sb = scrollbarRect;
+            return sb != null && sb.contains(px, py);
+        }
+
+        public float scrollPxForPointerY(double py) {
+            Rect sb = scrollbarRect;
+            if (sb == null || maxScrollPx <= 0) {
+                return 0f;
+            }
+            int innerTop = sb.y() + 1;
+            int innerH = Math.max(1, sb.height() - 2);
+            int thumbH = Math.min(
+                innerH,
+                Math.max(Math.min(innerH, 12), Math.round(innerH * (visibleRows / (float) Math.max(1, totalRows))))
+            );
+            int travel = Math.max(1, innerH - thumbH);
+            double ratio = Math.max(0.0, Math.min(1.0, (py - innerTop - thumbH * 0.5) / travel));
+            return (float) (ratio * maxScrollPx);
+        }
+
+        public int rowIndexAtPx(double px, double py, float scrollOffsetPx) {
+            if (totalRows <= 0 || !viewportRect.contains(px, py)) {
+                return -1;
+            }
+            float clamped = Math.max(0f, Math.min(maxScrollPx, scrollOffsetPx));
+            double relY = py - viewportRect.y() + clamped;
+            if (relY < 0.0) {
+                return -1;
+            }
+            for (int i = 0; i < Math.min(totalRows, rowTops.length); i++) {
+                int top = rowTops[i];
+                int height = i < rowHeights.length ? rowHeights[i] : constraintRowHeight;
+                if (relY >= top && relY < top + height) {
+                    return i;
+                }
+            }
+            return -1;
+        }
+    }
+
+    public record ConstraintListRenderState(
+        float scrollOffsetPx,
+        int hoveredRow,
+        boolean scrollbarHovered,
+        boolean scrollbarDragging
+    ) {
+
+        public static final ConstraintListRenderState passive = new ConstraintListRenderState(0f, -1, false, false);
+    }
+
     public record RenderResult(
         Placement placement,
         @Nullable GridGeometry interactiveGrid,
-        @Nullable RecipeFlowGeometry interactiveRecipeFlow
+        @Nullable RecipeFlowGeometry interactiveRecipeFlow,
+        @Nullable ConstraintListGeometry interactiveConstraintList
     ) {
 
         public RenderResult(Placement placement, @Nullable GridGeometry interactiveGrid) {
-            this(placement, interactiveGrid, null);
+            this(placement, interactiveGrid, null, null);
+        }
+
+        public RenderResult(
+            Placement placement,
+            @Nullable GridGeometry interactiveGrid,
+            @Nullable RecipeFlowGeometry interactiveRecipeFlow
+        ) {
+            this(placement, interactiveGrid, interactiveRecipeFlow, null);
         }
     }
 
@@ -368,7 +493,9 @@ public final class OreUiRichTooltipRenderer {
         int effectiveMaxBox = Math.max(minWidth, Math.min(maxWidth, maxBoxWidth));
         int maxContentW = Math.max(80, effectiveMaxBox - padX * 2);
 
-        boolean hasIcon = tooltip.iconStack() != null || tooltip.iconTexture() != null;
+        boolean hasIcon = tooltip.iconContent() != null
+                || tooltip.iconStack() != null
+                || tooltip.iconTexture() != null;
         boolean hasSubtitle = tooltip.subtitle() != null && !tooltip.subtitle().getString().isEmpty();
         int iconReserve = hasIcon ? 24 : 0;
         int badgeReserve = tooltip.badge() != null && !tooltip.badge().getString().isEmpty()
@@ -383,6 +510,13 @@ public final class OreUiRichTooltipRenderer {
         for (OreUiRichTooltip.Block block : tooltip.blocks()) {
             int wanted = switch (block) {
                 case OreUiRichTooltip.Block.Divider ignored -> 0;
+                case OreUiRichTooltip.Block.RuleHeader header -> {
+                    int iconW = header.badge() != null && !header.badge().isEmpty() ? 13 : 0;
+                    int pillW = header.pill() != null && !header.pill().getString().isEmpty()
+                            ? textWidth(font, header.pill()) + 16
+                            : 0;
+                    yield iconW + textWidth(font, header.title()) + pillW + 8;
+                }
                 case OreUiRichTooltip.Block.TextLine line -> textWidth(font, line.text());
                 case OreUiRichTooltip.Block.KeyValue kv -> textWidth(font, kv.key()) + textWidth(font, kv.value()) + 16;
                 case OreUiRichTooltip.Block.MetricPills pills -> {
@@ -396,7 +530,8 @@ public final class OreUiRichTooltipRenderer {
                     yield rowW;
                 }
                 case OreUiRichTooltip.Block.Meter meter ->
-                    textWidth(font, meter.label()) + textWidth(font, meter.readout()) + 16;
+                    textWidth(font, meter.label()) + textWidth(font, meter.readout()) + (meter.framed() ? 26 : 16);
+                case OreUiRichTooltip.Block.ConstraintList list -> measureConstraintListWidth(list, font);
                 case OreUiRichTooltip.Block.ItemFlow flow -> measureFlowGrid(flow, maxContentW).width() + 8;
                 case OreUiRichTooltip.Block.ItemList list -> {
                     int visible = Math.min(list.maxVisible(), list.entries().size());
@@ -440,6 +575,7 @@ public final class OreUiRichTooltipRenderer {
         for (OreUiRichTooltip.Block block : tooltip.blocks()) {
             int bh = switch (block) {
                 case OreUiRichTooltip.Block.Divider ignored -> 5;
+                case OreUiRichTooltip.Block.RuleHeader ignored -> ruleHeaderHeight;
                 case OreUiRichTooltip.Block.TextLine line ->
                     Math.max(1, wrapCount(font, line.text(), innerContentW)) * lineHeight;
                 case OreUiRichTooltip.Block.KeyValue kv -> {
@@ -452,7 +588,8 @@ public final class OreUiRichTooltipRenderer {
                     yield lineHeight + valLines * 10;
                 }
                 case OreUiRichTooltip.Block.MetricPills pills -> measurePillRowsHeight(pills, font, innerContentW);
-                case OreUiRichTooltip.Block.Meter ignored -> meterHeight;
+                case OreUiRichTooltip.Block.Meter meter -> meter.framed() ? framedMeterHeight : meterHeight;
+                case OreUiRichTooltip.Block.ConstraintList list -> measureConstraintListHeight(list, font, innerContentW);
                 case OreUiRichTooltip.Block.ItemFlow flow -> {
                     OreUiRecipeGrid.Layout grid = measureFlowGrid(flow, innerContentW);
                     yield (flow.label() != null && !flow.label().getString().isEmpty() ? 11 : 0) + grid.height() + 6;
@@ -513,6 +650,7 @@ public final class OreUiRichTooltipRenderer {
             null,
             GridRenderState.passive,
             RecipeFlowRenderState.passive,
+            ConstraintListRenderState.passive,
             null,
             false,
             palette
@@ -552,6 +690,28 @@ public final class OreUiRichTooltipRenderer {
         @Nullable Component footerOverride,
         CirrusPalette palette
     ) {
+        return renderPinned(
+            canvas,
+            tooltip,
+            lockedBox,
+            gridState,
+            recipeFlowState,
+            ConstraintListRenderState.passive,
+            footerOverride,
+            palette
+        );
+    }
+
+    public static RenderResult renderPinned(
+        SceneCanvas canvas,
+        OreUiRichTooltip tooltip,
+        Placement lockedBox,
+        GridRenderState gridState,
+        RecipeFlowRenderState recipeFlowState,
+        ConstraintListRenderState constraintListState,
+        @Nullable Component footerOverride,
+        CirrusPalette palette
+    ) {
         return renderInternal(
             canvas,
             tooltip,
@@ -562,6 +722,7 @@ public final class OreUiRichTooltipRenderer {
             lockedBox,
             gridState == null ? GridRenderState.passive : gridState,
             recipeFlowState == null ? RecipeFlowRenderState.passive : recipeFlowState,
+            constraintListState == null ? ConstraintListRenderState.passive : constraintListState,
             footerOverride,
             true,
             palette
@@ -578,17 +739,19 @@ public final class OreUiRichTooltipRenderer {
         @Nullable Placement forcedBox,
         GridRenderState gridState,
         RecipeFlowRenderState recipeFlowState,
+        ConstraintListRenderState constraintListState,
         @Nullable Component footerOverride,
         boolean pinned,
         CirrusPalette palette
     ) {
         if (canvas == null || tooltip == null || tooltip.isEmpty() || palette == null) {
-            return new RenderResult(new Placement(0, 0, 0, 0), null, null);
+            return new RenderResult(new Placement(0, 0, 0, 0), null, null, null);
         }
+        Font font = ChromeText.font(canvas);
         int dynamicMaxW = forcedBox != null
                 ? Math.max(minWidth, Math.min(maxWidth, forcedBox.width()))
                 : Math.min(maxWidth, Math.max(minWidth, viewWidth - viewportMargin * 2));
-        Measured measured = measure(tooltip, ChromeText.font(canvas), dynamicMaxW);
+        Measured measured = measure(tooltip, font, dynamicMaxW);
         Placement box = forcedBox != null
                 ? forcedBox
                 : position(anchorX, anchorY, measured.width(), measured.height(), viewWidth, viewHeight);
@@ -596,6 +759,20 @@ public final class OreUiRichTooltipRenderer {
         int y = box.y();
         int w = box.width();
         int h = box.height();
+        int contentW = Math.max(16, w - padX * 2);
+
+        List<FormattedCharSequence> overrideFooterLines = List.of();
+        int effectiveFooterH = measured.footerHeight();
+        if (pinned && footerOverride != null && !footerOverride.getString().isEmpty()) {
+            overrideFooterLines = splitLines(canvas, footerOverride, contentW);
+            int neededFooterH = overrideFooterLines.size() * 10 + footerPadY * 2;
+            if (neededFooterH > effectiveFooterH) {
+                int extraH = neededFooterH - effectiveFooterH;
+                effectiveFooterH = neededFooterH;
+                h += extraH;
+                box = new Placement(x, y, w, h);
+            }
+        }
         int accent = tooltip.accent(palette);
         boolean dark = OreUiPaint.isDark(palette);
 
@@ -630,7 +807,32 @@ public final class OreUiRichTooltipRenderer {
 
         int textX = x + padX;
         int rightX = x + w - padX;
-        if (tooltip.iconStack() != null) {
+        if (tooltip.iconContent() != null && !tooltip.iconContent().isEmpty()) {
+            int slotY = headerY + Math.max(2, (headerH - 20) / 2);
+            OreUiPaint.slot(canvas, textX, slotY, 20, palette);
+            PresentationContext iconCtx = tooltip.iconPresentationContext() != null
+                    ? tooltip.iconPresentationContext()
+                    : PresentationContext.of(
+                        DisplaySurface.recipePreview,
+                        PresentationSide.neutral,
+                        false,
+                        tooltip.iconContent().amount(),
+                        tooltip.iconContent().chance()
+                    );
+            ContentPresentationRenderer.renderOnCanvas(
+                canvas,
+                tooltip.iconContent(),
+                tooltip.iconVisualIndex(),
+                textX + 2,
+                slotY + 2,
+                16,
+                16,
+                iconCtx,
+                false,
+                0f
+            );
+            textX += 24;
+        } else if (tooltip.iconStack() != null) {
             int slotY = headerY + Math.max(2, (headerH - 20) / 2);
             CoPilotPaint.renderSlotItem(canvas, tooltip.iconStack(), textX, slotY, 20, palette);
             textX += 24;
@@ -673,11 +875,11 @@ public final class OreUiRichTooltipRenderer {
         }
 
         int cursorY = headerY + headerH + 1 + bodyPadY;
-        int contentW = Math.max(16, w - padX * 2);
         OreUiRichTooltip.Block.FooterHint footer = null;
         int drawnNonFooter = 0;
         GridGeometry interactiveGeometry = null;
         RecipeFlowGeometry interactiveRecipeFlow = null;
+        ConstraintListGeometry interactiveConstraintList = null;
 
         for (int i = 0; i < tooltip.blocks().size(); i++) {
             OreUiRichTooltip.Block block = tooltip.blocks().get(i);
@@ -717,6 +919,20 @@ public final class OreUiRichTooltipRenderer {
                 if (rows.isInteractive() && interactiveRecipeFlow == null) {
                     interactiveRecipeFlow = flowGeom;
                 }
+            } else if (block instanceof OreUiRichTooltip.Block.ConstraintList list) {
+                ConstraintListGeometry listGeom = drawConstraintList(
+                    canvas,
+                    list,
+                    x + padX,
+                    cursorY,
+                    contentW,
+                    constraintListState,
+                    pinned,
+                    palette
+                );
+                if (list.isInteractive() && interactiveConstraintList == null) {
+                    interactiveConstraintList = listGeom;
+                }
             } else {
                 drawBlock(canvas, block, x + padX, cursorY, contentW, bh, palette);
             }
@@ -724,21 +940,18 @@ public final class OreUiRichTooltipRenderer {
             drawnNonFooter++;
         }
 
-        if (footer != null && measured.footerHeight() > 0) {
-            int fH = measured.footerHeight();
+        if ((footer != null || !overrideFooterLines.isEmpty()) && effectiveFooterH > 0) {
+            int fH = effectiveFooterH;
             int footY = y + h - 3 - fH;
             canvas.fill(x + 1, footY, innerW, 1, OreUiPaint.cardDivider(palette));
             canvas.fill(x + 1, footY + 1, innerW, fH - 1, OreUiPaint.cardFooter(palette));
-            if (pinned && footerOverride != null && !footerOverride.getString().isEmpty()) {
-                Component fitted = ChromeText.fit(canvas, footerOverride, contentW);
-                ChromeText.draw(
-                    canvas,
-                    fitted,
-                    x + padX,
-                    ChromeText.centeredY(footY + 1, Math.max(10, fH - 1), canvas),
-                    palette.textSecondary()
-                );
-            } else {
+            if (pinned && !overrideFooterLines.isEmpty()) {
+                int fy = footY + footerPadY + 1;
+                for (FormattedCharSequence line : overrideFooterLines) {
+                    canvas.drawString(line, x + padX, fy, palette.textSecondary(), false);
+                    fy += 10;
+                }
+            } else if (footer != null) {
                 List<FormattedCharSequence> footLines = splitLines(canvas, footer.hint(), contentW);
                 int fy = footY + footerPadY + 1;
                 for (FormattedCharSequence line : footLines) {
@@ -748,7 +961,7 @@ public final class OreUiRichTooltipRenderer {
             }
         }
 
-        return new RenderResult(box, interactiveGeometry, interactiveRecipeFlow);
+        return new RenderResult(box, interactiveGeometry, interactiveRecipeFlow, interactiveConstraintList);
     }
 
     private static void drawBlock(
@@ -763,6 +976,7 @@ public final class OreUiRichTooltipRenderer {
         switch (block) {
             case OreUiRichTooltip.Block.Divider ignored ->
                 canvas.fill(x, y + 2, width, 1, OreUiPaint.cardDivider(palette));
+            case OreUiRichTooltip.Block.RuleHeader header -> drawRuleHeader(canvas, header, x, y, width, height, palette);
             case OreUiRichTooltip.Block.TextLine line -> {
                 List<FormattedCharSequence> lines = splitLines(canvas, line.text(), width);
                 int ly = y + Math.max(0, (height - lines.size() * lineHeight) / 2) + 1;
@@ -813,19 +1027,35 @@ public final class OreUiRichTooltipRenderer {
                 }
             }
             case OreUiRichTooltip.Block.Meter meter -> {
-                int readoutW = ChromeText.width(canvas, meter.readout());
-                Component fittedLabel = ChromeText.fit(canvas, meter.label(), Math.max(16, width - readoutW - 8));
-                ChromeText.draw(canvas, fittedLabel, x, y + 1, palette.textSecondary());
-                ChromeText.drawRight(canvas, meter.readout(), x + width, y + 1, meter.fillColor(palette));
-                int barY = y + 12;
-                int barH = 6;
-                OreUiPaint.flatMeter(canvas, x, barY, width, barH, meter.fraction(), meter.fillColor(palette), palette);
-                int tickColor = OreUiPaint.withAlpha(OreUiPaint.outerInk(palette), 0.35f);
-                for (int q = 1; q <= 3; q++) {
-                    int tx = x + 1 + (width - 2) * q / 4;
-                    canvas.fill(tx, barY + 1, 1, barH - 2, tickColor);
+                if (meter.framed()) {
+                    int fillCol = meter.fillColor(palette);
+                    canvas.fill(x, y, width, height, palette.recessedSurface());
+                    canvas.strokeRect(x, y, width, height, OreUiPaint.withAlpha(fillCol, 0.55f), 1);
+                    int innerX = x + 6;
+                    int innerW = Math.max(16, width - 12);
+                    int readoutW = ChromeText.width(canvas, meter.readout());
+                    Component fittedLabel = ChromeText.fit(canvas, meter.label(), Math.max(16, innerW - readoutW - 8));
+                    ChromeText.draw(canvas, fittedLabel, innerX, y + 4, fillCol);
+                    ChromeText.drawRight(canvas, meter.readout(), innerX + innerW, y + 4, palette.textPrimary());
+                    int barY = y + 17;
+                    int barH = 6;
+                    OreUiPaint.flatMeter(canvas, innerX, barY, innerW, barH, meter.fraction(), fillCol, palette);
+                } else {
+                    int readoutW = ChromeText.width(canvas, meter.readout());
+                    Component fittedLabel = ChromeText.fit(canvas, meter.label(), Math.max(16, width - readoutW - 8));
+                    ChromeText.draw(canvas, fittedLabel, x, y + 1, palette.textSecondary());
+                    ChromeText.drawRight(canvas, meter.readout(), x + width, y + 1, meter.fillColor(palette));
+                    int barY = y + 12;
+                    int barH = 6;
+                    OreUiPaint.flatMeter(canvas, x, barY, width, barH, meter.fraction(), meter.fillColor(palette), palette);
+                    int tickColor = OreUiPaint.withAlpha(OreUiPaint.outerInk(palette), 0.35f);
+                    for (int q = 1; q <= 3; q++) {
+                        int tx = x + 1 + (width - 2) * q / 4;
+                        canvas.fill(tx, barY + 1, 1, barH - 2, tickColor);
+                    }
                 }
             }
+            case OreUiRichTooltip.Block.ConstraintList ignored -> {}
             case OreUiRichTooltip.Block.ItemFlow flow -> drawItemFlow(canvas, flow, x, y, width, palette);
             case OreUiRichTooltip.Block.ItemList list -> drawItemList(canvas, list, x, y, width, palette);
             case OreUiRichTooltip.Block.RecipeFlowRows ignored -> {}
@@ -912,29 +1142,47 @@ public final class OreUiRichTooltipRenderer {
                         break;
                     }
                     int cx = gridX + c * gridCellSize;
-                    OreUiPaint.slot(canvas, cx, cy, gridCellSize, palette);
                     boolean isHover = idx == hoveredIdx;
                     boolean isActive = idx == grid.activeIndex();
+                    boolean isExcluded = grid.isExcluded(idx);
+                    if (isExcluded) {
+                        canvas.fill(cx, cy, gridCellSize, gridCellSize, 0xDD2A1519);
+                    } else {
+                        OreUiPaint.slot(canvas, cx, cy, gridCellSize, palette);
+                    }
                     if (isHover) {
                         canvas.fill(
                             cx + 1,
                             cy + 1,
                             gridCellSize - 2,
                             gridCellSize - 2,
-                            OreUiPaint.withAlpha(palette.focusRing(), 0.24f)
+                            OreUiPaint.withAlpha(isExcluded ? palette.ruleHardBan() : palette.focusRing(), 0.24f)
                         );
                     }
                     ContentStack<?, ?> stack = grid.items().get(idx);
                     CoPilotPaint.icon(canvas, stack, cx + 1, cy + 1, 16, palette);
+                    if (isExcluded) {
+                        canvas.fill(cx + 1, cy + 1, gridCellSize - 2, gridCellSize - 2, 0x442A1519);
+                        canvas.texture(CirrusTextures.Icon.ContentBadge.exclude, cx + gridCellSize - 9, cy + 1, 9, 9);
+                    }
                     if (isHover) {
-                        canvas.strokeRect(cx, cy, gridCellSize, gridCellSize, palette.focusRing(), 1);
+                        canvas.strokeRect(
+                            cx,
+                            cy,
+                            gridCellSize,
+                            gridCellSize,
+                            isExcluded ? palette.ruleHardBan() : palette.focusRing(),
+                            1
+                        );
+                    } else if (isExcluded) {
+                        canvas.strokeRect(cx, cy, gridCellSize, gridCellSize, 0xCCF87171, 1);
                     } else if (isActive) {
                         canvas.strokeRect(
                             cx,
                             cy,
                             gridCellSize,
                             gridCellSize,
-                            OreUiPaint.withAlpha(palette.costS(), 0.65f),
+                            palette.focusRing(),
                             1
                         );
                     }
@@ -977,6 +1225,322 @@ public final class OreUiRichTooltipRenderer {
             gm.maxRowOffset(),
             gridCellSize,
             count
+        );
+    }
+
+    private static void drawRuleHeader(
+        SceneCanvas canvas,
+        OreUiRichTooltip.Block.RuleHeader header,
+        int x,
+        int y,
+        int width,
+        int height,
+        CirrusPalette palette
+    ) {
+        int cursorX = x;
+        VisualTexture badge = header.badge();
+        if (badge != null && !badge.isEmpty()) {
+            canvas.texture(badge, cursorX, y + Math.max(0, (height - 9) / 2), 9, 9);
+            cursorX += 13;
+        }
+        int pillReserve = 0;
+        Component pill = header.pill();
+        if (pill != null && !pill.getString().isEmpty()) {
+            int pillColor = header.pillColor(palette);
+            int titleNaturalW = ChromeText.width(canvas, header.title());
+            int maxPillW = Math.max(36, Math.min(width - 28, width - Math.min(titleNaturalW, width / 2) - 16));
+            Component fittedPill = ChromeText.fit(canvas, pill, Math.max(20, maxPillW - 10));
+            int estPillW = ChromeText.width(canvas, fittedPill) + 10;
+            int pillX = Math.max(cursorX + 20, x + width - estPillW);
+            int pillY = y + Math.max(0, (height - OreUiPaint.minPillHeight) / 2);
+            pillReserve = OreUiPaint.tagPill(
+                canvas,
+                pillX,
+                pillY,
+                OreUiPaint.minPillHeight,
+                fittedPill,
+                pillColor,
+                palette
+            ) + 6;
+        }
+        int titleAvail = Math.max(20, x + width - cursorX - pillReserve);
+        Component fittedTitle = ChromeText.fit(canvas, header.title(), titleAvail);
+        int ty = ChromeText.centeredY(y, height, canvas);
+        int titleColor = header.pillTone() == OreUiRichTooltip.Tone.danger
+                ? palette.ruleHardBan()
+                : palette.textPrimary();
+        ChromeText.draw(canvas, fittedTitle, cursorX, ty, titleColor);
+    }
+
+    private static int measureConstraintListWidth(OreUiRichTooltip.Block.ConstraintList list, @Nullable Font font) {
+        int maxW = list.heading() != null && !list.heading().getString().isEmpty()
+                ? textWidth(font, list.heading())
+                : 0;
+        int scrollReserve = list.isScrollable() ? gridScrollbarGap + gridScrollbarWidth : 0;
+        for (OreUiRichTooltip.ConstraintRow row : list.rows()) {
+            int rowW = 12;
+            if (row.iconContent() != null || row.iconStack() != null) {
+                rowW += 18;
+            } else if (row.iconBadge() != null && !row.iconBadge().isEmpty()) {
+                rowW += 13;
+            }
+            if (row.prefix() != null && !row.prefix().getString().isEmpty()) {
+                rowW += textWidth(font, row.prefix()) + 4;
+            }
+            rowW += textWidth(font, row.label());
+            if (row.value() != null && !row.value().getString().isEmpty()) {
+                rowW += 12 + textWidth(font, row.value());
+            }
+            maxW = Math.max(maxW, rowW + scrollReserve);
+        }
+        return maxW;
+    }
+
+    private static int measureConstraintRowPrefixWidth(OreUiRichTooltip.ConstraintRow row, @Nullable Font font) {
+        int left = row.strictAccent() ? 6 : 5;
+        if (row.iconContent() != null || row.iconStack() != null) {
+            left += 18;
+        } else if (row.iconBadge() != null && !row.iconBadge().isEmpty()) {
+            left += 13;
+        }
+        if (row.prefix() != null && !row.prefix().getString().isEmpty()) {
+            left += textWidth(font, row.prefix()) + 4;
+        }
+        return left;
+    }
+
+    private static int measureConstraintRowHeight(
+        OreUiRichTooltip.ConstraintRow row,
+        @Nullable Font font,
+        int rowW
+    ) {
+        int leftW = measureConstraintRowPrefixWidth(row, font);
+        int availW = Math.max(40, rowW - leftW - 5);
+        int labelW = textWidth(font, row.label());
+        boolean hasVal = row.value() != null && !row.value().getString().isEmpty();
+        if (!hasVal) {
+            int lines = Math.max(1, wrapCount(font, row.label(), availW));
+            return Math.max(constraintRowHeight, 6 + lines * 10);
+        }
+        int valW = textWidth(font, row.value());
+        if (labelW + 8 + valW <= availW) {
+            return constraintRowHeight;
+        }
+        int labelLines = Math.max(1, wrapCount(font, row.label(), availW));
+        int valAvailW = Math.max(40, rowW - 14);
+        int valLines = Math.max(1, wrapCount(font, row.value(), valAvailW));
+        return Math.max(constraintRowHeight, 6 + labelLines * 10 + 1 + valLines * 10);
+    }
+
+    private static int measureConstraintListHeight(
+        OreUiRichTooltip.Block.ConstraintList list,
+        @Nullable Font font,
+        int contentW
+    ) {
+        int headingH = list.heading() != null && !list.heading().getString().isEmpty() ? 11 : 0;
+        int totalRows = list.rows().size();
+        int visible = Math.min(list.maxVisible(), totalRows);
+        if (visible <= 0) {
+            return headingH;
+        }
+        int sbReserve = totalRows > visible ? gridScrollbarGap + gridScrollbarWidth : 0;
+        int rowW = Math.max(24, contentW - sbReserve);
+        int rowsH = 0;
+        for (int i = 0; i < visible; i++) {
+            if (i > 0) {
+                rowsH += constraintRowGap;
+            }
+            rowsH += measureConstraintRowHeight(list.rows().get(i), font, rowW);
+        }
+        return headingH + rowsH + 2;
+    }
+
+    private static ConstraintListGeometry drawConstraintList(
+        SceneCanvas canvas,
+        OreUiRichTooltip.Block.ConstraintList list,
+        int x,
+        int y,
+        int width,
+        ConstraintListRenderState state,
+        boolean pinned,
+        CirrusPalette palette
+    ) {
+        int cursorY = y;
+        if (list.heading() != null && !list.heading().getString().isEmpty()) {
+            ChromeText.draw(canvas, list.heading(), x, cursorY, palette.textMuted());
+            cursorY += 11;
+        }
+        Font font = ChromeText.font(canvas);
+        int totalRows = list.rows().size();
+        int visible = Math.min(list.maxVisible(), totalRows);
+        boolean scrollable = totalRows > visible;
+        int sbReserve = scrollable ? gridScrollbarGap + gridScrollbarWidth : 0;
+        int rowW = Math.max(24, width - sbReserve);
+
+        int[] rowTops = new int[totalRows];
+        int[] rowHeights = new int[totalRows];
+        int totalH = 0;
+        int viewportH = 0;
+        for (int i = 0; i < totalRows; i++) {
+            rowTops[i] = totalH;
+            int rh = measureConstraintRowHeight(list.rows().get(i), font, rowW);
+            rowHeights[i] = rh;
+            totalH += rh;
+            if (i + 1 < totalRows) {
+                totalH += constraintRowGap;
+            }
+            if (i < visible) {
+                viewportH += rh;
+                if (i + 1 < visible) {
+                    viewportH += constraintRowGap;
+                }
+            }
+        }
+        int maxScrollPx = Math.max(0, totalH - viewportH);
+        float clampedPx = Math.max(0f, Math.min(maxScrollPx, state.scrollOffsetPx()));
+
+        Rect viewportRect = new Rect(x, cursorY, rowW, viewportH);
+        Rect frameRect = new Rect(x, cursorY, width, viewportH);
+        int hoveredRow = pinned ? state.hoveredRow() : -1;
+
+        if (viewportH > 0) {
+            canvas.pushClip(viewportRect.x(), viewportRect.y(), viewportRect.width(), viewportRect.height());
+            try {
+                for (int i = 0; i < totalRows; i++) {
+                    int rh = rowHeights[i];
+                    int ry = Math.round(cursorY + rowTops[i] - clampedPx);
+                    if (ry + rh <= cursorY || ry >= cursorY + viewportH) {
+                        continue;
+                    }
+                    OreUiRichTooltip.ConstraintRow row = list.rows().get(i);
+                    boolean isHover = i == hoveredRow;
+                    boolean strict = row.strictAccent();
+                    int bg = isHover
+                            ? OreUiPaint.withAlpha(palette.focusRing(), 0.18f)
+                            : strict
+                                    ? OreUiPaint.withAlpha(palette.focusRing(), 0.10f)
+                                    : palette.recessedSurface();
+                    int border = isHover
+                            ? palette.focusRing()
+                            : strict
+                                    ? OreUiPaint.withAlpha(palette.focusRing(), 0.65f)
+                                    : OreUiPaint.cardDivider(palette);
+                    canvas.fill(x, ry, rowW, rh, bg);
+                    canvas.strokeRect(x, ry, rowW, rh, border, 1);
+                    if (strict) {
+                        canvas.fill(x, ry, 2, rh, palette.focusRing());
+                    }
+
+                    int rx = x + (strict ? 6 : 5);
+                    if (row.iconContent() != null && !row.iconContent().isEmpty()) {
+                        PresentationContext iconCtx = PresentationContext.of(
+                            DisplaySurface.slotList,
+                            PresentationSide.neutral,
+                            false,
+                            row.iconContent().amount(),
+                            row.iconContent().chance()
+                        );
+                        ContentPresentationRenderer.renderOnCanvas(
+                            canvas,
+                            row.iconContent(),
+                            0,
+                            rx,
+                            ry + 3,
+                            14,
+                            14,
+                            iconCtx,
+                            false,
+                            0f
+                        );
+                        rx += 18;
+                    } else if (row.iconStack() != null && !row.iconStack().isEmpty()) {
+                        CoPilotPaint.renderSlotItem(canvas, row.iconStack(), rx, ry + 3, 14, palette);
+                        rx += 18;
+                    } else if (row.iconBadge() != null && !row.iconBadge().isEmpty()) {
+                        canvas.texture(row.iconBadge(), rx, ry + 5, 9, 9);
+                        rx += 13;
+                    }
+
+                    int firstLineY = rh <= constraintRowHeight
+                            ? ChromeText.centeredY(ry, rh, canvas)
+                            : ry + 4;
+                    if (row.prefix() != null && !row.prefix().getString().isEmpty()) {
+                        ChromeText.draw(canvas, row.prefix(), rx, firstLineY, palette.focusRing());
+                        rx += ChromeText.width(canvas, row.prefix()) + 4;
+                    }
+
+                    int rightEdge = x + rowW - 5;
+                    int availW = Math.max(16, rightEdge - rx);
+                    int labelColor = strict ? palette.focusRing() : palette.textPrimary();
+                    Component val = row.value();
+                    int labelW = ChromeText.width(canvas, row.label());
+
+                    if (val == null || val.getString().isEmpty()) {
+                        List<FormattedCharSequence> lines = splitLines(canvas, row.label(), availW);
+                        int ly = lines.size() <= 1 ? firstLineY : ry + 4;
+                        for (FormattedCharSequence seq : lines) {
+                            canvas.drawString(seq, rx, ly, labelColor, false);
+                            ly += 10;
+                        }
+                    } else if (labelW + 8 + ChromeText.width(canvas, val) <= availW) {
+                        ChromeText.draw(canvas, row.label(), rx, firstLineY, labelColor);
+                        ChromeText.drawRight(canvas, val, rightEdge, firstLineY, row.valueTone().resolve(palette));
+                    } else {
+                        List<FormattedCharSequence> labelLines = splitLines(canvas, row.label(), availW);
+                        int ly = ry + 4;
+                        for (FormattedCharSequence seq : labelLines) {
+                            canvas.drawString(seq, rx, ly, labelColor, false);
+                            ly += 10;
+                        }
+                        ly += 1;
+                        int valX = x + (strict ? 8 : 7);
+                        int valAvailW = Math.max(40, rightEdge - valX);
+                        int valColor = row.valueTone().resolve(palette);
+                        List<FormattedCharSequence> valLines = splitLines(canvas, val, valAvailW);
+                        for (FormattedCharSequence seq : valLines) {
+                            canvas.drawString(seq, valX, ly, valColor, false);
+                            ly += 10;
+                        }
+                    }
+                }
+            } finally {
+                canvas.popClip();
+            }
+        }
+
+        Rect scrollbarRect = null;
+        if (scrollable && viewportH > 0) {
+            int sbX = x + rowW + gridScrollbarGap;
+            scrollbarRect = new Rect(sbX, cursorY, gridScrollbarWidth, viewportH);
+            OreUiPaint.scrollbarVertical(
+                canvas,
+                sbX,
+                cursorY,
+                gridScrollbarWidth,
+                viewportH,
+                clampedPx,
+                maxScrollPx,
+                visible,
+                totalRows,
+                palette,
+                1.0f
+            );
+            boolean thumbActive = pinned && (state.scrollbarDragging() || state.scrollbarHovered());
+            if (thumbActive) {
+                canvas.strokeRect(sbX, cursorY, gridScrollbarWidth, viewportH, palette.focusRing(), 1);
+            }
+        }
+
+        return new ConstraintListGeometry(
+            frameRect,
+            viewportRect,
+            scrollbarRect,
+            visible,
+            totalRows,
+            constraintRowPitch,
+            maxScrollPx,
+            rowTops,
+            rowHeights
         );
     }
 

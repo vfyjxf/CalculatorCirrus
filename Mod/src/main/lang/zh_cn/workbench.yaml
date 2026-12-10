@@ -56,6 +56,30 @@ cirrus:
         alternative_recipes: 可选配方 (%s)
         applied_option: 已采用
         apply_option: 采用
+        badge_in_use: 在用
+        badge_owned: 已有
+        btn_allow: 可用
+        btn_alts: 替代品
+        btn_ban: 禁用
+        btn_base_supply: 设为基础供给
+        btn_block_similar: 屏蔽同类
+        btn_build_chain: 按前置现建
+        btn_confirm: 确认
+        btn_confirm_owned: 确认已有
+        btn_craft_now: 现做
+        btn_dont_use: 不用
+        btn_in_stock: 现货
+        btn_include: 纳入
+        btn_keep_expanded: 保持展开
+        btn_obtainable: 可获取
+        btn_own_all: 全已有
+        btn_owned: 已有
+        btn_owned_reuse: 已有（复用）
+        btn_ready: 已就绪
+        btn_relax: 放宽
+        btn_relax_all: 全放宽
+        btn_undo: 撤销
+        btn_use: 采用
         collapse_tag_candidates: 收起候选列表
         declare_owned_action: 声明已有 ×%s
         declare_stock_apply: 应用
@@ -70,6 +94,8 @@ cirrus:
         empty_clean: 当前没有待处理决策，方案状态良好。
         impact_percent: 影响 %s%%
         inputs_label: 输入材料
+        legend_bag: 背包
+        legend_supply: 供给
         leverage: 影响度
         machine_label: 设备
         mod_preferences: 模组偏好
@@ -78,12 +104,19 @@ cirrus:
         mod_stance_ban: 禁用
         mod_stance_open: 默认
         mod_stance_prefer: 常用
+        need_amount_chip: 需 %s
         need_gather_line: 当前需获取：%s
         no_alternatives: 暂无其他可生产此物品的配方
         output_label: 产出
         owned_count_label: 已有数量
+        projection_configure: 配置
+        projection_configure_desc: 跳转到数据库页面调整该配方的投影插件与覆盖规则
+        projection_raw: 原始
+        projection_result: 结果
+        projection_title: 配方投影
         prompt_kind:
           catalyst: 复用工具
+          conflict: 规则冲突
           leaf: 原料来源
           machine: 机器选择
           readiness: 设施确认
@@ -102,9 +135,20 @@ cirrus:
         route_owned_only: 现有设施
         route_recommended: 推荐
         route_steps: '%s 步'
+        scope_pill_pack: 整合包
+        scope_pill_session: 本次
+        scope_pill_world: 存档
         scope_session: 仅本次
         scope_world: 世界存档
         select_step_hint: 点击任意步骤查看详情或更换配方
+        similar_block_category: 屏蔽整类
+        similar_block_selected: 屏蔽选中
+        similar_cancel: 取消
+        similar_clear: 清空
+        similar_empty: 该分类暂无可屏蔽配方
+        similar_filter_placeholder: 筛选配方...
+        similar_select_all: 全选
+        similar_title: 屏蔽同类配方
         skip: 跳过
         switch_alt_recipe: 改用
         tab_drop: 快捷投递
@@ -115,11 +159,15 @@ cirrus:
         tag_search_placeholder: 搜索候选物品...
         tag_select_hint: 从下方网格选择材料
         tooltip:
-          card_footer: 悬停选项可预览影响 · 点击即可应用
+          alts_drawer: 展开或收起可替代的生产配方列表
+          block_similar: 批量屏蔽该分类中的部分或全部配方
+          card_footer: 悬停图标查看详情 · 点击按钮立即应用
           choice_badge: 操作
           click_apply: 点击应用并立即重新规划
+          cut_diagram: 设为基础供给将截断左侧上游合成链
+          owned_machine: 基地已拥有此机器
           rule_scope: 生效范围
-          scope_footer: 点“仅本次”或“当前存档”切换生效范围
+          scope_footer: 点击切换生效范围（仅本次 / 当前存档）
           scope_session: 仅本次有效
           scope_session_badge: 临时
           scope_session_desc: 仅对当前规划标签生效，关闭后不保存。
@@ -128,8 +176,10 @@ cirrus:
           scope_world_badge: 持久
           scope_world_desc: 保存到当前世界存档，后续规划会自动记住你的偏好。
           scope_world_title: 保存到当前存档
-          stock_bar_desc: 如果箱子里有这个物品，点 +16 / +64 后按“应用”就会自动扣掉对应需求。
-          stock_bar_title: 手动告知已有库存
+          stock_bar_desc: 输入或增减手头已有库存后点“应用”即可扣减需求。
+          stock_bar_title: 告知已有现货
+          toggle_cluster_tile: 点击勾选或取消此机器的已有状态
+          unowned_machine: 尚未声明拥有此机器
         use_recipe: 选用
       dnd:
         drop_add_target: 拖放以添加目标
@@ -397,9 +447,56 @@ cirrus:
           prompt: 助手提示
           recent_target: 最近目标
           set_target: 设为目标
+        cmd:
+          action_deepen: 深化方案
+          action_deepen.keywords: 深化, 放宽, 搜索预算
+          action_export_json: 导出方案 JSON
+          action_export_json.keywords: 导出, 导出json, 剪贴板
+          action_recompile: 重编译配方图
+          action_recompile.keywords: 重编译, 编译, 重载
+          history_redo: 重做决策
+          history_redo.keywords: 重做, 历史
+          history_undo: 撤销上次决策
+          history_undo.keywords: 撤销, 回退, 历史
+          layout_lr: 横向布局
+          layout_lr.keywords: 布局, 横向, 水平
+          layout_swimlane: 泳道布局
+          layout_swimlane.keywords: 布局, 泳道
+          layout_tb: 纵向布局
+          layout_tb.keywords: 布局, 纵向, 垂直
+          preset_balanced: 策略：均衡默认
+          preset_balanced.keywords: 预设, 均衡, 策略
+          strategy_open_editor: 策略：自定义权重与预设
+          strategy_open_editor.keywords: 自定义, 权重, 预设, 策略
+          strategy_toggle_build_channels: 策略：切换新建机器 / 产线
+          strategy_toggle_build_channels.keywords: 机器, 信道, 新建, 策略
+          strategy_toggle_exotic: 策略：切换奇异 / 商店路线
+          strategy_toggle_exotic.keywords: 奇异, 商店, 转化, 策略
+          strategy_toggle_stock_wakeup: 策略：切换库存唤醒回收
+          strategy_toggle_stock_wakeup.keywords: 回收, 库存唤醒, 策略
+          theme_toggle: 切换主题
+          theme_toggle.keywords: 主题, 暗色, 亮色, 切换主题
+          view_checklist: 执行检查清单
+          view_checklist.keywords: 视图, 执行, 检查, 清单
+          view_dag: 空间流程图视图
+          view_dag.keywords: 视图, 空间图, 流程图
+          view_ledger: 备料总账
+          view_ledger.keywords: 视图, 备料, 总账, 材料
+          workspace_database: 工作区：数据库
+          workspace_database.keywords: 工作区, 数据库
+          workspace_facilities: 工作区：设施
+          workspace_facilities.keywords: 工作区, 设施
+          workspace_planner: 工作区：规划
+          workspace_planner.keywords: 工作区, 规划
+          workspace_settings: 工作区：设置
+          workspace_settings.keywords: 工作区, 设置
+          zen_toggle: 切换专注模式
+          zen_toggle.keywords: 禅, 专注, 沉浸
         empty_commands: 没有匹配的命令
         empty_prompts: 暂无待处理决策
         empty_recent: 暂无最近命令
+        feedback_free: 设为免费 %s
+        feedback_own: 声明已拥有 1× %s
         hint_add_basket: 回车将目标加入篮子
         hint_command: 回车执行命令
         hint_esc_close: Esc 关闭
@@ -408,8 +505,43 @@ cirrus:
         hint_recent: 回车重开最近目标
         hint_resource: 回车设为目标 · Shift+回车加入篮子
         hint_step: 回车定位到该步骤
+        hub:
+          action_deepen_sub: 放宽搜索预算
+          action_export_sub: 复制到剪贴板
+          action_focus_title: 专注模式
+          action_focus_sub: 隐藏两侧面板
+          action_recompile_sub: 重载配方索引
+          action_theme_dark: 切换深色主题
+          action_theme_light: 切换浅色主题
+          action_theme_sub: 切换 OreUI 主题
+          action_undo_sub: 回退上次操作
+          chip_commands: '>全部命令'
+          chip_mods: '@模组'
+          chip_rules: '!规则'
+          chip_steps: '#步骤'
+          chip_targets: 搜索目标
+          layout_lane: 泳道
+          layout_lr: 横向
+          layout_tb: 纵向
+          section_actions: 规划快捷操作
+          section_strategy: 策略控制
+          section_view_layout: 视图与布局
+          strategy_balanced: 均衡
+          strategy_custom: 自定义…
+          strategy_exotic: 奇异
+          strategy_new_mach: 建新机
+          strategy_wakeup: 唤醒回收
+          view_checklist: 执行清单
+          view_flowchart: 流程图
+          view_materials: 材料清单
+        mod_ban: 禁用 @%s
+        mod_penalize: 降低优先级 @%s
+        mod_prefer: 偏好 @%s
         no_results: 无结果
         placeholder: 输入命令或搜索…
+        verb:
+          free: free, 免费, 设为免费
+          own: own, 拥有, 声明拥有
       pareto:
         badge_ready: 就绪
         badge_warn: 警告

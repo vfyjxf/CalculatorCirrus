@@ -13,6 +13,7 @@ import org.jspecify.annotations.Nullable;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -70,6 +71,326 @@ public final class DatabaseCategoryTree {
         boolean expandable,
         boolean expanded
     ) {}
+
+    /** Precomputed bundle of all three sidebar category trees for a {@link RecipeDatabaseIndex}. */
+    public record CategoryTrees(
+        List<CategoryNode> systemTree,
+        List<CategoryNode> tagTree,
+        List<CategoryNode> modTree
+    ) {
+        public static final CategoryTrees empty = new CategoryTrees(List.of(), List.of(), List.of());
+    }
+
+    private static final class MutableInt {
+        int value;
+
+        MutableInt(int initial) {
+            this.value = initial;
+        }
+    }
+
+    private static final class SystemAgg {
+        final Namespace systemId;
+        final List<Namespace> systemTags;
+        final Set<String> allSysTagStrings;
+        final List<Namespace> nonFolderSysTags;
+        int count;
+
+        SystemAgg(Namespace systemId, List<Namespace> systemTags) {
+            this.systemId = systemId;
+            this.systemTags = systemTags;
+            this.allSysTagStrings = HashSet.newHashSet(systemTags.size());
+            ArrayList<Namespace> nonFolder = new ArrayList<>(systemTags.size());
+            for (Namespace tag : systemTags) {
+                String str = tag.toString();
+                if (this.allSysTagStrings.add(str) && !RecipeSystemTags.isFolderTag(tag)) {
+                    nonFolder.add(tag);
+                }
+            }
+            this.nonFolderSysTags = nonFolder;
+        }
+    }
+
+    /**
+     * Ultra-fast category tree construction backed by precomputed system/mod postings
+     * from {@link dev.vfyjxf.cirrus.api.recipe.database.search.RecipeDatabaseSearchEngine}.
+     * Avoids re-extracting {@code ownerNamespace} and skips template-shared tag arrays in O(1).
+     */
+    public static CategoryTrees buildAllFromPostings(
+        List<RecipeDatabaseRecord> records,
+        Map<Namespace, int[]> systemPostings,
+        Map<String, int[]> ownerModPostings,
+        Map<Namespace, String @Nullable []> systemTemplateRawTags,
+        int[] nonTemplateTagRecords
+    ) {
+        if (records.isEmpty()) {
+            return CategoryTrees.empty;
+        }
+        Map<Namespace, SystemAgg> systemAggs = LinkedHashMap.newLinkedHashMap(systemPostings.size());
+        Map<String, MutableInt> screeningCounts = new LinkedHashMap<>();
+        for (Map.Entry<Namespace, int[]> entry : systemPostings.entrySet()) {
+            Namespace sysId = entry.getKey();
+            int[] ids = entry.getValue();
+            if (ids.length == 0) {
+                continue;
+            }
+            RecipeDatabaseRecord sample = records.get(ids[0]);
+            SystemAgg agg = new SystemAgg(sysId, sample.systemTags());
+            agg.count = ids.length;
+            systemAggs.put(sysId, agg);
+
+            String[] templateRaw = systemTemplateRawTags.get(sysId);
+            if (templateRaw != null && templateRaw.length > 0) {
+                addScreeningTagsFromRaw(templateRaw, agg.allSysTagStrings, screeningCounts, ids.length);
+            }
+        }
+        // Adjust for the rare records whose raw tags differed from their system's shared template
+        for (int recipeId : nonTemplateTagRecords) {
+            RecipeDatabaseRecord record = records.get(recipeId);
+            Namespace sysId = record.recipe().systemId();
+            SystemAgg agg = systemAggs.get(sysId);
+            if (agg == null) {
+                continue;
+            }
+            String[] templateRaw = systemTemplateRawTags.get(sysId);
+            if (templateRaw != null && templateRaw.length > 0) {
+                addScreeningTagsFromRaw(templateRaw, agg.allSysTagStrings, screeningCounts, -1);
+            }
+            String[] rawTags = record.searchDocument().rawText(CirrusSearchFields.tag);
+            if (rawTags.length > 0) {
+                addScreeningTagsFromRaw(rawTags, agg.allSysTagStrings, screeningCounts, 1);
+            }
+        }
+        screeningCounts.values().removeIf(cnt -> cnt.value <= 0);
+        Map<String, MutableInt> modCounts = LinkedHashMap.newLinkedHashMap(ownerModPostings.size());
+        for (Map.Entry<String, int[]> entry : ownerModPostings.entrySet()) {
+            if (entry.getValue().length > 0) {
+                modCounts.put(entry.getKey(), new MutableInt(entry.getValue().length));
+            }
+        }
+        return new CategoryTrees(
+            buildSystemTreeFromAggs(systemAggs),
+            buildTagTreeFromAggs(systemAggs, screeningCounts),
+            buildModTreeFromCounts(modCounts)
+        );
+    }
+
+    private static void addScreeningTagsFromRaw(
+        String[] rawTags,
+        Set<String> sysTagStrings,
+        Map<String, MutableInt> screeningCounts,
+        int weight
+    ) {
+        for (int i = 0; i < rawTags.length; i++) {
+            String rawTag = rawTags[i];
+            if (rawTag == null
+                    || rawTag.isBlank()
+                    || sysTagStrings.contains(rawTag)
+                    || rawTag.contains(RecipeSystemTags.databaseFolderPrefix)) {
+                continue;
+            }
+            boolean dup = false;
+            for (int prev = 0; prev < i; prev++) {
+                if (rawTag.equals(rawTags[prev])) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                MutableInt sc = screeningCounts.get(rawTag);
+                if (sc == null) {
+                    screeningCounts.put(rawTag, new MutableInt(weight));
+                } else {
+                    sc.value += weight;
+                }
+            }
+        }
+    }
+
+    /**
+     * Builds all three sidebar trees (Systems, Technical Tags, Mods) in a single
+     * allocation-minimal pass over {@code records} (aggregating system tags once per
+     * system rather than once per record).
+     */
+    public static CategoryTrees buildAll(Collection<RecipeDatabaseRecord> records) {
+        if (records.isEmpty()) {
+            return CategoryTrees.empty;
+        }
+        Map<Namespace, SystemAgg> systemAggs = new LinkedHashMap<>();
+        Map<String, MutableInt> modCounts = new LinkedHashMap<>();
+        Map<String, MutableInt> screeningCounts = new LinkedHashMap<>();
+
+        for (RecipeDatabaseRecord record : records) {
+            Namespace sysId = record.recipe().systemId();
+            SystemAgg agg = systemAggs.get(sysId);
+            if (agg == null) {
+                agg = new SystemAgg(sysId, record.systemTags());
+                systemAggs.put(sysId, agg);
+            }
+            agg.count++;
+
+            String owner = ownerNamespace(record);
+            MutableInt modCnt = modCounts.get(owner);
+            if (modCnt == null) {
+                modCounts.put(owner, new MutableInt(1));
+            } else {
+                modCnt.value++;
+            }
+
+            String[] rawTags = record.searchDocument().rawText(CirrusSearchFields.tag);
+            if (rawTags.length > agg.allSysTagStrings.size() || !agg.allSysTagStrings.isEmpty() && rawTags.length > 0) {
+                for (int i = 0; i < rawTags.length; i++) {
+                    String rawTag = rawTags[i];
+                    if (rawTag == null
+                            || rawTag.isBlank()
+                            || agg.allSysTagStrings.contains(rawTag)
+                            || rawTag.contains(RecipeSystemTags.databaseFolderPrefix)) {
+                        continue;
+                    }
+                    boolean dup = false;
+                    for (int prev = 0; prev < i; prev++) {
+                        if (rawTag.equals(rawTags[prev])) {
+                            dup = true;
+                            break;
+                        }
+                    }
+                    if (!dup) {
+                        MutableInt sc = screeningCounts.get(rawTag);
+                        if (sc == null) {
+                            screeningCounts.put(rawTag, new MutableInt(1));
+                        } else {
+                            sc.value++;
+                        }
+                    }
+                }
+            }
+        }
+
+        List<CategoryNode> systemTree = buildSystemTreeFromAggs(systemAggs);
+        List<CategoryNode> tagTree = buildTagTreeFromAggs(systemAggs, screeningCounts);
+        List<CategoryNode> modTree = buildModTreeFromCounts(modCounts);
+        return new CategoryTrees(systemTree, tagTree, modTree);
+    }
+
+    private static List<CategoryNode> buildSystemTreeFromAggs(Map<Namespace, SystemAgg> systemAggs) {
+        MutableFolder root = new MutableFolder("", "", true);
+        for (SystemAgg agg : systemAggs.values()) {
+            Namespace sysId = agg.systemId;
+            List<String> folderPath = resolveSystemFolderPath(sysId, agg.systemTags);
+            MutableFolder current = root;
+            StringBuilder dirPath = new StringBuilder();
+            for (int i = 0; i < folderPath.size(); i++) {
+                String seg = folderPath.get(i);
+                if (!dirPath.isEmpty()) {
+                    dirPath.append('/');
+                }
+                dirPath.append(seg);
+                String fullDir = dirPath.toString();
+                boolean defaultExpanded = defaultFolderExpanded(folderPath, i);
+                current = current.childFolder(seg, "dir:" + fullDir, folderDisplayLabel(seg, i), defaultExpanded);
+            }
+            String leafLabel = systemLeafLabel(sysId, folderPath);
+            current.leaves.add(
+                new CategoryNode(
+                    "sys:" + sysId,
+                    leafLabel,
+                    agg.count,
+                    NodeKind.system,
+                    false,
+                    sysId.root(),
+                    List.of()
+                )
+            );
+        }
+        return root.toSortedChildren(true);
+    }
+
+    private static List<CategoryNode> buildTagTreeFromAggs(
+        Map<Namespace, SystemAgg> systemAggs,
+        Map<String, MutableInt> screeningCounts
+    ) {
+        Map<String, MutableInt> systemTagCounts = new LinkedHashMap<>();
+        Map<String, Namespace> systemTagObjects = new LinkedHashMap<>();
+        for (SystemAgg agg : systemAggs.values()) {
+            int weight = agg.count;
+            for (Namespace tag : agg.nonFolderSysTags) {
+                String key = tag.toString();
+                MutableInt existing = systemTagCounts.get(key);
+                if (existing == null) {
+                    systemTagCounts.put(key, new MutableInt(weight));
+                    systemTagObjects.put(key, tag);
+                } else {
+                    existing.value += weight;
+                }
+            }
+        }
+        MutableFolder root = new MutableFolder("", "", true);
+        for (var entry : systemTagCounts.entrySet()) {
+            String rawKey = entry.getKey();
+            int count = entry.getValue().value;
+            Namespace tag = systemTagObjects.get(rawKey);
+            if (tag == null) {
+                continue;
+            }
+            RecipeSystemTags.TagAxis axis = RecipeSystemTags.tagAxis(tag);
+            String axisSeg = axis.name();
+            MutableFolder axisFolder = root.childFolder(
+                axisSeg,
+                "tagaxis:" + axisSeg,
+                tagAxisLabel(axis),
+                axis == RecipeSystemTags.TagAxis.provenance || axis == RecipeSystemTags.TagAxis.process
+            );
+            axisFolder.leaves.add(
+                new CategoryNode(
+                    "tag:" + rawKey,
+                    tagDisplayLabel(tag),
+                    count,
+                    NodeKind.tag,
+                    false,
+                    tag.root(),
+                    List.of()
+                )
+            );
+        }
+        if (!screeningCounts.isEmpty()) {
+            MutableFolder screenFolder = root.childFolder("screening", "tagaxis:screening", "Screening", false);
+            for (var entry : screeningCounts.entrySet()) {
+                String raw = entry.getKey();
+                screenFolder.leaves.add(
+                    new CategoryNode(
+                        "tag:" + raw,
+                        screeningTagLabel(raw),
+                        entry.getValue().value,
+                        NodeKind.tag,
+                        false,
+                        "cirrus",
+                        List.of()
+                    )
+                );
+            }
+        }
+        return root.toSortedChildren(false);
+    }
+
+    private static List<CategoryNode> buildModTreeFromCounts(Map<String, MutableInt> counts) {
+        List<CategoryNode> out = new ArrayList<>(counts.size());
+        for (var entry : counts.entrySet()) {
+            String ns = entry.getKey();
+            out.add(
+                new CategoryNode(
+                    "mod:" + ns,
+                    humanizeSegment(ns),
+                    entry.getValue().value,
+                    NodeKind.mod,
+                    false,
+                    ns,
+                    List.of()
+                )
+            );
+        }
+        out.sort(Comparator.comparingInt(CategoryNode::count).reversed().thenComparing(CategoryNode::label));
+        return List.copyOf(out);
+    }
 
     private DatabaseCategoryTree() {}
 
@@ -192,48 +513,17 @@ public final class DatabaseCategoryTree {
         if (records.isEmpty()) {
             return List.of();
         }
-        Map<Namespace, Integer> systemCounts = new LinkedHashMap<>();
-        Map<Namespace, List<Namespace>> systemTagsMap = new LinkedHashMap<>();
+        Map<Namespace, SystemAgg> systemAggs = new LinkedHashMap<>();
         for (RecipeDatabaseRecord record : records) {
             Namespace sysId = record.recipe().systemId();
-            systemCounts.merge(sysId, 1, Integer::sum);
-            systemTagsMap.putIfAbsent(sysId, record.systemTags());
-        }
-
-        MutableFolder root = new MutableFolder("", "", true);
-        for (var entry : systemCounts.entrySet()) {
-            Namespace sysId = entry.getKey();
-            int count = entry.getValue();
-            List<Namespace> tags = systemTagsMap.getOrDefault(sysId, List.of());
-            List<String> folderPath = resolveSystemFolderPath(sysId, tags);
-
-            MutableFolder current = root;
-            StringBuilder dirPath = new StringBuilder();
-            for (int i = 0; i < folderPath.size(); i++) {
-                String seg = folderPath.get(i);
-                if (!dirPath.isEmpty()) {
-                    dirPath.append('/');
-                }
-                dirPath.append(seg);
-                String fullDir = dirPath.toString();
-                boolean defaultExpanded = defaultFolderExpanded(folderPath, i);
-                current = current.childFolder(seg, "dir:" + fullDir, folderDisplayLabel(seg, i), defaultExpanded);
+            SystemAgg agg = systemAggs.get(sysId);
+            if (agg == null) {
+                agg = new SystemAgg(sysId, record.systemTags());
+                systemAggs.put(sysId, agg);
             }
-            String leafLabel = systemLeafLabel(sysId, folderPath);
-            current.leaves.add(
-                new CategoryNode(
-                    "sys:" + sysId,
-                    leafLabel,
-                    count,
-                    NodeKind.system,
-                    false,
-                    sysId.root(),
-                    List.of()
-                )
-            );
+            agg.count++;
         }
-
-        return root.toSortedChildren(true);
+        return buildSystemTreeFromAggs(systemAggs);
     }
 
     /**
@@ -244,88 +534,43 @@ public final class DatabaseCategoryTree {
         if (records.isEmpty()) {
             return List.of();
         }
-        Map<String, Integer> systemTagCounts = new LinkedHashMap<>();
-        Map<String, Namespace> systemTagObjects = new LinkedHashMap<>();
-        Map<String, Integer> screeningCounts = new LinkedHashMap<>();
-
+        Map<Namespace, SystemAgg> systemAggs = new LinkedHashMap<>();
+        Map<String, MutableInt> screeningCounts = new LinkedHashMap<>();
         for (RecipeDatabaseRecord record : records) {
-            Set<String> seenSysTags = new LinkedHashSet<>();
-            for (Namespace tag : record.systemTags()) {
-                if (RecipeSystemTags.isFolderTag(tag)) {
-                    continue;
-                }
-                String key = tag.toString();
-                if (seenSysTags.add(key)) {
-                    systemTagCounts.merge(key, 1, Integer::sum);
-                    systemTagObjects.putIfAbsent(key, tag);
-                }
+            Namespace sysId = record.recipe().systemId();
+            SystemAgg agg = systemAggs.get(sysId);
+            if (agg == null) {
+                agg = new SystemAgg(sysId, record.systemTags());
+                systemAggs.put(sysId, agg);
             }
-            Set<String> seenScreen = new LinkedHashSet<>();
-            for (String rawTag : record.searchDocument().rawText(CirrusSearchFields.tag)) {
-                if (rawTag == null || rawTag.isBlank()) {
+            agg.count++;
+            String[] rawTags = record.searchDocument().rawText(CirrusSearchFields.tag);
+            for (int i = 0; i < rawTags.length; i++) {
+                String rawTag = rawTags[i];
+                if (rawTag == null
+                        || rawTag.isBlank()
+                        || agg.allSysTagStrings.contains(rawTag)
+                        || rawTag.contains(RecipeSystemTags.databaseFolderPrefix)) {
                     continue;
                 }
-                if (seenSysTags.contains(rawTag)) {
-                    continue;
+                boolean dup = false;
+                for (int prev = 0; prev < i; prev++) {
+                    if (rawTag.equals(rawTags[prev])) {
+                        dup = true;
+                        break;
+                    }
                 }
-                // Skip internal folder tags mirrored onto search docs
-                if (rawTag.contains(RecipeSystemTags.databaseFolderPrefix)) {
-                    continue;
+                if (!dup) {
+                    MutableInt sc = screeningCounts.get(rawTag);
+                    if (sc == null) {
+                        screeningCounts.put(rawTag, new MutableInt(1));
+                    } else {
+                        sc.value++;
+                    }
                 }
-                if (seenScreen.add(rawTag)) {
-                    screeningCounts.merge(rawTag, 1, Integer::sum);
-                }
-            }
-        }
-
-        MutableFolder root = new MutableFolder("", "", true);
-        for (var entry : systemTagCounts.entrySet()) {
-            String rawKey = entry.getKey();
-            int count = entry.getValue();
-            Namespace tag = systemTagObjects.get(rawKey);
-            if (tag == null) {
-                continue;
-            }
-            RecipeSystemTags.TagAxis axis = RecipeSystemTags.tagAxis(tag);
-            String axisSeg = axis.name();
-            MutableFolder axisFolder = root.childFolder(
-                axisSeg,
-                "tagaxis:" + axisSeg,
-                tagAxisLabel(axis),
-                axis == RecipeSystemTags.TagAxis.provenance || axis == RecipeSystemTags.TagAxis.process
-            );
-            axisFolder.leaves.add(
-                new CategoryNode(
-                    "tag:" + rawKey,
-                    tagDisplayLabel(tag),
-                    count,
-                    NodeKind.tag,
-                    false,
-                    tag.root(),
-                    List.of()
-                )
-            );
-        }
-
-        if (!screeningCounts.isEmpty()) {
-            MutableFolder screenFolder = root.childFolder("screening", "tagaxis:screening", "Screening", false);
-            for (var entry : screeningCounts.entrySet()) {
-                String raw = entry.getKey();
-                screenFolder.leaves.add(
-                    new CategoryNode(
-                        "tag:" + raw,
-                        screeningTagLabel(raw),
-                        entry.getValue(),
-                        NodeKind.tag,
-                        false,
-                        "cirrus",
-                        List.of()
-                    )
-                );
             }
         }
-
-        return root.toSortedChildren(false);
+        return buildTagTreeFromAggs(systemAggs, screeningCounts);
     }
 
     /**
@@ -335,27 +580,17 @@ public final class DatabaseCategoryTree {
         if (records.isEmpty()) {
             return List.of();
         }
-        Map<String, Integer> counts = new LinkedHashMap<>();
+        Map<String, MutableInt> counts = new LinkedHashMap<>();
         for (RecipeDatabaseRecord record : records) {
-            counts.merge(ownerNamespace(record), 1, Integer::sum);
+            String owner = ownerNamespace(record);
+            MutableInt c = counts.get(owner);
+            if (c == null) {
+                counts.put(owner, new MutableInt(1));
+            } else {
+                c.value++;
+            }
         }
-        List<CategoryNode> out = new ArrayList<>(counts.size());
-        for (var entry : counts.entrySet()) {
-            String ns = entry.getKey();
-            out.add(
-                new CategoryNode(
-                    "mod:" + ns,
-                    humanizeSegment(ns),
-                    entry.getValue(),
-                    NodeKind.mod,
-                    false,
-                    ns,
-                    List.of()
-                )
-            );
-        }
-        out.sort(Comparator.comparingInt(CategoryNode::count).reversed().thenComparing(CategoryNode::label));
-        return List.copyOf(out);
+        return buildModTreeFromCounts(counts);
     }
 
     /**
@@ -603,6 +838,10 @@ public final class DatabaseCategoryTree {
     }
 
     public static String ownerNamespace(RecipeDatabaseRecord record) {
+        String cached = record.searchDocument().ownerNamespace();
+        if (cached != null) {
+            return cached;
+        }
         ResourceLocation id = record.recipe().id();
         return id != null ? id.getNamespace() : record.recipe().systemId().root();
     }

@@ -96,6 +96,10 @@ public final class OreUiPaint {
         }
     }
 
+    public enum ButtonTone {
+        neutral, primary, accent, warning, danger
+    }
+
     public static void raisedButton(
         SceneCanvas canvas,
         int x,
@@ -108,23 +112,127 @@ public final class OreUiPaint {
         boolean primary,
         boolean danger
     ) {
+        ButtonTone tone = danger ? ButtonTone.danger : primary ? ButtonTone.primary : ButtonTone.neutral;
+        oreButton(canvas, x, y, width, height, palette, tone, down, hovered, false, false);
+    }
+
+    /**
+     * Unified OreWidget 3D brick button renderer with consistent hover white contour,
+     * fixed-base mechanical press physics, and tone-preserving selected state.
+     */
+    public static void oreButton(
+        SceneCanvas canvas,
+        int x,
+        int y,
+        int width,
+        int height,
+        CirrusPalette palette,
+        ButtonTone tone,
+        boolean down,
+        boolean hovered,
+        boolean selected,
+        boolean disabled
+    ) {
         if (width <= 0 || height <= 0) {
             return;
         }
-        CirrusThemeTextures textures = CirrusThemeTextures.declared(themeOf(palette));
-        VisualTexture surface;
-        if (danger) {
-            surface = textures.ctaDanger();
-        } else if (primary) {
-            surface = textures.ctaPrimary();
-        } else if (down) {
-            surface = textures.buttonDown();
-        } else if (hovered) {
-            surface = textures.buttonHover();
-        } else {
-            surface = textures.buttonUp();
+        boolean dark = isDark(palette);
+        if (disabled) {
+            VisualTexture base = dark ? OreUiTextures.Dark.btnDown : OreUiTextures.Light.btnDown;
+            canvas.color(withAlpha(0xFFFFFFFF, 0.54f));
+            canvas.texture(base, x, y, width, height);
+            canvas.resetColor();
+            return;
         }
+        VisualTexture surface = switch (tone) {
+            case primary -> {
+                if (down) {
+                    yield dark ? OreUiTextures.Dark.ctaPrimaryDown : OreUiTextures.Light.ctaPrimaryDown;
+                }
+                if (selected) {
+                    yield dark ? OreUiTextures.Dark.ctaPrimarySelected : OreUiTextures.Light.ctaPrimarySelected;
+                }
+                if (hovered) {
+                    yield dark ? OreUiTextures.Dark.ctaPrimaryHover : OreUiTextures.Light.ctaPrimaryHover;
+                }
+                yield dark ? OreUiTextures.Dark.ctaPrimary : OreUiTextures.Light.ctaPrimary;
+            }
+            case danger -> {
+                if (down) {
+                    yield dark ? OreUiTextures.Dark.ctaDangerDown : OreUiTextures.Light.ctaDangerDown;
+                }
+                if (selected) {
+                    yield dark ? OreUiTextures.Dark.ctaDangerSelected : OreUiTextures.Light.ctaDangerSelected;
+                }
+                if (hovered) {
+                    yield dark ? OreUiTextures.Dark.ctaDangerHover : OreUiTextures.Light.ctaDangerHover;
+                }
+                yield dark ? OreUiTextures.Dark.ctaDanger : OreUiTextures.Light.ctaDanger;
+            }
+            case warning -> {
+                if (down) {
+                    yield dark ? OreUiTextures.Dark.ctaWarningDown : OreUiTextures.Light.ctaWarningDown;
+                }
+                if (selected) {
+                    yield dark ? OreUiTextures.Dark.ctaWarningSelected : OreUiTextures.Light.ctaWarningSelected;
+                }
+                if (hovered) {
+                    yield dark ? OreUiTextures.Dark.ctaWarningHover : OreUiTextures.Light.ctaWarningHover;
+                }
+                yield dark ? OreUiTextures.Dark.ctaWarning : OreUiTextures.Light.ctaWarning;
+            }
+            case accent -> {
+                if (down) {
+                    yield dark ? OreUiTextures.Dark.ctaAccentDown : OreUiTextures.Light.ctaAccentDown;
+                }
+                if (selected) {
+                    yield dark ? OreUiTextures.Dark.ctaAccentSelected : OreUiTextures.Light.ctaAccentSelected;
+                }
+                if (hovered) {
+                    yield dark ? OreUiTextures.Dark.ctaAccentHover : OreUiTextures.Light.ctaAccentHover;
+                }
+                yield dark ? OreUiTextures.Dark.ctaAccent : OreUiTextures.Light.ctaAccent;
+            }
+            case neutral -> {
+                CirrusThemeTextures textures = CirrusThemeTextures.declared(themeOf(palette));
+                if (down) {
+                    yield textures.buttonDown();
+                }
+                if (selected) {
+                    yield dark ? OreUiTextures.Dark.btnSelectedBrick : OreUiTextures.Light.btnSelectedBrick;
+                }
+                if (hovered) {
+                    yield textures.buttonHover();
+                }
+                yield textures.buttonUp();
+            }
+        };
         canvas.texture(surface, x, y, width, height);
+    }
+
+    public static int oreButtonTextColor(
+        CirrusPalette palette,
+        ButtonTone tone,
+        boolean hovered,
+        boolean disabled
+    ) {
+        if (disabled) {
+            return palette.textDisabled();
+        }
+        return switch (tone) {
+            case primary, danger, accent -> palette.textOnAccent();
+            case warning -> isDark(palette) ? OreUiTextures.Dark.ctaWarningText : OreUiTextures.Light.ctaWarningText;
+            case neutral -> buttonPrimaryTextColor(palette, hovered);
+        };
+    }
+
+    /** Vertical text baseline matching raised cap vs depressed mechanical-press cap. */
+    public static int oreButtonTextY(int y, int height, boolean pressedOrSelected, SceneCanvas canvas) {
+        if (pressedOrSelected) {
+            int travel = height >= 14 ? 2 : (height >= 8 ? 1 : 0);
+            return ChromeText.centeredY(y + travel, Math.max(4, height - travel), canvas);
+        }
+        return ChromeText.centeredButtonY(y, height, canvas);
     }
 
     /** S1: physically-pressed recessed sky-cobalt selected state (zero indicator bars). */
@@ -436,6 +544,15 @@ public final class OreUiPaint {
         r = Math.min(255, Math.round(r + (255 - r) * amount));
         g = Math.min(255, Math.round(g + (255 - g) * amount));
         b = Math.min(255, Math.round(b + (255 - b) * amount));
+        return (a << 24) | (r << 16) | (g << 8) | b;
+    }
+
+    public static int darken(int argb, float amount) {
+        float keep = Math.max(0f, 1f - amount);
+        int a = (argb >>> 24) & 0xFF;
+        int r = Math.max(0, Math.round(((argb >>> 16) & 0xFF) * keep));
+        int g = Math.max(0, Math.round(((argb >>> 8) & 0xFF) * keep));
+        int b = Math.max(0, Math.round((argb & 0xFF) * keep));
         return (a << 24) | (r << 16) | (g << 8) | b;
     }
 }

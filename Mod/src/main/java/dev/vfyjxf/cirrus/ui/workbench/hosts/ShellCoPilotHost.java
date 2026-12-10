@@ -1,7 +1,9 @@
 package dev.vfyjxf.cirrus.ui.workbench.hosts;
 
 import dev.vfyjxf.cirrus.api.content.value.StackKey;
+import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.human.HumanFeedback;
+import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellContext;
@@ -9,6 +11,7 @@ import dev.vfyjxf.cirrus.ui.workbench.copilot.CoPilotHost;
 import dev.vfyjxf.cirrus.ui.workbench.state.HistoryEntry;
 import dev.vfyjxf.cirrus.ui.workbench.state.PlannerWorkbenchController;
 import dev.vfyjxf.cirrus.ui.workbench.state.WorkbenchUiSnapshot;
+import dev.vfyjxf.cloudlib.api.util.Namespace;
 import dev.vfyjxf.cloudlib.data.lang.LangEntry;
 import org.jspecify.annotations.Nullable;
 
@@ -128,6 +131,40 @@ public final class ShellCoPilotHost implements CoPilotHost {
             return;
         }
         pendingAlternatives = resource;
+    }
+
+    @Override
+    public void openSimilarRecipeBlocker(
+        Namespace systemId,
+        @Nullable CompiledRecipeKey highlightRecipe,
+        boolean persistToWorld
+    ) {
+        if (systemId == null) {
+            return;
+        }
+        context.openSimilarRecipeBlocker(systemId, highlightRecipe, persistToWorld);
+    }
+
+    @Override
+    public void openSimilarRecipeBlocker(
+        Namespace systemId,
+        @Nullable CompiledRecipeKey highlightRecipe,
+        @Nullable CompiledRecipeGraph graphOverride,
+        @Nullable WorkbenchUiSnapshot snapshotOverride,
+        boolean persistToWorld
+    ) {
+        if (systemId == null) {
+            return;
+        }
+        context.openSimilarRecipeBlocker(systemId, highlightRecipe, graphOverride, snapshotOverride, persistToWorld);
+    }
+
+    @Override
+    public void openRecipeInDatabase(@Nullable CompiledRecipeKey recipeKey) {
+        if (recipeKey == null) {
+            return;
+        }
+        context.openRecipeInDatabase(recipeKey);
     }
 
     @Override

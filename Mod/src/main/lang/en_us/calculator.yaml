@@ -117,24 +117,6 @@ cirrus:
         create.name.placeholder: Database name
         current: 'Current: %s'
         database: Database
-        debug_overclock: Debug overclock
-        debug_overclock.desc: Development-only overclocking, parallel batch, and voltage guard projection plugin
-        debug_overclock.hv: High voltage supply
-        debug_overclock.hv.desc: Satisfies the tier 3+ validate guard and tags the recipe as HV validated
-        debug_overclock.parallel: Parallel batch
-        debug_overclock.parallel.desc: Multiplies non-energy/time item and fluid slot quantities by the batch count
-        debug_overclock.tier: Overclock tier
-        debug_overclock.tier.desc: Scales energy input (4^n) and speeds up recipe time (2^n); tier 2+ emits thermal waste, tier 3+ requires HV
-        debug_plugin: Debug Rules
-        debug_plugin.channel: Scaled side
-        debug_plugin.channel.desc: Chooses whether the input or output side is scaled
-        debug_plugin.channel.input: Input
-        debug_plugin.channel.output: Output
-        debug_plugin.desc: Dev-only plugin for testing recipe rule previews
-        debug_plugin.extra_output: Extra output
-        debug_plugin.extra_output.desc: Adds a visible test output so content additions are easy to inspect
-        debug_plugin.scale: Amount scale
-        debug_plugin.scale.desc: Multiplies the selected input or output amount in the preview
         delete: Delete database
         delete.builtin.desc: The builtin database cannot be deleted
         delete.cancel: Cancel

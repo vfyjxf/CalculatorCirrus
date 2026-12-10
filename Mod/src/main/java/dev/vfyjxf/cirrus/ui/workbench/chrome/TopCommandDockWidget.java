@@ -125,6 +125,7 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
     private boolean presetMenuOpen;
     private boolean searchExpanded;
     private boolean pressingSearchToggle;
+    private boolean pressingSend;
     private boolean searchExpandedAtTogglePress;
     private long lastSearchBlurCollapseMillis;
     private float searchAnimStart;
@@ -223,6 +224,7 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
         onMouseClicked((input, clickCtx) -> {
             if (input.isLeftClick()) {
                 var local = input.mouseRelative(this);
+                pressingSend = hits(sendSlot, local.x(), local.y());
                 if (hits(searchToggleSlot, local.x(), local.y())) {
                     pressingSearchToggle = true;
                     searchExpandedAtTogglePress = searchExpanded;
@@ -233,6 +235,11 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
             pressingSearchToggle = false;
             return EventDispatch.pass;
         });
+        onMouseReleased((input, ctx) -> {
+            pressingSend = false;
+            return EventDispatch.pass;
+        });
+        onMouseLeave((mx, my, ctx) -> pressingSend = false);
         onMouseClick((input, clickCount, context1) -> {
             var local = input.mouseRelative(this);
             if (databasePopup != null && !hits(databaseSlot, local.x(), local.y())) {
@@ -1784,6 +1791,7 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
             return;
         }
         boolean hovered = ChromeText.hit(mouseX, mouseY, rect.x(), rect.y(), rect.width(), rect.height());
+        boolean down = hovered && pressingSend;
         OreUiPaint.raisedButton(
             canvas,
             rect.x(),
@@ -1791,18 +1799,19 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
             rect.width(),
             rect.height(),
             palette,
-            false,
+            down,
             hovered,
             true,
             false
         );
         int iconSize = 10;
         int iconX = rect.width() <= 40 ? rect.x() + Math.max(0, (rect.width() - iconSize) / 2) : rect.x() + 4;
+        int shiftY = down ? 2 : 0;
         ChromeButtons.icon(
             canvas,
             CirrusThemeIcons.resolve(CirrusTextures.Icon.play, shellContext.theme()),
             iconX,
-            rect.y() + Math.max(0, (rect.height() - iconSize) / 2),
+            rect.y() + Math.max(0, (rect.height() - iconSize) / 2) + shiftY,
             iconSize,
             palette.textOnAccent()
         );
@@ -1811,7 +1820,7 @@ public class TopCommandDockWidget extends WidgetGroup<Widget> implements OreUiTo
                 canvas,
                 CirrusLangs.Workbench.Topbar.sendExecution.get(),
                 rect.x() + 16,
-                ChromeText.centeredY(rect.y(), rect.height() - 1, canvas),
+                OreUiPaint.oreButtonTextY(rect.y(), rect.height(), down, canvas),
                 rect.width() - 20,
                 palette.textOnAccent()
             );

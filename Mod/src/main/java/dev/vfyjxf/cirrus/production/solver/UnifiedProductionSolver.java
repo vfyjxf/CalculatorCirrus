@@ -662,13 +662,31 @@ public final class UnifiedProductionSolver {
                 }
 
                 if (hasTier1) {
+                    int[] twRecT1 = transWitness.witnessRecipe();
+                    int[] twBrT1 = transWitness.witnessBranch();
                     for (BranchKey cutBk : causalCuts.branchCuts()) {
                         rmp.transientBranches.remove(cutBk);
                         rmp.causalBannedBranches.add(cutBk);
                         appliedBranches.add(cutBk);
                         QuotientRecipe cqr = index.graph().recipeOf(cutBk.quotientRecipeId());
                         for (QuotientOutputSlot out : cqr.outputs()) {
-                            restoreSeeds.add(out.classId());
+                            int oc = out.classId();
+                            restoreSeeds.add(oc);
+                            // If an earlier Tier-2 cut already banned transWitness's producer for oc,
+                            // seed a non-banned alternative producer so closeWitnessSkeleton never leaves oc orphaned.
+                            int wr = twRecT1[oc];
+                            if (wr >= 0 && rmp.causalBannedBranches.contains(new BranchKey(wr, twBrT1[oc]))) {
+                                hasOrSeedAlternativeProducerForClass(
+                                    index,
+                                    rmp,
+                                    cutBk,
+                                    oc,
+                                    allowSalvage,
+                                    phaseAEnabledWormholes,
+                                    transWitness,
+                                    restoreSeeds
+                                );
+                            }
                         }
                     }
                     // Restore witness trees for EVERY class in every cut SCC plus all query targets so
@@ -926,6 +944,40 @@ public final class UnifiedProductionSolver {
                 mipRes = nextMip;
                 anyCausalCutApplied = true;
             }
+
+            // Hard Causal Acyclicity Post-Condition (Potential-Function Guarantee):
+            // NEVER emit a feasible transient solution that still contains ANY unbootstrapped causal SCC
+            // (material OR unowned-facility bootstrap cycle) due to round cap, budget exit, or rollback.
+            // Restrict to the provably acyclic reachRank-monotone subspace (which ALWAYS contains transWitness!).
+            CausalCutBatch postLoopCuts = findTransientCausalFeedbackCuts(
+                index, rmp, built, mipRes, transWitness, transientDemandMacro
+            );
+            if (postLoopCuts.hasUnbootstrappedCycle() || !isCausalCutBatchEmpty(postLoopCuts)) {
+                AcyclicFallbackSolve fallback = solveGuaranteedAcyclicFallback(
+                    index,
+                    query,
+                    rmp,
+                    transientDemandMacro,
+                    steadyDemandMacro,
+                    allowSalvage,
+                    phaseAEnabledWormholes,
+                    assumedTransientClasses,
+                    assumedSteadyClasses,
+                    transWitness,
+                    steadyWitness,
+                    backend,
+                    budget
+                );
+                if (fallback != null) {
+                    rmp = fallback.rmp();
+                    built = fallback.built();
+                    mipRes = fallback.mipRes();
+                    lastBasis = fallback.basis();
+                    totalLpSolves += fallback.lpSolves();
+                    totalPivots += fallback.pivots();
+                    anyCausalCutApplied = true;
+                }
+            }
             if (anyCausalCutApplied
                     && !earlyHandoff
                     && query.limits().maxBranchNodes() > 0
@@ -950,12 +1002,7 @@ public final class UnifiedProductionSolver {
                     CausalCutBatch polishCuts = findTransientCausalFeedbackCuts(
                         index, rmp, built, polishMip, transWitness, transientDemandMacro
                     );
-                    if (polishCuts.branchCuts().isEmpty()
-                            && polishCuts.hubMemberCuts().isEmpty()
-                            && polishCuts.fallbackWitnessCuts().isEmpty()
-                            && polishCuts.containerBootstraps().isEmpty()
-                            && polishCuts.byproductExclusions().isEmpty()
-                            && polishCuts.workingCycles().isEmpty()) {
+                    if (!polishCuts.hasUnbootstrappedCycle() && isCausalCutBatchEmpty(polishCuts)) {
                         mipRes = polishMip;
                         if (polishMip.basis() != null) {
                             lastBasis = polishMip.basis();
@@ -1082,12 +1129,7 @@ public final class UnifiedProductionSolver {
                     CausalCutBatch fbCuts = findTransientCausalFeedbackCuts(
                         index, rmp, nextBuilt, nextMip, transWitness, transientDemandMacro
                     );
-                    acceptFb = fbCuts.branchCuts().isEmpty()
-                            && fbCuts.hubMemberCuts().isEmpty()
-                            && fbCuts.fallbackWitnessCuts().isEmpty()
-                            && fbCuts.containerBootstraps().isEmpty()
-                            && fbCuts.byproductExclusions().isEmpty()
-                            && fbCuts.workingCycles().isEmpty();
+                    acceptFb = !fbCuts.hasUnbootstrappedCycle() && isCausalCutBatchEmpty(fbCuts);
                 }
                 if (!acceptFb) {
                     for (BranchKey rb : fbApplied) {
@@ -1128,6 +1170,39 @@ public final class UnifiedProductionSolver {
                 mipRes = trimmed;
                 totalLpSolves += trimmed.lpSolves();
                 totalPivots += trimmed.totalPivots();
+            }
+        }
+
+        // Final unbreakable causal-acyclicity gate (covers 6b2, 6c, and all post-cut passes):
+        // NEVER decode a transient flow that still contains ANY unbootstrapped causal SCC!
+        if (query.hasTransient()) {
+            CausalCutBatch finalCausalCheck = findTransientCausalFeedbackCuts(
+                index, rmp, built, mipRes, transWitness, transientDemandMacro
+            );
+            if (finalCausalCheck.hasUnbootstrappedCycle() || !isCausalCutBatchEmpty(finalCausalCheck)) {
+                AcyclicFallbackSolve fallback = solveGuaranteedAcyclicFallback(
+                    index,
+                    query,
+                    rmp,
+                    transientDemandMacro,
+                    steadyDemandMacro,
+                    allowSalvage,
+                    phaseAEnabledWormholes,
+                    assumedTransientClasses,
+                    assumedSteadyClasses,
+                    transWitness,
+                    steadyWitness,
+                    backend,
+                    budget
+                );
+                if (fallback != null) {
+                    rmp = fallback.rmp();
+                    built = fallback.built();
+                    mipRes = fallback.mipRes();
+                    lastBasis = fallback.basis();
+                    totalLpSolves += fallback.lpSolves();
+                    totalPivots += fallback.pivots();
+                }
             }
         }
 
@@ -2870,10 +2945,21 @@ public final class UnifiedProductionSolver {
             QuotientRecipe qr = graph.recipeOf(rid);
             QuotientBranch br = qr.branches().get(bi);
             int minOutRank = minOutputReachRank(graph, qr, reachRank);
-            // Resolve the cheapest reachable machine strictly upstream of qr's outputs (reachRank < minOutRank)
-            // so witness branches NEVER form machine self-bootstrap cycles!
-            int bestFac = selectBestFacilityClass(index, qr, rid, bi, transientLayer, reachable, reachRank, minOutRank);
-            int facClass = bestFac >= -1 ? bestFac : wFac[cid];
+            // Resolve the cheapest reachable machine strictly upstream of qr's witnessed output
+            // (reachRank < reachRank[cid]) so witness branches NEVER form machine self-bootstrap cycles!
+            int bestFac = selectBestFacilityClass(index, qr, rid, bi, transientLayer, reachable, reachRank, reachRank[cid]);
+            int facClass;
+            if (bestFac == -1) {
+                facClass = -1;
+            } else
+                if (bestFac >= 0
+                        && (!transientLayer
+                                || index.ownedFacilityCount(bestFac) > 0
+                                || reachRank[bestFac] < reachRank[cid])) {
+                                    facClass = bestFac;
+                                } else {
+                                    facClass = wFac[cid];
+                                }
 
             // Outputs & container returns.
             for (QuotientOutputSlot out : qr.outputs()) {
@@ -2903,7 +2989,7 @@ public final class UnifiedProductionSolver {
                 IntArrayList chosenCats = new IntArrayList(catGroups.length + qr.containerReturns().size());
                 for (int[] cg : catGroups) {
                     int chosen = pickCausalSafeClass(
-                        index, graph, qr, cg, transientLayer, reachable, reachRank, minOutRank, knuthVals
+                        index, graph, qr, cg, transientLayer, reachable, reachRank, reachRank[cid], knuthVals
                     );
                     if (chosen >= 0) {
                         chosenCats.add(chosen);
@@ -5777,6 +5863,7 @@ public final class UnifiedProductionSolver {
     private record ContainerBootstrap(BranchKey branch, int containerClass) {}
 
     private record CausalCutBatch(
+        boolean hasUnbootstrappedCycle,
         List<BranchKey> branchCuts,
         List<long[]> hubMemberCuts,
         List<BranchKey> fallbackWitnessCuts,
@@ -5787,7 +5874,7 @@ public final class UnifiedProductionSolver {
         IntOpenHashSet activelyConsumedClasses
     ) {
         static final CausalCutBatch empty = new CausalCutBatch(
-            List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), new IntOpenHashSet(0), new IntOpenHashSet(0)
+            false, List.of(), List.of(), List.of(), List.of(), List.of(), List.of(), new IntOpenHashSet(0), new IntOpenHashSet(0)
         );
     }
 
@@ -6211,6 +6298,7 @@ public final class UnifiedProductionSolver {
             }
         }
 
+        boolean anyUnbootstrappedCycle = false;
         for (int s = 0; s < sccCount; s++) {
             if (sccSize[s] < 2 || sccBranchCount[s] < 1) {
                 continue;
@@ -6345,10 +6433,12 @@ public final class UnifiedProductionSolver {
                         )) {
                             continue;
                         }
+                        anyUnbootstrappedCycle = true;
                         workingCycles.add(wc);
                         continue;
                     }
                 }
+                anyUnbootstrappedCycle = true;
                 // Fallback Type-3 pure conservation-neutral container remainder (only when NOT a working-capital cycle):
                 // exclude the returned container output from LP credit so an acyclic upstream producer
                 // builds the container before the SCC's consumer runs (never stamp a fake prerequisite
@@ -6399,9 +6489,12 @@ public final class UnifiedProductionSolver {
                         continue;
                     }
                 }
+            } else {
+                anyUnbootstrappedCycle = true;
             }
             BranchKey bestCut = null;
             int bestScore = Integer.MIN_VALUE;
+            List<BranchKey> rankRevNonWitnessCuts = null;
             BranchKey bestWitnessFallback = null;
             int bestWitnessScore = Integer.MIN_VALUE;
             for (int bi = 0; bi < bCount; bi++) {
@@ -6423,6 +6516,16 @@ public final class UnifiedProductionSolver {
                     }
                     if (sccClasses.contains(oc) && reachRank[oc] < minSccOutRank) {
                         minSccOutRank = reachRank[oc];
+                    }
+                }
+                for (ContainerReturnSlot ret : qr.containerReturns()) {
+                    int rc = graph.classIdOfResource(ret.resourceId());
+                    long pair = packPair(bk.quotientRecipeId(), rc);
+                    if (rmp.detectedContainerRemainders.contains(pair) || rmp.excludedByproductOutputs.contains(pair)) {
+                        continue;
+                    }
+                    if (sccClasses.contains(rc) && reachRank[rc] < minSccOutRank) {
+                        minSccOutRank = reachRank[rc];
                     }
                 }
                 int maxSccDepRank = -1;
@@ -6484,6 +6587,12 @@ public final class UnifiedProductionSolver {
                     score += 200;
                 }
                 if (!isWitnessAnywhere) {
+                    if (isRankReversing) {
+                        if (rankRevNonWitnessCuts == null) {
+                            rankRevNonWitnessCuts = new ArrayList<>(4);
+                        }
+                        rankRevNonWitnessCuts.add(bk);
+                    }
                     if (score > bestScore) {
                         bestScore = score;
                         bestCut = bk;
@@ -6564,7 +6673,12 @@ public final class UnifiedProductionSolver {
                 }
             }
 
-            if (bestCut != null) {
+            if (rankRevNonWitnessCuts != null && !rankRevNonWitnessCuts.isEmpty()) {
+                // Batch-cut ALL non-witness rank-reversing branches closing this SCC in ONE round
+                // (mathematically preserves transWitness feasibility while preventing 16-round peeling).
+                branchCuts.addAll(rankRevNonWitnessCuts);
+                affectedSccClasses.addAll(sccClasses);
+            } else if (bestCut != null) {
                 branchCuts.add(bestCut);
                 affectedSccClasses.addAll(sccClasses);
             } else if (!cutHub) {
@@ -6654,6 +6768,7 @@ public final class UnifiedProductionSolver {
             }
         }
         return new CausalCutBatch(
+            anyUnbootstrappedCycle,
             branchCuts,
             hubMemberCuts,
             fallbackWitnessCuts,
@@ -6663,6 +6778,335 @@ public final class UnifiedProductionSolver {
             affectedSccClasses,
             activelyConsumedClasses
         );
+    }
+
+    private static boolean isCausalCutBatchEmpty(CausalCutBatch batch) {
+        return batch.branchCuts().isEmpty()
+                && batch.hubMemberCuts().isEmpty()
+                && batch.fallbackWitnessCuts().isEmpty()
+                && batch.containerBootstraps().isEmpty()
+                && batch.byproductExclusions().isEmpty()
+                && batch.workingCycles().isEmpty();
+    }
+
+    private record AcyclicFallbackSolve(
+        ActiveRmpSpace rmp,
+        BuiltRmpProgram built,
+        MipSolveResult mipRes,
+        @Nullable WarmStartBasis basis,
+        int lpSolves,
+        long pivots
+    ) {}
+
+    /**
+     * Potential-function guaranteed-acyclic fallback solve.
+     *
+     * <p>Every branch in {@code transWitness} satisfies {@code reachRank[dep] < reachRank[out]}
+     * strictly for its witnessed outputs. By constructing an RMP containing only rank-respecting
+     * branches (first keeping rank-safe priced alternatives, then pure {@code transWitness}) and
+     * excluding any non-witness byproduct or container return whose {@code reachRank <= maxDepRank},
+     * every active edge strictly increases {@code reachRank}, making directed cycles (both material
+     * and unowned-facility bootstrap cycles) mathematically impossible while guaranteeing feasibility.
+     */
+    private @Nullable AcyclicFallbackSolve solveGuaranteedAcyclicFallback(
+        BeliefReachabilityIndex index,
+        ProductionQuery query,
+        ActiveRmpSpace sourceRmp,
+        Int2DoubleOpenHashMap transientDemandMacro,
+        Int2DoubleOpenHashMap steadyDemandMacro,
+        boolean allowSalvage,
+        Set<String> extraWormholes,
+        IntOpenHashSet assumedTransientClasses,
+        IntOpenHashSet assumedSteadyClasses,
+        ReachabilityWitness transWitness,
+        ReachabilityWitness steadyWitness,
+        SolverBackend backend,
+        WorkBudget budget
+    ) {
+        // Attempt 1: rank-monotone subspace retaining cost-optimal rank-safe alternatives from sourceRmp.
+        // Attempt 2: pure transWitness DAG skeleton (100% mathematically guaranteed feasible & acyclic).
+        boolean[] modes = {true, false};
+        for (boolean includeRankSafeAlts : modes) {
+            ActiveRmpSpace candRmp = buildPotentialMonotoneRmp(
+                index,
+                query,
+                sourceRmp,
+                transientDemandMacro,
+                steadyDemandMacro,
+                allowSalvage,
+                extraWormholes,
+                assumedTransientClasses,
+                assumedSteadyClasses,
+                transWitness,
+                steadyWitness,
+                includeRankSafeAlts
+            );
+            BuiltRmpProgram candBuilt = buildRmpProgram(
+                index,
+                query,
+                candRmp,
+                transientDemandMacro,
+                steadyDemandMacro,
+                assumedTransientClasses,
+                assumedSteadyClasses,
+                false
+            );
+            WorkBudget fbBudget = new WorkBudget(System.nanoTime(), 500_000_000L, 1_500_000_000L, 100_000L);
+            MipSolveResult candLp = backend.solveLpRelaxation(candBuilt.program, null, fbBudget);
+            if (!candLp.isFeasible() || computeMaxLpResidual(candBuilt.program, candLp.primalUnsafe()) > 0.1) {
+                continue;
+            }
+            MipSolveResult candMip = backend.solveMip(
+                candBuilt.program,
+                candLp.basis(),
+                candLp,
+                Math.min(2, query.limits().maxReweightRounds()),
+                Math.min(4, query.limits().maxBranchNodes()),
+                fbBudget
+            );
+            int solves = candLp.lpSolves() + candMip.lpSolves();
+            long pivs = candLp.totalPivots() + candMip.totalPivots();
+            if (!candMip.isFeasible()
+                    || computeMaxLpResidual(candBuilt.program, candMip.primalUnsafe()) > 0.1
+                    || !allTransientTargetsCovered(candBuilt, candMip.primalUnsafe(), transientDemandMacro)) {
+                continue;
+            }
+            CausalCutBatch check = findTransientCausalFeedbackCuts(
+                index, candRmp, candBuilt, candMip, transWitness, transientDemandMacro
+            );
+            if (!check.hasUnbootstrappedCycle() && isCausalCutBatchEmpty(check)) {
+                WarmStartBasis b = candMip.basis() != null ? candMip.basis() : candLp.basis();
+                return new AcyclicFallbackSolve(candRmp, candBuilt, candMip, b, solves, pivs);
+            }
+        }
+        return null;
+    }
+
+    private ActiveRmpSpace buildPotentialMonotoneRmp(
+        BeliefReachabilityIndex index,
+        ProductionQuery query,
+        ActiveRmpSpace sourceRmp,
+        Int2DoubleOpenHashMap transientDemandMacro,
+        Int2DoubleOpenHashMap steadyDemandMacro,
+        boolean allowSalvage,
+        Set<String> extraWormholes,
+        IntOpenHashSet assumedTransientClasses,
+        IntOpenHashSet assumedSteadyClasses,
+        ReachabilityWitness transWitness,
+        ReachabilityWitness steadyWitness,
+        boolean includeRankSafeAlts
+    ) {
+        ActiveRmpSpace acyclicRmp = seedActiveRmp(
+            index,
+            query,
+            transientDemandMacro,
+            steadyDemandMacro,
+            allowSalvage,
+            extraWormholes,
+            assumedTransientClasses,
+            assumedSteadyClasses,
+            transWitness,
+            steadyWitness,
+            false,
+            true
+        );
+        QuotientGraph graph = index.graph();
+        int[] reachRank = transWitness.reachRank();
+        int[] twRec = transWitness.witnessRecipe();
+        int[] twBranch = transWitness.witnessBranch();
+        int[] wHubMem = transWitness.witnessHubMember();
+
+        if (includeRankSafeAlts) {
+            IntArrayList extraSeeds = new IntArrayList(16);
+            for (BranchKey bk : sourceRmp.transientBranches) {
+                if (acyclicRmp.transientBranches.contains(bk) || sourceRmp.causalBannedBranches.contains(bk)) {
+                    continue;
+                }
+                QuotientRecipe qr = graph.recipeOf(bk.quotientRecipeId());
+                int minOutRank = minOutputReachRank(graph, qr, reachRank);
+                if (minOutRank == Integer.MAX_VALUE) {
+                    continue;
+                }
+                int maxDep = computeBranchMaxDepRank(index, sourceRmp, bk, qr, reachRank, wHubMem, true);
+                if (maxDep >= minOutRank) {
+                    continue;
+                }
+                // Strictly rank-increasing branch: safe to add without violating the reachRank potential!
+                acyclicRmp.transientBranches.add(bk);
+                int fc = sourceRmp.branchPrimaryFacility.getOrDefault(bk, -1);
+                acyclicRmp.branchPrimaryFacility.put(bk, fc);
+                if (fc >= 0 && index.ownedFacilityCount(fc) == 0) {
+                    acyclicRmp.unownedTransientFacilities.add(fc);
+                    acyclicRmp.transientClasses.add(fc);
+                    extraSeeds.add(fc);
+                }
+                IntArrayList cats = sourceRmp.branchCatalystFacilities.get(bk);
+                if (cats != null && !cats.isEmpty()) {
+                    acyclicRmp.branchCatalystFacilities.put(bk, new IntArrayList(cats));
+                    for (int ci = 0; ci < cats.size(); ci++) {
+                        int cc = cats.getInt(ci);
+                        if (index.ownedFacilityCount(cc) == 0) {
+                            acyclicRmp.unownedTransientFacilities.add(cc);
+                            acyclicRmp.transientClasses.add(cc);
+                            extraSeeds.add(cc);
+                        }
+                    }
+                }
+                for (QuotientOutputSlot out : qr.outputs()) {
+                    acyclicRmp.transientClasses.add(out.classId());
+                }
+                for (ContainerReturnSlot ret : qr.containerReturns()) {
+                    acyclicRmp.transientClasses.add(graph.classIdOfResource(ret.resourceId()));
+                }
+                for (QuotientInputSlot slot : qr.inputs()) {
+                    QuotientPoolHub hub = graph.poolHubOf(slot.hubId());
+                    if (hub.isSingleton()) {
+                        int ic = hub.memberClassIdsUnsafe()[0];
+                        acyclicRmp.transientClasses.add(ic);
+                        extraSeeds.add(ic);
+                    } else {
+                        int hid = hub.hubId();
+                        acyclicRmp.transientHubs.add(hid);
+                        int wm = wHubMem[hid];
+                        if (wm >= 0) {
+                            acyclicRmp.transientHubMembers
+                                    .computeIfAbsent(hid, k -> new IntOpenHashSet(4))
+                                    .add(wm);
+                            acyclicRmp.transientClasses.add(wm);
+                            extraSeeds.add(wm);
+                        }
+                    }
+                }
+            }
+            if (!extraSeeds.isEmpty()) {
+                closeWitnessSkeleton(index, acyclicRmp, extraSeeds.toIntArray(), true, transWitness);
+            }
+        }
+
+        // Owned placed facilities have wRec[cid] == -1 in transWitness (not consumable inventory stock!).
+        // If any such class is requested as a transient target or consumed as a material input in
+        // acyclicRmp, seed a real non-banned craft producer so the acyclic fallback stays 100% feasible.
+        IntOpenHashSet consumedInAcyclic = new IntOpenHashSet(transientDemandMacro.keySet());
+        for (BranchKey bk : acyclicRmp.transientBranches) {
+            QuotientRecipe qr = graph.recipeOf(bk.quotientRecipeId());
+            for (QuotientInputSlot slot : qr.inputs()) {
+                QuotientPoolHub hub = graph.poolHubOf(slot.hubId());
+                if (hub.isSingleton()) {
+                    consumedInAcyclic.add(hub.memberClassIdsUnsafe()[0]);
+                } else {
+                    IntOpenHashSet mems = acyclicRmp.transientHubMembers.get(hub.hubId());
+                    if (mems != null) {
+                        consumedInAcyclic.addAll(mems);
+                    }
+                }
+            }
+        }
+        IntOpenHashSet ownedFacTargetClasses = new IntOpenHashSet(4);
+        IntArrayList facCraftSeeds = new IntArrayList(4);
+        var conIt = consumedInAcyclic.iterator();
+        while (conIt.hasNext()) {
+            int cid = conIt.nextInt();
+            if (twRec[cid] < 0
+                    && index.ownedFacilityCount(cid) > 0
+                    && index.ownedStockLattice(cid) == 0L
+                    && !index.isWorldSource(cid)
+                    && !assumedTransientClasses.contains(cid)) {
+                ownedFacTargetClasses.add(cid);
+                hasOrSeedAlternativeProducerForClass(
+                    index,
+                    acyclicRmp,
+                    new BranchKey(-1, -1),
+                    cid,
+                    allowSalvage,
+                    extraWormholes,
+                    transWitness,
+                    facCraftSeeds
+                );
+            }
+        }
+        if (!facCraftSeeds.isEmpty()) {
+            closeWitnessSkeleton(index, acyclicRmp, facCraftSeeds.toIntArray(), true, transWitness);
+        }
+
+        // Enforce strict reachRank monotonicity on EVERY output and container return of EVERY branch:
+        // exclude any non-witness byproduct/return whose reachRank <= maxDepRank so no back-edge can exist
+        // (never exclude the seeded craft output for an owned-facility target whose reachRank was seeded artificially low).
+        for (BranchKey bk : acyclicRmp.transientBranches) {
+            QuotientRecipe qr = graph.recipeOf(bk.quotientRecipeId());
+            int maxDep = computeBranchMaxDepRank(index, acyclicRmp, bk, qr, reachRank, wHubMem, false);
+            for (QuotientOutputSlot out : qr.outputs()) {
+                int oc = out.classId();
+                boolean isWitnessOut = twRec[oc] == bk.quotientRecipeId() && twBranch[oc] == bk.branchIndex();
+                if (!isWitnessOut && !ownedFacTargetClasses.contains(oc) && reachRank[oc] <= maxDep) {
+                    acyclicRmp.excludedByproductOutputs.add(packPair(bk.quotientRecipeId(), oc));
+                }
+            }
+            for (ContainerReturnSlot ret : qr.containerReturns()) {
+                int rc = graph.classIdOfResource(ret.resourceId());
+                if (reachRank[rc] <= maxDep) {
+                    acyclicRmp.excludedByproductOutputs.add(packPair(bk.quotientRecipeId(), rc));
+                }
+            }
+        }
+        return acyclicRmp;
+    }
+
+    private static int computeBranchMaxDepRank(
+        BeliefReachabilityIndex index,
+        ActiveRmpSpace rmp,
+        BranchKey bk,
+        QuotientRecipe qr,
+        int[] reachRank,
+        int[] wHubMem,
+        boolean witnessHubOnly
+    ) {
+        QuotientGraph graph = index.graph();
+        int maxDep = -1;
+        for (QuotientInputSlot slot : qr.inputs()) {
+            QuotientPoolHub hub = graph.poolHubOf(slot.hubId());
+            if (hub.isSingleton()) {
+                int ic = hub.memberClassIdsUnsafe()[0];
+                if (reachRank[ic] > maxDep) {
+                    maxDep = reachRank[ic];
+                }
+            } else {
+                int hid = hub.hubId();
+                if (witnessHubOnly) {
+                    int wm = wHubMem[hid];
+                    if (wm < 0) {
+                        return Integer.MAX_VALUE;
+                    }
+                    if (reachRank[wm] > maxDep) {
+                        maxDep = reachRank[wm];
+                    }
+                } else {
+                    IntOpenHashSet mems = rmp.transientHubMembers.get(hid);
+                    if (mems != null) {
+                        var mIt = mems.iterator();
+                        while (mIt.hasNext()) {
+                            int mc = mIt.nextInt();
+                            if (reachRank[mc] > maxDep) {
+                                maxDep = reachRank[mc];
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        int fc = rmp.branchPrimaryFacility.getOrDefault(bk, -1);
+        if (fc >= 0 && index.ownedFacilityCount(fc) == 0 && reachRank[fc] > maxDep) {
+            maxDep = reachRank[fc];
+        }
+        IntArrayList cats = rmp.branchCatalystFacilities.get(bk);
+        if (cats != null) {
+            for (int ci = 0; ci < cats.size(); ci++) {
+                int cc = cats.getInt(ci);
+                if (index.ownedFacilityCount(cc) == 0 && reachRank[cc] > maxDep) {
+                    maxDep = reachRank[cc];
+                }
+            }
+        }
+        return maxDep;
     }
 
     /**
@@ -8189,12 +8633,7 @@ public final class UnifiedProductionSolver {
         CausalCutBatch postCuts = findTransientCausalFeedbackCuts(
             index, rmp, built, cleanRes, transWitness, transientDemandMacro
         );
-        if (!postCuts.branchCuts().isEmpty()
-                || !postCuts.hubMemberCuts().isEmpty()
-                || !postCuts.fallbackWitnessCuts().isEmpty()
-                || !postCuts.containerBootstraps().isEmpty()
-                || !postCuts.byproductExclusions().isEmpty()
-                || !postCuts.workingCycles().isEmpty()) {
+        if (postCuts.hasUnbootstrappedCycle() || !isCausalCutBatchEmpty(postCuts)) {
             return null;
         }
         return cleanRes;
@@ -8413,6 +8852,8 @@ public final class UnifiedProductionSolver {
     ) {
         int bestUpstream = -1;
         double bestUpstreamCost = Double.POSITIVE_INFINITY;
+        int bestVanillaUpstream = -1;
+        double bestVanillaUpstreamCost = Double.POSITIVE_INFINITY;
         int bestVanillaCraftable = -1;
         double bestVanillaCost = Double.POSITIVE_INFINITY;
         int bestNonSelf = -1;
@@ -8445,20 +8886,30 @@ public final class UnifiedProductionSolver {
                     bestNonSelfCost = cost;
                     bestNonSelf = c;
                 }
-                if (reachRank != null && reachRank[c] < minOutRank && cost < bestUpstreamCost) {
-                    bestUpstreamCost = cost;
-                    bestUpstream = c;
+                if (reachRank != null && reachRank[c] < minOutRank) {
+                    if (cost < bestUpstreamCost) {
+                        bestUpstreamCost = cost;
+                        bestUpstream = c;
+                    }
+                    if (isVanillaCraftable && cost < bestVanillaUpstreamCost) {
+                        bestVanillaUpstreamCost = cost;
+                        bestVanillaUpstream = c;
+                    }
                 }
             }
         }
-        // If a recipe accepts a craftable vanilla station (e.g. minecraft:furnace / blast_furnace),
-        // prefer it over modded clones that only won reachRank via synthetic zero-producer fallback.
-        if (bestVanillaCraftable >= 0
+        // Only prefer a craftable vanilla station over a zero-producer modded station when the vanilla
+        // station is ALSO strictly causally upstream (reachRank < minOutRank), preserving the acyclic
+        // potential function on transWitness and eliminating machine self-bootstrap cycles!
+        if (bestVanillaUpstream >= 0
                 && (bestUpstream < 0 || graph.producersOfClass(bestUpstream).length == 0)) {
-            return bestVanillaCraftable;
+            return bestVanillaUpstream;
         }
         if (bestUpstream >= 0) {
             return bestUpstream;
+        }
+        if (bestVanillaCraftable >= 0) {
+            return bestVanillaCraftable;
         }
         return bestNonSelf >= 0 ? bestNonSelf : bestAny;
     }

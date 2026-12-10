@@ -15,15 +15,19 @@ import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.StackContent;
 import dev.vfyjxf.cirrus.api.recipe.content.StackListContent;
 import dev.vfyjxf.cirrus.api.recipe.content.TypedStackListContent;
+import dev.vfyjxf.cirrus.api.recipe.content.ValueContent;
 import dev.vfyjxf.cirrus.api.recipe.content.complex.ToolUsageContent;
 import dev.vfyjxf.cirrus.api.recipe.render.RecipeDisplaySlot;
 import dev.vfyjxf.cirrus.internal.integration.jei.JeiPlanBookmarkBridge;
+import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
+import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.execution.support.ExecutionOverlayContentHelper;
 import dev.vfyjxf.cirrus.ui.widget.calculator.calc.RecipeContentSlotWidget;
 import dev.vfyjxf.cirrus.ui.widget.common.ContentPresentationRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
+import dev.vfyjxf.cirrus.ui.workbench.tooltip.RecipeContentRichTooltips;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.item.Item;
@@ -238,6 +242,16 @@ public final class RecipeDisplayRenderer {
         if (content == null || content.isEmpty()) {
             return null;
         }
+        if (!(content instanceof ValueContent<?>)) {
+            return RecipeContentRichTooltips.build(
+                content,
+                roleBadge,
+                slot.amount(),
+                nowMs,
+                extraDetails,
+                onCandidateClick
+            );
+        }
         List<ContentStack<?, ?>> candidates = expandCandidateStacks(content);
         int activeIdx = candidates.isEmpty()
                 ? 0
@@ -289,9 +303,26 @@ public final class RecipeDisplayRenderer {
         }
 
         if (tagLabel != null && !tagLabel.isBlank()) {
-            builder.text(
-                Component.translatable("jei.tooltip.recipe.tag", tagLabel),
+            builder.ruleHeader(
+                CirrusTextures.Icon.ContentBadge.tag,
+                CirrusLangs.Content.tagTitle.component(),
+                Component.literal(tagLabel),
                 OreUiRichTooltip.Tone.accent
+            );
+            builder.text(
+                CirrusLangs.Content.tagDesc.component(),
+                OreUiRichTooltip.Tone.secondary
+            );
+        } else if (candidates.size() > 1) {
+            builder.ruleHeader(
+                CirrusTextures.Icon.ContentBadge.multi,
+                CirrusLangs.Content.alternativesTitle.component(),
+                null,
+                OreUiRichTooltip.Tone.accent
+            );
+            builder.text(
+                CirrusLangs.Content.alternativesDesc.component(),
+                OreUiRichTooltip.Tone.secondary
             );
         }
 
@@ -300,7 +331,7 @@ public final class RecipeDisplayRenderer {
             builder.keyValue(
                 fluid ? Component.translatable("cirrus.ui.workbench.flow.sub.amount") : Component.literal("\u00d7"),
                 Component.literal(fluid ? WorkbenchFormatters.formatFluidDetailed(amount) : OreUiSlotAmount.format(amount)),
-                OreUiRichTooltip.Tone.primary
+                fluid ? OreUiRichTooltip.Tone.accent : OreUiRichTooltip.Tone.primary
             );
         }
 
@@ -326,6 +357,15 @@ public final class RecipeDisplayRenderer {
                 }
 
                 @Override
+                public void onItemClick(int index, ContentStack<?, ?> item, int button) {
+                    if (button == 1) {
+                        defaultCandidateUsesAction(item);
+                    } else {
+                        clickHandler.accept(item);
+                    }
+                }
+
+                @Override
                 public Component pinnedFooterHint(boolean scrollable) {
                     return Component.translatable(
                         scrollable
@@ -334,10 +374,8 @@ public final class RecipeDisplayRenderer {
                     );
                 }
             };
-            Component gridHeading = tagLabel != null && !tagLabel.isBlank()
-                    ? Component.literal(tagLabel + " (" + snapshot.size() + ")")
-                    : Component.translatable("cirrus.ui.workbench.recipe.candidates_heading", snapshot.size());
-            builder.itemGrid(gridHeading, snapshot, 10, 4, clampedActive, interaction);
+            builder.itemGrid(null, snapshot, 8, 4, clampedActive, interaction);
+            builder.pinnable(true);
             builder.footer(Component.translatable("cirrus.ui.workbench.recipe.pin_candidates_footer"));
         }
 
@@ -354,22 +392,12 @@ public final class RecipeDisplayRenderer {
         boolean activeInCycle,
         @Nullable String tagLabel
     ) {
-        String title = displayNameOf(item, item.toString());
-        String badge = activeInCycle
-                ? "ACTIVE \u00b7 #" + (index + 1) + "/" + Math.max(1, totalCount)
-                : "#" + (index + 1) + "/" + Math.max(1, totalCount);
-        OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(title)
-                .icon(item)
-                .badge(badge, activeInCycle ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.accent);
-        var loc = item.kind().getLocation();
-        if (loc != null) {
-            builder.subtitle(loc.toString());
-        }
-        if (tagLabel != null && !tagLabel.isBlank()) {
-            builder.keyValue(Component.translatable("cirrus.ui.content.cat_tag"), Component.literal(tagLabel), OreUiRichTooltip.Tone.accent);
-        }
-        builder.footer(Component.translatable("cirrus.ui.workbench.recipe.view_item_recipes_footer"));
-        return builder.build();
+        return RecipeContentRichTooltips.buildCandidateSubTooltip(
+            item,
+            activeInCycle,
+            "EXCLUDED".equalsIgnoreCase(tagLabel),
+            "EXCLUDED".equalsIgnoreCase(tagLabel) ? null : tagLabel
+        );
     }
 
     public static void defaultCandidateClickAction(ContentStack<?, ?> item) {
@@ -379,6 +407,18 @@ public final class RecipeDisplayRenderer {
         try {
             StackKey key = StackKey.of(item);
             JeiPlanBookmarkBridge.showRecipesFor(key);
+        } catch (RuntimeException | LinkageError ignored) {
+            // Headless / no-JEI fallback
+        }
+    }
+
+    public static void defaultCandidateUsesAction(ContentStack<?, ?> item) {
+        if (item == null || item.isEmpty()) {
+            return;
+        }
+        try {
+            StackKey key = StackKey.of(item);
+            JeiPlanBookmarkBridge.showUsesFor(key);
         } catch (RuntimeException | LinkageError ignored) {
             // Headless / no-JEI fallback
         }

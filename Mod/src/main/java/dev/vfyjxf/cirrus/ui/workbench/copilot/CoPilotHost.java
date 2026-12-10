@@ -1,10 +1,13 @@
 package dev.vfyjxf.cirrus.ui.workbench.copilot;
 
 import dev.vfyjxf.cirrus.api.content.value.StackKey;
+import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.human.HumanFeedback;
+import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.workbench.state.HistoryEntry;
 import dev.vfyjxf.cirrus.ui.workbench.state.WorkbenchUiSnapshot;
+import dev.vfyjxf.cloudlib.api.util.Namespace;
 import dev.vfyjxf.cloudlib.data.lang.LangEntry;
 import org.jspecify.annotations.Nullable;
 
@@ -37,6 +40,24 @@ public interface CoPilotHost {
     void focusStepInDag(String stepId);
 
     void openAlternativesFor(StackKey resource);
+
+    default void openSimilarRecipeBlocker(
+        Namespace systemId,
+        @Nullable CompiledRecipeKey highlightRecipe,
+        boolean persistToWorld
+    ) {}
+
+    default void openSimilarRecipeBlocker(
+        Namespace systemId,
+        @Nullable CompiledRecipeKey highlightRecipe,
+        @Nullable CompiledRecipeGraph graphOverride,
+        @Nullable WorkbenchUiSnapshot snapshotOverride,
+        boolean persistToWorld
+    ) {
+        openSimilarRecipeBlocker(systemId, highlightRecipe, persistToWorld);
+    }
+
+    default void openRecipeInDatabase(@Nullable CompiledRecipeKey recipeKey) {}
 
     void toast(LangEntry message);
 

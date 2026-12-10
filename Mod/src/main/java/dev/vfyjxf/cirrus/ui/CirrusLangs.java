@@ -176,25 +176,45 @@ public final class CirrusLangs {
         public static final LangEntry durabilitySingleCost = ui("content.durability.single_cost");
         public static final LangEntry durabilityFullUses = ui("content.durability.full_uses");
         public static final LangEntry durabilityWholeTool = ui("content.durability.whole_tool");
+        public static final LangEntry durabilityReuseFooter = ui("content.durability.reuse_footer");
+        public static final LangEntry durabilityUsesValue = ui("content.durability.uses_value");
         public static final LangEntry energyToolCost = ui("content.energy_tool_cost");
         public static final LangEntry energyToolCostName = ui("content.energy_tool_cost.name");
         public static final LangEntry energyToolCostDesc = ui("content.energy_tool_cost.desc");
         public static final LangEntry energyToolCostUses = ui("content.energy_tool_cost.uses");
         public static final LangEntry energySingleCost = ui("content.energy.single_cost");
         public static final LangEntry energyFullUses = ui("content.energy.full_uses");
+        public static final LangEntry energyUsesValue = ui("content.energy.uses_value");
+        public static final LangEntry energyFooter = ui("content.energy.footer");
         public static final LangEntry tagTitle = ui("content.tag.title");
+        public static final LangEntry tagDesc = ui("content.tag.desc");
         public static final LangEntry tagEmpty = ui("content.tag.empty");
         public static final LangEntry alternativesTitle = ui("content.alternatives.title");
+        public static final LangEntry alternativesDesc = ui("content.alternatives.desc");
         public static final LangEntry compoundTitle = ui("content.compound.title");
+        public static final LangEntry compoundDesc = ui("content.compound.desc");
         public static final LangEntry intersectionTitle = ui("content.intersection.title");
+        public static final LangEntry intersectionDesc = ui("content.intersection.desc");
         public static final LangEntry differenceTitle = ui("content.difference.title");
         public static final LangEntry differenceBaseScope = ui("content.difference.base_scope");
+        public static final LangEntry differenceExcludedHint = ui("content.difference.excluded_hint");
+        public static final LangEntry differenceExcludedBadge = ui("content.difference.excluded_badge");
         public static final LangEntry dataComponentFilter = ui("content.data_component.filter");
+        public static final LangEntry dataComponentFilterDesc = ui("content.data_component.filter_desc");
+        public static final LangEntry dataComponentFilterFooter = ui("content.data_component.filter_footer");
         public static final LangEntry dataComponentExact = ui("content.data_component.exact");
+        public static final LangEntry dataComponentExactDesc = ui("content.data_component.exact_desc");
+        public static final LangEntry dataComponentExactFooter = ui("content.data_component.exact_footer");
         public static final LangEntry dataComponentRemoved = ui("content.data_component.removed");
         public static final LangEntry customRuleTitle = ui("content.custom_rule.title");
+        public static final LangEntry customRuleDesc = ui("content.custom_rule.desc");
         public static final LangEntry chanceTitle = ui("content.chance.title");
         public static final LangEntry chanceExpected = ui("content.chance.expected");
+        public static final LangEntry pinInspectFooter = ui("content.pin_inspect_footer");
+        public static final LangEntry pinScrollFooter = ui("content.pin_scroll_footer");
+        public static final LangEntry candidatesLabel = ui("content.candidates_label");
+        public static final LangEntry activeBadge = ui("content.active_badge");
+        public static final LangEntry costPerCraft = ui("content.cost_per_craft");
 
         private Content() {}
     }
@@ -468,8 +488,121 @@ public final class CirrusLangs {
             public static final LangEntry categoryCommand = ui("workbench.palette.category.command");
             public static final LangEntry categoryPrompt = ui("workbench.palette.category.prompt");
             public static final LangEntry categoryRecentTarget = ui("workbench.palette.category.recent_target");
+            public static final LangEntry modPrefer = ui("workbench.palette.mod_prefer");
+            public static final LangEntry modPenalize = ui("workbench.palette.mod_penalize");
+            public static final LangEntry modBan = ui("workbench.palette.mod_ban");
+            public static final LangEntry feedbackOwn = ui("workbench.palette.feedback_own");
+            public static final LangEntry feedbackFree = ui("workbench.palette.feedback_free");
+            public static final LangEntry verbOwn = ui("workbench.palette.verb.own");
+            public static final LangEntry verbFree = ui("workbench.palette.verb.free");
 
             private Palette() {}
+
+            public static final class Cmd {
+                public static final LangEntry viewDag = ui("workbench.palette.cmd.view_dag");
+                public static final LangEntry viewDagKeywords = ui("workbench.palette.cmd.view_dag.keywords");
+                public static final LangEntry viewLedger = ui("workbench.palette.cmd.view_ledger");
+                public static final LangEntry viewLedgerKeywords = ui("workbench.palette.cmd.view_ledger.keywords");
+                public static final LangEntry viewChecklist = ui("workbench.palette.cmd.view_checklist");
+                public static final LangEntry viewChecklistKeywords = ui("workbench.palette.cmd.view_checklist.keywords");
+                public static final LangEntry layoutLr = ui("workbench.palette.cmd.layout_lr");
+                public static final LangEntry layoutLrKeywords = ui("workbench.palette.cmd.layout_lr.keywords");
+                public static final LangEntry layoutTb = ui("workbench.palette.cmd.layout_tb");
+                public static final LangEntry layoutTbKeywords = ui("workbench.palette.cmd.layout_tb.keywords");
+                public static final LangEntry layoutSwimlane = ui("workbench.palette.cmd.layout_swimlane");
+                public static final LangEntry layoutSwimlaneKeywords = ui("workbench.palette.cmd.layout_swimlane.keywords");
+                public static final LangEntry presetBalanced = ui("workbench.palette.cmd.preset_balanced");
+                public static final LangEntry presetBalancedKeywords = ui("workbench.palette.cmd.preset_balanced.keywords");
+                public static final LangEntry strategyToggleBuildChannels = ui(
+                    "workbench.palette.cmd.strategy_toggle_build_channels"
+                );
+                public static final LangEntry strategyToggleBuildChannelsKeywords = ui(
+                    "workbench.palette.cmd.strategy_toggle_build_channels.keywords"
+                );
+                public static final LangEntry strategyToggleExotic = ui("workbench.palette.cmd.strategy_toggle_exotic");
+                public static final LangEntry strategyToggleExoticKeywords = ui(
+                    "workbench.palette.cmd.strategy_toggle_exotic.keywords"
+                );
+                public static final LangEntry strategyToggleStockWakeup = ui(
+                    "workbench.palette.cmd.strategy_toggle_stock_wakeup"
+                );
+                public static final LangEntry strategyToggleStockWakeupKeywords = ui(
+                    "workbench.palette.cmd.strategy_toggle_stock_wakeup.keywords"
+                );
+                public static final LangEntry strategyOpenEditor = ui("workbench.palette.cmd.strategy_open_editor");
+                public static final LangEntry strategyOpenEditorKeywords = ui(
+                    "workbench.palette.cmd.strategy_open_editor.keywords"
+                );
+                public static final LangEntry themeToggle = ui("workbench.palette.cmd.theme_toggle");
+                public static final LangEntry themeToggleKeywords = ui("workbench.palette.cmd.theme_toggle.keywords");
+                public static final LangEntry zenToggle = ui("workbench.palette.cmd.zen_toggle");
+                public static final LangEntry zenToggleKeywords = ui("workbench.palette.cmd.zen_toggle.keywords");
+                public static final LangEntry actionDeepen = ui("workbench.palette.cmd.action_deepen");
+                public static final LangEntry actionDeepenKeywords = ui("workbench.palette.cmd.action_deepen.keywords");
+                public static final LangEntry actionExportJson = ui("workbench.palette.cmd.action_export_json");
+                public static final LangEntry actionExportJsonKeywords = ui(
+                    "workbench.palette.cmd.action_export_json.keywords"
+                );
+                public static final LangEntry actionRecompile = ui("workbench.palette.cmd.action_recompile");
+                public static final LangEntry actionRecompileKeywords = ui(
+                    "workbench.palette.cmd.action_recompile.keywords"
+                );
+                public static final LangEntry historyUndo = ui("workbench.palette.cmd.history_undo");
+                public static final LangEntry historyUndoKeywords = ui("workbench.palette.cmd.history_undo.keywords");
+                public static final LangEntry historyRedo = ui("workbench.palette.cmd.history_redo");
+                public static final LangEntry historyRedoKeywords = ui("workbench.palette.cmd.history_redo.keywords");
+                public static final LangEntry workspacePlanner = ui("workbench.palette.cmd.workspace_planner");
+                public static final LangEntry workspacePlannerKeywords = ui(
+                    "workbench.palette.cmd.workspace_planner.keywords"
+                );
+                public static final LangEntry workspaceFacilities = ui("workbench.palette.cmd.workspace_facilities");
+                public static final LangEntry workspaceFacilitiesKeywords = ui(
+                    "workbench.palette.cmd.workspace_facilities.keywords"
+                );
+                public static final LangEntry workspaceDatabase = ui("workbench.palette.cmd.workspace_database");
+                public static final LangEntry workspaceDatabaseKeywords = ui(
+                    "workbench.palette.cmd.workspace_database.keywords"
+                );
+                public static final LangEntry workspaceSettings = ui("workbench.palette.cmd.workspace_settings");
+                public static final LangEntry workspaceSettingsKeywords = ui(
+                    "workbench.palette.cmd.workspace_settings.keywords"
+                );
+
+                private Cmd() {}
+            }
+
+            public static final class Hub {
+                public static final LangEntry sectionViewLayout = ui("workbench.palette.hub.section_view_layout");
+                public static final LangEntry sectionStrategy = ui("workbench.palette.hub.section_strategy");
+                public static final LangEntry sectionActions = ui("workbench.palette.hub.section_actions");
+                public static final LangEntry viewFlowchart = ui("workbench.palette.hub.view_flowchart");
+                public static final LangEntry viewMaterials = ui("workbench.palette.hub.view_materials");
+                public static final LangEntry viewChecklist = ui("workbench.palette.hub.view_checklist");
+                public static final LangEntry layoutLr = ui("workbench.palette.hub.layout_lr");
+                public static final LangEntry layoutTb = ui("workbench.palette.hub.layout_tb");
+                public static final LangEntry layoutLane = ui("workbench.palette.hub.layout_lane");
+                public static final LangEntry strategyBalanced = ui("workbench.palette.hub.strategy_balanced");
+                public static final LangEntry strategyNewMach = ui("workbench.palette.hub.strategy_new_mach");
+                public static final LangEntry strategyExotic = ui("workbench.palette.hub.strategy_exotic");
+                public static final LangEntry strategyWakeup = ui("workbench.palette.hub.strategy_wakeup");
+                public static final LangEntry strategyCustom = ui("workbench.palette.hub.strategy_custom");
+                public static final LangEntry actionDeepenSub = ui("workbench.palette.hub.action_deepen_sub");
+                public static final LangEntry actionExportSub = ui("workbench.palette.hub.action_export_sub");
+                public static final LangEntry actionRecompileSub = ui("workbench.palette.hub.action_recompile_sub");
+                public static final LangEntry actionUndoSub = ui("workbench.palette.hub.action_undo_sub");
+                public static final LangEntry actionThemeDark = ui("workbench.palette.hub.action_theme_dark");
+                public static final LangEntry actionThemeLight = ui("workbench.palette.hub.action_theme_light");
+                public static final LangEntry actionThemeSub = ui("workbench.palette.hub.action_theme_sub");
+                public static final LangEntry actionFocusTitle = ui("workbench.palette.hub.action_focus_title");
+                public static final LangEntry actionFocusSub = ui("workbench.palette.hub.action_focus_sub");
+                public static final LangEntry chipTargets = ui("workbench.palette.hub.chip_targets");
+                public static final LangEntry chipSteps = ui("workbench.palette.hub.chip_steps");
+                public static final LangEntry chipMods = ui("workbench.palette.hub.chip_mods");
+                public static final LangEntry chipCommands = ui("workbench.palette.hub.chip_commands");
+                public static final LangEntry chipRules = ui("workbench.palette.hub.chip_rules");
+
+                private Hub() {}
+            }
         }
 
         public static final class Toast {
@@ -654,6 +787,7 @@ public final class CirrusLangs {
             public static final LangEntry promptKindCatalyst = ui("workbench.copilot.prompt_kind.catalyst");
             public static final LangEntry promptKindTrip = ui("workbench.copilot.prompt_kind.trip");
             public static final LangEntry promptKindRecipe = ui("workbench.copilot.prompt_kind.recipe");
+            public static final LangEntry promptKindConflict = ui("workbench.copilot.prompt_kind.conflict");
             public static final LangEntry promptKindRoute = ui("workbench.copilot.prompt_kind.route");
             public static final LangEntry promptKindSource = ui("workbench.copilot.prompt_kind.source");
             public static final LangEntry promptKindReadiness = ui("workbench.copilot.prompt_kind.readiness");
@@ -703,6 +837,55 @@ public final class CirrusLangs {
             public static final LangEntry modStancePrefer = ui("workbench.copilot.mod_stance_prefer");
             public static final LangEntry modStanceAvoid = ui("workbench.copilot.mod_stance_avoid");
             public static final LangEntry modStanceBan = ui("workbench.copilot.mod_stance_ban");
+            public static final LangEntry scopePillSession = ui("workbench.copilot.scope_pill_session");
+            public static final LangEntry scopePillWorld = ui("workbench.copilot.scope_pill_world");
+            public static final LangEntry scopePillPack = ui("workbench.copilot.scope_pill_pack");
+            public static final LangEntry btnUse = ui("workbench.copilot.btn_use");
+            public static final LangEntry btnOwnAll = ui("workbench.copilot.btn_own_all");
+            public static final LangEntry btnBan = ui("workbench.copilot.btn_ban");
+            public static final LangEntry btnDontUse = ui("workbench.copilot.btn_dont_use");
+            public static final LangEntry btnAlts = ui("workbench.copilot.btn_alts");
+            public static final LangEntry btnConfirm = ui("workbench.copilot.btn_confirm");
+            public static final LangEntry btnInclude = ui("workbench.copilot.btn_include");
+            public static final LangEntry btnOwned = ui("workbench.copilot.btn_owned");
+            public static final LangEntry btnCraftNow = ui("workbench.copilot.btn_craft_now");
+            public static final LangEntry btnReady = ui("workbench.copilot.btn_ready");
+            public static final LangEntry btnBuildChain = ui("workbench.copilot.btn_build_chain");
+            public static final LangEntry btnObtainable = ui("workbench.copilot.btn_obtainable");
+            public static final LangEntry btnInStock = ui("workbench.copilot.btn_in_stock");
+            public static final LangEntry btnBaseSupply = ui("workbench.copilot.btn_base_supply");
+            public static final LangEntry btnKeepExpanded = ui("workbench.copilot.btn_keep_expanded");
+            public static final LangEntry btnOwnedReuse = ui("workbench.copilot.btn_owned_reuse");
+            public static final LangEntry btnAllow = ui("workbench.copilot.btn_allow");
+            public static final LangEntry btnBlockSimilar = ui("workbench.copilot.btn_block_similar");
+            public static final LangEntry btnConfirmOwned = ui("workbench.copilot.btn_confirm_owned");
+            public static final LangEntry btnRelax = ui("workbench.copilot.btn_relax");
+            public static final LangEntry btnRelaxAll = ui("workbench.copilot.btn_relax_all");
+            public static final LangEntry btnUndo = ui("workbench.copilot.btn_undo");
+            public static final LangEntry legendBag = ui("workbench.copilot.legend_bag");
+            public static final LangEntry legendSupply = ui("workbench.copilot.legend_supply");
+            public static final LangEntry needAmountChip = ui("workbench.copilot.need_amount_chip");
+            public static final LangEntry badgeInUse = ui("workbench.copilot.badge_in_use");
+            public static final LangEntry badgeOwned = ui("workbench.copilot.badge_owned");
+            public static final LangEntry similarFilterPlaceholder = ui("workbench.copilot.similar_filter_placeholder");
+            public static final LangEntry similarSelectAll = ui("workbench.copilot.similar_select_all");
+            public static final LangEntry similarClear = ui("workbench.copilot.similar_clear");
+            public static final LangEntry similarCancel = ui("workbench.copilot.similar_cancel");
+            public static final LangEntry similarBlockSelected = ui("workbench.copilot.similar_block_selected");
+            public static final LangEntry similarBlockCategory = ui("workbench.copilot.similar_block_category");
+            public static final LangEntry similarTitle = ui("workbench.copilot.similar_title");
+            public static final LangEntry similarEmpty = ui("workbench.copilot.similar_empty");
+            public static final LangEntry tooltipToggleClusterTile = ui("workbench.copilot.tooltip.toggle_cluster_tile");
+            public static final LangEntry tooltipCutDiagram = ui("workbench.copilot.tooltip.cut_diagram");
+            public static final LangEntry tooltipAltsDrawer = ui("workbench.copilot.tooltip.alts_drawer");
+            public static final LangEntry tooltipBlockSimilar = ui("workbench.copilot.tooltip.block_similar");
+            public static final LangEntry tooltipOwnedMachine = ui("workbench.copilot.tooltip.owned_machine");
+            public static final LangEntry tooltipUnownedMachine = ui("workbench.copilot.tooltip.unowned_machine");
+            public static final LangEntry projectionTitle = ui("workbench.copilot.projection_title");
+            public static final LangEntry projectionRaw = ui("workbench.copilot.projection_raw");
+            public static final LangEntry projectionResult = ui("workbench.copilot.projection_result");
+            public static final LangEntry projectionConfigure = ui("workbench.copilot.projection_configure");
+            public static final LangEntry projectionConfigureDesc = ui("workbench.copilot.projection_configure_desc");
 
             private Copilot() {}
         }
@@ -1206,22 +1389,6 @@ public final class CirrusLangs {
             public static final LangEntry pluginOrder = ui("calculator.database.plugin.order");
             public static final LangEntry parameters = ui("calculator.database.parameters");
             public static final LangEntry parametersNone = ui("calculator.database.parameters.none");
-            public static final LangEntry debugPlugin = ui("calculator.database.debug_plugin");
-            public static final LangEntry debugPluginDesc = ui("calculator.database.debug_plugin.desc");
-            public static final LangEntry debugPluginScale = ui("calculator.database.debug_plugin.scale");
-            public static final LangEntry debugPluginScaleDesc = ui("calculator.database.debug_plugin.scale.desc");
-            public static final LangEntry debugPluginExtraOutput = ui("calculator.database.debug_plugin.extra_output");
-            public static final LangEntry debugPluginExtraOutputDesc = ui(
-                "calculator.database.debug_plugin.extra_output.desc"
-            );
-            public static final LangEntry debugPluginChannel = ui("calculator.database.debug_plugin.channel");
-            public static final LangEntry debugPluginChannelDesc = ui("calculator.database.debug_plugin.channel.desc");
-            public static final LangEntry debugPluginChannelInput = ui(
-                "calculator.database.debug_plugin.channel.input"
-            );
-            public static final LangEntry debugPluginChannelOutput = ui(
-                "calculator.database.debug_plugin.channel.output"
-            );
 
             private Database() {}
 
@@ -1880,25 +2047,45 @@ public final class CirrusLangs {
             Content.durabilitySingleCost,
             Content.durabilityFullUses,
             Content.durabilityWholeTool,
+            Content.durabilityReuseFooter,
+            Content.durabilityUsesValue,
             Content.energyToolCost,
             Content.energyToolCostName,
             Content.energyToolCostDesc,
             Content.energyToolCostUses,
             Content.energySingleCost,
             Content.energyFullUses,
+            Content.energyUsesValue,
+            Content.energyFooter,
             Content.tagTitle,
+            Content.tagDesc,
             Content.tagEmpty,
             Content.alternativesTitle,
+            Content.alternativesDesc,
             Content.compoundTitle,
+            Content.compoundDesc,
             Content.intersectionTitle,
+            Content.intersectionDesc,
             Content.differenceTitle,
             Content.differenceBaseScope,
+            Content.differenceExcludedHint,
+            Content.differenceExcludedBadge,
             Content.dataComponentFilter,
+            Content.dataComponentFilterDesc,
+            Content.dataComponentFilterFooter,
             Content.dataComponentExact,
+            Content.dataComponentExactDesc,
+            Content.dataComponentExactFooter,
             Content.dataComponentRemoved,
             Content.customRuleTitle,
+            Content.customRuleDesc,
             Content.chanceTitle,
             Content.chanceExpected,
+            Content.pinInspectFooter,
+            Content.pinScrollFooter,
+            Content.candidatesLabel,
+            Content.activeBadge,
+            Content.costPerCraft,
             Calculator.open,
             Calculator.Jei.Open.tooltip,
             Calculator.Jei.Target.tooltip,

@@ -62,6 +62,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
+import java.util.function.IntSupplier;
 
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.displayFlex;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.displayNone;
@@ -110,7 +111,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
         this.previewListener = Objects.requireNonNull(previewListener, "previewListener");
         useStyle(flexColumn(), gap(2), padding(3), sizeStretch(), minWidth(0), minHeight(0));
 
-        this.tabBar = new TabBar(host, this::setTab, () -> {
+        this.tabBar = new TabBar(host, this::promptCount, this::setTab, () -> {
             if (onCollapse != null) {
                 onCollapse.run();
             }
@@ -118,7 +119,44 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
         tabBar.useStyle(heightOf(tabHeight), flexShrink(0));
         addWidget(tabBar);
 
-        this.promptPage = new WidgetGroup<>();
+        this.promptPage = new WidgetGroup<>() {
+            @Override
+            protected void renderInternal(SceneCanvas canvas, int mouseX, int mouseY, float partialTicks) {
+                super.renderInternal(canvas, mouseX, mouseY, partialTicks);
+                if (!children().isEmpty()) {
+                    return;
+                }
+                int w = width();
+                int h = height();
+                if (w < 40 || h < 40) {
+                    return;
+                }
+                CirrusPalette palette = host.palette();
+                int boxW = Math.min(w - 12, 188);
+                int boxH = 54;
+                int bx = Math.max(4, (w - boxW) / 2);
+                int by = Math.max(12, Math.min(64, (h - boxH) / 3));
+                canvas.fill(bx, by, boxW, boxH, OreUiPaint.cardFooter(palette));
+                canvas.strokeRect(bx, by, boxW, boxH, OreUiPaint.cardDivider(palette), 1);
+                int iconSize = 16;
+                int ix = bx + (boxW - iconSize) / 2;
+                int iy = by + 9;
+                canvas.fill(ix, iy, iconSize, iconSize, OreUiPaint.withAlpha(palette.costS(), 0.20f));
+                canvas.strokeRect(ix, iy, iconSize, iconSize, palette.costS(), 1);
+                DecisionIcons.drawCheck(canvas, ix + 5, iy + 5, palette.costS());
+                Component emptyText = CirrusLangs.Workbench.Copilot.emptyClean.get();
+                DecisionIcons.drawHorizontalMarqueeOrText(
+                    canvas,
+                    emptyText,
+                    bx + 8,
+                    by + 33,
+                    Math.max(16, boxW - 16),
+                    14,
+                    palette.textMuted(),
+                    false
+                );
+            }
+        };
         CirrusThemeTextures initialTextures = CirrusUiTheme.textures(this);
         this.promptScrollState = CirrusScroll.longVerticalState(14).smooth(true).smoothSpeed(0.35f)
                 .trackTexture(initialTextures.scrollTrack()).thumbTexture(initialTextures.scrollThumb())
@@ -469,6 +507,7 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
 
         private static final int collapseButtonWidth = 18;
         private final @Nullable CoPilotHost host;
+        private final IntSupplier promptCountSupplier;
         private final Consumer<Tab> onPick;
         private final Runnable onCollapse;
         private final OreUiMotion.SmoothValue indicatorX = new OreUiMotion.SmoothValue();
@@ -477,11 +516,17 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
         private boolean showCollapse;
 
         TabBar(Consumer<Tab> onPick) {
-            this(null, onPick, () -> {});
+            this(null, () -> 0, onPick, () -> {});
         }
 
-        TabBar(@Nullable CoPilotHost host, Consumer<Tab> onPick, Runnable onCollapse) {
+        TabBar(
+            @Nullable CoPilotHost host,
+            IntSupplier promptCountSupplier,
+            Consumer<Tab> onPick,
+            Runnable onCollapse
+        ) {
             this.host = host;
+            this.promptCountSupplier = promptCountSupplier;
             this.onPick = onPick;
             this.onCollapse = onCollapse;
             onMouseClick((input, clickCount, context) -> {
@@ -565,15 +610,37 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
                     );
                 }
                 Component label = label(candidate);
-                Component fitted = CoPilotPaint.fit(canvas, label, Math.max(0, rect.width() - 6));
-                int textX = rect.x() + Math.max(3, (rect.width() - ChromeText.width(canvas, fitted)) / 2);
-                CoPilotPaint.text(
+                int count = candidate == Tab.prompts ? promptCountSupplier.getAsInt() : 0;
+                String countTxt = count > 0 ? String.valueOf(count) : "";
+                int badgeW = count > 0 ? Math.max(12, canvas.font().width(countTxt) + 6) : 0;
+                int textW = ChromeText.width(canvas, label);
+                int totalW = textW + (badgeW > 0 ? badgeW + 3 : 0);
+                int startX = rect.x() + Math.max(3, (rect.width() - totalW) / 2);
+                int maxLabelW = Math.max(8, rect.width() - 6 - (badgeW > 0 ? badgeW + 3 : 0));
+                DecisionIcons.drawHorizontalMarqueeOrText(
                     canvas,
-                    fitted,
-                    textX,
+                    label,
+                    startX,
                     ChromeText.centeredY(rect.y(), rect.height() - 1, canvas),
-                    selected ? palette.textPrimary() : palette.textSecondary()
+                    maxLabelW,
+                    rect.height(),
+                    selected ? palette.textPrimary() : palette.textSecondary(),
+                    hover
                 );
+                if (badgeW > 0 && startX + Math.min(textW, maxLabelW) + 3 + badgeW <= rect.right() - 2) {
+                    int bx = startX + Math.min(textW, maxLabelW) + 3;
+                    int by = rect.y() + (rect.height() - 11) / 2;
+                    int accent = selected ? palette.focusRing() : palette.advisoryDiscouraged();
+                    canvas.fill(bx, by, badgeW, 11, OreUiPaint.withAlpha(accent, 0.24f));
+                    canvas.strokeRect(bx, by, badgeW, 11, OreUiPaint.withAlpha(accent, 0.72f), 1);
+                    canvas.drawString(
+                        countTxt,
+                        bx + Math.max(2, (badgeW - canvas.font().width(countTxt)) / 2),
+                        ChromeText.centeredY(by, 11, canvas),
+                        OreUiPaint.isDark(palette) ? accent : palette.textPrimary(),
+                        false
+                    );
+                }
             }
             Rect collapse = collapseRect();
             if (collapse != null) {

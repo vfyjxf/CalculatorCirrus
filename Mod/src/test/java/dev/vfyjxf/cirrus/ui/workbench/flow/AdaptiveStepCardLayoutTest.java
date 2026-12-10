@@ -477,7 +477,7 @@ final class AdaptiveStepCardLayoutTest {
             oakLog,
             5L,
             AcquisitionKind.manualGather,
-            new CostVector(0.5, 0.0, 0.0, 0.0, 0.0),
+            new CostVector(0.0, 0.5, 0.0, 0.0, 0.0),
             "",
             0.0,
             Optional.of(logEq)
@@ -491,7 +491,7 @@ final class AdaptiveStepCardLayoutTest {
             false,
             Map.of(0, new SlotBinding(oakLog, logMembers)),
             Map.of(),
-            new CostVector(1.0, 0.0, 0.0, 0.0, 0.0),
+            new CostVector(0.0, 1.0, 0.0, 0.0, 0.0),
             Optional.of(plankEq)
         );
 
@@ -605,29 +605,8 @@ final class AdaptiveStepCardLayoutTest {
         assertTrue(outSlotTip.hasInteractiveGrid(), "polymorphic CraftStep output slot tooltip must have Shift-pinnable ItemGrid");
         assertEquals(3, Objects.requireNonNull(outSlotTip.interactiveGrid()).items().size());
 
-        // Header [Family · N] pill hits EquivalenceBadge with interactive ItemGrid; header title left hits CardHeader!
-        DagHitTester.RectF famPill = StepNodeCardRenderer.craftHeaderFamilyPillRect(lay, craftVis, 0, null);
-        assertNotNull(famPill, "generalized CraftStep header must lay out a Family pill");
-        StepNodeCardRenderer.CardSubRegion famHit = StepNodeCardRenderer.hitTestSubRegion(
-            craftBox,
-            craftVis,
-            StepNodeCardRenderer.CardScrollOffsets.zero,
-            null,
-            famPill.centerX(),
-            famPill.centerY()
-        );
-        assertTrue(famHit instanceof StepNodeCardRenderer.CardSubRegion.EquivalenceBadge);
-        OreUiRichTooltip famTip = DagRichTooltips.cardEquivalenceTooltip(
-            craftBox,
-            craftVis,
-            ((StepNodeCardRenderer.CardSubRegion.EquivalenceBadge) Objects.requireNonNull(famHit)).equivalence(),
-            null,
-            CirrusPalette.obsidianBlueprint
-        );
-        assertTrue(famTip.hasInteractiveGrid(), "Family pill tooltip must have Shift-pinnable ItemGrid");
-        assertEquals(3, Objects.requireNonNull(famTip.interactiveGrid()).items().size());
-
-        StepNodeCardRenderer.CardSubRegion craftHeaderHit = StepNodeCardRenderer.hitTestSubRegion(
+        // CraftStep header (both left and right) stays clean without a Family pill and hits CardHeader.
+        StepNodeCardRenderer.CardSubRegion craftHeaderLeft = StepNodeCardRenderer.hitTestSubRegion(
             craftBox,
             craftVis,
             StepNodeCardRenderer.CardScrollOffsets.zero,
@@ -635,7 +614,37 @@ final class AdaptiveStepCardLayoutTest {
             lay.headerRect().x() + 10.0f,
             lay.headerRect().centerY()
         );
-        assertTrue(craftHeaderHit instanceof StepNodeCardRenderer.CardSubRegion.CardHeader);
+        assertTrue(craftHeaderLeft instanceof StepNodeCardRenderer.CardSubRegion.CardHeader);
+        StepNodeCardRenderer.CardSubRegion craftHeaderRight = StepNodeCardRenderer.hitTestSubRegion(
+            craftBox,
+            craftVis,
+            StepNodeCardRenderer.CardScrollOffsets.zero,
+            null,
+            lay.headerRect().maxX() - 10.0f,
+            lay.headerRect().centerY()
+        );
+        assertTrue(craftHeaderRight instanceof StepNodeCardRenderer.CardSubRegion.CardHeader);
+
+        // Selected CraftStep in Dark mode uses inset=2 so header/spine/valueBand never overlap the 2px selected border.
+        SwissBentoCardGeometry.CraftLayout selectedLay = SwissBentoCardGeometry.computeCraftLayout(
+            Math.round(craftBox.x()),
+            Math.round(craftBox.y()),
+            Math.round(craftBox.width()),
+            Math.round(craftBox.height()),
+            cardCtx,
+            StepCardRegistry.instance().compose(cardCtx),
+            null,
+            2
+        );
+        assertEquals(Math.round(craftBox.x()) + 2.0f, selectedLay.spineRect().x());
+        assertEquals(Math.round(craftBox.x()) + Math.round(craftBox.width()) - 2.0f, selectedLay.headerRect().maxX());
+        assertEquals(Math.round(craftBox.x()) + Math.round(craftBox.width()) - 2.0f, selectedLay.valueBandRect().maxX());
+
+        // DagRenderBatch.clear() must refresh the underlying ContentRenderBatch clock so tag/list slots cycle.
+        DagRenderBatch renderBatch = new DagRenderBatch();
+        renderBatch.innerBatch().withClock(1000L);
+        renderBatch.clear();
+        assertTrue(renderBatch.innerBatch().nowMillis() > 1000L, "DagRenderBatch.clear() must refresh nowMillis for slot cycling");
 
         // ===== 2. AcquireStep hit-testing & interactive tooltips =====
         StepNodeCardRenderer.StepVisuals acqVis = StepNodeCardRenderer.resolve(acqStep, graph, oakLog, false);
@@ -748,14 +757,106 @@ final class AdaptiveStepCardLayoutTest {
 
         assertTrue(addedGrid, "ScrollableCandidateGridTooltipComponent must bridge to an interactive OreUiRichTooltip ItemGrid");
         assertTrue(built.hasInteractiveGrid());
-        assertEquals(3, Objects.requireNonNull(built.interactiveGrid()).items().size());
+        OreUiRichTooltip.Block.ItemGrid grid = Objects.requireNonNull(built.interactiveGrid());
+        assertEquals(3, grid.items().size());
+        assertTrue(grid.isExcluded(2), "Excluded candidate index must be preserved on bridged ItemGrid");
+        assertTrue(built.blocks().stream().anyMatch(b -> b instanceof OreUiRichTooltip.Block.RuleHeader), "RuleHeaderTooltipComponent must bridge to RuleHeader");
         assertTrue(built.blocks().stream().anyMatch(b -> b instanceof OreUiRichTooltip.Block.Meter), "MeterProgressTooltipComponent must bridge to Meter");
-        assertTrue(built.blocks().stream().anyMatch(b -> b instanceof OreUiRichTooltip.Block.ItemList), "FluidRequirementTooltipComponent must bridge to ItemList");
         assertTrue(
             built.blocks().stream().anyMatch(
-                b -> b instanceof OreUiRichTooltip.Block.KeyValue kv && Component.literal("strict_tag").equals(kv.key())
+                b -> b instanceof OreUiRichTooltip.Block.ConstraintList cl
+                        && cl.rows().stream().anyMatch(r -> Component.literal("Water").equals(r.label()))
             ),
-            "ScrollableConstraintListTooltipComponent must bridge to KeyValue"
+            "FluidRequirementTooltipComponent must bridge to ConstraintList"
         );
+        assertTrue(
+            built.blocks().stream().anyMatch(
+                b -> b instanceof OreUiRichTooltip.Block.ConstraintList cl
+                        && cl.rows().stream().anyMatch(r -> Component.literal("strict_tag").equals(r.label()) && r.strictAccent())
+            ),
+            "ScrollableConstraintListTooltipComponent must bridge to ConstraintList"
+        );
+    }
+
+    @Test
+    void worldGatherAndZeroDurationCraftStepsDoNotFabricateFakeTimes() {
+        StackKey oakLog = OfflineContentTypes.item("minecraft:oak_log");
+        StackKey oakPlanks = OfflineContentTypes.item("minecraft:oak_planks");
+        MachineEntry table = OfflineContentTypes.machine("minecraft:crafting_table");
+        CompiledRecipeKey plankKey = SpatialDagFixtures.key("minecraft:crafting", "oak_planks_instant");
+        CompiledRecipe plankRec = new CompiledRecipe(
+            0,
+            plankKey,
+            RecipeRole.standardProduction,
+            List.of(new InputSlot(0, 1L, Optional.empty(), List.of(oakLog), SlotMatchMode.identity)),
+            List.of(),
+            List.of(new OutputSlot(oakPlanks, 4L)),
+            new MachineRequirement(Optional.empty(), List.of(table), false),
+            Map.of()
+        );
+        CompiledRecipeGraph graph = SpatialDagFixtures.graphOf(plankRec);
+
+        // Even if a legacy CostVector carries humanActiveSeconds > 0 with passiveWaitSeconds == 0,
+        // neither World Gather nor an instant Crafting Table recipe may fabricate fake time badges or pills.
+        AcquireStep acq = new AcquireStep(
+            "acq_oak",
+            List.of(),
+            oakLog,
+            5L,
+            AcquisitionKind.manualGather,
+            new CostVector(0.5, 0.0, 0.0, 1.0, 0.5)
+        );
+        CraftStep craft = new CraftStep(
+            "craft_planks",
+            List.of("acq_oak"),
+            plankKey,
+            2L,
+            Optional.of(table),
+            false,
+            Map.of(0, new SlotBinding(oakLog, List.of())),
+            Map.of(),
+            new CostVector(1.0, 0.0, 0.0, 0.0, 1.0)
+        );
+
+        ProductionPlan plan = SpatialDagFixtures.plan("no-fake-time", List.of(acq, craft), List.of());
+        PlanDagLayoutResult layout = PlanDagLayout.compute(
+            plan, null, graph, DagLayoutMode.horizontalLr, Set.of(), Map.of(), Set.of()
+        );
+        DagNodeBox acqBox = layout.nodes().stream().filter(n -> "acq_oak".equals(n.stepId())).findFirst().orElseThrow();
+        DagNodeBox craftBox = layout.nodes().stream().filter(n -> "craft_planks".equals(n.stepId())).findFirst().orElseThrow();
+
+        StepNodeCardRenderer.StepVisuals acqVis = StepNodeCardRenderer.resolve(acq, graph, oakLog, false);
+        StepNodeCardRenderer.StepVisuals craftVis = StepNodeCardRenderer.resolve(craft, graph, oakPlanks, false);
+
+        assertTrue(acqVis.recipeValues().isEmpty(), "World Gather must not fabricate synthetic time telemetry");
+        assertTrue(craftVis.recipeValues().isEmpty(), "Instant recipe without durationTicks must not fabricate [1s] time telemetry");
+
+        StepCardContext craftCtx = StepNodeCardRenderer.buildCardContext(
+            craft, craftVis, null, CardLodTier.standard, CardSurfaceMode.dagCardRail, true
+        );
+        SwissBentoCardGeometry.CraftLayout craftLay = SwissBentoCardGeometry.computeCraftLayout(
+            Math.round(craftBox.x()),
+            Math.round(craftBox.y()),
+            Math.round(craftBox.width()),
+            Math.round(craftBox.height()),
+            craftCtx,
+            StepCardRegistry.instance().compose(craftCtx),
+            null
+        );
+        assertFalse(craftLay.hasValues(), "Instant craft card with no real recipe values must collapse Layer 2");
+
+        // AcquireStep must not have a StepTime hit region at bottom-right when passiveWaitSeconds == 0
+        int acqBodyTop = Math.round(acqBox.y()) + 15;
+        int acqBodyH = Math.max(16, Math.round(acqBox.y()) + Math.round(acqBox.height()) - 3 - acqBodyTop);
+        int acqRow2Y = acqBodyTop + Math.max(2, (acqBodyH - 20) / 2) + 12;
+        StepNodeCardRenderer.CardSubRegion acqRightHit = StepNodeCardRenderer.hitTestSubRegion(
+            acqBox,
+            acqVis,
+            StepNodeCardRenderer.CardScrollOffsets.zero,
+            null,
+            acqBox.maxX() - 10.0f,
+            acqRow2Y + 4.0f
+        );
+        assertFalse(acqRightHit instanceof StepNodeCardRenderer.CardSubRegion.StepTime, "World Gather must not expose a fake StepTime hitbox");
     }
 }

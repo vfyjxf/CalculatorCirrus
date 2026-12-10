@@ -1,16 +1,20 @@
 package dev.vfyjxf.cirrus.ui.workbench.tooltip;
 
+import dev.vfyjxf.cirrus.api.content.ui.PresentationContext;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.StackKey;
+import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.CoPilotPaint;
 import dev.vfyjxf.cloudlib.api.ui.texture.ImageTexture;
+import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 public final class OreUiRichTooltip {
 
@@ -141,9 +145,87 @@ public final class OreUiRichTooltip {
         }
     }
 
+    public record ConstraintRow(
+        @Nullable ContentStack<?, ?> iconStack,
+        @Nullable RecipeContent iconContent,
+        @Nullable VisualTexture iconBadge,
+        @Nullable Component prefix,
+        Component label,
+        @Nullable Component value,
+        Tone valueTone,
+        boolean strictAccent,
+        @Nullable OreUiRichTooltip hoverTooltip
+    ) {
+
+        public ConstraintRow {
+            Objects.requireNonNull(label, "label");
+            valueTone = valueTone == null ? Tone.secondary : valueTone;
+        }
+
+        public static ConstraintRow keyValue(
+            Component label,
+            @Nullable Component value,
+            boolean strictAccent
+        ) {
+            return new ConstraintRow(
+                null,
+                null,
+                null,
+                null,
+                label,
+                value,
+                strictAccent ? Tone.accent : Tone.primary,
+                strictAccent,
+                null
+            );
+        }
+
+        public static ConstraintRow condition(
+            @Nullable ContentStack<?, ?> iconStack,
+            @Nullable RecipeContent iconContent,
+            @Nullable VisualTexture iconBadge,
+            @Nullable Component prefix,
+            Component label,
+            @Nullable Component value,
+            Tone valueTone,
+            boolean strictAccent,
+            @Nullable OreUiRichTooltip hoverTooltip
+        ) {
+            return new ConstraintRow(
+                iconStack,
+                iconContent,
+                iconBadge,
+                prefix,
+                label,
+                value,
+                valueTone,
+                strictAccent,
+                hoverTooltip
+            );
+        }
+    }
+
     public sealed interface Block {
 
         record Divider() implements Block {}
+
+        record RuleHeader(
+            @Nullable VisualTexture badge,
+            Component title,
+            @Nullable Component pill,
+            Tone pillTone,
+            @Nullable Integer explicitPillColor
+        ) implements Block {
+
+            public RuleHeader {
+                Objects.requireNonNull(title, "title");
+                pillTone = pillTone == null ? Tone.accent : pillTone;
+            }
+
+            public int pillColor(CirrusPalette palette) {
+                return explicitPillColor != null ? explicitPillColor : pillTone.resolve(palette);
+            }
+        }
 
         record TextLine(Component text, Tone tone, @Nullable Integer explicitColor) implements Block {
 
@@ -167,12 +249,56 @@ public final class OreUiRichTooltip {
             }
         }
 
-        record Meter(Component label, double fraction, Component readout, Tone tone, @Nullable Integer explicitColor)
-                implements
-                    Block {
+        record Meter(
+            Component label,
+            double fraction,
+            Component readout,
+            Tone tone,
+            @Nullable Integer explicitColor,
+            boolean framed
+        ) implements Block {
+
+            public Meter(
+                Component label,
+                double fraction,
+                Component readout,
+                Tone tone,
+                @Nullable Integer explicitColor
+            ) {
+                this(label, fraction, readout, tone, explicitColor, false);
+            }
 
             public int fillColor(CirrusPalette palette) {
                 return explicitColor != null ? explicitColor : tone.resolve(palette);
+            }
+        }
+
+        record ConstraintList(
+            @Nullable Component heading,
+            List<ConstraintRow> rows,
+            int maxVisible
+        ) implements Block {
+
+            public ConstraintList {
+                rows = rows == null ? List.of() : List.copyOf(rows);
+                maxVisible = Math.max(1, maxVisible);
+            }
+
+            public boolean isScrollable() {
+                return rows.size() > maxVisible;
+            }
+
+            public boolean hasHoverSubTooltips() {
+                for (ConstraintRow row : rows) {
+                    if (row.hoverTooltip() != null && !row.hoverTooltip().isEmpty()) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            public boolean isInteractive() {
+                return !rows.isEmpty() && (isScrollable() || hasHoverSubTooltips());
             }
         }
 
@@ -219,13 +345,30 @@ public final class OreUiRichTooltip {
             int maxColumns,
             int maxRows,
             int activeIndex,
+            Set<Integer> excludedIndices,
             @Nullable GridInteraction interaction
         ) implements Block {
+
+            public ItemGrid(
+                @Nullable Component heading,
+                List<ContentStack<?, ?>> items,
+                int maxColumns,
+                int maxRows,
+                int activeIndex,
+                @Nullable GridInteraction interaction
+            ) {
+                this(heading, items, maxColumns, maxRows, activeIndex, Set.of(), interaction);
+            }
 
             public ItemGrid {
                 items = items == null ? List.of() : List.copyOf(items);
                 maxColumns = Math.max(1, maxColumns);
                 maxRows = Math.max(1, maxRows);
+                excludedIndices = excludedIndices == null ? Set.of() : Set.copyOf(excludedIndices);
+            }
+
+            public boolean isExcluded(int index) {
+                return excludedIndices.contains(index);
             }
 
             public boolean isInteractive() {
@@ -246,6 +389,10 @@ public final class OreUiRichTooltip {
         OreUiRichTooltip tooltipForItem(int index, ContentStack<?, ?> item);
 
         default void onItemClick(int index, ContentStack<?, ?> item) {}
+
+        default void onItemClick(int index, ContentStack<?, ?> item, int button) {
+            onItemClick(index, item);
+        }
 
         default Component pinnedFooterHint(boolean scrollable) {
             return Component.translatable(
@@ -290,29 +437,41 @@ public final class OreUiRichTooltip {
     private final Component title;
     private final @Nullable Component subtitle;
     private final @Nullable ContentStack<?, ?> iconStack;
+    private final @Nullable RecipeContent iconContent;
+    private final @Nullable PresentationContext iconPresentationContext;
+    private final int iconVisualIndex;
     private final @Nullable ImageTexture iconTexture;
     private final @Nullable Component badge;
     private final Tone accentTone;
     private final @Nullable Integer explicitAccent;
+    private final boolean pinnable;
     private final List<Block> blocks;
 
     private OreUiRichTooltip(
         Component title,
         @Nullable Component subtitle,
         @Nullable ContentStack<?, ?> iconStack,
+        @Nullable RecipeContent iconContent,
+        @Nullable PresentationContext iconPresentationContext,
+        int iconVisualIndex,
         @Nullable ImageTexture iconTexture,
         @Nullable Component badge,
         Tone accentTone,
         @Nullable Integer explicitAccent,
+        boolean pinnable,
         List<Block> blocks
     ) {
         this.title = Objects.requireNonNull(title, "title");
         this.subtitle = subtitle;
         this.iconStack = iconStack;
+        this.iconContent = iconContent;
+        this.iconPresentationContext = iconPresentationContext;
+        this.iconVisualIndex = iconVisualIndex;
         this.iconTexture = iconTexture;
         this.badge = badge;
         this.accentTone = Objects.requireNonNull(accentTone, "accentTone");
         this.explicitAccent = explicitAccent;
+        this.pinnable = pinnable;
         this.blocks = List.copyOf(blocks);
     }
 
@@ -336,6 +495,18 @@ public final class OreUiRichTooltip {
         return iconStack;
     }
 
+    public @Nullable RecipeContent iconContent() {
+        return iconContent;
+    }
+
+    public @Nullable PresentationContext iconPresentationContext() {
+        return iconPresentationContext;
+    }
+
+    public int iconVisualIndex() {
+        return iconVisualIndex;
+    }
+
     public @Nullable ImageTexture iconTexture() {
         return iconTexture;
     }
@@ -346,6 +517,10 @@ public final class OreUiRichTooltip {
 
     public int accent(CirrusPalette palette) {
         return explicitAccent != null ? explicitAccent : accentTone.resolve(palette);
+    }
+
+    public boolean isPinnable() {
+        return pinnable;
     }
 
     public List<Block> blocks() {
@@ -369,6 +544,19 @@ public final class OreUiRichTooltip {
         return interactiveGrid() != null;
     }
 
+    public Block.@Nullable ConstraintList interactiveConstraintList() {
+        for (Block block : blocks) {
+            if (block instanceof Block.ConstraintList list && list.isInteractive()) {
+                return list;
+            }
+        }
+        return null;
+    }
+
+    public boolean hasInteractiveConstraintList() {
+        return interactiveConstraintList() != null;
+    }
+
     public Block.@Nullable RecipeFlowRows interactiveRecipeFlow() {
         for (Block block : blocks) {
             if (block instanceof Block.RecipeFlowRows flow && flow.isInteractive()) {
@@ -383,7 +571,7 @@ public final class OreUiRichTooltip {
     }
 
     public boolean hasInteractiveContent() {
-        return hasInteractiveGrid() || hasInteractiveRecipeFlow();
+        return pinnable || hasInteractiveGrid() || hasInteractiveConstraintList() || hasInteractiveRecipeFlow();
     }
 
     public static final class Builder {
@@ -391,10 +579,14 @@ public final class OreUiRichTooltip {
         private final Component title;
         private @Nullable Component subtitle;
         private @Nullable ContentStack<?, ?> iconStack;
+        private @Nullable RecipeContent iconContent;
+        private @Nullable PresentationContext iconPresentationContext;
+        private int iconVisualIndex;
         private @Nullable ImageTexture iconTexture;
         private @Nullable Component badge;
         private Tone accentTone = Tone.accent;
         private @Nullable Integer explicitAccent;
+        private boolean pinnable;
         private final List<Block> blocks = new ArrayList<>();
 
         private Builder(Component title) {
@@ -423,6 +615,22 @@ public final class OreUiRichTooltip {
 
         public Builder icon(@Nullable ImageTexture texture) {
             this.iconTexture = texture;
+            return this;
+        }
+
+        public Builder iconContent(
+            @Nullable RecipeContent content,
+            @Nullable PresentationContext context,
+            int visualIndex
+        ) {
+            this.iconContent = content;
+            this.iconPresentationContext = context;
+            this.iconVisualIndex = Math.max(0, visualIndex);
+            return this;
+        }
+
+        public Builder pinnable(boolean pinnable) {
+            this.pinnable = pinnable;
             return this;
         }
 
@@ -460,6 +668,33 @@ public final class OreUiRichTooltip {
 
         public Builder divider() {
             blocks.add(new Block.Divider());
+            return this;
+        }
+
+        public Builder ruleHeader(
+            @Nullable VisualTexture badge,
+            Component title,
+            @Nullable Component pill,
+            Tone pillTone
+        ) {
+            blocks.add(new Block.RuleHeader(badge, title, pill, pillTone, null));
+            return this;
+        }
+
+        public Builder ruleHeader(
+            @Nullable VisualTexture badge,
+            Component title,
+            @Nullable Component pill,
+            int pillColor
+        ) {
+            blocks.add(new Block.RuleHeader(badge, title, pill, Tone.accent, pillColor));
+            return this;
+        }
+
+        public Builder constraintList(@Nullable Component heading, List<ConstraintRow> rows, int maxVisible) {
+            if (rows != null && !rows.isEmpty()) {
+                blocks.add(new Block.ConstraintList(heading, rows, maxVisible));
+            }
             return this;
         }
 
@@ -512,7 +747,12 @@ public final class OreUiRichTooltip {
         }
 
         public Builder meter(Component label, double fraction, Component readout, int color) {
-            blocks.add(new Block.Meter(label, fraction, readout, Tone.accent, color));
+            blocks.add(new Block.Meter(label, fraction, readout, Tone.accent, color, false));
+            return this;
+        }
+
+        public Builder framedMeter(Component label, double fraction, Component readout, Tone tone) {
+            blocks.add(new Block.Meter(label, fraction, readout, tone == null ? Tone.accent : tone, null, true));
             return this;
         }
 
@@ -554,6 +794,18 @@ public final class OreUiRichTooltip {
             int activeIndex,
             @Nullable GridInteraction interaction
         ) {
+            return itemGrid(heading, items, maxColumns, maxRows, activeIndex, Set.of(), interaction);
+        }
+
+        public Builder itemGrid(
+            @Nullable Component heading,
+            List<? extends ContentStack<?, ?>> items,
+            int maxColumns,
+            int maxRows,
+            int activeIndex,
+            Set<Integer> excludedIndices,
+            @Nullable GridInteraction interaction
+        ) {
             if (items != null && !items.isEmpty()) {
                 List<ContentStack<?, ?>> copy = new ArrayList<>(items.size());
                 for (ContentStack<?, ?> item : items) {
@@ -562,7 +814,9 @@ public final class OreUiRichTooltip {
                     }
                 }
                 if (!copy.isEmpty()) {
-                    blocks.add(new Block.ItemGrid(heading, copy, maxColumns, maxRows, activeIndex, interaction));
+                    blocks.add(
+                        new Block.ItemGrid(heading, copy, maxColumns, maxRows, activeIndex, excludedIndices, interaction)
+                    );
                 }
             }
             return this;
@@ -592,10 +846,14 @@ public final class OreUiRichTooltip {
                 title,
                 subtitle,
                 iconStack,
+                iconContent,
+                iconPresentationContext,
+                iconVisualIndex,
                 iconTexture,
                 badge,
                 accentTone,
                 explicitAccent,
+                pinnable,
                 blocks
             );
         }

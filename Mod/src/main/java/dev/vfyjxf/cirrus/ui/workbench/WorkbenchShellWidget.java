@@ -9,6 +9,7 @@ import dev.vfyjxf.cirrus.api.planning.plan.CraftStep;
 import dev.vfyjxf.cirrus.api.planning.plan.PlanStep;
 import dev.vfyjxf.cirrus.api.planning.plan.ProductionPlan;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
+import dev.vfyjxf.cirrus.api.recipe.projection.pipeline.ProjectionResult;
 import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusPlanningRuntime;
 import dev.vfyjxf.cirrus.recipe.execution.ExecutionQueueStore;
@@ -34,8 +35,11 @@ import dev.vfyjxf.cirrus.ui.workbench.chrome.ToastStackWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.TopCommandDockWidget;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.LeftPlanDockWidget;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.RightCoPilotDockWidget;
+import dev.vfyjxf.cirrus.ui.workbench.copilot.SimilarRecipeBlockPopoverWidget;
+import dev.vfyjxf.cirrus.ui.workbench.database.DatabaseExplorerWorkspace;
 import dev.vfyjxf.cirrus.ui.workbench.facilities.FacilitiesAndRulesWorkspace;
 import dev.vfyjxf.cirrus.ui.workbench.flow.FlowStageWidget;
+import dev.vfyjxf.cirrus.ui.workbench.flow.StepNodeCardRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cirrus.ui.workbench.paint.WorkbenchPaint;
 import dev.vfyjxf.cirrus.ui.workbench.settings.SettingsAndDiagnosticsWorkspace;
@@ -55,6 +59,7 @@ import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import dev.vfyjxf.cloudlib.api.ui.layout.LayoutScope;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyle;
 import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
+import dev.vfyjxf.cloudlib.api.util.Namespace;
 import dev.vfyjxf.cloudlib.data.lang.LangEntry;
 import dev.vfyjxf.taffy.tree.Layout;
 import net.minecraft.network.chat.Component;
@@ -112,6 +117,7 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
     private final TargetBasketPopoverWidget targetBasket;
     private final ProfileWeightsPopoverWidget profileWeights;
     private final RecipeAssistantPopupWidget recipeAssistant;
+    private final SimilarRecipeBlockPopoverWidget similarRecipeBlocker;
     private final OreUiRichTooltipOverlayWidget tooltipOverlay;
 
     private @Nullable Widget leftDock;
@@ -169,6 +175,7 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
         targetBasket = new TargetBasketPopoverWidget(this);
         profileWeights = new ProfileWeightsPopoverWidget(this);
         recipeAssistant = new RecipeAssistantPopupWidget(this);
+        similarRecipeBlocker = new SimilarRecipeBlockPopoverWidget(this);
         tooltipOverlay = new OreUiRichTooltipOverlayWidget(this);
 
         sessionTabBar.addStyleClass("workbench-tabbar");
@@ -180,6 +187,7 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
         targetBasket.addStyleClass("workbench-popover");
         profileWeights.addStyleClass("workbench-popover");
         recipeAssistant.addStyleClass("workbench-popover");
+        similarRecipeBlocker.addStyleClass("workbench-popover");
 
         addWidget(stage);
         addWidget(sessionTabBar).useStyle(UIStyles.zIndex(zTopChrome));
@@ -195,6 +203,7 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
         addWidget(targetBasket).useStyle(UIStyles.zIndex(zPopover));
         addWidget(profileWeights).useStyle(UIStyles.zIndex(zPopover));
         addWidget(recipeAssistant).useStyle(UIStyles.zIndex(zPopover));
+        addWidget(similarRecipeBlocker).useStyle(UIStyles.zIndex(zPopover));
         addWidget(tooltipOverlay).useStyle(UIStyles.zIndex(zTooltip));
 
         onLayout(this::resolveShellLayout);
@@ -278,6 +287,10 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
         WorkbenchMode next = Objects.requireNonNull(mode, "mode");
         if (this.mode == next) {
             return;
+        }
+        if (this.mode == WorkbenchMode.database
+                && workspaces.get(WorkbenchMode.database) instanceof DatabaseExplorerWorkspace dbWs) {
+            dbWs.databasePage().exitPlannerProjectionIfActive();
         }
         this.mode = next;
         applyWorkspace();
@@ -488,6 +501,60 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
         return recipeAssistant;
     }
 
+    public SimilarRecipeBlockPopoverWidget similarRecipeBlocker() {
+        return similarRecipeBlocker;
+    }
+
+    @Override
+    public void openSimilarRecipeBlocker(
+        Namespace systemId,
+        @Nullable CompiledRecipeKey highlightRecipe,
+        boolean persistToWorld
+    ) {
+        openSimilarRecipeBlocker(systemId, highlightRecipe, null, null, persistToWorld);
+    }
+
+    @Override
+    public void openSimilarRecipeBlocker(
+        Namespace systemId,
+        @Nullable CompiledRecipeKey highlightRecipe,
+        @Nullable CompiledRecipeGraph graphOverride,
+        @Nullable WorkbenchUiSnapshot snapshotOverride,
+        boolean persistToWorld
+    ) {
+        if (systemId == null) {
+            return;
+        }
+        closeTransientOverlays(similarRecipeBlocker);
+        similarRecipeBlocker.open(systemId, highlightRecipe, graphOverride, snapshotOverride, persistToWorld);
+        notifyListeners();
+    }
+
+    @Override
+    public void openRecipeInDatabase(@Nullable CompiledRecipeKey recipeKey) {
+        if (recipeKey == null) {
+            return;
+        }
+        RecipeEntry<?> entry = CirrusPlanningRuntime.shared()
+                .flatMap(runtime -> runtime.resolveRecipeEntry(recipeKey))
+                .orElse(null);
+        if (entry == null) {
+            ProjectionResult trace = StepNodeCardRenderer.resolveProjectionTrace(recipeKey);
+            if (trace != null) {
+                entry = trace.original().recipe();
+            }
+        }
+        CalculatorTargetRecipeState.setDatabaseRecipe(entry, recipeKey, true);
+        closePopovers();
+        setMode(WorkbenchMode.database);
+        if (workspaces.get(WorkbenchMode.database) instanceof DatabaseExplorerWorkspace dbWs) {
+            CalculatorTargetRecipeState.consumePendingDatabaseRecipe();
+            CalculatorTargetRecipeState.consumePendingDatabaseRecipeKey();
+            CalculatorTargetRecipeState.consumePendingDatabaseReturnToPlanner();
+            dbWs.databasePage().openProjectionPipeline(entry, recipeKey, () -> setMode(WorkbenchMode.planner));
+        }
+    }
+
     public void openRecipeAssistant(@Nullable StackKey resource) {
         if (resource == null) {
             return;
@@ -587,6 +654,10 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
         }
         if (recipeAssistant != except && recipeAssistant.isOpen()) {
             recipeAssistant.hide();
+            closed = true;
+        }
+        if (similarRecipeBlocker != except && similarRecipeBlocker.isOpen()) {
+            similarRecipeBlocker.hide();
             closed = true;
         }
         if (topCommandDock != except && topCommandDock.presetMenuOpen()) {
@@ -942,6 +1013,11 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
         float assistX = Math.max(4f, (appliedWidth - assistW) * 0.5f);
         float assistY = Math.max(4f, (appliedHeight - assistH) * 0.46f);
         applyRegion(recipeAssistant, new WorkbenchShellLayout.Rect(assistX, assistY, assistW, assistH), false);
+        float simW = UiScaleMetrics.fitWithin(SimilarRecipeBlockPopoverWidget.preferredWidth, 0f, appliedWidth, 12f);
+        float simH = UiScaleMetrics.fitWithin(SimilarRecipeBlockPopoverWidget.preferredHeight, 0f, appliedHeight, 16f);
+        float simX = Math.max(6f, (appliedWidth - simW) * 0.5f);
+        float simY = Math.max(6f, (appliedHeight - simH) * 0.46f);
+        applyRegion(similarRecipeBlocker, new WorkbenchShellLayout.Rect(simX, simY, simW, simH), false);
         applyRegion(
             tooltipOverlay,
             new WorkbenchShellLayout.Rect(0f, 0f, Math.max(0f, appliedWidth), Math.max(0f, appliedHeight)),

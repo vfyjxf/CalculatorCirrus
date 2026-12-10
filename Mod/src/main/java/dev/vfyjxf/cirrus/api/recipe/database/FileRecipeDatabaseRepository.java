@@ -10,10 +10,14 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class FileRecipeDatabaseRepository {
     private static final Codec<List<CustomRecipeDatabase>> databasesCodec = CustomRecipeDatabase.codec.listOf();
     private static final Codec<String> activeCodec = Codec.STRING;
+    private static final ConcurrentHashMap<Path, CachedWorkspace> workspaceCache = new ConcurrentHashMap<>();
+
+    private record CachedWorkspace(long databasesMtime, long activeMtime, RecipeDatabaseWorkspace workspace) {}
 
     private final Path root;
 
@@ -22,11 +26,20 @@ public final class FileRecipeDatabaseRepository {
     }
 
     public RecipeDatabaseWorkspace loadWorkspace() {
-        return new RecipeDatabaseWorkspace(loadDatabases(), loadActiveDatabaseId());
+        long dbMtime = fileMtime(databasesFile());
+        long activeMtime = fileMtime(activeFile());
+        CachedWorkspace cached = workspaceCache.get(root);
+        if (cached != null && cached.databasesMtime() == dbMtime && cached.activeMtime() == activeMtime) {
+            return cached.workspace();
+        }
+        RecipeDatabaseWorkspace loaded = new RecipeDatabaseWorkspace(loadDatabases(), loadActiveDatabaseId());
+        workspaceCache.put(root, new CachedWorkspace(dbMtime, activeMtime, loaded));
+        return loaded;
     }
 
     public void saveActiveDatabase(String id) throws IOException {
         CodecJsonIO.write(activeFile(), activeCodec, id);
+        workspaceCache.remove(root);
     }
 
     public RecipeDatabaseWorkspace createDatabase(String name) throws IOException {
@@ -125,6 +138,15 @@ public final class FileRecipeDatabaseRepository {
     public void saveWorkspace(RecipeDatabaseWorkspace workspace) throws IOException {
         saveDatabases(workspace.customDatabases());
         saveActiveDatabase(workspace.activeDatabaseId());
+        workspaceCache.put(root, new CachedWorkspace(fileMtime(databasesFile()), fileMtime(activeFile()), workspace));
+    }
+
+    private static long fileMtime(Path file) {
+        try {
+            return Files.exists(file) ? Files.getLastModifiedTime(file).toMillis() : -1L;
+        } catch (IOException ignored) {
+            return -2L;
+        }
     }
 
     private Path databasesFile() {

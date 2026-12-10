@@ -117,24 +117,6 @@ cirrus:
         create.name.placeholder: 数据库名称
         current: '当前: %s'
         database: 数据库
-        debug_overclock: 调试超频
-        debug_overclock.desc: 仅开发环境启用，用于演示超频能耗/时间、并行批量与高压校验守卫
-        debug_overclock.hv: 高压供电
-        debug_overclock.hv.desc: 满足 3 级及以上校验守卫并追加高压已校验标签
-        debug_overclock.parallel: 并行批量
-        debug_overclock.parallel.desc: 将非能量/时间的物品与流体槽位数量按批量倍增
-        debug_overclock.tier: 超频等级
-        debug_overclock.tier.desc: 按 4^n 放大能耗并按 2^n 缩短耗时；2 级及以上产生热副产物，3 级及以上需要高压供电
-        debug_plugin: 调试解析
-        debug_plugin.channel: 放大侧
-        debug_plugin.channel.desc: 选择放大输入侧或输出侧
-        debug_plugin.channel.input: 输入
-        debug_plugin.channel.output: 输出
-        debug_plugin.desc: 仅开发模式启用，用于测试规则效果预览
-        debug_plugin.extra_output: 额外输出
-        debug_plugin.extra_output.desc: 添加可见测试输出，用来检查新增内容效果
-        debug_plugin.scale: 数量倍率
-        debug_plugin.scale.desc: 在预览中放大选中的输入或输出数量
         delete: 删除数据库
         delete.builtin.desc: 内置数据库不能删除
         delete.cancel: 取消

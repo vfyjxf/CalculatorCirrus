@@ -1,4 +1,4 @@
-package dev.vfyjxf.cirrus.internal.debug;
+package dev.vfyjxf.cirrus.testmod;
 
 import dev.vfyjxf.cirrus.CirrusConstants;
 import dev.vfyjxf.cirrus.api.plugin.CirrusPlugin;

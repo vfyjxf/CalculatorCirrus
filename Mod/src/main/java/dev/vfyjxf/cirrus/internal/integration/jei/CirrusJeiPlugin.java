@@ -168,7 +168,6 @@ public class CirrusJeiPlugin implements IModPlugin {
     public void registerAdvanced(IAdvancedRegistration registration) {
         updateKnownRecipeTypes(recipeTypesOrEmpty(registration.getJeiHelpers()));
         registration.addRecipeButtonFactory(JeiRecipeCalculatorTargetButtonHelper.buttonFactory());
-        registration.addRecipeButtonFactory(JeiTargetButtonHelper.buttonFactory());
     }
 
     @Override

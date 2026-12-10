@@ -278,6 +278,23 @@ public final class UniverseCompiledGraphView implements CompiledRecipeGraph {
         return Collections.unmodifiableList(out);
     }
 
+    @Override
+    public List<CompiledRecipe> recipesInSystem(Namespace systemId) {
+        if (systemId == null) {
+            return List.of();
+        }
+        List<UniverseRecipe> rawRecipes = universe.recipes();
+        List<CompiledRecipe> out = new ArrayList<>();
+        int count = compactToUniverseId.length;
+        for (int cid = 0; cid < count; cid++) {
+            UniverseRecipe ur = rawRecipes.get(compactToUniverseId[cid]);
+            if (ur.originKind() != RecipeOriginKind.displayOnly && systemId.equals(ur.key().systemId())) {
+                out.add(getOrBuildRecipe(cid));
+            }
+        }
+        return Collections.unmodifiableList(out);
+    }
+
     private void buildConsumersLazy() {
         synchronized (this) {
             if (consStart != null) {

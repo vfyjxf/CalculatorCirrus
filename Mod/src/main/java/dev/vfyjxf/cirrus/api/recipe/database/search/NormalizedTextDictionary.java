@@ -3,7 +3,6 @@ package dev.vfyjxf.cirrus.api.recipe.database.search;
 import org.jspecify.annotations.Nullable;
 
 import java.util.Arrays;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
@@ -15,42 +14,45 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
  * mod namespaces) collapse onto one canonical instance instead of one
  * {@code normalize()} result per document occurrence.
  *
- * <p>Lifecycle: producers call {@link #intern}/{@code canonicalize} freely
- * and concurrently while documents are built; once the owning
- * {@link RecipeDatabaseSearchEngine} finishes collecting documents it calls
- * {@link #seal()}, freezing id-to-string reads into a flat array and dropping
- * the chunked build table. {@link #value(int)} is an array load both before
- * and after sealing, paying no boxing or hashing on the hot path.
+ * <p>Interning uses 64 striped primitive open-addressed hash shards with
+ * per-shard slab id allocation so parallel document builders avoid
+ * {@code ConcurrentHashMap} node allocations, {@code Integer} boxing, and
+ * global {@code AtomicInteger} cache-line contention. Once {@link #seal()} is
+ * called, reads switch to a flat {@code String[]} and the build shards and
+ * chunks are released for GC.
  */
 public final class NormalizedTextDictionary {
 
     private static final int chunkShift = 12;
     private static final int chunkSize = 1 << chunkShift;
     private static final int chunkMask = chunkSize - 1;
+    private static final int shardCount = 64;
+    private static final int shardMask = shardCount - 1;
+    private static final int slabSize = 32;
 
-    private final ConcurrentHashMap<String, Integer> ids = new ConcurrentHashMap<>(8192);
+    private volatile @Nullable Shard @Nullable [] shards = createShards();
     @SuppressWarnings("unchecked")
     private volatile AtomicReferenceArray<String> @Nullable [] chunks = new AtomicReferenceArray[16];
     private final Object chunkGrowLock = new Object();
     private final AtomicInteger nextId = new AtomicInteger();
     private volatile String @Nullable [] frozen;
 
+    private static Shard[] createShards() {
+        Shard[] out = new Shard[shardCount];
+        for (int i = 0; i < shardCount; i++) {
+            out[i] = new Shard();
+        }
+        return out;
+    }
+
     /** Returns the id of {@code normalized}, registering it on first sight. */
     public int intern(String normalized) {
-        Integer existing = ids.get(normalized);
-        if (existing != null) {
-            return existing;
+        int h = mix(normalized.hashCode());
+        Shard[] table = shards;
+        if (table == null) {
+            table = ensureShardsReopened();
         }
-        // reserve the value before publishing the id so a racing reader of the
-        // same id can always resolve its string during the unsealed window
-        int reserved = nextId.getAndIncrement();
-        setChunkValue(reserved, normalized);
-        Integer published = ids.putIfAbsent(normalized, reserved);
-        if (published != null) {
-            setChunkValue(reserved, null);
-            return published;
-        }
-        return reserved;
+        return table[h & shardMask].intern(normalized, h, this);
     }
 
     /**
@@ -68,11 +70,18 @@ public final class NormalizedTextDictionary {
         return frozenValues != null ? frozenValues.length : nextId.get();
     }
 
+    /** Package-private direct access to the flat sealed array when available. */
+    @SuppressWarnings("PMD.MethodReturnsInternalArray") // read-only sealed snapshot
+    String @Nullable [] frozenValues() {
+        return frozen;
+    }
+
     /** Resolves a normalized-text id returned by {@link #intern}. */
     public String value(int id) {
         String[] frozenValues = frozen;
         if (frozenValues != null) {
-            return frozenValues[id];
+            String value = id >= 0 && id < frozenValues.length ? frozenValues[id] : null;
+            return value == null ? "" : value;
         }
         if (id < 0) {
             return "";
@@ -92,8 +101,8 @@ public final class NormalizedTextDictionary {
 
     /**
      * Switches {@link #value} to flat-array reads and releases the build
-     * chunks. Callers must guarantee no producer threads remain; a second call
-     * is a no-op.
+     * shards and chunks. Callers must guarantee no producer threads remain;
+     * a second call is a no-op.
      */
     public synchronized void seal() {
         if (frozen != null) {
@@ -103,21 +112,51 @@ public final class NormalizedTextDictionary {
         String[] sealed = new String[total];
         AtomicReferenceArray<String>[] table = chunks;
         if (table != null) {
-            for (int id = 0; id < total; id++) {
-                int chunkIndex = id >>> chunkShift;
-                if (chunkIndex < table.length) {
-                    AtomicReferenceArray<String> chunk = table[chunkIndex];
-                    if (chunk != null) {
-                        sealed[id] = chunk.get(id & chunkMask);
-                    }
+            int fullChunks = total >>> chunkShift;
+            for (int c = 0; c <= fullChunks && c < table.length; c++) {
+                AtomicReferenceArray<String> chunk = table[c];
+                if (chunk == null) {
+                    continue;
+                }
+                int base = c << chunkShift;
+                int limit = Math.min(chunkSize, total - base);
+                for (int offset = 0; offset < limit; offset++) {
+                    sealed[base + offset] = chunk.get(offset);
                 }
             }
         }
         frozen = sealed;
         chunks = null;
+        shards = null;
     }
 
-    private void setChunkValue(int id, @Nullable String value) {
+    private synchronized Shard[] ensureShardsReopened() {
+        Shard[] existing = shards;
+        if (existing != null) {
+            return existing;
+        }
+        Shard[] rebuilt = createShards();
+        String[] sealed = frozen;
+        if (sealed != null) {
+            for (int id = 0; id < sealed.length; id++) {
+                String value = sealed[id];
+                if (value != null) {
+                    setChunkValue(id, value);
+                    int h = mix(value.hashCode());
+                    rebuilt[h & shardMask].putExisting(value, h, id);
+                }
+            }
+            frozen = null;
+        }
+        shards = rebuilt;
+        return rebuilt;
+    }
+
+    int reserveSlab() {
+        return nextId.getAndAdd(slabSize);
+    }
+
+    void setChunkValue(int id, @Nullable String value) {
         int chunkIndex = id >>> chunkShift;
         AtomicReferenceArray<String> chunk = chunkForWrite(chunkIndex);
         chunk.set(id & chunkMask, value);
@@ -149,6 +188,101 @@ public final class NormalizedTextDictionary {
                 current[chunkIndex] = existing;
             }
             return existing;
+        }
+    }
+
+    private static int mix(int h) {
+        h ^= (h >>> 16);
+        h *= 0x7FEB352D;
+        h ^= (h >>> 15);
+        return h;
+    }
+
+    private static final class Shard {
+        private static final int initialCapacity = 64;
+        private String[] keys = new String[initialCapacity];
+        private int[] values = new int[initialCapacity];
+        private int mask = initialCapacity - 1;
+        private int size;
+        private int resizeThreshold = (initialCapacity * 2) / 3;
+        private int slabNext;
+        private int slabLimit;
+
+        private synchronized int intern(String key, int mixedHash, NormalizedTextDictionary owner) {
+            String[] kArr = keys;
+            int m = mask;
+            int slot = (mixedHash >>> 6) & m;
+            while (true) {
+                String k = kArr[slot];
+                if (k == null) {
+                    if (size >= resizeThreshold) {
+                        rehash();
+                        kArr = keys;
+                        m = mask;
+                        slot = (mixedHash >>> 6) & m;
+                        while (kArr[slot] != null) {
+                            slot = (slot + 1) & m;
+                        }
+                    }
+                    int id = allocateId(owner);
+                    owner.setChunkValue(id, key);
+                    kArr[slot] = key;
+                    values[slot] = id;
+                    size++;
+                    return id;
+                }
+                if (k == key || k.equals(key)) { // NOPMD UseEqualsToCompareStrings
+                    return values[slot];
+                }
+                slot = (slot + 1) & m;
+            }
+        }
+
+        private void putExisting(String key, int mixedHash, int id) {
+            if (size >= resizeThreshold) {
+                rehash();
+            }
+            int slot = (mixedHash >>> 6) & mask;
+            while (keys[slot] != null) {
+                slot = (slot + 1) & mask;
+            }
+            keys[slot] = key;
+            values[slot] = id;
+            size++;
+        }
+
+        private int allocateId(NormalizedTextDictionary owner) {
+            if (slabNext >= slabLimit) {
+                int base = owner.reserveSlab();
+                slabNext = base;
+                slabLimit = base + slabSize;
+            }
+            return slabNext++;
+        }
+
+        private void rehash() {
+            String[] oldKeys = keys;
+            int[] oldValues = values;
+            int newCap = oldKeys.length << 1;
+            String[] nextKeys = new String[newCap];
+            int[] nextValues = new int[newCap];
+            int newMask = newCap - 1;
+            for (int i = 0; i < oldKeys.length; i++) {
+                String k = oldKeys[i];
+                if (k == null) {
+                    continue;
+                }
+                int slot = (mix(k.hashCode()) >>> 6) & newMask;
+                while (nextKeys[slot] != null) {
+                    slot = (slot + 1) & newMask;
+                }
+                nextKeys[slot] = k;
+                nextValues[slot] = oldValues[i];
+            }
+            this.keys = nextKeys;
+            this.values = nextValues;
+            this.mask = newMask;
+            this.resizeThreshold = (newCap * 2) / 3;
         }
     }
 }

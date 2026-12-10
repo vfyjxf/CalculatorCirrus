@@ -11,6 +11,7 @@ import org.slf4j.LoggerFactory;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -20,9 +21,35 @@ public final class RecipeDatabaseCatalogCache {
     private static final Logger logger = LoggerFactory.getLogger("CalculatorCirrus Database");
     private static final Duration defaultTtl = Duration.ofMinutes(5);
     private static volatile long ttlNanos = defaultTtl.toNanos();
-    private static @Nullable CacheEntry cached;
+    private static volatile @Nullable CacheEntry cached;
 
     private RecipeDatabaseCatalogCache() {}
+
+    /**
+     * Non-blocking cache probe for the UI open fast path: returns the prewarmed
+     * {@link RecipeDatabaseIndex} immediately if already built, matching, and within TTL,
+     * or {@code null} if a background build is still required.
+     */
+    public static @Nullable RecipeDatabaseIndex peekCached(
+        List<? extends RecipeSystem<?>> systems,
+        Map<Namespace, List<Namespace>> systemTags,
+        @Nullable RecipeDatabaseFailureRegistry failureRegistry
+    ) {
+        CacheEntry current = cached;
+        if (current == null) {
+            return null;
+        }
+        long now = System.nanoTime();
+        if (now - current.createdNanos() > ttlNanos) {
+            return null;
+        }
+        CatalogKey key = CatalogKey
+                .create(systems, systemTags, failureRegistry == null ? -1L : failureRegistry.version());
+        if (key.sources().isEmpty()) {
+            return null;
+        }
+        return current.key().equals(key) ? current.index() : null;
+    }
 
     public static RecipeDatabaseIndex getOrBuild(
         List<? extends RecipeSystem<?>> systems,
@@ -133,13 +160,14 @@ public final class RecipeDatabaseCatalogCache {
             ArrayList<SystemFingerprint> systemFingerprints = new ArrayList<>();
             ArrayList<Namespace> sources = new ArrayList<>();
             if (systems != null) {
+                HashSet<Namespace> seenSources = HashSet.newHashSet(systems.size());
                 for (RecipeSystem<?> system : systems) {
                     if (system == null) {
                         continue;
                     }
                     Namespace source = system.systemId();
                     systemFingerprints.add(new SystemFingerprint(source, System.identityHashCode(system)));
-                    if (!sources.contains(source)) {
+                    if (seenSources.add(source)) {
                         sources.add(source);
                     }
                 }

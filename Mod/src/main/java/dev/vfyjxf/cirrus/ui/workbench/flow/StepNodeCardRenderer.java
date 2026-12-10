@@ -1043,9 +1043,9 @@ public final class StepNodeCardRenderer {
             }
         }
         if (!hasTime) {
-            double totalSec = step.stepCost().humanActiveSeconds() + step.stepCost().passiveWaitSeconds();
-            if (totalSec > 0.05) {
-                long totalTicks = Math.max(1L, Math.round(totalSec * 20.0));
+            double waitSec = step.stepCost().passiveWaitSeconds();
+            if (waitSec > 0.05) {
+                long totalTicks = Math.max(1L, Math.round(waitSec * 20.0));
                 long perBatch = Math.max(1L, Math.round(totalTicks / (double) Math.max(1L, batches)));
                 values.add(0, new ValueTelemetry(timeValueTypeId, totalTicks, perBatch));
             }
@@ -2348,8 +2348,6 @@ public final class StepNodeCardRenderer {
         int textX,
         int textW,
         String qtyText,
-        DagHitTester.@Nullable RectF equivPillRect,
-        @Nullable Component equivPillLabel,
         DagHitTester.@Nullable RectF timeRect,
         Component timeLabel
     ) {}
@@ -2377,21 +2375,6 @@ public final class StepNodeCardRenderer {
         String qty = WorkbenchFormatters.formatResourceFlow(visuals.primaryOutput(), amount);
         int afterQty = textX + textWidth(font, qty) + 4;
 
-        ResourceEquivalence eq = visuals.outputEquivalence();
-        boolean generalized = eq != null && eq.isGeneralized();
-        DagHitTester.RectF equivPillRect = null;
-        Component equivPillLabel = null;
-        if (generalized && eq != null) {
-            Component pill = formatEquivalencePill(eq);
-            int pillW = textWidth(font, pill) + 6;
-            int pillH = 10;
-            if (afterQty + pillW <= row2Right) {
-                equivPillRect = new DagHitTester.RectF(afterQty, row2Y - 1, pillW, pillH);
-                equivPillLabel = pill;
-                afterQty += pillW + 4;
-            }
-        }
-
         Component time = formatStepTime(node);
         DagHitTester.RectF timeRect = null;
         if (!time.getString().isEmpty()) {
@@ -2408,8 +2391,6 @@ public final class StepNodeCardRenderer {
             textX,
             textW,
             qty,
-            equivPillRect,
-            equivPillLabel,
             timeRect,
             time
         );
@@ -2434,10 +2415,30 @@ public final class StepNodeCardRenderer {
         ResourceEquivalence eq = visuals.outputEquivalence();
         boolean generalized = eq != null && eq.isGeneralized();
         drawSlot(canvas, palette, slotX, slotY, slotSmall, fade);
-        if (generalized) {
-            canvas.strokeRect(slotX, slotY, slotSmall, slotSmall, withAlpha(tint.accent(), fade * 0.75f), 1);
+        if (generalized && eq != null) {
+            StackKey witness = visuals.primaryOutput() != null ? visuals.primaryOutput() : eq.acceptedMembers().getFirst();
+            RecipeContent slotContent = eq.isExactTagCover() && eq.displayTag().isPresent()
+                    ? synthesizeTagContent(eq.displayTag().get(), witness, Math.max(1L, visuals.count()))
+                    : null;
+            if (slotContent == null) {
+                slotContent = synthesizeStackListContent(eq.acceptedMembers(), Math.max(1L, visuals.count()));
+            }
+            drawPresentedResource(
+                canvas,
+                visuals.displayedPrimaryOutput(),
+                slotContent,
+                Math.max(1L, visuals.count()),
+                PresentationSide.output,
+                false,
+                resolver,
+                palette,
+                slotX + 1,
+                slotY + 1,
+                slotSmall - 2
+            );
+        } else {
+            drawResource(canvas, visuals.displayedPrimaryOutput(), resolver, palette, slotX + 1, slotY + 1, slotSmall - 2);
         }
-        drawResource(canvas, visuals.displayedPrimaryOutput(), resolver, palette, slotX + 1, slotY + 1, slotSmall - 2);
         Component title = titleOf(node, visuals, resolver);
         emitText(
             canvas,
@@ -2447,15 +2448,6 @@ public final class StepNodeCardRenderer {
             withAlpha(palette.textPrimary(), fade)
         );
         emitText(canvas, geom.qtyText(), geom.textX(), geom.row2Y(), withAlpha(tint.accent(), fade));
-        if (geom.equivPillRect() != null && geom.equivPillLabel() != null) {
-            int pillX = Math.round(geom.equivPillRect().x());
-            int pillY = Math.round(geom.equivPillRect().y());
-            int pillW = Math.round(geom.equivPillRect().width());
-            int pillH = Math.round(geom.equivPillRect().height());
-            canvas.fill(pillX, pillY, pillW, pillH, withAlpha(tint.accent(), fade * 0.20f));
-            canvas.strokeRect(pillX, pillY, pillW, pillH, withAlpha(tint.accent(), fade * 0.65f), 1);
-            emitText(canvas, geom.equivPillLabel(), pillX + 3, geom.row2Y(), withAlpha(tint.accent(), fade));
-        }
         if (geom.timeRect() != null) {
             emitText(
                 canvas,
@@ -2774,45 +2766,6 @@ public final class StepNodeCardRenderer {
         return new DagHitTester.RectF(cx - hitW * 0.5f, cy - hitH * 0.5f, hitW, hitH);
     }
 
-    /**
-     * Exact world-space bounds of the {@code Family · N} equivalence pill inside a CraftStep header,
-     * or {@code null} when the step is not generalized or the pill does not fit.
-     */
-    static DagHitTester.@Nullable RectF craftHeaderFamilyPillRect(
-        SwissBentoCardGeometry.CraftLayout lay,
-        StepVisuals visuals,
-        int cycleSeqWidth,
-        @Nullable Font font
-    ) {
-        ResourceEquivalence craftEq = visuals.outputEquivalence();
-        if (craftEq == null || !craftEq.isGeneralized()) {
-            return null;
-        }
-        int hx = Math.round(lay.headerRect().x());
-        int hy = Math.round(lay.headerRect().y());
-        int hw = Math.round(lay.headerRect().width());
-        int hh = Math.round(lay.headerRect().height());
-        int cursorLeft = hx + 4 + Math.max(0, cycleSeqWidth) + (visuals.hardPinned() ? 9 : 0);
-        int cursorRight = hx + hw - 4;
-        if (visuals.auto()) {
-            Component autoLabel = Component.translatable(keyAuto);
-            int autoW = textWidth(font, autoLabel) + 4;
-            if (cursorRight - autoW - 4 > cursorLeft) {
-                cursorRight = cursorRight - autoW - 3;
-            }
-        }
-        Component famLabel = Component.translatable(
-            "cirrus.ui.workbench.flow.node.equiv_pill_family",
-            craftEq.acceptedMembers().size()
-        );
-        int pillW = textWidth(font, famLabel) + 4;
-        if (cursorRight - pillW - 4 > cursorLeft) {
-            int pillX = cursorRight - pillW;
-            return new DagHitTester.RectF(pillX, hy + 2, pillW, Math.max(8, hh - 4));
-        }
-        return null;
-    }
-
     private static @Nullable CardSubRegion hitTestCraftSubRegion(
         DagNodeBox node,
         StepVisuals visuals,
@@ -2843,13 +2796,8 @@ public final class StepNodeCardRenderer {
             font
         );
 
-        // Header: dedicated [Family · N] pill gets its own interactive equivalence tooltip; rest of header shows step summary.
+        // Header shows the whole-step summary tooltip.
         if (lay.headerRect().contains(worldX, worldY)) {
-            ResourceEquivalence craftEq = visuals.outputEquivalence();
-            DagHitTester.RectF famPill = craftHeaderFamilyPillRect(lay, visuals, 0, font);
-            if (craftEq != null && famPill != null && famPill.contains(worldX, worldY)) {
-                return new CardSubRegion.EquivalenceBadge(craftEq);
-            }
             return new CardSubRegion.CardHeader();
         }
 
@@ -3084,13 +3032,9 @@ public final class StepNodeCardRenderer {
         if (visuals.primaryOutput() != null && geom.slotRect().contains(worldX, worldY)) {
             return new CardSubRegion.ResourceSlot(visuals.primaryOutput(), Math.max(1L, visuals.count()), SlotRole.acquireTarget, 0);
         }
-        ResourceEquivalence eq = visuals.outputEquivalence();
-        if (eq != null && eq.isGeneralized() && geom.equivPillRect() != null && geom.equivPillRect().contains(worldX, worldY)) {
-            return new CardSubRegion.EquivalenceBadge(eq);
-        }
         if (geom.timeRect() != null && geom.timeRect().contains(worldX, worldY)) {
             return new CardSubRegion.StepTime(
-                node.step().stepCost().humanActiveSeconds(),
+                0.0,
                 node.step().stepCost().passiveWaitSeconds()
             );
         }
@@ -3135,7 +3079,7 @@ public final class StepNodeCardRenderer {
                 int timeX = rightEdge - timeW;
                 if (worldX >= timeX && worldX <= rightEdge && worldY >= bodyTop + 21 && worldY <= bodyTop + 30) {
                     return new CardSubRegion.StepTime(
-                        node.step().stepCost().humanActiveSeconds(),
+                        0.0,
                         node.step().stepCost().passiveWaitSeconds()
                     );
                 }
@@ -3231,7 +3175,7 @@ public final class StepNodeCardRenderer {
                         && worldY >= footTextY
                         && worldY <= footTextY + 9) {
                     return new CardSubRegion.StepTime(
-                        node.step().stepCost().humanActiveSeconds(),
+                        0.0,
                         node.step().stepCost().passiveWaitSeconds()
                     );
                 }
@@ -3368,7 +3312,7 @@ public final class StepNodeCardRenderer {
                 int timeX = rightEdge - timeW;
                 if (worldX >= timeX && worldX <= rightEdge && worldY >= bodyTop + 17 && worldY <= bodyTop + 26) {
                     return new CardSubRegion.StepTime(
-                        node.step().stepCost().humanActiveSeconds(),
+                        0.0,
                         node.step().stepCost().passiveWaitSeconds()
                     );
                 }
@@ -3415,7 +3359,7 @@ public final class StepNodeCardRenderer {
                     && worldY >= footTextY
                     && worldY <= footTextY + 9) {
                 return new CardSubRegion.StepTime(
-                    node.step().stepCost().humanActiveSeconds(),
+                    0.0,
                     node.step().stepCost().passiveWaitSeconds()
                 );
             }
@@ -3466,6 +3410,7 @@ public final class StepNodeCardRenderer {
             OreUiPaint.isDark(palette)
         );
         StepCardRegistry.ComposedCard composed = StepCardRegistry.instance().compose(cardCtx);
+        int borderInset = (state.selected() && OreUiPaint.isDark(palette)) ? 2 : 1;
         SwissBentoCardGeometry.CraftLayout lay = SwissBentoCardGeometry.computeCraftLayout(
             x,
             y,
@@ -3473,7 +3418,8 @@ public final class StepNodeCardRenderer {
             height,
             cardCtx,
             composed,
-            canvas.font()
+            canvas.font(),
+            borderInset
         );
 
         // ===== 1. Left Compact Swiss Machine Spine (flanks ONLY Header + IO Body; ZERO top indicator bar!) =====
@@ -3533,7 +3479,6 @@ public final class StepNodeCardRenderer {
         drawBand(canvas, hx, hy, hw, hh, palette, fade, true);
         int hdrTextY = ChromeText.centeredY(hy, hh, canvas);
         int cursorLeft = hx + 4;
-        int cycleSeqWidth = 0;
         if (state.cycleStepIndex() >= 0) {
             String seqText = state.cycleBatchesPerIter() > 1L
                     ? "#" + (state.cycleStepIndex() + 1) + "\u00b7\u00d7" + WorkbenchFormatters.formatAmount(state.cycleBatchesPerIter())
@@ -3543,8 +3488,7 @@ public final class StepNodeCardRenderer {
             canvas.fill(cursorLeft, hy + 2, pillW, Math.max(8, hh - 4), withAlpha(seqAccent, fade * 0.22f));
             canvas.strokeRect(cursorLeft, hy + 2, pillW, Math.max(8, hh - 4), withAlpha(seqAccent, fade * 0.75f), 1);
             emitText(canvas, seqText, cursorLeft + 2, hdrTextY, withAlpha(seqAccent, fade));
-            cycleSeqWidth = pillW + 3;
-            cursorLeft += cycleSeqWidth;
+            cursorLeft += pillW + 3;
         }
         if (visuals.hardPinned()) {
             ChromeButtons.lock(canvas, cursorLeft, hy + (hh - 7) / 2, 7, withAlpha(palette.ruleHardPin(), fade));
@@ -3563,22 +3507,6 @@ public final class StepNodeCardRenderer {
                 emitText(canvas, autoLabel, pillX + 2, hdrTextY, withAlpha(palette.costS(), fade));
                 cursorRight = pillX - 3;
             }
-        }
-        ResourceEquivalence craftEq = visuals.outputEquivalence();
-        DagHitTester.RectF famPill = craftHeaderFamilyPillRect(lay, visuals, cycleSeqWidth, canvas.font());
-        if (craftEq != null && famPill != null) {
-            Component famLabel = Component.translatable(
-                "cirrus.ui.workbench.flow.node.equiv_pill_family",
-                craftEq.acceptedMembers().size()
-            );
-            int pillX = Math.round(famPill.x());
-            int pillY = Math.round(famPill.y());
-            int pillW = Math.round(famPill.width());
-            int pillH = Math.round(famPill.height());
-            canvas.fill(pillX, pillY, pillW, pillH, withAlpha(tint.accent(), fade * 0.22f));
-            canvas.strokeRect(pillX, pillY, pillW, pillH, withAlpha(tint.accent(), fade * 0.68f), 1);
-            emitText(canvas, famLabel, pillX + 2, hdrTextY, withAlpha(tint.accent(), fade));
-            cursorRight = pillX - 3;
         }
         Component headerTitle = hasMachine && machine != null
                 ? machineNameOf(machine, resolver)
@@ -4262,13 +4190,7 @@ public final class StepNodeCardRenderer {
             );
         } else if (inputs.size() == 1 && cursor + 18 < x + width) {
             InputAmount only = inputs.get(0);
-            String singleName = only.alternatives().size() >= 2
-                    ? Component.translatable(
-                        "cirrus.ui.workbench.flow.node.equiv_any_named",
-                        nameOf(only.resource(), resolver).getString(),
-                        only.alternatives().size()
-                    ).getString()
-                    : nameOf(only.resource(), resolver).getString();
+            String singleName = nameOf(only.resource(), resolver).getString();
             String fitted = ellipsize(canvas.font(), singleName, x + width - cursor - 5);
             emitText(canvas, fitted, cursor + 5, textY, withAlpha(palette.textSecondary(), fade));
         }
@@ -5190,7 +5112,7 @@ public final class StepNodeCardRenderer {
     }
 
     private static Component formatStepTime(DagNodeBox node) {
-        double total = node.step().stepCost().humanActiveSeconds() + node.step().stepCost().passiveWaitSeconds();
+        double total = node.step().stepCost().passiveWaitSeconds();
         if (total <= 0.05) {
             return Component.empty();
         }
@@ -5478,24 +5400,10 @@ public final class StepNodeCardRenderer {
         @Nullable PlanVisualResolver resolver
     ) {
         if (equivalence.displayTag().isPresent()) {
-            String tagStr = "#" + equivalence.displayTag().get().location();
-            if (equivalence.isExactTagCover()) {
-                return Component.translatable("cirrus.ui.workbench.flow.node.equiv_any_tag", tagStr);
-            }
-            return Component.translatable(
-                "cirrus.ui.workbench.flow.node.equiv_any_tag_partial",
-                tagStr,
-                equivalence.tagMatchedCount(),
-                equivalence.tagTotalCount()
-            );
+            return Component.literal(equivalence.formatDisplayLabel());
         }
         StackKey witness = equivalence.acceptedMembers().getFirst();
-        String baseName = nameOf(witness, resolver).getString();
-        return Component.translatable(
-            "cirrus.ui.workbench.flow.node.equiv_any_named",
-            baseName,
-            equivalence.acceptedMembers().size()
-        );
+        return nameOf(witness, resolver);
     }
 
     public static Component formatEquivalencePill(ResourceEquivalence equivalence) {

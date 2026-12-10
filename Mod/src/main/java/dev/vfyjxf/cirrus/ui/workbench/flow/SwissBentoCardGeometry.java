@@ -71,11 +71,24 @@ public final class SwissBentoCardGeometry {
         StepCardRegistry.ComposedCard composed,
         @Nullable Font font
     ) {
-        int inset = 1;
+        return computeCraftLayout(x, y, width, height, context, composed, font, 1);
+    }
+
+    public static CraftLayout computeCraftLayout(
+        int x,
+        int y,
+        int width,
+        int height,
+        StepCardContext context,
+        StepCardRegistry.ComposedCard composed,
+        @Nullable Font font,
+        int borderInset
+    ) {
+        int inset = Math.max(1, borderInset);
         int innerX = x + inset;
         int innerY = y + inset;
         int innerW = Math.max(40, width - inset * 2);
-        int innerBottom = y + height - 2;
+        int innerBottom = y + height - Math.max(2, inset);
 
         boolean hasValues = !context.values().isEmpty();
         List<CardExtensionTile> extensions = composed.extensions();

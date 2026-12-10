@@ -19,6 +19,7 @@ import dev.vfyjxf.cirrus.api.planning.plan.ResourceEquivalence;
 import dev.vfyjxf.cirrus.api.planning.plan.SetupLineStep;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
 import dev.vfyjxf.cirrus.api.recipe.content.TagStackContent;
+import dev.vfyjxf.cirrus.api.recipe.content.ValueContent;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.render.RecipeDisplaySlot;
 import dev.vfyjxf.cirrus.api.ui.card.CardExtensionTile;
@@ -29,6 +30,7 @@ import dev.vfyjxf.cirrus.content.ui.tooltip.ScrollableCandidateGridTooltipCompon
 import dev.vfyjxf.cirrus.content.ui.tooltip.ScrollableConstraintListTooltipComponent;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
+import dev.vfyjxf.cirrus.ui.CirrusTextures;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.CoPilotPaint;
 import dev.vfyjxf.cirrus.ui.workbench.layout.CycleChamberGeometry;
@@ -37,6 +39,7 @@ import dev.vfyjxf.cirrus.ui.workbench.layout.DagNodeBox;
 import dev.vfyjxf.cirrus.ui.workbench.paint.RecipeDisplayRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.state.PlanVisualResolver;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
+import dev.vfyjxf.cirrus.ui.workbench.tooltip.RecipeContentRichTooltips;
 import dev.vfyjxf.cirrus.ui.workbench.value.ValueTypeGaugeRenderer;
 import dev.vfyjxf.cirrus.ui.workbench.value.ValueTypeVisual;
 import dev.vfyjxf.cirrus.ui.workbench.value.ValueTypeVisualRegistry;
@@ -48,6 +51,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -185,14 +189,6 @@ public final class DagRichTooltips {
                 OreUiRichTooltip.Pill.colored(
                     Component.literal(visual.formatCompact(val.totalAmount())),
                     visual.accentColor(palette)
-                )
-            );
-        }
-        if (visuals.outputEquivalence() != null && visuals.outputEquivalence().isGeneralized()) {
-            pills.add(
-                OreUiRichTooltip.Pill.colored(
-                    StepNodeCardRenderer.formatEquivalencePill(visuals.outputEquivalence()),
-                    tint.accent()
                 )
             );
         }
@@ -648,15 +644,11 @@ public final class DagRichTooltips {
             subtitle = activeRes.displayId();
         } else if (keyCandidates.size() >= 2) {
             title = tagLabel != null && !tagLabel.isBlank()
-                    ? Component.translatable("cirrus.ui.workbench.flow.node.equiv_any_tag", tagLabel)
-                    : Component.translatable(
-                        "cirrus.ui.workbench.flow.node.equiv_any_named",
-                        StepNodeCardRenderer.nameOf(baseRes, resolver).getString(),
-                        keyCandidates.size()
-                    );
+                    ? Component.literal(tagLabel)
+                    : StepNodeCardRenderer.nameOf(baseRes, resolver);
             subtitle = activeRes.displayId();
         } else if (rawContentCandidates.size() >= 2 && tagLabel != null && !tagLabel.isBlank()) {
-            title = Component.translatable("cirrus.ui.workbench.flow.node.equiv_any_tag", tagLabel);
+            title = Component.literal(tagLabel);
             subtitle = baseRes.displayId();
         } else {
             title = StepNodeCardRenderer.nameOf(baseRes, resolver);
@@ -666,6 +658,23 @@ public final class DagRichTooltips {
         OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(title)
                 .subtitle(subtitle)
                 .badge(roleBadge, roleTone);
+        RecipeContent sourceContent = matched == null ? null : matched.sourceContent();
+        if (sourceContent != null && !sourceContent.isEmpty() && !(sourceContent instanceof ValueContent<?>)) {
+            PresentationSide iconSide = slot.role() == StepNodeCardRenderer.SlotRole.output
+                    ? PresentationSide.output
+                    : PresentationSide.input;
+            PresentationContext iconCtx = PresentationContext.of(
+                DisplaySurface.dagCard,
+                iconSide,
+                (matched != null && matched.catalyst()) || slot.role() == StepNodeCardRenderer.SlotRole.catalyst,
+                slot.amount(),
+                sourceContent.chance()
+            );
+            int visualIdx = rawContentCandidates.size() >= 2
+                    ? RecipeDisplaySlot.synchronizedVisualIndex(rawContentCandidates.size(), nowMs)
+                    : 0;
+            builder.iconContent(sourceContent, iconCtx, visualIdx);
+        }
         if (activeStack != null && !activeStack.isEmpty()) {
             builder.icon(activeStack);
         } else {
@@ -700,45 +709,87 @@ public final class DagRichTooltips {
         );
 
         boolean addedInteractiveGrid = false;
+        boolean addedScrollableConstraints = false;
+        boolean addedRuleSection = false;
+        Component suggestedFooter = null;
+
         if (slotEq != null && slotEq.isGeneralized()) {
             appendEquivalenceSummary(builder, slotEq);
-            addedInteractiveGrid = appendInteractiveEquivalenceGrid(builder, slotEq, resolver, 10, 4);
+            addedInteractiveGrid = appendInteractiveEquivalenceGrid(builder, slotEq, resolver, 8, 4);
+            addedRuleSection = true;
+        } else if (sourceContent != null && !sourceContent.isEmpty() && !(sourceContent instanceof ValueContent<?>)) {
+            RecipeContentRichTooltips.AppendResult ruleRes = RecipeContentRichTooltips.appendContentRules(
+                builder,
+                sourceContent,
+                nowMs,
+                false,
+                null
+            );
+            addedInteractiveGrid = ruleRes.addedInteractiveGrid();
+            addedScrollableConstraints = ruleRes.addedScrollableConstraints();
+            addedRuleSection = ruleRes.addedRuleSection();
+            suggestedFooter = ruleRes.suggestedFooter();
+            RecipeContentRichTooltips.appendChanceBlockIfPresent(builder, sourceContent.chance());
         } else if (keyCandidates.size() >= 2) {
-            if (tagLabel != null && !tagLabel.isBlank()) {
-                builder.keyValue(
-                    Component.translatable("cirrus.ui.workbench.flow.node.equiv_tip_section"),
-                    Component.literal(tagLabel),
-                    OreUiRichTooltip.Tone.accent
-                );
-            }
+            builder.ruleHeader(
+                tagLabel != null && !tagLabel.isBlank()
+                        ? CirrusTextures.Icon.ContentBadge.tag
+                        : CirrusTextures.Icon.ContentBadge.multi,
+                tagLabel != null && !tagLabel.isBlank()
+                        ? CirrusLangs.Content.tagTitle.component()
+                        : CirrusLangs.Content.alternativesTitle.component(),
+                tagLabel != null && !tagLabel.isBlank() ? Component.literal(tagLabel) : null,
+                OreUiRichTooltip.Tone.accent
+            );
             addedInteractiveGrid = appendInteractiveStackKeyGrid(
                 builder,
                 keyCandidates,
                 tagLabel,
                 resolver,
-                10,
+                8,
                 4,
                 nowMs
             );
+            addedRuleSection = true;
         } else if (rawContentCandidates.size() >= 2) {
-            if (tagLabel != null && !tagLabel.isBlank()) {
-                builder.text(
-                    Component.translatable("jei.tooltip.recipe.tag", tagLabel),
-                    OreUiRichTooltip.Tone.accent
-                );
-            }
+            builder.ruleHeader(
+                tagLabel != null && !tagLabel.isBlank()
+                        ? CirrusTextures.Icon.ContentBadge.tag
+                        : CirrusTextures.Icon.ContentBadge.multi,
+                tagLabel != null && !tagLabel.isBlank()
+                        ? CirrusLangs.Content.tagTitle.component()
+                        : CirrusLangs.Content.alternativesTitle.component(),
+                tagLabel != null && !tagLabel.isBlank() ? Component.literal(tagLabel) : null,
+                OreUiRichTooltip.Tone.accent
+            );
             addedInteractiveGrid = appendInteractiveContentStackGrid(
                 builder,
                 rawContentCandidates,
                 tagLabel,
-                10,
+                8,
                 4,
                 nowMs
             );
+            addedRuleSection = true;
         }
-        boolean addedPresentationGrid = appendPresentationMetadata(builder, visuals, slot, addedInteractiveGrid, tagLabel);
+
+        // Also bridge any custom third-party ContentPresentation tooltip augmenters when no built-in rule ran
+        boolean addedPresentationGrid = !addedRuleSection
+                && appendPresentationMetadata(builder, visuals, slot, addedInteractiveGrid, tagLabel);
+
+        if (suggestedFooter != null) {
+            builder.text(suggestedFooter, OreUiRichTooltip.Tone.muted);
+        }
+
         if (addedInteractiveGrid || addedPresentationGrid) {
+            builder.pinnable(true);
             builder.footer(Component.translatable("cirrus.ui.workbench.recipe.pin_candidates_footer"));
+        } else if (addedScrollableConstraints) {
+            builder.pinnable(true);
+            builder.footer(CirrusLangs.Content.pinScrollFooter.component());
+        } else if (addedRuleSection) {
+            builder.pinnable(true);
+            builder.footer(CirrusLangs.Content.pinInspectFooter.component());
         }
         return builder.build();
     }
@@ -762,13 +813,9 @@ public final class DagRichTooltips {
                 : members.get(RecipeDisplaySlot.synchronizedVisualIndex(members.size(), nowMs));
         ContentStack<?, ?> activeStack = activeRes == null ? null : StepNodeCardRenderer.contentStackOf(activeRes, resolver);
         Component title = StepNodeCardRenderer.formatEquivalenceTitle(equivalence, resolver);
-        Component pill = node.step() instanceof CraftStep
-                ? Component.translatable("cirrus.ui.workbench.flow.node.equiv_pill_family", members.size())
-                : StepNodeCardRenderer.formatEquivalencePill(equivalence);
-
         OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(title)
                 .subtitle(stepSubtitle(node, visuals, resolver))
-                .badge(pill, tint.accent());
+                .badge(kindTag(node.step()), tint.accent());
         if (activeStack != null && !activeStack.isEmpty()) {
             builder.icon(activeStack);
         } else if (activeRes != null) {
@@ -807,28 +854,12 @@ public final class DagRichTooltips {
         ResourceEquivalence eq
     ) {
         if (eq.displayTag().isPresent()) {
-            String tagStr = "#" + eq.displayTag().get().location();
-            Component tagSummary = eq.isExactTagCover()
-                    ? Component.translatable("cirrus.ui.workbench.flow.node.equiv_tip_tag_exact", tagStr)
-                    : Component.translatable(
-                        "cirrus.ui.workbench.flow.node.equiv_tip_tag_partial",
-                        tagStr,
-                        eq.tagMatchedCount(),
-                        eq.tagTotalCount()
-                    );
             builder.keyValue(
-                Component.translatable("cirrus.ui.workbench.flow.node.equiv_tip_section"),
-                tagSummary,
+                Component.translatable("cirrus.ui.content.cat_tag"),
+                Component.literal(eq.formatDisplayLabel()),
                 OreUiRichTooltip.Tone.accent
             );
         }
-        Component mixSummary = Component.translatable(
-            eq.uniformPerBatch()
-                    ? "cirrus.ui.workbench.flow.node.equiv_tip_uniform"
-                    : "cirrus.ui.workbench.flow.node.equiv_tip_mixable",
-            eq.acceptedMembers().size()
-        );
-        builder.text(mixSummary, OreUiRichTooltip.Tone.secondary);
     }
 
     private static boolean appendInteractiveEquivalenceGrid(
@@ -905,6 +936,17 @@ public final class DagRichTooltips {
             }
 
             @Override
+            public void onItemClick(int index, ContentStack<?, ?> item, int button) {
+                if (index >= 0 && index < stacks.size()) {
+                    if (button == 1) {
+                        RecipeDisplayRenderer.defaultCandidateUsesAction(stacks.get(index));
+                    } else {
+                        RecipeDisplayRenderer.defaultCandidateClickAction(stacks.get(index));
+                    }
+                }
+            }
+
+            @Override
             public Component pinnedFooterHint(boolean scrollable) {
                 return Component.translatable(
                     scrollable
@@ -914,8 +956,8 @@ public final class DagRichTooltips {
             }
         };
         Component gridHeading = tagLabel != null && !tagLabel.isBlank()
-                ? Component.literal(tagLabel + " (" + stacks.size() + ")")
-                : Component.translatable("cirrus.ui.workbench.recipe.candidates_heading", stacks.size());
+                ? Component.literal(tagLabel)
+                : CirrusLangs.Content.candidatesLabel.component();
         builder.itemGrid(gridHeading, stacks, maxColumns, maxRows, activeIdx, interaction);
         return true;
     }
@@ -951,6 +993,15 @@ public final class DagRichTooltips {
             }
 
             @Override
+            public void onItemClick(int index, ContentStack<?, ?> item, int button) {
+                if (button == 1) {
+                    RecipeDisplayRenderer.defaultCandidateUsesAction(item);
+                } else {
+                    RecipeDisplayRenderer.defaultCandidateClickAction(item);
+                }
+            }
+
+            @Override
             public Component pinnedFooterHint(boolean scrollable) {
                 return Component.translatable(
                     scrollable
@@ -960,8 +1011,8 @@ public final class DagRichTooltips {
             }
         };
         Component gridHeading = tagLabel != null && !tagLabel.isBlank()
-                ? Component.literal(tagLabel + " (" + snapshot.size() + ")")
-                : Component.translatable("cirrus.ui.workbench.recipe.candidates_heading", snapshot.size());
+                ? Component.literal(tagLabel)
+                : CirrusLangs.Content.candidatesLabel.component();
         builder.itemGrid(gridHeading, snapshot, maxColumns, maxRows, activeIdx, interaction);
         return true;
     }
@@ -975,13 +1026,12 @@ public final class DagRichTooltips {
         boolean activeInCycle,
         @Nullable String tagLabel
     ) {
-        String badge = activeInCycle
-                ? "ACTIVE \u00b7 #" + (index + 1) + "/" + Math.max(1, totalCount)
-                : "#" + (index + 1) + "/" + Math.max(1, totalCount);
         OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(StepNodeCardRenderer.nameOf(key, resolver))
                 .icon(stack)
-                .subtitle(key.displayId())
-                .badge(badge, activeInCycle ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.accent);
+                .subtitle(key.displayId());
+        if (activeInCycle) {
+            builder.badge(CirrusLangs.Content.activeBadge.component(), OreUiRichTooltip.Tone.positive);
+        }
         if (tagLabel != null && !tagLabel.isBlank()) {
             builder.keyValue(
                 Component.translatable("cirrus.ui.content.cat_tag"),
@@ -1113,15 +1163,15 @@ public final class DagRichTooltips {
                                     || header.title().equals(CirrusLangs.Content.tagTitle.component()))) {
                         continue;
                     }
-                    Component sub = header.subtitle();
-                    if (sub != null && !sub.getString().isBlank()) {
-                        builder.keyValue(header.title(), sub, OreUiRichTooltip.Tone.accent);
-                    } else {
-                        builder.text(header.title(), OreUiRichTooltip.Tone.accent);
-                    }
+                    builder.ruleHeader(
+                        header.badge(),
+                        header.title(),
+                        header.subtitle(),
+                        OreUiRichTooltip.Tone.accent
+                    );
                 } else if (component instanceof MeterProgressTooltipComponent meter) {
                     OreUiRichTooltip.Tone accentTone = meter.alert()
-                            ? OreUiRichTooltip.Tone.warning
+                            ? OreUiRichTooltip.Tone.danger
                             : OreUiRichTooltip.Tone.accent;
                     for (MeterProgressTooltipComponent.MetricRow row : meter.rows()) {
                         builder.keyValue(
@@ -1136,41 +1186,59 @@ public final class DagRichTooltips {
                             : meter.rows().get(0).label();
                     builder.meter(meterLabel, meter.progress(), Component.literal(pct + "%"), accentTone);
                 } else if (component instanceof FluidRequirementTooltipComponent fluid) {
-                    List<OreUiRichTooltip.ItemEntry> rows = new ArrayList<>(fluid.rows().size());
+                    List<OreUiRichTooltip.ConstraintRow> rows = new ArrayList<>(fluid.rows().size());
                     for (FluidRequirementTooltipComponent.FluidRow row : fluid.rows()) {
                         rows.add(
-                            new OreUiRichTooltip.ItemEntry(
+                            OreUiRichTooltip.ConstraintRow.condition(
                                 row.stack(),
+                                null,
+                                null,
+                                null,
                                 row.name(),
                                 Component.literal(row.amountText()),
                                 OreUiRichTooltip.Tone.accent,
+                                false,
                                 null
                             )
                         );
                     }
                     if (!rows.isEmpty()) {
-                        builder.itemList(null, rows, 6);
+                        builder.constraintList(null, rows, RecipeContentRichTooltips.defaultMaxConstraintRows);
                     }
                 } else if (component instanceof ScrollableConstraintListTooltipComponent constraints) {
+                    List<OreUiRichTooltip.ConstraintRow> rows = new ArrayList<>(constraints.rows().size());
                     for (ScrollableConstraintListTooltipComponent.Row row : constraints.rows()) {
-                        OreUiRichTooltip.Tone tone = row.strictAccent()
-                                ? OreUiRichTooltip.Tone.accent
-                                : OreUiRichTooltip.Tone.secondary;
-                        if (row.value() != null && !row.value().getString().isBlank()) {
-                            builder.keyValue(row.label(), row.value(), tone);
-                        } else {
-                            builder.text(row.label(), tone);
-                        }
+                        rows.add(
+                            OreUiRichTooltip.ConstraintRow.condition(
+                                null,
+                                null,
+                                row.icon(),
+                                null,
+                                row.label(),
+                                row.value(),
+                                row.strictAccent() ? OreUiRichTooltip.Tone.accent : OreUiRichTooltip.Tone.secondary,
+                                row.strictAccent(),
+                                null
+                            )
+                        );
+                    }
+                    if (!rows.isEmpty()) {
+                        builder.constraintList(null, rows, RecipeContentRichTooltips.defaultMaxConstraintRows);
                     }
                 } else if (component instanceof ScrollableCandidateGridTooltipComponent grid && !hasGrid) {
                     List<ScrollableCandidateGridTooltipComponent.CandidateEntry> entries = grid.entries();
                     List<ContentStack<?, ?>> stacks = new ArrayList<>(entries.size());
                     List<ScrollableCandidateGridTooltipComponent.CandidateEntry> validEntries = new ArrayList<>(entries.size());
+                    Set<Integer> excludedIndices = new LinkedHashSet<>();
                     int activeIdx = -1;
                     for (ScrollableCandidateGridTooltipComponent.CandidateEntry cand : entries) {
                         if (cand.stack() != null && !cand.stack().isEmpty()) {
+                            int idx = stacks.size();
                             if (cand.state() == ScrollableCandidateGridTooltipComponent.CellState.active && activeIdx < 0) {
-                                activeIdx = stacks.size();
+                                activeIdx = idx;
+                            }
+                            if (cand.state() == ScrollableCandidateGridTooltipComponent.CellState.excluded) {
+                                excludedIndices.add(idx);
                             }
                             stacks.add(cand.stack());
                             validEntries.add(cand);
@@ -1188,19 +1256,26 @@ public final class DagRichTooltips {
                                 boolean excluded = index >= 0
                                         && index < entrySnap.size()
                                         && entrySnap.get(index).state() == ScrollableCandidateGridTooltipComponent.CellState.excluded;
-                                String effectiveTag = excluded ? "EXCLUDED" : tagLabel;
-                                return RecipeDisplayRenderer.buildCandidateSubTooltip(
+                                return RecipeContentRichTooltips.buildCandidateSubTooltip(
                                     item,
-                                    index,
-                                    stackSnap.size(),
-                                    index == resolvedActive,
-                                    effectiveTag
+                                    !excluded && index == resolvedActive,
+                                    excluded,
+                                    excluded ? null : tagLabel
                                 );
                             }
 
                             @Override
                             public void onItemClick(int index, ContentStack<?, ?> item) {
                                 RecipeDisplayRenderer.defaultCandidateClickAction(item);
+                            }
+
+                            @Override
+                            public void onItemClick(int index, ContentStack<?, ?> item, int button) {
+                                if (button == 1) {
+                                    RecipeDisplayRenderer.defaultCandidateUsesAction(item);
+                                } else {
+                                    RecipeDisplayRenderer.defaultCandidateClickAction(item);
+                                }
                             }
 
                             @Override
@@ -1213,9 +1288,9 @@ public final class DagRichTooltips {
                             }
                         };
                         Component heading = tagLabel != null && !tagLabel.isBlank()
-                                ? Component.literal(tagLabel + " (" + stackSnap.size() + ")")
-                                : Component.translatable("cirrus.ui.workbench.recipe.candidates_heading", stackSnap.size());
-                        builder.itemGrid(heading, stackSnap, 10, 4, resolvedActive, interaction);
+                                ? Component.literal(tagLabel)
+                                : CirrusLangs.Content.candidatesLabel.component();
+                        builder.itemGrid(heading, stackSnap, 8, 4, resolvedActive, excludedIndices, interaction);
                         hasGrid = true;
                         addedGrid = true;
                     }
@@ -1318,7 +1393,7 @@ public final class DagRichTooltips {
                 OreUiRichTooltip.Tone.primary
             );
         }
-        double totalSec = step.stepCost().humanActiveSeconds() + step.stepCost().passiveWaitSeconds();
+        double totalSec = step.stepCost().passiveWaitSeconds();
         if (totalSec > 0.05) {
             builder.keyValue(
                 Component.translatable("cirrus.ui.workbench.flow.sub.time_total"),
@@ -1906,21 +1981,7 @@ public final class DagRichTooltips {
             return stage + " \u00b7 " + mName.getString();
         }
         if (node.step() instanceof AcquireStep acquire) {
-            String baseSub = stage + " \u00b7 " + CoPilotPaint.humanizeId(acquire.acquisitionKind().name());
-            if (acquire.equivalence().isPresent() && acquire.equivalence().get().isGeneralized()) {
-                return baseSub + " \u00b7 "
-                        + StepNodeCardRenderer.formatEquivalencePill(acquire.equivalence().get()).getString();
-            }
-            return baseSub;
-        }
-        if (node.step() instanceof CraftStep craft
-                && craft.outputEquivalence().isPresent()
-                && craft.outputEquivalence().get().isGeneralized()) {
-            return stage + " \u00b7 "
-                    + Component.translatable(
-                        "cirrus.ui.workbench.flow.node.equiv_pill_family",
-                        craft.outputEquivalence().get().acceptedMembers().size()
-                    ).getString();
+            return stage + " \u00b7 " + CoPilotPaint.humanizeId(acquire.acquisitionKind().name());
         }
         if (node.step() instanceof SetupLineStep setup) {
             return stage + " \u00b7 " + CoPilotPaint.humanizeId(setup.systemId().toString());

@@ -223,6 +223,18 @@ class ChromeTabBarTest {
         assertEquals(3, bar.tabCount());
     }
 
+    @Test
+    void zenButtonIsIconOnlyCompactWidthWithRichTooltip() {
+        ChromeTestContext ctx = contextWithOneTarget();
+        SessionTabBarWidget bar = new SessionTabBarWidget(ctx);
+        try (var ignored = ChromeTestContext.mount(bar).layout()) {
+            var zen = bar.zenRect();
+            assertEquals(SessionTabBarWidget.zenButtonWidth, zen.width());
+            assertEquals(22, zen.width());
+            assertNotNull(bar.richTooltipAt(zen.x() + zen.width() / 2.0, zen.y() + zen.height() / 2.0));
+        }
+    }
+
     private static String lastToast(ChromeTestContext ctx) {
         return ctx.toasts.get(ctx.toasts.size() - 1);
     }

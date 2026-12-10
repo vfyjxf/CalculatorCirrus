@@ -581,7 +581,7 @@ public final class ProductionPlanningService implements PlanningService {
                     e.getKey(),
                     e.getValue(),
                     AcquisitionKind.manualGather,
-                    new CostVector(0.5, 0.0, 0.0, 0.0, 1.0, 0.5),
+                    new CostVector(0.0, 0.0, 0.0, 0.0, 1.0, 0.5),
                     "",
                     0.0,
                     eq
@@ -603,7 +603,7 @@ public final class ProductionPlanningService implements PlanningService {
                     e.getKey(),
                     e.getValue(),
                     AcquisitionKind.manualGather,
-                    new CostVector(1.0, 0.0, 0.0, 0.0, 5.0, 1.0)
+                    new CostVector(0.0, 0.0, 0.0, 0.0, 5.0, 1.0)
                 )
             );
             acquireProducersByRes.computeIfAbsent(e.getKey(), k -> new ArrayList<>(1)).add(stepId);
@@ -843,7 +843,7 @@ public final class ProductionPlanningService implements PlanningService {
                     ? (ur.durationTicks() * (double) ts.batches()) / 20.0
                     : 0.0;
             CostVector stepCost = new CostVector(
-                ts.internalQuotientConversion() ? 0.1 : 1.0,
+                0.0,
                 0.0,
                 waitSec,
                 0.0,
@@ -941,7 +941,7 @@ public final class ProductionPlanningService implements PlanningService {
                         false,
                         slotBindings,
                         catalystBindings,
-                        new CostVector(1.0, 0.0, innerWait, 0.0, 0.0, 1.0)
+                        new CostVector(0.0, 0.0, innerWait, 0.0, 0.0, 1.0)
                     )
                 );
                 if (ti > 0) {
@@ -990,7 +990,7 @@ public final class ProductionPlanningService implements PlanningService {
                     mcl.workingSeedAmounts(),
                     template,
                     netDelta,
-                    new CostVector(Math.max(1.0, totalCraftOps), 0.0, totalWaitSec, 0.0, 0.0, Math.max(1.0, totalCraftOps))
+                    new CostVector(0.0, 0.0, totalWaitSec, 0.0, 0.0, Math.max(1.0, totalCraftOps))
                 )
             );
             if (!template.isEmpty()) {
@@ -1081,7 +1081,7 @@ public final class ProductionPlanningService implements PlanningService {
             }
         }
         CostVector totalCost = new CostVector(
-            steps.size(),
+            0.0,
             0.0,
             totalWaitSec,
             machinesToProvision.size() * 10.0,

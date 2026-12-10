@@ -98,10 +98,200 @@ class CirrusQuickLaunchAndEdgeDockTest {
 
     @Test
     void bottomLeftDockAvoidsCenteredBottomSearchBarObstacle() {
-        List<Rect2i> bottomLeftWidgets = List.of(new Rect2i(4, 336, 130, 20));
-        List<Rect2i> centerSearchBar = List.of(new Rect2i(130, 336, 180, 20));
-        Rect2i dock = CirrusEdgeDockOverlay.resolveDockRect(440, 360, bottomLeftWidgets, centerSearchBar);
-        assertTrue(dock.getY() + dock.getHeight() <= 336 - CirrusEdgeDockOverlay.widgetGap);
+        Rect2i leftWidget = new Rect2i(4, 336, 130, 20);
+        Rect2i centerSearch = new Rect2i(130, 336, 180, 20);
+        Rect2i dock = CirrusEdgeDockOverlay.resolveDockRect(440, 360, List.of(leftWidget), List.of(centerSearch));
+        assertFalse(rectsIntersect(dock, leftWidget));
+        assertFalse(rectsIntersect(dock, centerSearch));
+    }
+
+    @Test
+    void smallWindowWithRightJeiSearchBarKeepsExpandedDockUnderContainerWithoutFalseDodge() {
+        // Mirrors Screenshot 1: small window (400x235 vanilla, ~930x546 logical at adaptive scale).
+        // Crafting table sits above the bottom toolbar row; JEI search bar is on the RIGHT (not center).
+        UiViewportScale scale = UiViewportScale.resolve(UiDensityPolicy.adaptive(1.25f), 2048, 1218, 5.0);
+        int vanillaW = (int) Math.round(scale.logicalWidth() * scale.renderScale());
+        int vanillaH = (int) Math.round(scale.logicalHeight() * scale.renderScale());
+        OccupancyBitmap bitmap = new OccupancyBitmap(vanillaW, vanillaH, 4);
+
+        // Crafting table GUI centered above the bottom toolbar (~35px above bottom)
+        int guiW = 176;
+        int guiH = 166;
+        int guiLeft = (vanillaW - guiW) / 2;
+        int guiTop = Math.max(8, vanillaH - guiH - 36);
+        bitmap.mark(new Rect(guiLeft, guiTop, guiW, guiH));
+        // Trash can sticking down on bottom-right of crafting table
+        bitmap.mark(new Rect(guiLeft + guiW - 24, guiTop + guiH, 24, 20));
+        // Bottom-left JEI + Dark Mode buttons
+        bitmap.mark(new Rect(4, vanillaH - 24, 96, 20));
+        // JEI search bar + wrench on the RIGHT (NOT centered!)
+        bitmap.mark(new Rect(vanillaW - 106, vanillaH - 24, 102, 20));
+
+        Rect2i darkModeLogical = new Rect2i(
+            (int) Math.floor(scale.toLogicalX(48)),
+            (int) Math.floor(scale.toLogicalY(vanillaH - 24)),
+            (int) Math.ceil(scale.toLogicalX(100) - scale.toLogicalX(48)),
+            (int) Math.ceil(scale.toLogicalY(vanillaH - 4) - scale.toLogicalY(vanillaH - 24))
+        );
+        Rect2i containerLogical = new Rect2i(
+            (int) Math.floor(scale.toLogicalX(guiLeft)),
+            (int) Math.floor(scale.toLogicalY(guiTop)),
+            (int) Math.ceil(scale.toLogicalX(guiLeft + guiW) - scale.toLogicalX(guiLeft)),
+            (int) Math.ceil(scale.toLogicalY(guiTop + guiH) - scale.toLogicalY(guiTop))
+        );
+
+        int bandTop = darkModeLogical.getY();
+        int bandBottom = darkModeLogical.getY() + darkModeLogical.getHeight();
+        List<Rect2i> rowStencil = CirrusEdgeDockOverlay.extractBandObstacles(bitmap, scale, bandTop, bandBottom);
+
+        CirrusEdgeDockOverlay.DockLayout layout = CirrusEdgeDockOverlay.resolveDockLayout(
+            scale.logicalWidth(),
+            scale.logicalHeight(),
+            List.of(darkModeLogical),
+            List.of(),
+            rowStencil,
+            containerLogical
+        );
+
+        assertEquals(CirrusEdgeDockOverlay.DockMode.expanded, layout.mode());
+        assertEquals(CirrusEdgeDockOverlay.dockWidth, layout.bounds().getWidth());
+        // Must sit cleanly on the bottom row right after Dark Mode, never pushed up onto the container GUI
+        assertEquals(darkModeLogical.getX() + darkModeLogical.getWidth() + CirrusEdgeDockOverlay.widgetGap, layout.bounds().getX());
+        assertFalse(rectsIntersect(layout.bounds(), containerLogical));
+        assertTrue(layout.bounds().getY() >= containerLogical.getY() + containerLogical.getHeight());
+    }
+
+    @Test
+    void smallWindowWithCenteredJeiSearchBarCollapsesToCompactTriggerInBottomGap() {
+        // Mirrors Screenshot 2: Dark Mode ends at x=235, JEI centered search bar starts at x=271 (36dp gap),
+        // Crafting Table sits above at [273..650, 110..464], and bottom-right under JEI items is empty.
+        Rect2i darkMode = new Rect2i(112, 492, 123, 46);
+        Rect2i bookAndScroll = new Rect2i(4, 492, 100, 46);
+        Rect2i jeiCenteredSearch = new Rect2i(271, 492, 379, 46);
+        Rect2i containerRect = new Rect2i(273, 110, 377, 354);
+
+        CirrusEdgeDockOverlay.DockLayout layout = CirrusEdgeDockOverlay.resolveDockLayout(
+            930,
+            546,
+            List.of(bookAndScroll, darkMode),
+            List.of(),
+            List.of(bookAndScroll, darkMode, jeiCenteredSearch),
+            containerRect
+        );
+
+        assertEquals(CirrusEdgeDockOverlay.DockMode.compact, layout.mode());
+        assertEquals(CirrusEdgeDockOverlay.compactWidth, layout.bounds().getWidth());
+        assertEquals(CirrusEdgeDockOverlay.compactHeight, layout.bounds().getHeight());
+        // Fits right inside the [235..271] bottom gap without teleporting to bottom-right or overlapping container
+        assertTrue(layout.bounds().getX() >= darkMode.getX() + darkMode.getWidth());
+        assertTrue(layout.bounds().getX() + layout.bounds().getWidth() <= jeiCenteredSearch.getX());
+        assertFalse(rectsIntersect(layout.bounds(), darkMode));
+        assertFalse(rectsIntersect(layout.bounds(), jeiCenteredSearch));
+        assertFalse(rectsIntersect(layout.bounds(), containerRect));
+    }
+
+    @Test
+    void narrowBottomGapBetweenDarkModeAndCenteredJeiSearchCentersCompactButton() {
+        // Mirrors Screenshot 3: narrow ~26dp gap between Dark Mode [112..238] and JEI centered search [264..640],
+        // with cellSize=2 stencil extraction excluding Dark Mode's own exact widget bounds.
+        Rect2i bookAndScroll = new Rect2i(4, 492, 100, 46);
+        Rect2i darkMode = new Rect2i(112, 492, 126, 46);
+        Rect2i jeiCenteredSearch = new Rect2i(264, 492, 376, 46);
+        Rect2i containerRect = new Rect2i(264, 110, 376, 354);
+
+        CirrusEdgeDockOverlay.DockLayout layout = CirrusEdgeDockOverlay.resolveDockLayout(
+            930,
+            546,
+            List.of(bookAndScroll, darkMode),
+            List.of(),
+            List.of(bookAndScroll, jeiCenteredSearch),
+            containerRect
+        );
+
+        assertEquals(CirrusEdgeDockOverlay.DockMode.compact, layout.mode());
+        assertEquals(CirrusEdgeDockOverlay.compactWidth, layout.bounds().getWidth());
+        // Must sit inside the bottom gap [238..264] rather than jumping above Book into the left strip!
+        assertTrue(layout.bounds().getX() >= darkMode.getX() + darkMode.getWidth());
+        assertTrue(layout.bounds().getX() + layout.bounds().getWidth() <= jeiCenteredSearch.getX());
+        assertTrue(layout.bounds().getY() >= darkMode.getY());
+        assertFalse(rectsIntersect(layout.bounds(), darkMode));
+        assertFalse(rectsIntersect(layout.bounds(), jeiCenteredSearch));
+        assertFalse(rectsIntersect(layout.bounds(), containerRect));
+    }
+
+    @Test
+    void ultraTightBottomRowStacksCompactTriggerInLeftStripOutsideContainer() {
+        // Zero horizontal gap between Dark Mode [4..150] and JEI centered search [152..340].
+        // Container sits at [152..340, 40..220]. Compact button must stack in left strip [4..30] above Dark Mode.
+        Rect2i darkMode = new Rect2i(4, 240, 146, 24);
+        Rect2i jeiCenteredSearch = new Rect2i(152, 240, 188, 24);
+        Rect2i containerRect = new Rect2i(152, 40, 188, 180);
+
+        CirrusEdgeDockOverlay.DockLayout layout = CirrusEdgeDockOverlay.resolveDockLayout(
+            480,
+            270,
+            List.of(darkMode),
+            List.of(),
+            List.of(darkMode, jeiCenteredSearch),
+            containerRect
+        );
+
+        assertEquals(CirrusEdgeDockOverlay.DockMode.compact, layout.mode());
+        assertEquals(CirrusEdgeDockOverlay.screenMargin, layout.bounds().getX());
+        assertTrue(layout.bounds().getX() + layout.bounds().getWidth() <= containerRect.getX());
+        assertTrue(layout.bounds().getY() + layout.bounds().getHeight() <= darkMode.getY() - CirrusEdgeDockOverlay.widgetGap);
+        assertFalse(rectsIntersect(layout.bounds(), containerRect));
+        assertFalse(rectsIntersect(layout.bounds(), darkMode));
+
+        // ExecutionOverlayLayout must automatically clear the stacked compact dock in the left strip
+        var clearance = ExecutionOverlayLayout.resolveVerticalClearance(
+            270,
+            6,
+            136,
+            6,
+            34,
+            List.of(darkMode, layout.bounds())
+        );
+        assertTrue(270 - clearance.bottomInset() <= layout.bounds().getY());
+    }
+
+    @Test
+    void compactHoverMenuPositionsAboveTriggerWithForgivingBridgeAndClampsToViewport() {
+        Rect2i trigger = new Rect2i(240, 500, CirrusEdgeDockOverlay.compactWidth, CirrusEdgeDockOverlay.compactHeight);
+        Rect2i menu = CirrusEdgeDockOverlay.resolveCompactMenuRect(trigger, 930, 546, 128);
+
+        assertTrue(menu.getY() + menu.getHeight() <= trigger.getY() - CirrusEdgeDockOverlay.menuGap);
+        assertEquals(128, menu.getWidth());
+        assertEquals(CirrusEdgeDockOverlay.menuHeight, menu.getHeight());
+
+        Rect2i calcItem = CirrusEdgeDockOverlay.compactMenuCalculatorRect(menu);
+        Rect2i execItem = CirrusEdgeDockOverlay.compactMenuExecutionRect(menu);
+        assertFalse(rectsIntersect(calcItem, execItem));
+        assertTrue(CirrusEdgeDockOverlay.contains(menu, calcItem.getX() + 1, calcItem.getY() + 1));
+        assertTrue(CirrusEdgeDockOverlay.contains(menu, execItem.getX() + 1, execItem.getY() + 1));
+
+        // Hover zone includes trigger, menu, and the gap corridor between them
+        assertTrue(CirrusEdgeDockOverlay.isPointInCompactMenuZone(trigger, menu, trigger.getX() + 10, trigger.getY() + 10));
+        assertTrue(CirrusEdgeDockOverlay.isPointInCompactMenuZone(trigger, menu, trigger.getX() + 10, trigger.getY() - 1));
+        assertTrue(CirrusEdgeDockOverlay.isPointInCompactMenuZone(trigger, menu, menu.getX() + 50, menu.getY() + 20));
+        assertFalse(CirrusEdgeDockOverlay.isPointInCompactMenuZone(trigger, menu, 10, 10));
+
+        // Near right edge: clamps horizontally inside viewport
+        Rect2i rightTrigger = new Rect2i(450, 240, CirrusEdgeDockOverlay.compactWidth, CirrusEdgeDockOverlay.compactHeight);
+        Rect2i rightMenu = CirrusEdgeDockOverlay.resolveCompactMenuRect(rightTrigger, 480, 270, 128);
+        assertTrue(rightMenu.getX() + rightMenu.getWidth() <= 480 - CirrusEdgeDockOverlay.screenMargin);
+
+        // Near top edge: flips cleanly below trigger
+        Rect2i topTrigger = new Rect2i(4, 6, CirrusEdgeDockOverlay.compactWidth, CirrusEdgeDockOverlay.compactHeight);
+        Rect2i flippedMenu = CirrusEdgeDockOverlay.resolveCompactMenuRect(topTrigger, 480, 270, 128);
+        assertTrue(flippedMenu.getY() >= topTrigger.getY() + topTrigger.getHeight() + CirrusEdgeDockOverlay.menuGap);
+    }
+
+    private static boolean rectsIntersect(Rect2i a, Rect2i b) {
+        return a.getX() < b.getX() + b.getWidth()
+                && a.getX() + a.getWidth() > b.getX()
+                && a.getY() < b.getY() + b.getHeight()
+                && a.getY() + a.getHeight() > b.getY();
     }
 
     @Test

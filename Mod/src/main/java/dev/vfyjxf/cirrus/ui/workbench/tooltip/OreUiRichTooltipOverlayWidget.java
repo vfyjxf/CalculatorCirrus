@@ -87,24 +87,29 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
         final OreUiRichTooltip tooltip;
         final OreUiRichTooltip.Block.@Nullable ItemGrid grid;
         final OreUiRichTooltip.@Nullable GridInteraction interaction;
+        final OreUiRichTooltip.Block.@Nullable ConstraintList constraintList;
         final OreUiRichTooltip.Block.@Nullable RecipeFlowRows recipeFlow;
         final OreUiRichTooltip.@Nullable RecipeFlowInteraction recipeFlowInteraction;
         final OreUiRichTooltipRenderer.Placement lockedBox;
         OreUiRichTooltipRenderer.@Nullable GridGeometry lastGridGeometry;
+        OreUiRichTooltipRenderer.@Nullable ConstraintListGeometry lastConstraintGeometry;
         OreUiRichTooltipRenderer.@Nullable RecipeFlowGeometry lastRecipeFlowGeometry;
         final Map<Integer, SmoothStripScroll> inputStripScrolls = new HashMap<>();
         final Map<Integer, SmoothStripScroll> outputStripScrolls = new HashMap<>();
         boolean draggingScrollbar;
+        boolean draggingConstraintScrollbar;
         boolean draggingHScrollbar;
         int draggingHScrollRow = -1;
         boolean draggingHScrollOutput;
         boolean suppressNextClick;
         int pressedSlotIndex = -1;
+        int pressedButton = -1;
 
         PinnedSession(
             OreUiRichTooltip tooltip,
             OreUiRichTooltip.Block.@Nullable ItemGrid grid,
             OreUiRichTooltip.@Nullable GridInteraction interaction,
+            OreUiRichTooltip.Block.@Nullable ConstraintList constraintList,
             OreUiRichTooltip.Block.@Nullable RecipeFlowRows recipeFlow,
             OreUiRichTooltip.@Nullable RecipeFlowInteraction recipeFlowInteraction,
             OreUiRichTooltipRenderer.Placement lockedBox
@@ -112,6 +117,7 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
             this.tooltip = tooltip;
             this.grid = grid;
             this.interaction = interaction;
+            this.constraintList = constraintList;
             this.recipeFlow = recipeFlow;
             this.recipeFlowInteraction = recipeFlowInteraction;
             this.lockedBox = lockedBox;
@@ -158,6 +164,9 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
     private final ScrollState pinnedScrollState;
     private final WidgetGroup<Widget> pinnedScrollHost;
     private @Nullable Rect lastPinnedHostRect;
+    private final ScrollState pinnedConstraintScrollState;
+    private final WidgetGroup<Widget> pinnedConstraintScrollHost;
+    private @Nullable Rect lastPinnedConstraintHostRect;
 
     public OreUiRichTooltipOverlayWidget(WorkbenchShellContext shellContext) {
         this(
@@ -191,6 +200,20 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
         this.pinnedScrollHost.setVisible(false);
         addWidget(this.pinnedScrollHost);
 
+        this.pinnedConstraintScrollState = CirrusScroll.longVerticalState(OreUiRichTooltipRenderer.constraintRowPitch)
+                .smooth(!OreUiMotion.reducedMotion())
+                .smoothSpeed(0.35f)
+                .autoContentSize(false)
+                .showScrollbar(false)
+                .draggable(false)
+                .enabled(false);
+        this.pinnedConstraintScrollHost = new WidgetGroup<>();
+        this.pinnedConstraintScrollHost.useStyle(positionAbsolute());
+        this.pinnedConstraintScrollHost.useEffect(UIEffects.scrollable(this.pinnedConstraintScrollState));
+        this.pinnedConstraintScrollHost.setInteractive(false);
+        this.pinnedConstraintScrollHost.setVisible(false);
+        addWidget(this.pinnedConstraintScrollHost);
+
         onTick(this::tickPinnedState);
         onUnmount(this::unpinInteractiveTooltip);
         onMouseClicked((input, ctx) -> {
@@ -200,19 +223,34 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
             }
             FloatPos local = input.mouseRelative(this);
             session.pressedSlotIndex = -1;
-            if (input.isLeftClick()) {
+            session.pressedButton = -1;
+            if (input.isLeftClick() || input.isRightClick()) {
+                if (input.isLeftClick() && session.constraintList != null) {
+                    OreUiRichTooltipRenderer.ConstraintListGeometry cGeom = session.lastConstraintGeometry;
+                    if (cGeom != null && cGeom.isOverScrollbar(local.x(), local.y())) {
+                        session.draggingConstraintScrollbar = true;
+                        session.suppressNextClick = true;
+                        pinnedConstraintScrollState.jumpTo(0f, cGeom.scrollPxForPointerY(local.y()));
+                        ctx.consume();
+                        return EventDispatch.consumed;
+                    }
+                }
                 if (session.grid != null) {
                     OreUiRichTooltipRenderer.GridGeometry geom = session.lastGridGeometry;
                     if (geom != null) {
-                        if (geom.isOverScrollbar(local.x(), local.y())) {
+                        if (input.isLeftClick() && geom.isOverScrollbar(local.x(), local.y())) {
                             session.draggingScrollbar = true;
                             session.suppressNextClick = true;
                             pinnedScrollState.jumpTo(0f, geom.scrollPxForPointerY(local.y()));
                         } else {
-                            session.pressedSlotIndex = geom.itemIndexAtPx(local.x(), local.y(), pinnedScrollState.scrollY());
+                            int idx = geom.itemIndexAtPx(local.x(), local.y(), pinnedScrollState.scrollY());
+                            if (idx >= 0) {
+                                session.pressedSlotIndex = idx;
+                                session.pressedButton = input.isRightClick() ? 1 : 0;
+                            }
                         }
                     }
-                } else if (session.recipeFlow != null) {
+                } else if (input.isLeftClick() && session.recipeFlow != null) {
                     OreUiRichTooltipRenderer.RecipeFlowGeometry flowGeom = session.lastRecipeFlowGeometry;
                     if (flowGeom != null) {
                         if (flowGeom.isOverVerticalScrollbar(local.x(), local.y())) {
@@ -243,7 +281,9 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
                 return EventDispatch.pass;
             }
             FloatPos local = input.mouseRelative(this);
-            if (session.draggingScrollbar) {
+            if (session.draggingConstraintScrollbar && session.lastConstraintGeometry != null) {
+                pinnedConstraintScrollState.jumpTo(0f, session.lastConstraintGeometry.scrollPxForPointerY(local.y()));
+            } else if (session.draggingScrollbar) {
                 if (session.lastGridGeometry != null) {
                     pinnedScrollState.jumpTo(0f, session.lastGridGeometry.scrollPxForPointerY(local.y()));
                 } else if (session.lastRecipeFlowGeometry != null) {
@@ -268,6 +308,7 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
                 return EventDispatch.pass;
             }
             session.draggingScrollbar = false;
+            session.draggingConstraintScrollbar = false;
             session.draggingHScrollbar = false;
             session.draggingHScrollRow = -1;
             ctx.consume();
@@ -281,37 +322,41 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
             if (session.suppressNextClick) {
                 session.suppressNextClick = false;
                 session.pressedSlotIndex = -1;
+                session.pressedButton = -1;
                 ctx.consume();
                 return EventDispatch.consumed;
             }
             int pressedIdx = session.pressedSlotIndex;
+            int pressedBtn = session.pressedButton;
             session.pressedSlotIndex = -1;
-            if (input.isLeftClick()) {
+            session.pressedButton = -1;
+            if (input.isLeftClick() || input.isRightClick()) {
+                int clickBtn = input.isRightClick() ? 1 : 0;
                 FloatPos local = input.mouseRelative(this);
                 if (session.grid != null && session.interaction != null) {
                     OreUiRichTooltipRenderer.GridGeometry geom = session.lastGridGeometry;
                     int idx = geom != null ? geom.itemIndexAtPx(local.x(), local.y(), pinnedScrollState.scrollY()) : -1;
-                    if (idx >= 0 && idx < session.grid.items().size() && (pressedIdx < 0 || pressedIdx == idx)) {
+                    if (idx >= 0
+                            && idx < session.grid.items().size()
+                            && (pressedIdx < 0 || (pressedIdx == idx && (pressedBtn < 0 || pressedBtn == clickBtn)))) {
                         ContentStack<?, ?> picked = session.grid.items().get(idx);
                         OreUiRichTooltip.GridInteraction interaction = session.interaction;
                         CirrusUiSound.playClickSound();
                         dismissInteractiveTooltip();
-                        interaction.onItemClick(idx, picked);
+                        interaction.onItemClick(idx, picked, clickBtn);
                         ctx.consume();
                         return EventDispatch.consumed;
                     }
-                    boolean overScrollbar = geom != null && geom.isOverScrollbar(local.x(), local.y());
-                    if (!overScrollbar && !session.lockedBox.contains(local.x(), local.y())) {
-                        dismissInteractiveTooltip();
-                    }
-                } else if (session.recipeFlow != null) {
-                    OreUiRichTooltipRenderer.RecipeFlowGeometry flowGeom = session.lastRecipeFlowGeometry;
-                    boolean overScrollbar = flowGeom != null
-                            && (flowGeom.isOverVerticalScrollbar(local.x(), local.y())
-                                    || flowGeom.horizontalScrollbarAt(local.x(), local.y()) != null);
-                    if (!overScrollbar && !session.lockedBox.contains(local.x(), local.y())) {
-                        dismissInteractiveTooltip();
-                    }
+                }
+                boolean overScrollbar = (session.lastGridGeometry != null
+                        && session.lastGridGeometry.isOverScrollbar(local.x(), local.y()))
+                        || (session.lastConstraintGeometry != null
+                                && session.lastConstraintGeometry.isOverScrollbar(local.x(), local.y()))
+                        || (session.lastRecipeFlowGeometry != null
+                                && (session.lastRecipeFlowGeometry.isOverVerticalScrollbar(local.x(), local.y())
+                                        || session.lastRecipeFlowGeometry.horizontalScrollbarAt(local.x(), local.y()) != null));
+                if (!overScrollbar && !session.lockedBox.contains(local.x(), local.y())) {
+                    dismissInteractiveTooltip();
                 }
             }
             ctx.consume();
@@ -371,9 +416,18 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
         PinnedSession session = pinnedSession;
         if (session != null) {
             session.draggingScrollbar = false;
+            session.draggingConstraintScrollbar = false;
             session.draggingHScrollbar = false;
             session.draggingHScrollRow = -1;
         }
+    }
+
+    public float pinnedConstraintScrollY() {
+        PinnedSession session = pinnedSession;
+        if (session == null || session.constraintList == null) {
+            return 0f;
+        }
+        return pinnedConstraintScrollState.targetScrollY();
     }
 
     public float pinnedRecipeFlowScrollY() {
@@ -405,11 +459,30 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
             return false;
         }
         double delta = Math.abs(scrollX) > Math.abs(scrollY) ? scrollX : scrollY;
-        if (session.grid != null) {
-            return scrollPinnedGrid(session, delta);
+        // Automatic scroll target detection: route to whichever scrollable block the cursor hovers over first
+        OreUiRichTooltipRenderer.ConstraintListGeometry cGeom = session.lastConstraintGeometry;
+        if (cGeom != null && cGeom.isScrollable() && cGeom.frameRect().contains(localX, localY)) {
+            if (scrollPinnedConstraintList(session, delta)) {
+                return true;
+            }
+        }
+        OreUiRichTooltipRenderer.GridGeometry gGeom = session.lastGridGeometry;
+        if (gGeom != null && gGeom.maxScrollPx() > 0 && gGeom.frameRect().contains(localX, localY)) {
+            if (scrollPinnedGrid(session, delta)) {
+                return true;
+            }
         }
         if (session.recipeFlow != null) {
-            return scrollPinnedRecipeFlow(session, localX, localY, delta);
+            if (scrollPinnedRecipeFlow(session, localX, localY, delta)) {
+                return true;
+            }
+        }
+        // Fallback when pointer is over header/padding of pinned tooltip
+        if (session.grid != null && scrollPinnedGrid(session, delta)) {
+            return true;
+        }
+        if (session.constraintList != null && scrollPinnedConstraintList(session, delta)) {
+            return true;
         }
         return false;
     }
@@ -432,14 +505,17 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
         this.shiftHeldSupplier = Objects.requireNonNull(supplier, "supplier");
     }
 
-    /** Test seam for scrolling the active pinned grid or recipe flow directly. */
+    /** Test seam for scrolling the active pinned grid, constraint list, or recipe flow directly. */
     public boolean scrollPinnedInteractiveGrid(double scrollDelta) {
         PinnedSession session = pinnedSession;
         if (session == null) {
             return false;
         }
-        if (session.grid != null) {
-            return scrollPinnedGrid(session, scrollDelta);
+        if (session.grid != null && scrollPinnedGrid(session, scrollDelta)) {
+            return true;
+        }
+        if (session.constraintList != null && scrollPinnedConstraintList(session, scrollDelta)) {
+            return true;
         }
         if (session.recipeFlow != null) {
             return scrollPinnedRecipeFlowVertical(session, scrollDelta);
@@ -453,6 +529,44 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
         this.lastPointerY = mouseY;
         this.hasPointerPosition = true;
         syncPinnedState(mouseX, mouseY, font, true);
+    }
+
+    private boolean scrollPinnedConstraintList(PinnedSession session, double delta) {
+        OreUiRichTooltipRenderer.ConstraintListGeometry geom = session.lastConstraintGeometry;
+        if (delta == 0.0 || geom == null || !geom.isScrollable()) {
+            return false;
+        }
+        syncPinnedConstraintScrollHost(geom);
+        float before = pinnedConstraintScrollState.targetScrollY();
+        float next = Math.max(
+            0f,
+            Math.min(geom.maxScrollPx(), before + (float) (-delta * pinnedConstraintScrollState.scrollSpeed()))
+        );
+        pinnedConstraintScrollState.scrollY(next);
+        return Math.abs(pinnedConstraintScrollState.targetScrollY() - before) >= 0.01f;
+    }
+
+    private void syncPinnedConstraintScrollHost(OreUiRichTooltipRenderer.ConstraintListGeometry geom) {
+        Rect vp = geom.viewportRect();
+        int contentW = Math.max(1, vp.width());
+        int contentH = Math.max(vp.height(), geom.totalRows() * geom.rowPitch());
+        boolean scrollable = geom.isScrollable();
+        pinnedConstraintScrollState.smooth(!OreUiMotion.reducedMotion());
+        pinnedConstraintScrollState.scrollSpeed(Math.max(1, geom.rowPitch()));
+        pinnedConstraintScrollState.enabled(scrollable);
+        pinnedConstraintScrollHost.setVisible(scrollable);
+        pinnedConstraintScrollHost.setInteractive(false);
+        Rect hostRect = new Rect(vp.x(), vp.y(), contentW, Math.max(1, vp.height()));
+        if (!hostRect.equals(lastPinnedConstraintHostRect)) {
+            lastPinnedConstraintHostRect = hostRect;
+            pinnedConstraintScrollHost.useStyle(
+                positionAbsolute(),
+                insetLeft(hostRect.x()),
+                insetTop(hostRect.y()),
+                sizeOf(hostRect.width(), hostRect.height())
+            );
+        }
+        pinnedConstraintScrollState.contentSize(contentW, contentH);
     }
 
     private boolean scrollPinnedGrid(PinnedSession session, double delta) {
@@ -585,9 +699,10 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
         }
         OreUiRichTooltip.Block.ItemGrid grid = candidate.interactiveGrid();
         OreUiRichTooltip.GridInteraction interaction = grid == null ? null : grid.interaction();
+        OreUiRichTooltip.Block.ConstraintList constraintList = candidate.interactiveConstraintList();
         OreUiRichTooltip.Block.RecipeFlowRows recipeFlow = grid == null ? candidate.interactiveRecipeFlow() : null;
         OreUiRichTooltip.RecipeFlowInteraction flowInteraction = recipeFlow == null ? null : recipeFlow.interaction();
-        if ((grid == null || interaction == null) && (recipeFlow == null || flowInteraction == null)) {
+        if (!candidate.hasInteractiveContent()) {
             return;
         }
 
@@ -613,7 +728,14 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
                     grid = prevGrid;
                     interaction = prevGrid.interaction();
                 }
-            } else {
+            }
+            if (constraintList != null) {
+                OreUiRichTooltip.Block.ConstraintList prevList = prevRendered.interactiveConstraintList();
+                if (prevList != null) {
+                    constraintList = prevList;
+                }
+            }
+            if (recipeFlow != null) {
                 OreUiRichTooltip.Block.RecipeFlowRows prevFlow = prevRendered.interactiveRecipeFlow();
                 if (prevFlow != null && prevFlow.interaction() != null) {
                     recipeFlow = prevFlow;
@@ -639,8 +761,17 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
             );
         }
 
-        pinnedSession = new PinnedSession(tooltipToPin, grid, interaction, recipeFlow, flowInteraction, lockedBox);
+        pinnedSession = new PinnedSession(
+            tooltipToPin,
+            grid,
+            interaction,
+            constraintList,
+            recipeFlow,
+            flowInteraction,
+            lockedBox
+        );
         pinnedScrollState.resetScroll();
+        pinnedConstraintScrollState.resetScroll();
         if (recipeFlow != null) {
             OreUiRichTooltipRenderer.RecipeFlowGeometry initialGeom = OreUiRichTooltipRenderer
                     .layoutRecipeFlow(tooltipToPin, lockedBox, font, 0f);
@@ -651,8 +782,9 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
                 pinnedScrollState.enabled(false);
             }
         } else {
-            pinnedScrollState.enabled(true);
+            pinnedScrollState.enabled(grid != null);
         }
+        pinnedConstraintScrollState.enabled(constraintList != null && constraintList.isScrollable());
         setActive(true);
         setInteractive(true);
     }
@@ -667,6 +799,11 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
         pinnedScrollHost.setVisible(false);
         pinnedScrollHost.setInteractive(false);
         lastPinnedHostRect = null;
+        pinnedConstraintScrollState.enabled(false);
+        pinnedConstraintScrollState.resetScroll();
+        pinnedConstraintScrollHost.setVisible(false);
+        pinnedConstraintScrollHost.setInteractive(false);
+        lastPinnedConstraintHostRect = null;
         setInteractive(false);
         lastRendered = null;
         lastPlacement = null;
@@ -791,52 +928,114 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
     ) {
         canvas.fill(0, 0, viewW, viewH, pinnedScreenDim);
 
-        if (session.grid != null && session.interaction != null) {
-            OreUiRichTooltipRenderer.GridGeometry prevGeom = session.lastGridGeometry;
-            if (prevGeom != null) {
-                syncPinnedScrollHost(prevGeom);
-            }
-            float scrollPx = pinnedScrollState.scrollY();
-            int hoveredIdx = prevGeom != null && !session.draggingScrollbar
-                    ? prevGeom.itemIndexAtPx(mouseX, mouseY, scrollPx)
-                    : -1;
-            boolean sbHover = prevGeom != null && prevGeom.isOverScrollbar(mouseX, mouseY);
-            boolean scrollable = prevGeom != null && prevGeom.maxRowOffset() > 0;
-            Component pinnedFooter = session.interaction.pinnedFooterHint(scrollable);
-
-            OreUiRichTooltipRenderer.RenderResult result = OreUiRichTooltipRenderer.renderPinned(
-                canvas,
-                session.tooltip,
-                session.lockedBox,
-                new OreUiRichTooltipRenderer.GridRenderState(
-                    scrollPx,
-                    hoveredIdx,
-                    sbHover,
-                    session.draggingScrollbar
-                ),
-                pinnedFooter,
-                palette
-            );
-            session.lastGridGeometry = result.interactiveGrid();
-            if (result.interactiveGrid() != null) {
-                syncPinnedScrollHost(result.interactiveGrid());
-            }
-            lastRendered = session.tooltip;
-            lastPlacement = result.placement();
-            lastRenderedSlideY = 0f;
-
-            if (prevGeom == null && result.interactiveGrid() != null && !session.draggingScrollbar) {
-                hoveredIdx = result.interactiveGrid().itemIndexAtPx(mouseX, mouseY, pinnedScrollState.scrollY());
-            }
-            if (hoveredIdx >= 0 && hoveredIdx < session.grid.items().size() && !session.draggingScrollbar) {
-                OreUiRichTooltip subTip = session.interaction.tooltipForItem(hoveredIdx, session.grid.items().get(hoveredIdx));
-                if (subTip != null && !subTip.isEmpty()) {
-                    OreUiRichTooltipRenderer.render(canvas, subTip, mouseX, mouseY, viewW, viewH, palette);
-                }
-            }
+        if (session.recipeFlow != null && session.recipeFlowInteraction != null && session.grid == null) {
+            renderPinnedRecipeFlowSession(canvas, session, mouseX, mouseY, viewW, viewH, palette);
             return;
         }
 
+        boolean draggingAny = session.draggingScrollbar || session.draggingConstraintScrollbar;
+
+        OreUiRichTooltipRenderer.GridGeometry prevGrid = session.lastGridGeometry;
+        if (prevGrid != null) {
+            syncPinnedScrollHost(prevGrid);
+        }
+        float gridScrollPx = pinnedScrollState.scrollY();
+        int hoveredGridIdx = prevGrid != null && !draggingAny
+                ? prevGrid.itemIndexAtPx(mouseX, mouseY, gridScrollPx)
+                : -1;
+        boolean gridSbHover = prevGrid != null && prevGrid.isOverScrollbar(mouseX, mouseY);
+        boolean gridScrollable = prevGrid != null && prevGrid.maxRowOffset() > 0;
+
+        OreUiRichTooltipRenderer.ConstraintListGeometry prevConstraints = session.lastConstraintGeometry;
+        if (prevConstraints != null) {
+            syncPinnedConstraintScrollHost(prevConstraints);
+        }
+        float constraintScrollPx = pinnedConstraintScrollState.scrollY();
+        int hoveredConstraintRow = prevConstraints != null && !draggingAny
+                ? prevConstraints.rowIndexAtPx(mouseX, mouseY, constraintScrollPx)
+                : -1;
+        boolean constraintSbHover = prevConstraints != null && prevConstraints.isOverScrollbar(mouseX, mouseY);
+        boolean constraintScrollable = prevConstraints != null && prevConstraints.isScrollable();
+
+        Component pinnedFooter;
+        if (session.grid != null && session.interaction != null) {
+            pinnedFooter = session.interaction.pinnedFooterHint(gridScrollable || constraintScrollable);
+        } else if (session.constraintList != null && constraintScrollable) {
+            pinnedFooter = Component.translatable("cirrus.ui.workbench.tooltip.pinned_scroll_list");
+        } else if (session.constraintList != null && session.constraintList.hasHoverSubTooltips()) {
+            pinnedFooter = Component.translatable("cirrus.ui.workbench.tooltip.pinned_inspect");
+        } else {
+            pinnedFooter = Component.translatable("cirrus.ui.workbench.tooltip.pinned_locked");
+        }
+
+        OreUiRichTooltipRenderer.RenderResult result = OreUiRichTooltipRenderer.renderPinned(
+            canvas,
+            session.tooltip,
+            session.lockedBox,
+            new OreUiRichTooltipRenderer.GridRenderState(
+                gridScrollPx,
+                hoveredGridIdx,
+                gridSbHover,
+                session.draggingScrollbar
+            ),
+            OreUiRichTooltipRenderer.RecipeFlowRenderState.passive,
+            new OreUiRichTooltipRenderer.ConstraintListRenderState(
+                constraintScrollPx,
+                hoveredConstraintRow,
+                constraintSbHover,
+                session.draggingConstraintScrollbar
+            ),
+            pinnedFooter,
+            palette
+        );
+        session.lastGridGeometry = result.interactiveGrid();
+        if (result.interactiveGrid() != null) {
+            syncPinnedScrollHost(result.interactiveGrid());
+        }
+        session.lastConstraintGeometry = result.interactiveConstraintList();
+        if (result.interactiveConstraintList() != null) {
+            syncPinnedConstraintScrollHost(result.interactiveConstraintList());
+        }
+        lastRendered = session.tooltip;
+        lastPlacement = result.placement();
+        lastRenderedSlideY = 0f;
+
+        if (!draggingAny) {
+            if (prevGrid == null && result.interactiveGrid() != null) {
+                hoveredGridIdx = result.interactiveGrid().itemIndexAtPx(mouseX, mouseY, pinnedScrollState.scrollY());
+            }
+            if (prevConstraints == null && result.interactiveConstraintList() != null) {
+                hoveredConstraintRow = result.interactiveConstraintList()
+                        .rowIndexAtPx(mouseX, mouseY, pinnedConstraintScrollState.scrollY());
+            }
+
+            OreUiRichTooltip subTip = null;
+            if (session.grid != null
+                    && session.interaction != null
+                    && hoveredGridIdx >= 0
+                    && hoveredGridIdx < session.grid.items().size()) {
+                subTip = session.interaction.tooltipForItem(hoveredGridIdx, session.grid.items().get(hoveredGridIdx));
+            } else
+                if (session.constraintList != null
+                        && hoveredConstraintRow >= 0
+                        && hoveredConstraintRow < session.constraintList.rows().size()) {
+                            subTip = session.constraintList.rows().get(hoveredConstraintRow).hoverTooltip();
+                        }
+            if (subTip != null && !subTip.isEmpty()) {
+                OreUiRichTooltipRenderer.render(canvas, subTip, mouseX, mouseY, viewW, viewH, palette);
+            }
+        }
+    }
+
+    private void renderPinnedRecipeFlowSession(
+        SceneCanvas canvas,
+        PinnedSession session,
+        int mouseX,
+        int mouseY,
+        int viewW,
+        int viewH,
+        CirrusPalette palette
+    ) {
         if (session.recipeFlow != null && session.recipeFlowInteraction != null) {
             OreUiRichTooltipRenderer.RecipeFlowGeometry prevFlow = session.lastRecipeFlowGeometry;
             if (prevFlow != null) {

@@ -69,6 +69,10 @@ sourceSets {
         compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
         runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
     }
+    test {
+        compileClasspath += sourceSets.testmod.output
+        runtimeClasspath += sourceSets.testmod.output
+    }
     // 无头 UI 测试的场景源集；uitestMod 只放 mods.toml，同一个 mod 目录里不能出现第二份。
     uitestMod {}
     uitest {
@@ -329,27 +333,37 @@ tasks.register('verifyRunIsolation') {
     }
 }
 
-// jar 纯净性：生产 jar 不得包含 uitest 场景类。
+// jar 纯净性：生产 jar 不得包含 uitest / testmod / 开发期测试插件类。
 def productionJar = tasks.named('jar', Jar).flatMap { it.archiveFile }
 tasks.register('verifyJarPurity') {
     group = 'verification'
-    description = 'Fails when the production jar carries dev-only UI-test scenario classes.'
+    description = 'Fails when the production jar carries dev-only UI-test, testmod, or debug fixture classes.'
     inputs.files(productionJar)
     doLast {
-        def forbiddenPrefix = 'dev/vfyjxf/cirrus/uitest/'
+        def forbiddenPrefixes = [
+                'dev/vfyjxf/cirrus/uitest/',
+                'dev/vfyjxf/cirrus/testmod/'
+        ]
+        def forbiddenNames = [
+                'DebugProjectionPlugin',
+                'DecisionShowcaseFixtures'
+        ]
         def offenders = []
         def jarFile = productionJar.get().asFile
         new java.util.zip.ZipFile(jarFile).withCloseable { zip ->
             zip.entries().each { entry ->
-                if (entry.name.endsWith('.class') && entry.name.startsWith(forbiddenPrefix)) {
-                    offenders.add(entry.name)
+                if (entry.name.endsWith('.class')) {
+                    if (forbiddenPrefixes.any { entry.name.startsWith(it) }
+                            || forbiddenNames.any { entry.name.contains(it) }) {
+                        offenders.add(entry.name)
+                    }
                 }
             }
         }
         if (!offenders.isEmpty()) {
-            throw new GradleException('the production jar carries UI-test scenario classes: ' + offenders)
+            throw new GradleException('the production jar carries dev-only test/fixture classes: ' + offenders)
         }
-        logger.lifecycle('jar purity verified: no harness scenario classes in {}', jarFile.name)
+        logger.lifecycle('jar purity verified: no dev-only test/fixture classes in {}', jarFile.name)
     }
 }
 tasks.named('check') {
@@ -516,6 +530,36 @@ tasks.register('chainExport', JavaExec) {
     def perPack = (findProperty('cirrusChainsPerPack') ?: '').toString().trim()
     if (!perPack.isEmpty()) {
         argsList.addAll(['--per-pack', perPack])
+    }
+    args argsList
+}
+
+tasks.register('exportPlanProofs', JavaExec) {
+    group = 'verification'
+    description = 'Runs ProductionOfflineHarness and exports self-contained mass-conservation proof bundles.'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'dev.vfyjxf.cirrus.production.harness.ProductionOfflineHarness'
+    workingDir = rootProject.projectDir
+    jvmArgs '-Xmx8g'
+    def tracesDir = (findProperty('cirrusProofTraces') ?: '../traces').toString()
+    def outDir = (findProperty('cirrusProofOut') ?: 'build/plan-proofs').toString()
+    def harnessOut = (findProperty('cirrusHarnessOut') ?: 'build/offline-harness-proof-run').toString()
+    def argsList = ['--traces', tracesDir, '--out', harnessOut, '--export-proofs', outDir, '--no-handoff-sim']
+    def packs = (findProperty('cirrusProofPacks') ?: '').toString().trim()
+    if (!packs.isEmpty()) {
+        argsList.addAll(['--packs', packs])
+    }
+    def targets = (findProperty('cirrusProofTargets') ?: '').toString().trim()
+    if (!targets.isEmpty()) {
+        argsList.addAll(['--targets', targets])
+    }
+    def sampleCount = (findProperty('cirrusProofSamples') ?: '').toString().trim()
+    if (!sampleCount.isEmpty()) {
+        argsList.addAll(['--sample-count', sampleCount])
+    }
+    def scenarios = (findProperty('cirrusProofScenarios') ?: '').toString().trim()
+    if (!scenarios.isEmpty()) {
+        argsList.addAll(['--scenarios', scenarios])
     }
     args argsList
 }

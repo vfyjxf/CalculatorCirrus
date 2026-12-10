@@ -13,9 +13,25 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Pattern;
 
 public final class RecipeDatabaseSuggestionSource implements SearchSuggestionSource {
+    private static final Pattern numericCandidatePattern = Pattern.compile("[+-]?\\d+(?:\\.\\d+)?(?:\\s.*|[xX*])?");
+    private static final List<SearchField> generalSuggestionFields = List.of(
+        CirrusSearchFields.out,
+        CirrusSearchFields.name,
+        CirrusSearchFields.id,
+        CirrusSearchFields.in,
+        CirrusSearchFields.cat,
+        CirrusSearchFields.mod,
+        CirrusSearchFields.tag,
+        CirrusSearchFields.db,
+        CirrusSearchFields.system
+    );
+
     private final RecipeDatabaseIndex index;
+    private @Nullable String cachedPrefixQuery;
+    private int @Nullable [] cachedPrefixIds;
 
     public RecipeDatabaseSuggestionSource(RecipeDatabaseIndex index) {
         this.index = index == null ? RecipeDatabaseIndex.ofRecords(List.of()) : index;
@@ -31,21 +47,21 @@ public final class RecipeDatabaseSuggestionSource implements SearchSuggestionSou
         ArrayList<SearchSuggestion> out = new ArrayList<>(SearchSuggestions.suggestSyntax(input, cursor, max));
         Token token = tokenAt(input, cursor);
         Context context = context(input, token);
-        RecipeDatabaseIndex candidateIndex = suggestionIndex(input, token);
+        int @Nullable [] filteredIds = resolveFilteredIds(input, token);
         if (isAmountModifierToken(token.body())) {
             SearchField amountField = previousContentField(input, token.start());
             if (amountField != null) {
-                addStandaloneAmountValues(out, candidateIndex, token, amountField, max * 3);
+                addStandaloneAmountValues(out, filteredIds, token, amountField, max * 3);
             }
         } else if (context.field() != null) {
-            addFieldValues(out, candidateIndex, input, token, context.field(), max * 3);
+            addFieldValues(out, filteredIds, input, token, context.field(), max * 3);
         } else if (isPrefixToken(token.body())) {
             SearchField field = CirrusSearchFields.set.byJeiPrefix(token.body().charAt(0));
             if (field != null) {
-                addPrefixValues(out, candidateIndex, token, field, max * 3);
+                addPrefixValues(out, filteredIds, token, field, max * 3);
             }
         } else if (!token.text().isBlank()) {
-            addGeneralValues(out, candidateIndex, token, max * 3);
+            addGeneralValues(out, filteredIds, token, max * 3);
         }
         String prefix = token.valuePrefix().toLowerCase(Locale.ROOT);
         boolean normalTextQuery = context.field() == null
@@ -63,14 +79,37 @@ public final class RecipeDatabaseSuggestionSource implements SearchSuggestionSou
         return out.stream().distinct().limit(max).toList();
     }
 
-    private RecipeDatabaseIndex suggestionIndex(String input, Token token) {
-        SearchExpression expression = previousFilterExpression(input, token.start());
-        return expression == null ? index : index.filtered(expression);
+    /**
+     * Resolves matching recipe ids for the completed query clauses before {@code token.start()}
+     * without rebuilding a filtered {@link RecipeDatabaseIndex}. Returns {@code null} when there
+     * is no active prior filter (meaning the full base index should be queried directly).
+     */
+    private int @Nullable [] resolveFilteredIds(String input, Token token) {
+        String completed = completedQueryBefore(input, token.start());
+        if (completed.isBlank()) {
+            return null;
+        }
+        if (completed.equals(cachedPrefixQuery)) {
+            return cachedPrefixIds;
+        }
+        SearchExpression expression;
+        try {
+            expression = CirrusSearchFields.parser().parse(completed);
+        } catch (SearchParseException ignored) {
+            return null;
+        }
+        if (expression instanceof SearchExpression.All) {
+            return null;
+        }
+        int[] ids = index.matchingRecipeIds(expression);
+        cachedPrefixQuery = completed;
+        cachedPrefixIds = ids;
+        return ids;
     }
 
     private void addFieldValues(
         ArrayList<SearchSuggestion> out,
-        RecipeDatabaseIndex candidateIndex,
+        int @Nullable [] filteredIds,
         String input,
         Token token,
         SearchField field,
@@ -78,7 +117,10 @@ public final class RecipeDatabaseSuggestionSource implements SearchSuggestionSou
     ) {
         String fieldPrefix = input.substring(token.start(), token.valueStart());
         String valuePrefix = token.valuePrefix().toLowerCase(Locale.ROOT);
-        for (String value : candidateIndex.textCandidates(field, limit * 2)) {
+        List<String> candidates = filteredIds == null
+                ? index.textCandidates(field, limit * 2)
+                : index.textCandidatesForIds(field, filteredIds, limit * 2);
+        for (String value : candidates) {
             if (isContentField(field) && isNumericTextCandidate(value)) {
                 continue;
             }
@@ -90,9 +132,10 @@ public final class RecipeDatabaseSuggestionSource implements SearchSuggestionSou
             }
         }
         if (valuePrefix.length() >= 2) {
-            // append whole-word completions from the token dictionary after
-            // the full-value candidates (words narrow faster than ids)
-            for (SearchSuggestionValue value : candidateIndex.tokenSuggestions(field, valuePrefix, limit)) {
+            List<SearchSuggestionValue> tokenMatches = filteredIds == null
+                    ? index.tokenSuggestions(field, valuePrefix, limit)
+                    : index.tokenSuggestionsForIds(List.of(field), filteredIds, valuePrefix, limit);
+            for (SearchSuggestionValue value : tokenMatches) {
                 if (isNumericTextCandidate(value.value()) || containsToken(out, value.value())) {
                     continue;
                 }
@@ -120,14 +163,17 @@ public final class RecipeDatabaseSuggestionSource implements SearchSuggestionSou
 
     private void addPrefixValues(
         ArrayList<SearchSuggestion> out,
-        RecipeDatabaseIndex candidateIndex,
+        int @Nullable [] filteredIds,
         Token token,
         SearchField field,
         int limit
     ) {
         String prefix = token.leading() + token.body().substring(0, 1);
         String valuePrefix = token.body().substring(1).toLowerCase(Locale.ROOT);
-        for (String value : candidateIndex.textCandidates(field, limit)) {
+        List<String> candidates = filteredIds == null
+                ? index.textCandidates(field, limit)
+                : index.textCandidatesForIds(field, filteredIds, limit);
+        for (String value : candidates) {
             if (valuePrefix.isEmpty() || value.toLowerCase(Locale.ROOT).contains(valuePrefix)) {
                 out.add(new SearchSuggestion(prefix + value, prefix + value, token.start(), token.end()));
             }
@@ -136,23 +182,16 @@ public final class RecipeDatabaseSuggestionSource implements SearchSuggestionSou
 
     private void addGeneralValues(
         ArrayList<SearchSuggestion> out,
-        RecipeDatabaseIndex candidateIndex,
+        int @Nullable [] filteredIds,
         Token token,
         int limit
     ) {
         String valuePrefix = token.body().toLowerCase(Locale.ROOT);
-        Map<SearchField, List<String>> values = candidateIndex.textCandidateMap(Math.max(4, limit));
-        for (SearchField field : List.of(
-            CirrusSearchFields.out,
-            CirrusSearchFields.name,
-            CirrusSearchFields.id,
-            CirrusSearchFields.in,
-            CirrusSearchFields.cat,
-            CirrusSearchFields.mod,
-            CirrusSearchFields.tag,
-            CirrusSearchFields.db,
-            CirrusSearchFields.system
-        )) {
+        int perFieldLimit = Math.max(4, limit);
+        Map<SearchField, List<String>> values = filteredIds == null
+                ? index.textCandidateMap(perFieldLimit)
+                : index.textCandidateMapForIds(generalSuggestionFields, filteredIds, perFieldLimit);
+        for (SearchField field : generalSuggestionFields) {
             for (String value : values.getOrDefault(field, List.of())) {
                 if (isContentField(field) && isNumericTextCandidate(value)) {
                     continue;
@@ -164,9 +203,10 @@ public final class RecipeDatabaseSuggestionSource implements SearchSuggestionSou
             }
         }
         if (valuePrefix.length() >= 2) {
-            // whole-word completions ranked by postings volume, appended
-            // after full-value candidates; numbers stay out of text values
-            for (SearchSuggestionValue value : candidateIndex.tokenSuggestions(valuePrefix, limit)) {
+            List<SearchSuggestionValue> tokenMatches = filteredIds == null
+                    ? index.tokenSuggestions(valuePrefix, limit)
+                    : index.tokenSuggestionsForIds(filteredIds, valuePrefix, limit);
+            for (SearchSuggestionValue value : tokenMatches) {
                 if (isNumericTextCandidate(value.value()) || containsToken(out, value.value())) {
                     continue;
                 }
@@ -178,30 +218,21 @@ public final class RecipeDatabaseSuggestionSource implements SearchSuggestionSou
 
     private void addStandaloneAmountValues(
         ArrayList<SearchSuggestion> out,
-        RecipeDatabaseIndex candidateIndex,
+        int @Nullable [] filteredIds,
         Token token,
         SearchField field,
         int limit
     ) {
         AmountPrefix amount = amountPrefix(token.body());
-        for (String value : candidateIndex.numberCandidates(field, limit)) {
+        List<String> candidates = filteredIds == null
+                ? index.numberCandidates(field, limit)
+                : index.numberCandidatesForIds(field, filteredIds, limit);
+        for (String value : candidates) {
             if (!amount.numberPrefix().isEmpty() && !value.startsWith(amount.numberPrefix())) {
                 continue;
             }
             String replacement = token.leading() + "* " + amount.operator() + value;
             out.add(new SearchSuggestion(replacement, replacement, token.start(), token.end()));
-        }
-    }
-
-    private static @Nullable SearchExpression previousFilterExpression(String input, int tokenStart) {
-        String completed = completedQueryBefore(input, tokenStart);
-        if (completed.isBlank()) {
-            return new SearchExpression.All();
-        }
-        try {
-            return CirrusSearchFields.parser().parse(completed);
-        } catch (SearchParseException ignored) {
-            return null;
         }
     }
 
@@ -315,7 +346,7 @@ public final class RecipeDatabaseSuggestionSource implements SearchSuggestionSou
     }
 
     private static boolean isNumericTextCandidate(String value) {
-        return value != null && value.trim().matches("[+-]?\\d+(?:\\.\\d+)?(?:\\s.*|[xX*])?");
+        return value != null && numericCandidatePattern.matcher(value.trim()).matches();
     }
 
     private static int rank(SearchSuggestion suggestion, String prefix, boolean normalTextQuery) {

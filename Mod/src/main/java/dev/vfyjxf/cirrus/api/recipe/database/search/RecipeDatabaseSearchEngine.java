@@ -1,8 +1,10 @@
 package dev.vfyjxf.cirrus.api.recipe.database.search;
 
+import dev.vfyjxf.cirrus.api.recipe.database.DatabaseCategoryTree;
 import dev.vfyjxf.cirrus.api.recipe.database.RecipeDatabaseRecord;
 import dev.vfyjxf.cirrus.api.recipe.database.RecipeDatabaseResult;
 import dev.vfyjxf.cirrus.api.recipe.search.CirrusSearchFields;
+import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystemTags;
 import dev.vfyjxf.cirrus.api.search.*;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import org.jspecify.annotations.Nullable;
@@ -17,7 +19,8 @@ import java.util.regex.Pattern;
 public final class RecipeDatabaseSearchEngine {
     private static final Logger logger = LoggerFactory.getLogger("CalculatorCirrus Database");
     private static final int[] emptyPosting = new int[0];
-    private static final int parallelThreshold = 4096;
+    private static final int parallelThreshold = 2048;
+    private static final int parallelSortThreshold = 8192;
     private static final int textCandidateLimit = 2048;
     private static final int linearUniqueThreshold = 64;
     private static final int parallelContainsTermsThreshold = 8192;
@@ -43,22 +46,60 @@ public final class RecipeDatabaseSearchEngine {
     private final List<RecipeDatabaseRecord> records;
     private final RecipeDatabaseSearchDocument[] documents;
     private final int[] allRecipeIds;
+    private final @Nullable String[] recipeIdsLower;
+    private final int[] recipeNameOffsets;
+    private final long[] recipeIdCharMasks;
+    private final boolean hasUninternedRecipeIds;
     private final Map<SearchField, FieldIndex> fields;
     private final Map<Namespace, int[]> systems;
-    private @Nullable List<RecipeDatabaseResult> allResults;
+    private final Map<String, int[]> ownerMods;
+    private final Map<Namespace, List<Namespace>> systemTagsBySystem;
+    private final Map<Namespace, String @Nullable []> systemTemplateRawTags;
+    private final int[] nonTemplateTagRecords;
+    private final ConcurrentHashMap<String, int[]> categoryPostingCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, int[]> recipeIdContainsCache = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, int[]> textCombinedContainsCache = new ConcurrentHashMap<>();
+    private volatile @Nullable List<RecipeDatabaseResult> allResults;
+
+    private static final int[] fieldWeightsByOrdinal = buildFieldWeights();
+
+    private static int[] buildFieldWeights() {
+        int count = CirrusSearchFields.set.size();
+        int[] weights = new int[count];
+        for (int i = 0; i < count; i++) {
+            weights[i] = CirrusSearchFields.set.field(i).weight();
+        }
+        return weights;
+    }
 
     private RecipeDatabaseSearchEngine(
         List<RecipeDatabaseRecord> records,
         RecipeDatabaseSearchDocument[] documents,
         int[] allRecipeIds,
+        @Nullable String[] recipeIdsLower,
+        int[] recipeNameOffsets,
+        long[] recipeIdCharMasks,
+        boolean hasUninternedRecipeIds,
         Map<SearchField, FieldIndex> fields,
-        Map<Namespace, int[]> systems
+        Map<Namespace, int[]> systems,
+        Map<String, int[]> ownerMods,
+        Map<Namespace, List<Namespace>> systemTagsBySystem,
+        Map<Namespace, String @Nullable []> systemTemplateRawTags,
+        int[] nonTemplateTagRecords
     ) {
         this.records = records;
         this.documents = documents;
         this.allRecipeIds = allRecipeIds;
+        this.recipeIdsLower = recipeIdsLower;
+        this.recipeNameOffsets = recipeNameOffsets;
+        this.recipeIdCharMasks = recipeIdCharMasks;
+        this.hasUninternedRecipeIds = hasUninternedRecipeIds;
         this.fields = fields;
         this.systems = systems;
+        this.ownerMods = ownerMods;
+        this.systemTagsBySystem = systemTagsBySystem;
+        this.systemTemplateRawTags = systemTemplateRawTags;
+        this.nonTemplateTagRecords = nonTemplateTagRecords;
     }
 
     public static RecipeDatabaseSearchEngine empty() {
@@ -70,8 +111,16 @@ public final class RecipeDatabaseSearchEngine {
             List.of(),
             new RecipeDatabaseSearchDocument[0],
             emptyPosting,
+            new String[0],
+            emptyPosting,
+            new long[0],
+            false,
             fields,
-            Map.of()
+            Map.of(),
+            Map.of(),
+            Map.of(),
+            Map.of(),
+            emptyPosting
         );
     }
 
@@ -80,22 +129,52 @@ public final class RecipeDatabaseSearchEngine {
             return empty();
         }
         long startNanos = System.nanoTime();
-        RecipeDatabaseSearchDocument[] documents = new RecipeDatabaseSearchDocument[records.size()];
-        int[] all = new int[records.size()];
-        if (records.size() >= parallelThreshold) {
-            // the array fill is pointer-chase bound on large catalogs
-            parallelRanges(records.size(), "cirrus-db-docs-", (from, to) -> {
+        int n = records.size();
+        RecipeDatabaseSearchDocument[] documents = new RecipeDatabaseSearchDocument[n];
+        int[] all = new int[n];
+        @Nullable
+        String[] recipeIdsLower = new String[n];
+        int[] recipeNameOffsets = new int[n];
+        long[] recipeIdCharMasks = new long[n];
+        boolean[] anyUninterned = new boolean[1];
+        if (n >= parallelThreshold) {
+            parallelRanges(n, "cirrus-db-docs-", (from, to) -> {
+                boolean localUninterned = false;
                 for (int recipeId = from; recipeId < to; recipeId++) {
                     all[recipeId] = recipeId;
-                    documents[recipeId] = records.get(recipeId).searchDocument();
+                    RecipeDatabaseSearchDocument doc = records.get(recipeId).searchDocument();
+                    documents[recipeId] = doc;
+                    String idLower = doc.recipeIdLower();
+                    if (idLower != null) {
+                        recipeIdsLower[recipeId] = idLower;
+                        recipeNameOffsets[recipeId] = doc.recipeNameOffset();
+                        recipeIdCharMasks[recipeId] = TermGramIndex.charMask(idLower);
+                        localUninterned = true;
+                    } else {
+                        recipeNameOffsets[recipeId] = -1;
+                    }
+                }
+                if (localUninterned) {
+                    anyUninterned[0] = true;
                 }
             });
         } else {
-            for (int recipeId = 0; recipeId < records.size(); recipeId++) {
+            for (int recipeId = 0; recipeId < n; recipeId++) {
                 all[recipeId] = recipeId;
-                documents[recipeId] = records.get(recipeId).searchDocument();
+                RecipeDatabaseSearchDocument doc = records.get(recipeId).searchDocument();
+                documents[recipeId] = doc;
+                String idLower = doc.recipeIdLower();
+                if (idLower != null) {
+                    recipeIdsLower[recipeId] = idLower;
+                    recipeNameOffsets[recipeId] = doc.recipeNameOffset();
+                    recipeIdCharMasks[recipeId] = TermGramIndex.charMask(idLower);
+                    anyUninterned[0] = true;
+                } else {
+                    recipeNameOffsets[recipeId] = -1;
+                }
             }
         }
+        boolean hasUninternedRecipeIds = anyUninterned[0];
         long documentsNanos = System.nanoTime();
         // documents are final here: switch every backing dictionary to flat
         // array reads so the search paths below resolve ids without boxing
@@ -117,7 +196,7 @@ public final class RecipeDatabaseSearchEngine {
 
         SearchField[] searchFields = CirrusSearchFields.set.fields().toArray(new SearchField[0]);
         FieldIndex[] built = new FieldIndex[searchFields.length];
-        Map<Namespace, int[]> systems;
+        MetadataPostings metadata;
         if (sharedWorkersValue > 1 && documents.length >= 256) {
             ArrayList<SearchField> postingTargets = new ArrayList<>(searchFields.length);
             for (SearchField field : searchFields) {
@@ -131,18 +210,18 @@ public final class RecipeDatabaseSearchEngine {
                 int fieldOrdinal = field.id();
                 futures.add(sharedPool.submit(() -> {
                     long fieldStartNanos = System.nanoTime();
-                    FieldIndex idx = FieldIndex.buildSinglePass(documents, field, sharedDictionary);
+                    FieldIndex idx = FieldIndex.buildSinglePass(documents, field, sharedDictionary, all);
                     built[fieldOrdinal] = idx;
                     logFieldBuild(field, idx, documents.length, fieldStartNanos);
                 }));
             }
-            futures.add(sharedPool.submit(() -> buildScanOnlyFields(documents, searchFields, built, null, 0)));
-            Future<Map<Namespace, int[]>> systemsFuture = sharedPool.submit(() -> buildSystemPostings(records));
+            futures.add(sharedPool.submit(() -> buildScanOnlyFields(documents, searchFields, built, all)));
+            Future<MetadataPostings> metadataFuture = sharedPool.submit(() -> buildMetadataPostings(records));
             try {
                 for (Future<?> future : futures) {
                     future.get();
                 }
-                systems = systemsFuture.get();
+                metadata = metadataFuture.get();
             } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
                 throw new IllegalStateException("Interrupted while building recipe database search index", exception);
@@ -153,24 +232,16 @@ public final class RecipeDatabaseSearchEngine {
             for (SearchField field : searchFields) {
                 if (FieldIndex.shouldBuildPostingIndex(field) || field == CirrusSearchFields.contains) {
                     long fieldStartNanos = System.nanoTime();
-                    built[field.id()] = FieldIndex.buildSinglePass(documents, field, sharedDictionary);
+                    built[field.id()] = FieldIndex.buildSinglePass(documents, field, sharedDictionary, all);
                     logFieldBuild(field, built[field.id()], documents.length, fieldStartNanos);
                 }
             }
-            buildScanOnlyFields(documents, searchFields, built, null, 0);
-            systems = buildSystemPostings(records);
+            buildScanOnlyFields(documents, searchFields, built, all);
+            metadata = buildMetadataPostings(records);
         }
         Map<SearchField, FieldIndex> fields = HashMap.newHashMap(searchFields.length);
         for (SearchField field : searchFields) {
             fields.put(field, built[field.id()]);
-        }
-        if (documents.length >= parallelThreshold) {
-            FieldIndex[] warmTargets = built;
-            for (FieldIndex target : warmTargets) {
-                if (target != null && target.indexed()) {
-                    sharedPool.execute(target::tokenDictionary);
-                }
-            }
         }
         logBuildStats(
             records.size(),
@@ -180,7 +251,245 @@ public final class RecipeDatabaseSearchEngine {
             System.nanoTime() - documentsNanos,
             System.nanoTime() - startNanos
         );
-        return new RecipeDatabaseSearchEngine(records, documents, all, fields, systems);
+        return new RecipeDatabaseSearchEngine(
+            records,
+            documents,
+            all,
+            recipeIdsLower,
+            recipeNameOffsets,
+            recipeIdCharMasks,
+            hasUninternedRecipeIds,
+            fields,
+            metadata.systems(),
+            metadata.ownerMods(),
+            metadata.systemTagsBySystem(),
+            metadata.systemTemplateRawTags(),
+            metadata.nonTemplateTagRecords()
+        );
+    }
+
+    /**
+     * Pre-warms interactive query accelerators (trigram indexes on primary text/content fields
+     * and word token dictionaries) in the background after index publication.
+     */
+    public void warmInteractiveCaches() {
+        if (documents.length < 256) {
+            return;
+        }
+        SearchField[] primaryFields = {
+                CirrusSearchFields.text,
+                CirrusSearchFields.out,
+                CirrusSearchFields.in,
+                CirrusSearchFields.outId,
+                CirrusSearchFields.inId
+        };
+        for (SearchField field : primaryFields) {
+            FieldIndex target = fields.get(field);
+            if (target != null && target.indexed()) {
+                sharedPool.execute(() -> {
+                    target.ensureGramIndex();
+                    target.tokenDictionary();
+                });
+            }
+        }
+    }
+
+    /** Returns the sorted recipe-id posting array for a system, or an empty array if absent. */
+    public int[] systemPosting(Namespace system) {
+        return systems.getOrDefault(system, emptyPosting);
+    }
+
+    /** Returns the map of systemId -> sorted recipe-id posting arrays. */
+    public Map<Namespace, int[]> systemPostings() {
+        return systems;
+    }
+
+    /** Returns the map of owner mod namespace -> sorted recipe-id posting arrays. */
+    public Map<String, int[]> ownerModPostings() {
+        return ownerMods;
+    }
+
+    /** Returns the per-system template raw-tag array when records share an identical tag array. */
+    public Map<Namespace, String @Nullable []> systemTemplateRawTags() {
+        return systemTemplateRawTags;
+    }
+
+    /** Returns recipe ids whose raw tag array differs from their system's shared template tag array. */
+    @SuppressWarnings("PMD.MethodReturnsInternalArray") // read-only posting snapshot
+    public int[] nonTemplateTagRecords() {
+        return nonTemplateTagRecords;
+    }
+
+    /**
+     * Index-accelerated candidate lookup for {@link DatabaseCategoryTree} filter keys
+     * ({@code sys:...}, {@code dir:...}, {@code mod:...}, {@code tag:...}, {@code tagaxis:...}).
+     * Returns {@code null} only when {@code filterKey} is null/blank (meaning all records match).
+     */
+    public int @Nullable [] categoryCandidates(@Nullable String filterKey) {
+        if (filterKey == null || filterKey.isBlank()) {
+            return null;
+        }
+        if (filterKey.startsWith("sys:")) {
+            Namespace sysId = Namespace.maybe(filterKey.substring(4));
+            return sysId == null ? emptyPosting : systems.getOrDefault(sysId, emptyPosting);
+        }
+        if (filterKey.startsWith("mod:")) {
+            return ownerMods.getOrDefault(filterKey.substring(4), emptyPosting);
+        }
+        int[] cached = categoryPostingCache.get(filterKey);
+        if (cached != null) {
+            return cached;
+        }
+        int[] computed = computeCategoryPosting(filterKey);
+        if (computed == null) {
+            return null;
+        }
+        int[] prev = categoryPostingCache.putIfAbsent(filterKey, computed);
+        return prev != null ? prev : computed;
+    }
+
+    private int @Nullable [] computeCategoryPosting(String filterKey) {
+        if (filterKey.startsWith("dir:")) {
+            String targetDir = filterKey.substring(4).toLowerCase(Locale.ROOT);
+            String prefix = targetDir + "/";
+            BitSet bits = new BitSet(records.size());
+            int matchedSystems = 0;
+            int[] singlePosting = emptyPosting;
+            for (Map.Entry<Namespace, int[]> entry : systems.entrySet()) {
+                List<Namespace> tags = systemTagsBySystem.getOrDefault(entry.getKey(), List.of());
+                List<String> recordPath = DatabaseCategoryTree.resolveSystemFolderPath(entry.getKey(), tags);
+                String joined = String.join("/", recordPath);
+                if (joined.equals(targetDir) || joined.startsWith(prefix)) {
+                    matchedSystems++;
+                    singlePosting = entry.getValue();
+                    for (int id : singlePosting) {
+                        bits.set(id);
+                    }
+                }
+            }
+            if (matchedSystems == 0) {
+                return emptyPosting;
+            }
+            if (matchedSystems == 1) {
+                return singlePosting;
+            }
+            return bitSetToSortedArray(bits);
+        }
+        if (filterKey.startsWith("tag:")) {
+            String targetTag = filterKey.substring(4);
+            BitSet bits = new BitSet(records.size());
+            boolean anyFromSys = false;
+            HashSet<Namespace> matchedBySysTag = HashSet.newHashSet(systems.size());
+            for (Map.Entry<Namespace, int[]> entry : systems.entrySet()) {
+                Namespace sysId = entry.getKey();
+                boolean sysTagMatched = false;
+                List<Namespace> sysTags = systemTagsBySystem.getOrDefault(sysId, List.of());
+                for (Namespace sysTag : sysTags) {
+                    if (sysTag.toString().equals(targetTag)) {
+                        sysTagMatched = true;
+                        break;
+                    }
+                }
+                boolean sysMatched = sysTagMatched;
+                if (sysTagMatched) {
+                    matchedBySysTag.add(sysId);
+                } else {
+                    String[] tpl = systemTemplateRawTags.get(sysId);
+                    if (tpl != null) {
+                        for (String raw : tpl) {
+                            if (targetTag.equals(raw)) {
+                                sysMatched = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+                if (sysMatched) {
+                    anyFromSys = true;
+                    for (int id : entry.getValue()) {
+                        bits.set(id);
+                    }
+                }
+            }
+            for (int recipeId : nonTemplateTagRecords) {
+                Namespace sysId = records.get(recipeId).recipe().systemId();
+                if (matchedBySysTag.contains(sysId)) {
+                    continue;
+                }
+                boolean matched = false;
+                for (String raw : documents[recipeId].rawText(CirrusSearchFields.tag)) {
+                    if (targetTag.equals(raw)) {
+                        matched = true;
+                        break;
+                    }
+                }
+                bits.set(recipeId, matched);
+            }
+            return !anyFromSys && bits.isEmpty() ? emptyPosting : bitSetToSortedArray(bits);
+        }
+        if (filterKey.startsWith("tagaxis:")) {
+            String axisName = filterKey.substring("tagaxis:".length());
+            BitSet bits = new BitSet(records.size());
+            if ("screening".equals(axisName)) {
+                HashMap<Namespace, Set<String>> sysTagStringSets = HashMap.newHashMap(systems.size());
+                for (Map.Entry<Namespace, List<Namespace>> entry : systemTagsBySystem.entrySet()) {
+                    HashSet<String> set = HashSet.newHashSet(entry.getValue().size());
+                    for (Namespace t : entry.getValue()) {
+                        set.add(t.toString());
+                    }
+                    sysTagStringSets.put(entry.getKey(), set);
+                }
+                for (Map.Entry<Namespace, int[]> entry : systems.entrySet()) {
+                    Namespace sysId = entry.getKey();
+                    String[] tpl = systemTemplateRawTags.get(sysId);
+                    if (tpl == null) {
+                        continue;
+                    }
+                    Set<String> sysStrings = sysTagStringSets.getOrDefault(sysId, Set.of());
+                    for (String raw : tpl) {
+                        if (raw != null
+                                && !raw.isBlank()
+                                && !sysStrings.contains(raw)
+                                && !raw.contains(RecipeSystemTags.databaseFolderPrefix)) {
+                            for (int id : entry.getValue()) {
+                                bits.set(id);
+                            }
+                            break;
+                        }
+                    }
+                }
+                for (int recipeId : nonTemplateTagRecords) {
+                    String[] rawTags = documents[recipeId].rawText(CirrusSearchFields.tag);
+                    Namespace sysId = records.get(recipeId).recipe().systemId();
+                    Set<String> sysStrings = sysTagStringSets.getOrDefault(sysId, Set.of());
+                    boolean hasScreening = false;
+                    for (String raw : rawTags) {
+                        if (raw != null
+                                && !raw.isBlank()
+                                && !sysStrings.contains(raw)
+                                && !raw.contains(RecipeSystemTags.databaseFolderPrefix)) {
+                            hasScreening = true;
+                            break;
+                        }
+                    }
+                    bits.set(recipeId, hasScreening);
+                }
+                return bits.isEmpty() ? emptyPosting : bitSetToSortedArray(bits);
+            }
+            for (Map.Entry<Namespace, int[]> entry : systems.entrySet()) {
+                List<Namespace> sysTags = systemTagsBySystem.getOrDefault(entry.getKey(), List.of());
+                for (Namespace sysTag : sysTags) {
+                    if (RecipeSystemTags.tagAxis(sysTag).name().equals(axisName)) {
+                        for (int id : entry.getValue()) {
+                            bits.set(id);
+                        }
+                        break;
+                    }
+                }
+            }
+            return bits.isEmpty() ? emptyPosting : bitSetToSortedArray(bits);
+        }
+        return null;
     }
 
     private static int fieldBuildPriority(SearchField field) {
@@ -200,135 +509,96 @@ public final class RecipeDatabaseSearchEngine {
         RecipeDatabaseSearchDocument[] documents,
         SearchField[] searchFields,
         FieldIndex[] built,
-        @Nullable ExecutorService sharedExecutor,
-        int sharedWorkers
+        int[] allRecipeIds
     ) {
+        int fieldCount = searchFields.length;
+        long scanMask = 0L;
         int scanFieldCount = 0;
+        boolean hasHighOrdinal = false;
         for (SearchField field : searchFields) {
-            if (built[field.id()] == null
+            int ord = field.id();
+            if (built[ord] == null
                     && !FieldIndex.shouldBuildPostingIndex(field)
                     && field != CirrusSearchFields.contains) {
                 scanFieldCount++;
+                if (ord < 64) {
+                    scanMask |= (1L << ord);
+                } else {
+                    hasHighOrdinal = true;
+                }
             }
         }
         if (scanFieldCount == 0) {
             return;
         }
-        SearchField[] scanFields = new SearchField[scanFieldCount];
-        int scanCursor = 0;
-        for (SearchField field : searchFields) {
-            if (built[field.id()] == null
-                    && !FieldIndex.shouldBuildPostingIndex(field)
-                    && field != CirrusSearchFields.contains) {
-                scanFields[scanCursor++] = field;
+        int n = documents.length;
+        int[] counts = new int[fieldCount];
+        if (!hasHighOrdinal) {
+            for (int recipeId = 0; recipeId < n; recipeId++) {
+                long mask = documents[recipeId].presentMask() & scanMask;
+                while (mask != 0L) {
+                    counts[Long.numberOfTrailingZeros(mask)]++;
+                    mask &= mask - 1L;
+                }
             }
-        }
-        if (sharedExecutor != null && documents.length >= parallelThreshold && sharedWorkers > 1) {
-            buildScanOnlyFieldsParallel(documents, searchFields, scanFields, built, sharedExecutor, sharedWorkers);
+            int[][] arrays = new int[fieldCount][];
+            int[] cursors = new int[fieldCount];
+            long partialMask = 0L;
+            for (SearchField field : searchFields) {
+                int ord = field.id();
+                if ((scanMask & (1L << ord)) != 0L) {
+                    int c = counts[ord];
+                    if (c == 0) {
+                        built[ord] = FieldIndex.scanOnly(emptyPosting);
+                    } else if (c == n) {
+                        built[ord] = FieldIndex.scanOnly(allRecipeIds);
+                    } else {
+                        arrays[ord] = new int[c];
+                        partialMask |= (1L << ord);
+                    }
+                }
+            }
+            if (partialMask != 0L) {
+                for (int recipeId = 0; recipeId < n; recipeId++) {
+                    long mask = documents[recipeId].presentMask() & partialMask;
+                    while (mask != 0L) {
+                        int ord = Long.numberOfTrailingZeros(mask);
+                        arrays[ord][cursors[ord]++] = recipeId;
+                        mask &= mask - 1L;
+                    }
+                }
+                for (SearchField field : searchFields) {
+                    int ord = field.id();
+                    if (arrays[ord] != null) {
+                        built[ord] = FieldIndex.scanOnly(arrays[ord]);
+                    }
+                }
+            }
             return;
         }
-        IntScratch[] recordsByField = new IntScratch[searchFields.length];
-        for (int recipeId = 0; recipeId < documents.length; recipeId++) {
+        IntScratch[] recordsByField = new IntScratch[fieldCount];
+        for (int recipeId = 0; recipeId < n; recipeId++) {
             RecipeDatabaseSearchDocument document = documents[recipeId];
-            for (SearchField field : scanFields) {
-                int ordinal = field.id();
-                if (document.present(field)) {
-                    IntScratch records = recordsByField[ordinal];
-                    if (records == null) {
-                        records = new IntScratch();
-                        recordsByField[ordinal] = records;
+            for (SearchField field : searchFields) {
+                int ord = field.id();
+                if (built[ord] == null
+                        && !FieldIndex.shouldBuildPostingIndex(field)
+                        && field != CirrusSearchFields.contains
+                        && document.present(field)) {
+                    IntScratch list = recordsByField[ord];
+                    if (list == null) {
+                        list = new IntScratch();
+                        recordsByField[ord] = list;
                     }
-                    records.add(recipeId);
+                    list.add(recipeId);
                 }
             }
         }
         for (SearchField field : searchFields) {
-            int ordinal = field.id();
-            if (built[ordinal] == null) {
-                IntScratch records = recordsByField[ordinal];
-                built[ordinal] = FieldIndex.scanOnly(records == null ? emptyPosting : records.toArray());
-            }
-        }
-    }
-
-    private static void buildScanOnlyFieldsParallel(
-        RecipeDatabaseSearchDocument[] documents,
-        SearchField[] searchFields,
-        SearchField[] scanFields,
-        FieldIndex[] built,
-        ExecutorService executor,
-        int workers
-    ) {
-        int total = documents.length;
-        int chunkSize = Math.max(1024, Math.min(8192, (total + workers * 8 - 1) / (workers * 8)));
-        int chunkCount = (total + chunkSize - 1) / chunkSize;
-        IntScratch[][] locals = new IntScratch[chunkCount][];
-        AtomicInteger nextChunk = new AtomicInteger();
-        try {
-            ArrayList<Future<?>> futures = new ArrayList<>(workers);
-            for (int worker = 0; worker < workers; worker++) {
-                futures.add(executor.submit(() -> {
-                    while (true) {
-                        int chunk = nextChunk.getAndIncrement();
-                        if (chunk >= chunkCount) {
-                            return;
-                        }
-                        int from = chunk * chunkSize;
-                        int to = Math.min(total, from + chunkSize);
-                        IntScratch[] recordsByField = new IntScratch[searchFields.length];
-                        for (int recipeId = from; recipeId < to; recipeId++) {
-                            RecipeDatabaseSearchDocument document = documents[recipeId];
-                            for (SearchField field : scanFields) {
-                                int ordinal = field.id();
-                                if (document.present(field)) {
-                                    IntScratch records = recordsByField[ordinal];
-                                    if (records == null) {
-                                        records = new IntScratch();
-                                        recordsByField[ordinal] = records;
-                                    }
-                                    records.add(recipeId);
-                                }
-                            }
-                        }
-                        locals[chunk] = recordsByField;
-                    }
-                }));
-            }
-            for (Future<?> future : futures) {
-                future.get();
-            }
-        } catch (InterruptedException exception) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("Interrupted while building recipe database scan fields", exception);
-        } catch (ExecutionException exception) {
-            throw new IllegalStateException("Failed to build recipe database scan fields", exception.getCause());
-        }
-
-        IntScratch[] mergedByField = new IntScratch[searchFields.length];
-        for (int chunk = 0; chunk < locals.length; chunk++) {
-            IntScratch[] local = locals[chunk];
-            if (local == null) {
-                continue;
-            }
-            for (SearchField field : scanFields) {
-                int ordinal = field.id();
-                IntScratch records = local[ordinal];
-                if (records == null) {
-                    continue;
-                }
-                IntScratch merged = mergedByField[ordinal];
-                if (merged == null) {
-                    merged = new IntScratch();
-                    mergedByField[ordinal] = merged;
-                }
-                merged.addAll(records);
-            }
-        }
-        for (SearchField field : searchFields) {
-            int ordinal = field.id();
-            if (built[ordinal] == null) {
-                IntScratch records = mergedByField[ordinal];
-                built[ordinal] = FieldIndex.scanOnly(records == null ? emptyPosting : records.toArray());
+            int ord = field.id();
+            if (built[ord] == null) {
+                IntScratch list = recordsByField[ord];
+                built[ord] = FieldIndex.scanOnly(list == null ? emptyPosting : list.toArray());
             }
         }
     }
@@ -413,70 +683,372 @@ public final class RecipeDatabaseSearchEngine {
     }
 
     public List<RecipeDatabaseResult> search(SearchExpression expression, @Nullable Namespace system) {
+        return searchInternal(expression, system, null, true);
+    }
+
+    /**
+     * Searches with an optional pre-narrowed allowed recipe-id set and optional engine-side sorting.
+     * Used by the UI query pipeline to push category filters into posting intersections and skip
+     * redundant engine sorting when the UI applies its own sort order.
+     */
+    public List<RecipeDatabaseResult> search(
+        SearchExpression expression,
+        @Nullable Namespace system,
+        int @Nullable [] allowedRecipeIds,
+        boolean sorted
+    ) {
+        return searchInternal(expression, system, allowedRecipeIds, sorted);
+    }
+
+    /** Returns sorted matching recipe ids for {@code expression} without allocating result wrappers or sorting. */
+    @SuppressWarnings("PMD.MethodReturnsInternalArray") // read-only recipe-id snapshot
+    public int[] matchingRecipeIds(SearchExpression expression) {
         if (expression == null || expression instanceof SearchExpression.All) {
-            return system == null ? allResults() : searchAll(system);
+            return allRecipeIds;
+        }
+        int[] candidates = candidates(expression);
+        if (candidates != null && candidates.length == 0) {
+            return emptyPosting;
+        }
+        PreparedExpression prepared = prepare(expression);
+        if (candidates == null) {
+            IntScratch out = new IntScratch();
+            for (int recipeId = 0; recipeId < records.size(); recipeId++) {
+                if (matchesPrepared(prepared, recipeId).matched()) {
+                    out.add(recipeId);
+                }
+            }
+            return out.toArray();
+        }
+        if (candidates.length >= parallelThreshold) {
+            boolean[] matched = new boolean[candidates.length];
+            parallelRanges(candidates.length, "cirrus-db-ids-", (from, to) -> {
+                for (int i = from; i < to; i++) {
+                    matched[i] = matchesPrepared(prepared, candidates[i]).matched();
+                }
+            });
+            int count = 0;
+            for (boolean b : matched) {
+                if (b) {
+                    count++;
+                }
+            }
+            if (count == 0) {
+                return emptyPosting;
+            }
+            int[] out = new int[count];
+            int w = 0;
+            for (int i = 0; i < candidates.length; i++) {
+                if (matched[i]) {
+                    out[w++] = candidates[i];
+                }
+            }
+            return out;
+        }
+        IntScratch out = new IntScratch();
+        for (int recipeId : candidates) {
+            if (matchesPrepared(prepared, recipeId).matched()) {
+                out.add(recipeId);
+            }
+        }
+        return out.toArray();
+    }
+
+    /** Extracts up to {@code limit} distinct raw text candidates from a pre-filtered recipe-id slice. */
+    public List<String> textCandidatesForIds(SearchField field, int[] recipeIds, int limit) {
+        if (limit <= 0 || recipeIds.length == 0) {
+            return List.of();
+        }
+        LinkedHashSet<String> out = new LinkedHashSet<>(Math.min(limit * 2, 256));
+        if (field == CirrusSearchFields.contains) {
+            for (SearchField source : containsSourceFields()) {
+                collectRawCandidates(source, recipeIds, limit, out);
+                if (out.size() >= limit) {
+                    return List.copyOf(out);
+                }
+            }
+            return List.copyOf(out);
+        }
+        collectRawCandidates(field, recipeIds, limit, out);
+        return List.copyOf(out);
+    }
+
+    private void collectRawCandidates(SearchField field, int[] recipeIds, int limit, LinkedHashSet<String> out) {
+        for (int recipeId : recipeIds) {
+            if (recipeId < 0 || recipeId >= documents.length) {
+                continue;
+            }
+            String[] raw = documents[recipeId].rawText(field);
+            for (String value : raw) {
+                if (value != null && !value.isBlank()) {
+                    out.add(value);
+                    if (out.size() >= limit) {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+
+    /** Extracts per-field text candidates for a pre-filtered recipe-id slice in a single bounded pass. */
+    public Map<SearchField, List<String>> textCandidateMapForIds(
+        List<SearchField> targetFields,
+        int[] recipeIds,
+        int perFieldLimit
+    ) {
+        if (perFieldLimit <= 0 || recipeIds.length == 0 || targetFields.isEmpty()) {
+            return Map.of();
+        }
+        int fieldCount = targetFields.size();
+        @SuppressWarnings("unchecked")
+        LinkedHashSet<String>[] sets = new LinkedHashSet[fieldCount];
+        for (int i = 0; i < fieldCount; i++) {
+            sets[i] = new LinkedHashSet<>(Math.min(perFieldLimit * 2, 64));
+        }
+        int remainingFields = fieldCount;
+        for (int recipeId : recipeIds) {
+            if (remainingFields == 0) {
+                break;
+            }
+            if (recipeId < 0 || recipeId >= documents.length) {
+                continue;
+            }
+            RecipeDatabaseSearchDocument doc = documents[recipeId];
+            for (int f = 0; f < fieldCount; f++) {
+                LinkedHashSet<String> set = sets[f];
+                if (set.size() >= perFieldLimit) {
+                    continue;
+                }
+                String[] raw = doc.rawText(targetFields.get(f));
+                for (String value : raw) {
+                    if (value != null && !value.isBlank()) {
+                        set.add(value);
+                        if (set.size() >= perFieldLimit) {
+                            remainingFields--;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+        HashMap<SearchField, List<String>> result = HashMap.newHashMap(fieldCount);
+        for (int i = 0; i < fieldCount; i++) {
+            if (!sets[i].isEmpty()) {
+                result.put(targetFields.get(i), List.copyOf(sets[i]));
+            }
+        }
+        return result;
+    }
+
+    /** Computes prefix-matched word completions scoped to a pre-filtered recipe-id slice without rebuilding an index. */
+    public List<SearchSuggestionValue> tokenSuggestionsForIds(
+        List<SearchField> targetFields,
+        int[] recipeIds,
+        String prefix,
+        int limit
+    ) {
+        if (prefix == null || prefix.isBlank() || limit <= 0 || recipeIds.length == 0 || targetFields.isEmpty()) {
+            return List.of();
+        }
+        String needle = normalize(prefix);
+        TermIdMap tokenCounts = new TermIdMap(64);
+        int scanCap = Math.min(recipeIds.length, 4096);
+        for (SearchField field : targetFields) {
+            for (int i = 0; i < scanCap; i++) {
+                int recipeId = recipeIds[i];
+                if (recipeId < 0 || recipeId >= documents.length) {
+                    continue;
+                }
+                RecipeDatabaseSearchDocument doc = documents[recipeId];
+                int[] normIds = doc.normalizedTextIds(field);
+                if (normIds.length == 0) {
+                    continue;
+                }
+                NormalizedTextDictionary dict = doc.normalizedDictionary();
+                String[] frozen = dict.frozenValues();
+                for (int normId : normIds) {
+                    String term = frozen != null ? frozen[normId] : dict.value(normId);
+                    if (term == null || term.indexOf(needle) < 0) {
+                        continue;
+                    }
+                    for (String tok : SearchTexts.tokenize(term)) {
+                        if (tok.startsWith(needle) && (tok.length() >= 2 || TokenDictionary.isCjk(tok.charAt(0)))) {
+                            tokenCounts.addTo(tok, 1);
+                        }
+                    }
+                }
+            }
+        }
+        String[] keys = tokenCounts.keysArray();
+        if (keys.length == 0) {
+            return List.of();
+        }
+        ArrayList<SearchSuggestionValue> out = new ArrayList<>(keys.length);
+        for (String key : keys) {
+            out.add(new SearchSuggestionValue(key, tokenCounts.getOrDefault(key, 0)));
+        }
+        out.sort(Comparator.comparingInt(SearchSuggestionValue::count).reversed().thenComparing(SearchSuggestionValue::value));
+        return out.size() <= limit ? List.copyOf(out) : List.copyOf(out.subList(0, limit));
+    }
+
+    /** Extracts up to {@code limit} numeric candidates from a pre-filtered recipe-id slice. */
+    public List<String> numberCandidatesForIds(SearchField field, int[] recipeIds, int limit) {
+        if (limit <= 0 || recipeIds.length == 0) {
+            return List.of();
+        }
+        LinkedHashSet<String> values = new LinkedHashSet<>(Math.min(limit * 2, 64));
+        if (field == CirrusSearchFields.contains) {
+            for (SearchField source : containsSourceFields()) {
+                collectNumbersForIds(source, recipeIds, limit, values);
+                if (values.size() >= limit) {
+                    return List.copyOf(values);
+                }
+            }
+            return List.copyOf(values);
+        }
+        collectNumbersForIds(field, recipeIds, limit, values);
+        return List.copyOf(values);
+    }
+
+    private void collectNumbersForIds(SearchField field, int[] recipeIds, int limit, LinkedHashSet<String> values) {
+        for (int recipeId : recipeIds) {
+            if (recipeId < 0 || recipeId >= documents.length) {
+                continue;
+            }
+            for (double value : documents[recipeId].numbers(field)) {
+                values.add(Math.rint(value) == value ? Long.toString((long) value) : Double.toString(value));
+                if (values.size() >= limit) {
+                    return;
+                }
+            }
+        }
+    }
+
+    private List<RecipeDatabaseResult> searchInternal(
+        SearchExpression expression,
+        @Nullable Namespace system,
+        int @Nullable [] allowedRecipeIds,
+        boolean sorted
+    ) {
+        if (expression == null || expression instanceof SearchExpression.All) {
+            if (system == null && allowedRecipeIds == null) {
+                return allResults();
+            }
+            int[] baseIds;
+            if (system != null && allowedRecipeIds != null) {
+                baseIds = intersect(systemCandidates(system), allowedRecipeIds);
+            } else if (system != null) {
+                baseIds = systemCandidates(system);
+            } else {
+                baseIds = allowedRecipeIds;
+            }
+            return materializeAll(baseIds, sorted);
         }
         int[] candidates = candidates(expression);
         if (system != null) {
-            candidates = candidates == null
-                    ? systemCandidates(system)
-                    : intersect(candidates, systemCandidates(system));
+            int[] sysIds = systemCandidates(system);
+            candidates = candidates == null ? sysIds : intersect(candidates, sysIds);
+        }
+        if (allowedRecipeIds != null) {
+            candidates = candidates == null ? allowedRecipeIds : intersect(candidates, allowedRecipeIds);
         }
         if (candidates != null && candidates.length == 0) {
             return List.of();
         }
-        ArrayList<RecipeDatabaseResult> results = matchedResults(expression, system, candidates);
-        sortResults(results);
-        return List.copyOf(results);
+        PreparedExpression prepared = prepare(expression);
+        RecipeDatabaseResult[] matched = matchedResultsArray(prepared, system, candidates);
+        if (matched.length == 0) {
+            return List.of();
+        }
+        if (sorted && matched.length > 1) {
+            sortResultArray(matched);
+        }
+        return Collections.unmodifiableList(Arrays.asList(matched));
     }
 
-    private ArrayList<RecipeDatabaseResult> matchedResults(
-        SearchExpression expression,
+    private List<RecipeDatabaseResult> materializeAll(int @Nullable [] ids, boolean sorted) {
+        if (ids == null || ids.length == 0) {
+            return List.of();
+        }
+        RecipeDatabaseResult[] results = new RecipeDatabaseResult[ids.length];
+        if (ids.length >= parallelThreshold) {
+            parallelRanges(ids.length, "cirrus-db-all-", (from, to) -> {
+                for (int i = from; i < to; i++) {
+                    int recipeId = ids[i];
+                    RecipeDatabaseRecord record = records.get(recipeId);
+                    results[i] = new RecipeDatabaseResult(record, 0, record.database().priority(), recipeId);
+                }
+            });
+        } else {
+            for (int i = 0; i < ids.length; i++) {
+                int recipeId = ids[i];
+                RecipeDatabaseRecord record = records.get(recipeId);
+                results[i] = new RecipeDatabaseResult(record, 0, record.database().priority(), recipeId);
+            }
+        }
+        if (sorted && results.length > 1) {
+            sortResultArray(results);
+        }
+        return Collections.unmodifiableList(Arrays.asList(results));
+    }
+
+    private RecipeDatabaseResult[] matchedResultsArray(
+        PreparedExpression prepared,
         @Nullable Namespace system,
         int @Nullable [] candidates
     ) {
         int size = candidateSize(candidates);
         if (size >= parallelThreshold) {
-            RecipeDatabaseResult[] matches = new RecipeDatabaseResult[candidates == null
-                    ? records.size()
-                    : candidates.length];
-            parallelRanges(matches.length, "cirrus-db-search-", (from, to) -> {
+            RecipeDatabaseResult[] matches = new RecipeDatabaseResult[size];
+            parallelRanges(size, "cirrus-db-search-", (from, to) -> {
                 for (int cursor = from; cursor < to; cursor++) {
                     int recipeId = candidates == null ? cursor : candidates[cursor];
-                    matches[cursor] = matchedResult(expression, system, recipeId);
+                    matches[cursor] = matchedResult(prepared, system, recipeId);
                 }
             });
-            ArrayList<RecipeDatabaseResult> results = new ArrayList<>(Math.min(size, 256));
-            for (int cursor = 0; cursor < matches.length; cursor++) {
-                RecipeDatabaseResult result = matches[cursor];
-                if (result != null) {
-                    results.add(result);
+            int count = 0;
+            for (RecipeDatabaseResult r : matches) {
+                if (r != null) {
+                    count++;
                 }
             }
-            return results;
+            if (count == size) {
+                return matches;
+            }
+            if (count == 0) {
+                return new RecipeDatabaseResult[0];
+            }
+            RecipeDatabaseResult[] compact = new RecipeDatabaseResult[count];
+            int out = 0;
+            for (RecipeDatabaseResult r : matches) {
+                if (r != null) {
+                    compact[out++] = r;
+                }
+            }
+            return compact;
         }
 
         ArrayList<RecipeDatabaseResult> results = new ArrayList<>(Math.min(size, 256));
         if (candidates == null) {
             for (int recipeId = 0; recipeId < records.size(); recipeId++) {
-                RecipeDatabaseResult result = matchedResult(expression, system, recipeId);
+                RecipeDatabaseResult result = matchedResult(prepared, system, recipeId);
                 if (result != null) {
                     results.add(result);
                 }
             }
         } else {
             for (int recipeId : candidates) {
-                RecipeDatabaseResult result = matchedResult(expression, system, recipeId);
+                RecipeDatabaseResult result = matchedResult(prepared, system, recipeId);
                 if (result != null) {
                     results.add(result);
                 }
             }
         }
-        return results;
+        return results.toArray(new RecipeDatabaseResult[0]);
     }
 
     private @Nullable RecipeDatabaseResult matchedResult(
-        SearchExpression expression,
+        PreparedExpression prepared,
         @Nullable Namespace system,
         int recipeId
     ) {
@@ -484,7 +1056,7 @@ public final class RecipeDatabaseSearchEngine {
         if (system != null && !system.equals(record.recipe().systemId())) {
             return null;
         }
-        SearchMatch match = matches(expression, recipeId);
+        SearchMatch match = matchesPrepared(prepared, recipeId);
         return match.matched()
                 ? new RecipeDatabaseResult(record, match.score(), record.database().priority(), recipeId)
                 : null;
@@ -495,29 +1067,39 @@ public final class RecipeDatabaseSearchEngine {
         if (cached != null) {
             return cached;
         }
-        ArrayList<RecipeDatabaseResult> results = new ArrayList<>(records.size());
-        for (int recipeId = 0; recipeId < records.size(); recipeId++) {
-            RecipeDatabaseRecord record = records.get(recipeId);
-            results.add(new RecipeDatabaseResult(record, 0, record.database().priority(), recipeId));
+        int n = records.size();
+        RecipeDatabaseResult[] results = new RecipeDatabaseResult[n];
+        boolean allSamePriority = true;
+        int firstPriority = n > 0 ? records.get(0).database().priority() : 0;
+        if (n >= parallelThreshold) {
+            parallelRanges(n, "cirrus-db-all-", (from, to) -> {
+                for (int recipeId = from; recipeId < to; recipeId++) {
+                    RecipeDatabaseRecord record = records.get(recipeId);
+                    results[recipeId] = new RecipeDatabaseResult(record, 0, record.database().priority(), recipeId);
+                }
+            });
+            for (int i = 1; i < n; i++) {
+                if (results[i].databasePriority() != firstPriority) {
+                    allSamePriority = false;
+                    break;
+                }
+            }
+        } else {
+            for (int recipeId = 0; recipeId < n; recipeId++) {
+                RecipeDatabaseRecord record = records.get(recipeId);
+                int p = record.database().priority();
+                if (p != firstPriority) {
+                    allSamePriority = false;
+                }
+                results[recipeId] = new RecipeDatabaseResult(record, 0, p, recipeId);
+            }
         }
-        sortResults(results);
-        cached = List.copyOf(results);
+        if (!allSamePriority && n > 1) {
+            sortResultArray(results);
+        }
+        cached = Collections.unmodifiableList(Arrays.asList(results));
         allResults = cached;
         return cached;
-    }
-
-    private List<RecipeDatabaseResult> searchAll(Namespace system) {
-        int[] candidates = systemCandidates(system);
-        if (candidates.length == 0) {
-            return List.of();
-        }
-        ArrayList<RecipeDatabaseResult> results = new ArrayList<>(candidates.length);
-        for (int recipeId : candidates) {
-            RecipeDatabaseRecord record = records.get(recipeId);
-            results.add(new RecipeDatabaseResult(record, 0, record.database().priority(), recipeId));
-        }
-        sortResults(results);
-        return List.copyOf(results);
     }
 
     private int @Nullable [] candidates(SearchExpression expression) {
@@ -543,6 +1125,9 @@ public final class RecipeDatabaseSearchEngine {
             } else {
                 int[] posting = candidates(child);
                 if (posting != null) {
+                    if (posting.length == 0) {
+                        return emptyPosting;
+                    }
                     positive.add(posting);
                 }
             }
@@ -595,9 +1180,40 @@ public final class RecipeDatabaseSearchEngine {
             if (term.operator() == SearchOperator.exists || "*".equals(term.value())) {
                 return field.fieldRecords();
             }
+            if (hasUninternedRecipeIds
+                    && (term.field() == CirrusSearchFields.id || term.field() == CirrusSearchFields.name)
+                    && SearchTexts.accelerated()) {
+                String needle = normalize(
+                    term.operator() == SearchOperator.wildcard
+                            ? longestWildcardLiteral(term.value())
+                            : term.value()
+                );
+                if (!needle.isBlank() && allDocsHaveUninternedIdentity()) {
+                    return scanRecipeIdContains(needle, term.field() == CirrusSearchFields.name);
+                }
+            }
             return null;
         }
-        return switch (term.operator()) {
+        if (hasUninternedRecipeIds && term.field() == CirrusSearchFields.text && term.operator() == SearchOperator.contains) {
+            String needle = normalize(term.value());
+            if (SearchTexts.accelerated()) {
+                int[] cachedCombined = textCombinedContainsCache.get(needle);
+                if (cachedCombined != null) {
+                    return cachedCombined;
+                }
+            }
+            int @Nullable [] indexed = withScanFallback(field, field.contains(needle));
+            if (indexed == null) {
+                return null;
+            }
+            int[] idHits = scanRecipeIdContains(needle, false);
+            int[] combined = idHits.length > 0 ? union(indexed, idHits) : indexed;
+            if (SearchTexts.accelerated() && textCombinedContainsCache.size() < 64) {
+                textCombinedContainsCache.putIfAbsent(needle, combined);
+            }
+            return combined;
+        }
+        int @Nullable [] indexed = switch (term.operator()) {
             case exists -> field.fieldRecords();
             case contains -> withScanFallback(field, field.contains(normalize(term.value())));
             case exact -> withScanFallback(field, field.exact(normalize(term.value())));
@@ -609,6 +1225,144 @@ public final class RecipeDatabaseSearchEngine {
             }
             case range, greaterThan, greaterThanOrEqual, lessThan, lessThanOrEqual -> null;
         };
+        if (indexed != null && hasUninternedRecipeIds && term.field() == CirrusSearchFields.text) {
+            int[] idHits = switch (term.operator()) {
+                case exact -> scanRecipeIdExact(normalize(term.value()));
+                case wildcard -> {
+                    String literal = longestWildcardLiteral(term.value());
+                    yield literal.isBlank() ? emptyPosting : scanRecipeIdContains(normalize(literal), false);
+                }
+                default -> emptyPosting;
+            };
+            if (idHits.length > 0) {
+                return union(indexed, idHits);
+            }
+        }
+        return indexed;
+    }
+
+    private boolean allDocsHaveUninternedIdentity() {
+        return hasUninternedRecipeIds && recipeIdsLower.length == documents.length && recipeIdsLower[0] != null;
+    }
+
+    private int[] scanRecipeIdContains(String needle, boolean nameOnly) {
+        if (needle.isBlank()) {
+            return allRecipeIds;
+        }
+        boolean accelerated = SearchTexts.accelerated();
+        String cacheKey = (nameOnly ? "n:" : "i:") + needle;
+        if (accelerated) {
+            int[] cached = recipeIdContainsCache.get(cacheKey);
+            if (cached != null) {
+                return cached;
+            }
+        }
+        int n = recipeIdsLower.length;
+        long needleMask = accelerated ? TermGramIndex.charMask(needle) : 0L;
+        int[] result;
+        if (n >= parallelThreshold && sharedWorkersValue > 1) {
+            int workers = Math.min(sharedWorkersValue, Math.max(2, n / 4096));
+            int chunk = (n + workers - 1) / workers;
+            int actualChunks = (n + chunk - 1) / chunk;
+            IntScratch[] locals = new IntScratch[actualChunks];
+            parallelAll(actualChunks, "cirrus-id-scan-", c -> {
+                int from = c * chunk;
+                int to = Math.min(n, from + chunk);
+                IntScratch local = new IntScratch();
+                for (int r = from; r < to; r++) {
+                    String id = recipeIdsLower[r];
+                    if (id == null) {
+                        continue;
+                    }
+                    if (accelerated) {
+                        if ((recipeIdCharMasks[r] & needleMask) != needleMask) {
+                            continue;
+                        }
+                        if (nameOnly) {
+                            int off = recipeNameOffsets[r];
+                            if (off >= 0 && id.indexOf(needle, off) >= 0) {
+                                local.add(r);
+                            }
+                        } else if (id.indexOf(needle) >= 0) {
+                            local.add(r);
+                        }
+                    } else if (SearchTexts.contains(id, needle)) {
+                        local.add(r);
+                    }
+                }
+                locals[c] = local;
+            });
+            int total = 0;
+            for (IntScratch local : locals) {
+                total += local.size();
+            }
+            if (total == 0) {
+                result = emptyPosting;
+            } else {
+                result = new int[total];
+                int pos = 0;
+                for (IntScratch local : locals) {
+                    int sz = local.size();
+                    if (sz > 0) {
+                        System.arraycopy(local.values, 0, result, pos, sz);
+                        pos += sz;
+                    }
+                }
+            }
+        } else {
+            IntScratch out = new IntScratch();
+            for (int r = 0; r < n; r++) {
+                String id = recipeIdsLower[r];
+                if (id == null) {
+                    continue;
+                }
+                if (accelerated) {
+                    if ((recipeIdCharMasks[r] & needleMask) != needleMask) {
+                        continue;
+                    }
+                    if (nameOnly) {
+                        int off = recipeNameOffsets[r];
+                        if (off >= 0 && id.indexOf(needle, off) >= 0) {
+                            out.add(r);
+                        }
+                    } else if (id.indexOf(needle) >= 0) {
+                        out.add(r);
+                    }
+                } else if (SearchTexts.contains(id, needle)) {
+                    out.add(r);
+                }
+            }
+            result = out.toArray();
+        }
+        if (accelerated && recipeIdContainsCache.size() < 128) {
+            recipeIdContainsCache.putIfAbsent(cacheKey, result);
+        }
+        return result;
+    }
+
+    private int[] scanRecipeIdExact(String needle) {
+        if (needle.isBlank()) {
+            return emptyPosting;
+        }
+        int n = recipeIdsLower.length;
+        long needleMask = TermGramIndex.charMask(needle);
+        int needleLen = needle.length();
+        IntScratch out = new IntScratch();
+        for (int r = 0; r < n; r++) {
+            String id = recipeIdsLower[r];
+            if (id == null || (recipeIdCharMasks[r] & needleMask) != needleMask) {
+                continue;
+            }
+            if (id.length() == needleLen && id.equals(needle)) {
+                out.add(r);
+                continue;
+            }
+            int off = recipeNameOffsets[r];
+            if (off >= 0 && id.length() - off == needleLen && id.regionMatches(off, needle, 0, needleLen)) {
+                out.add(r);
+            }
+        }
+        return out.toArray();
     }
 
     private int @Nullable [] containsTermCandidates(SearchTerm term) {
@@ -744,6 +1498,568 @@ public final class RecipeDatabaseSearchEngine {
         return field.scanFallbackRecords().length == 0
                 ? indexedPosting
                 : union(indexedPosting, field.scanFallbackRecords());
+    }
+
+    private sealed interface PreparedExpression {
+        record All() implements PreparedExpression {
+            private static final All instance = new All();
+        }
+
+        record And(PreparedExpression[] children) implements PreparedExpression {}
+
+        record Or(PreparedExpression[] children) implements PreparedExpression {}
+
+        record Not(PreparedExpression child) implements PreparedExpression {}
+
+        record Term(
+            SearchTerm raw,
+            SearchField field,
+            SearchOperator operator,
+            String needle,
+            boolean strict,
+            boolean hasAmount,
+            boolean contentField,
+            @Nullable Pattern wildcardPattern,
+            @Nullable Double exactNumeric,
+            @Nullable Double rangeMin,
+            @Nullable Double rangeMax,
+            @Nullable Double amountValue,
+            @Nullable Double amountMin,
+            @Nullable Double amountMax,
+            byte @Nullable [] bonusByNormId
+        ) implements PreparedExpression {}
+    }
+
+    private PreparedExpression prepare(SearchExpression expression) {
+        return switch (expression) {
+            case null -> PreparedExpression.All.instance;
+            case SearchExpression.All ignored -> PreparedExpression.All.instance;
+            case SearchExpression.And and -> {
+                List<SearchExpression> terms = and.terms();
+                PreparedExpression[] children = new PreparedExpression[terms.size()];
+                for (int i = 0; i < terms.size(); i++) {
+                    children[i] = prepare(terms.get(i));
+                }
+                yield new PreparedExpression.And(children);
+            }
+            case SearchExpression.Or or -> {
+                List<SearchExpression> terms = or.terms();
+                PreparedExpression[] children = new PreparedExpression[terms.size()];
+                for (int i = 0; i < terms.size(); i++) {
+                    children[i] = prepare(terms.get(i));
+                }
+                yield new PreparedExpression.Or(children);
+            }
+            case SearchExpression.Not not -> new PreparedExpression.Not(prepare(not.term()));
+            case SearchExpression.Term termNode -> prepareTerm(termNode.term());
+        };
+    }
+
+    private PreparedExpression.Term prepareTerm(SearchTerm term) {
+        SearchField field = term.field();
+        SearchOperator operator = term.operator();
+        boolean strict = term.strict();
+        String needle = strict ? term.value() : normalize(term.value());
+        Pattern wildcard = operator == SearchOperator.wildcard ? wildcardPattern(term.value(), strict) : null;
+        Double exactNum = operator == SearchOperator.exact ? tryParseNumber(field, term.value()) : null;
+        Double rangeMin = null;
+        Double rangeMax = null;
+        if (operator == SearchOperator.range) {
+            rangeMin = term.value().isBlank() ? null : tryParseNumber(field, term.value());
+            rangeMax = term.upperBound().isBlank() ? null : tryParseNumber(field, term.upperBound());
+        } else
+            if (operator == SearchOperator.greaterThan
+                    || operator == SearchOperator.greaterThanOrEqual
+                    || operator == SearchOperator.lessThan
+                    || operator == SearchOperator.lessThanOrEqual) {
+                        rangeMin = tryParseNumber(field, term.value());
+                    }
+        Double amountVal = null;
+        Double amountMin = null;
+        Double amountMax = null;
+        if (term.hasAmount()) {
+            SearchOperator amtOp = term.amountOperator();
+            if (amtOp == SearchOperator.range) {
+                amountMin = term.amount().isBlank() ? null : tryParseNumber(field, term.amount());
+                amountMax = term.amountUpperBound().isBlank() ? null : tryParseNumber(field, term.amountUpperBound());
+            } else {
+                amountVal = tryParseNumber(field, term.amount());
+            }
+        }
+        byte @Nullable [] bonusTable = !strict
+                && operator == SearchOperator.contains
+                && SearchTexts.accelerated()
+                && !needle.isBlank()
+                && field != CirrusSearchFields.contains
+                        ? field(field).cachedBonusByNormId(needle)
+                        : null;
+        return new PreparedExpression.Term(
+            term,
+            field,
+            operator,
+            needle,
+            strict,
+            term.hasAmount(),
+            isContentField(field),
+            wildcard,
+            exactNum,
+            rangeMin,
+            rangeMax,
+            amountVal,
+            amountMin,
+            amountMax,
+            bonusTable
+        );
+    }
+
+    private SearchMatch matchesPrepared(PreparedExpression expression, int recipeId) {
+        return switch (expression) {
+            case PreparedExpression.All ignored -> SearchMatch.yes;
+            case PreparedExpression.And and -> {
+                int score = 0;
+                for (PreparedExpression child : and.children()) {
+                    SearchMatch match = matchesPrepared(child, recipeId);
+                    if (!match.matched()) {
+                        yield SearchMatch.no;
+                    }
+                    score += match.score();
+                }
+                yield new SearchMatch(true, score);
+            }
+            case PreparedExpression.Or or -> {
+                int best = 0;
+                boolean matched = false;
+                for (PreparedExpression child : or.children()) {
+                    SearchMatch match = matchesPrepared(child, recipeId);
+                    if (match.matched()) {
+                        matched = true;
+                        best = Math.max(best, match.score());
+                    }
+                }
+                yield matched ? new SearchMatch(true, best) : SearchMatch.no;
+            }
+            case PreparedExpression.Not not ->
+                matchesPrepared(not.child(), recipeId).matched() ? SearchMatch.no : SearchMatch.yes;
+            case PreparedExpression.Term term -> matchPreparedTerm(term, recipeId);
+        };
+    }
+
+    private SearchMatch matchPreparedTerm(PreparedExpression.Term term, int recipeId) {
+        RecipeDatabaseSearchDocument document = documents[recipeId];
+        SearchField field = term.field();
+        if (field == CirrusSearchFields.contains) {
+            return matchContainsVirtualPrepared(document, term);
+        }
+        if (term.hasAmount()) {
+            return matchContentAmountPrepared(document, field, term);
+        }
+        if (term.contentField()) {
+            SearchMatch content = matchContentTextPrepared(document, field, term);
+            if (content.matched()) {
+                return content;
+            }
+            return switch (term.operator()) {
+                case exists -> document.present(field) ? SearchMatch.yes : SearchMatch.no;
+                case contains -> matchTextPrepared(document, field, term.needle(), term.strict(), TextMode.contains, term.bonusByNormId());
+                case exact -> matchExactPrepared(document, field, term);
+                case wildcard -> matchWildcardPrepared(document, field, term.wildcardPattern());
+                default -> SearchMatch.no;
+            };
+        }
+        return switch (term.operator()) {
+            case exists -> document.present(field) ? SearchMatch.yes : SearchMatch.no;
+            case contains -> matchTextPrepared(document, field, term.needle(), term.strict(), TextMode.contains, term.bonusByNormId());
+            case exact -> matchExactPrepared(document, field, term);
+            case wildcard -> matchWildcardPrepared(document, field, term.wildcardPattern());
+            case range -> matchRange(document, field, term.raw().value(), term.raw().upperBound());
+            case greaterThan -> matchComparePrepared(document, field, term, value -> value > 0);
+            case greaterThanOrEqual -> matchComparePrepared(document, field, term, value -> value >= 0);
+            case lessThan -> matchComparePrepared(document, field, term, value -> value < 0);
+            case lessThanOrEqual -> matchComparePrepared(document, field, term, value -> value <= 0);
+        };
+    }
+
+    private SearchMatch matchContainsVirtualPrepared(RecipeDatabaseSearchDocument document, PreparedExpression.Term term) {
+        int best = 0;
+        for (SearchField sourceField : containsSourceFields) {
+            SearchMatch match = term.hasAmount()
+                    ? matchContentAmountPrepared(document, sourceField, term)
+                    : isContentField(sourceField)
+                            ? matchContentTextPrepared(document, sourceField, term)
+                            : matchTextPrepared(document, sourceField, term.needle(), term.strict(), TextMode.contains, null);
+            if (match.matched()) {
+                best = Math.max(best, match.score());
+            }
+        }
+        return best == 0 ? SearchMatch.no : new SearchMatch(true, best);
+    }
+
+    private SearchMatch matchContentTextPrepared(
+        RecipeDatabaseSearchDocument document,
+        SearchField field,
+        PreparedExpression.Term term
+    ) {
+        if (term.operator() == SearchOperator.exists) {
+            return document.present(field) ? SearchMatch.yes : SearchMatch.no;
+        }
+        String needle = term.needle();
+        if (needle.isBlank()) {
+            return SearchMatch.yes;
+        }
+        RecipeDatabaseSearchDocument.ContentTerm[] entries = document.contentTerms(field);
+        if (entries.length == 0) {
+            return SearchMatch.no;
+        }
+        boolean strict = term.strict();
+        SearchOperator op = term.operator();
+        int best = 0;
+        if (op == SearchOperator.contains && SearchTexts.accelerated()) {
+            for (RecipeDatabaseSearchDocument.ContentTerm entry : entries) {
+                String value = strict ? entry.value() : entry.normalizedValue();
+                int s = scoreContainsAccelerated(field, value, needle);
+                if (s > best) {
+                    best = s;
+                }
+            }
+            return best == 0 ? SearchMatch.no : new SearchMatch(true, best);
+        }
+        for (RecipeDatabaseSearchDocument.ContentTerm entry : entries) {
+            String value = strict ? entry.value() : entry.normalizedValue();
+            if (!matchesTextPrepared(op, term.wildcardPattern(), value, needle)) {
+                continue;
+            }
+            best = Math.max(best, score(field, value, needle));
+        }
+        return best == 0 ? SearchMatch.no : new SearchMatch(true, best);
+    }
+
+    private SearchMatch matchContentAmountPrepared(
+        RecipeDatabaseSearchDocument document,
+        SearchField field,
+        PreparedExpression.Term term
+    ) {
+        RecipeDatabaseSearchDocument.ContentTerm[] entries = document.contentTerms(field);
+        if (entries.length == 0) {
+            return SearchMatch.no;
+        }
+        String needle = term.needle();
+        boolean strict = term.strict();
+        SearchOperator op = term.operator();
+        int best = 0;
+        for (RecipeDatabaseSearchDocument.ContentTerm entry : entries) {
+            String value = strict ? entry.value() : entry.normalizedValue();
+            if (!matchesTextPrepared(op, term.wildcardPattern(), value, needle)) {
+                continue;
+            }
+            if (!matchesNumberPrepared(field, entry.amount(), term)) {
+                continue;
+            }
+            best = Math.max(best, score(field, value, needle) + 40);
+        }
+        return best == 0 ? SearchMatch.no : new SearchMatch(true, best);
+    }
+
+    private SearchMatch matchTextPrepared(
+        RecipeDatabaseSearchDocument document,
+        SearchField field,
+        String needle,
+        boolean strict,
+        TextMode mode,
+        byte @Nullable [] cachedBonuses
+    ) {
+        if (needle.isBlank()) {
+            return SearchMatch.yes;
+        }
+        int best = matchUninternedIdentity(document, field, needle, strict, mode);
+        byte[] sourceFieldIds = document.textSourceFieldIds(field);
+        if (strict) {
+            String[] values = document.rawText(field);
+            boolean fastContains = mode == TextMode.contains && SearchTexts.accelerated();
+            for (int index = 0; index < values.length; index++) {
+                String value = values[index];
+                if (fastContains) {
+                    int idx = value.indexOf(needle);
+                    if (idx >= 0) {
+                        int baseWeight = index < sourceFieldIds.length
+                                ? fieldWeightsByOrdinal[sourceFieldIds[index]]
+                                : field.weight();
+                        best = Math.max(best, scoreAtIndexWeight(baseWeight, value, needle, idx));
+                    }
+                } else {
+                    boolean matched = mode == TextMode.exact ? value.equals(needle) : SearchTexts.contains(value, needle);
+                    if (matched) {
+                        SearchField scoreField = index < sourceFieldIds.length
+                                ? CirrusSearchFields.set.field(sourceFieldIds[index])
+                                : field;
+                        best = Math.max(best, score(scoreField, value, needle));
+                    }
+                }
+            }
+            return best == 0 ? SearchMatch.no : new SearchMatch(true, best);
+        }
+        int[] normalizedIds = document.normalizedTextIds(field);
+        if (normalizedIds.length == 0) {
+            return best == 0 ? SearchMatch.no : new SearchMatch(true, best);
+        }
+        if (cachedBonuses != null) {
+            int fallbackWeight = field.weight();
+            for (int index = 0; index < normalizedIds.length; index++) {
+                int nid = normalizedIds[index];
+                if (nid >= 0 && nid < cachedBonuses.length) {
+                    byte bonus = cachedBonuses[nid];
+                    if (bonus > 0) {
+                        int baseWeight = index < sourceFieldIds.length
+                                ? fieldWeightsByOrdinal[sourceFieldIds[index]]
+                                : fallbackWeight;
+                        int candidate = baseWeight + bonus;
+                        if (candidate > best) {
+                            best = candidate;
+                        }
+                    }
+                }
+            }
+            return best == 0 ? SearchMatch.no : new SearchMatch(true, best);
+        }
+        NormalizedTextDictionary dictionary = document.normalizedDictionary();
+        String[] frozen = dictionary.frozenValues();
+        boolean fastContains = mode == TextMode.contains && SearchTexts.accelerated();
+        int fallbackWeight = field.weight();
+        for (int index = 0; index < normalizedIds.length; index++) {
+            int nid = normalizedIds[index];
+            String value = frozen != null ? frozen[nid] : dictionary.value(nid);
+            if (value == null) {
+                continue;
+            }
+            if (fastContains) {
+                int idx = value.indexOf(needle);
+                if (idx >= 0) {
+                    int baseWeight = index < sourceFieldIds.length
+                            ? fieldWeightsByOrdinal[sourceFieldIds[index]]
+                            : fallbackWeight;
+                    int candidate = scoreAtIndexWeight(baseWeight, value, needle, idx);
+                    if (candidate > best) {
+                        best = candidate;
+                    }
+                }
+            } else {
+                boolean matched = mode == TextMode.exact ? value.equals(needle) : SearchTexts.contains(value, needle);
+                if (matched) {
+                    SearchField scoreField = index < sourceFieldIds.length
+                            ? CirrusSearchFields.set.field(sourceFieldIds[index])
+                            : field;
+                    best = Math.max(best, score(scoreField, value, needle));
+                }
+            }
+        }
+        return best == 0 ? SearchMatch.no : new SearchMatch(true, best);
+    }
+
+    private static int matchUninternedIdentity(
+        RecipeDatabaseSearchDocument document,
+        SearchField field,
+        String needle,
+        boolean strict,
+        TextMode mode
+    ) {
+        String idVal = strict ? document.recipeIdRaw() : document.recipeIdLower();
+        if (idVal == null) {
+            return 0;
+        }
+        int best = 0;
+        if (field == CirrusSearchFields.id || field == CirrusSearchFields.text) {
+            best = Math.max(best, matchSingleString(CirrusSearchFields.id, idVal, needle, mode));
+        }
+        if (field == CirrusSearchFields.name || field == CirrusSearchFields.text) {
+            if (strict) {
+                String nameRaw = document.recipeNameRaw();
+                if (nameRaw != null && document.recipeNameOffset() >= 0) {
+                    best = Math.max(best, matchSingleString(CirrusSearchFields.name, nameRaw, needle, mode));
+                }
+            } else {
+                int off = document.recipeNameOffset();
+                if (off >= 0 && off <= idVal.length()) {
+                    best = Math.max(best, matchSubstringView(CirrusSearchFields.name, idVal, off, needle, mode));
+                }
+            }
+        }
+        return best;
+    }
+
+    private static int matchSingleString(SearchField field, String value, String needle, TextMode mode) {
+        if (mode == TextMode.exact) {
+            return value.equals(needle) ? field.weight() + 80 : 0;
+        }
+        if (SearchTexts.accelerated()) {
+            int idx = value.indexOf(needle);
+            return idx >= 0 ? scoreAtIndexWeight(field.weight(), value, needle, idx) : 0;
+        }
+        return SearchTexts.contains(value, needle) ? score(field, value, needle) : 0;
+    }
+
+    private static int matchSubstringView(
+        SearchField field,
+        String fullId,
+        int startOffset,
+        String needle,
+        TextMode mode
+    ) {
+        int subLen = fullId.length() - startOffset;
+        if (mode == TextMode.exact) {
+            return subLen == needle.length() && fullId.regionMatches(startOffset, needle, 0, needle.length())
+                    ? field.weight() + 80
+                    : 0;
+        }
+        if (SearchTexts.accelerated()) {
+            int idx = fullId.indexOf(needle, startOffset);
+            if (idx < 0) {
+                return 0;
+            }
+            int relIdx = idx - startOffset;
+            int base = field.weight();
+            if (relIdx == 0) {
+                return subLen == needle.length() ? base + 80 : base + 50;
+            }
+            int pos = idx;
+            while (pos > startOffset) {
+                char prev = fullId.charAt(pos - 1);
+                if (prev == ':' || prev == '_' || prev == ' ') {
+                    return base + 30;
+                }
+                pos = fullId.indexOf(needle, pos + 1);
+            }
+            return base + 10;
+        }
+        String sub = fullId.substring(startOffset);
+        return SearchTexts.contains(sub, needle) ? score(field, sub, needle) : 0;
+    }
+
+    private static int scoreAtIndexWeight(int base, String value, String needle, int firstIdx) {
+        if (firstIdx == 0) {
+            return value.length() == needle.length() ? base + 80 : base + 50;
+        }
+        int pos = firstIdx;
+        while (pos > 0) {
+            char prev = value.charAt(pos - 1);
+            if (prev == ':' || prev == '_' || prev == ' ') {
+                return base + 30;
+            }
+            pos = value.indexOf(needle, pos + 1);
+        }
+        return base + 10;
+    }
+
+    private SearchMatch matchExactPrepared(
+        RecipeDatabaseSearchDocument document,
+        SearchField field,
+        PreparedExpression.Term term
+    ) {
+        Double numeric = term.exactNumeric();
+        if (numeric != null) {
+            double expected = numeric;
+            for (double value : document.numbers(field)) {
+                if (Double.compare(value, expected) == 0) {
+                    return new SearchMatch(true, field.weight() + 80);
+                }
+            }
+        }
+        return matchTextPrepared(document, field, term.needle(), term.strict(), TextMode.exact, null);
+    }
+
+    private SearchMatch matchWildcardPrepared(
+        RecipeDatabaseSearchDocument document,
+        SearchField field,
+        @Nullable Pattern compiled
+    ) {
+        if (compiled == null) {
+            return SearchMatch.no;
+        }
+        String[] values = document.rawText(field);
+        int best = 0;
+        for (String value : values) {
+            if (compiled.matcher(value).find()) {
+                best = Math.max(best, field.weight() + 40);
+            }
+        }
+        return best == 0 ? SearchMatch.no : new SearchMatch(true, best);
+    }
+
+    private SearchMatch matchComparePrepared(
+        RecipeDatabaseSearchDocument document,
+        SearchField field,
+        PreparedExpression.Term term,
+        Comparison comparison
+    ) {
+        double expected = term.rangeMin() != null ? term.rangeMin() : parseNumber(field, term.raw().value());
+        for (double value : document.numbers(field)) {
+            if (comparison.matches(Double.compare(value, expected))) {
+                return new SearchMatch(true, field.weight() + 40);
+            }
+        }
+        return SearchMatch.no;
+    }
+
+    private static boolean matchesTextPrepared(
+        SearchOperator operator,
+        @Nullable Pattern compiledWildcard,
+        String value,
+        String needle
+    ) {
+        return switch (operator) {
+            case exists -> true;
+            case contains -> SearchTexts.accelerated() ? value.indexOf(needle) >= 0 : SearchTexts.contains(value, needle);
+            case exact -> value.equals(needle);
+            case wildcard -> compiledWildcard != null && compiledWildcard.matcher(value).find();
+            default -> false;
+        };
+    }
+
+    private static boolean matchesNumberPrepared(
+        SearchField field,
+        double actual,
+        PreparedExpression.Term term
+    ) {
+        SearchOperator op = term.raw().amountOperator();
+        if (op == SearchOperator.range) {
+            Double min = term.amountMin();
+            Double max = term.amountMax();
+            if (min == null && !term.raw().amount().isBlank()) {
+                min = parseNumber(field, term.raw().amount());
+            }
+            if (max == null && !term.raw().amountUpperBound().isBlank()) {
+                max = parseNumber(field, term.raw().amountUpperBound());
+            }
+            return (min == null || actual >= min) && (max == null || actual <= max);
+        }
+        double expected = term.amountValue() != null ? term.amountValue() : parseNumber(field, term.raw().amount());
+        return switch (op) {
+            case exact -> Double.compare(actual, expected) == 0;
+            case greaterThan -> Double.compare(actual, expected) > 0;
+            case greaterThanOrEqual -> Double.compare(actual, expected) >= 0;
+            case lessThan -> Double.compare(actual, expected) < 0;
+            case lessThanOrEqual -> Double.compare(actual, expected) <= 0;
+            default -> false;
+        };
+    }
+
+    private static int scoreContainsAccelerated(SearchField field, String value, String needle) {
+        int idx = value.indexOf(needle);
+        return idx < 0 ? 0 : scoreAtIndex(field, value, needle, idx);
+    }
+
+    private static int scoreAtIndex(SearchField field, String value, String needle, int firstIdx) {
+        int base = field.weight();
+        if (firstIdx == 0) {
+            return value.length() == needle.length() ? base + 80 : base + 50;
+        }
+        int pos = firstIdx;
+        while (pos > 0) {
+            char prev = value.charAt(pos - 1);
+            if (prev == ':' || prev == '_' || prev == ' ') {
+                return base + 30;
+            }
+            pos = value.indexOf(needle, pos + 1);
+        }
+        return base + 10;
     }
 
     private SearchMatch matches(SearchExpression expression, int recipeId) {
@@ -892,13 +2208,11 @@ public final class RecipeDatabaseSearchEngine {
         if (needle.isBlank()) {
             return SearchMatch.yes;
         }
+        int best = matchUninternedIdentity(document, field, needle, strict, mode);
         String[] values = document.rawText(field);
         byte[] sourceFieldIds = document.textSourceFieldIds(field);
-        // non-strict reads go through the normalized channel: ids resolved via
-        // the document's sealed dictionary instead of a String[] per call
         int[] normalizedIds = document.normalizedTextIds(field);
         NormalizedTextDictionary dictionary = document.normalizedDictionary();
-        int best = 0;
         int entryCount = strict ? values.length : normalizedIds.length;
         for (int index = 0; index < entryCount; index++) {
             String value = strict ? values[index] : dictionary.value(normalizedIds[index]);
@@ -1036,6 +2350,12 @@ public final class RecipeDatabaseSearchEngine {
     }
 
     private static int score(SearchField field, String value, String needle) {
+        if (SearchTexts.accelerated()) {
+            int idx = value.indexOf(needle);
+            if (idx >= 0) {
+                return scoreAtIndex(field, value, needle, idx);
+            }
+        }
         int score = field.weight();
         if (value.equals(needle)) {
             return score + 80;
@@ -1061,10 +2381,14 @@ public final class RecipeDatabaseSearchEngine {
         return field.contentChannel();
     }
 
+    private static final SearchField[] containsSourceFields = {
+            CirrusSearchFields.in, CirrusSearchFields.inId, CirrusSearchFields.out,
+            CirrusSearchFields.outId, CirrusSearchFields.cat, CirrusSearchFields.catId,
+            CirrusSearchFields.byproduct, CirrusSearchFields.byproductId
+    };
+
     private static SearchField[] containsSourceFields() {
-        return new SearchField[]{CirrusSearchFields.in, CirrusSearchFields.inId, CirrusSearchFields.out,
-                CirrusSearchFields.outId, CirrusSearchFields.cat, CirrusSearchFields.catId,
-                CirrusSearchFields.byproduct, CirrusSearchFields.byproductId};
+        return containsSourceFields;
     }
 
     private int[] systemCandidates(Namespace system) {
@@ -1175,46 +2499,189 @@ public final class RecipeDatabaseSearchEngine {
         return String.format(Locale.ROOT, "%.2fx", value);
     }
 
-    private static Map<Namespace, int[]> buildSystemPostings(List<RecipeDatabaseRecord> records) {
-        if (records.isEmpty()) {
-            return Map.of();
+    private record MetadataPostings(
+        Map<Namespace, int[]> systems,
+        Map<String, int[]> ownerMods,
+        Map<Namespace, List<Namespace>> systemTagsBySystem,
+        Map<Namespace, String @Nullable []> systemTemplateRawTags,
+        int[] nonTemplateTagRecords
+    ) {}
+
+    private static MetadataPostings buildMetadataPostings(List<RecipeDatabaseRecord> records) {
+        int n = records.size();
+        if (n == 0) {
+            return new MetadataPostings(Map.of(), Map.of(), Map.of(), Map.of(), emptyPosting);
         }
-        LinkedHashMap<Namespace, Integer> ids = new LinkedHashMap<>();
-        for (RecipeDatabaseRecord record : records) {
+        LinkedHashMap<Namespace, Integer> sysIds = new LinkedHashMap<>();
+        LinkedHashMap<Namespace, List<Namespace>> sysTags = new LinkedHashMap<>();
+        LinkedHashMap<Namespace, String @Nullable []> sysTemplateRawTags = new LinkedHashMap<>();
+        String @Nullable [][] sysTemplateById = new String[64][];
+        LinkedHashMap<String, Integer> modIds = new LinkedHashMap<>();
+        int[] recordSys = new int[n];
+        int[] recordMod = new int[n];
+        IntScratch nonTemplateTags = new IntScratch();
+        for (int recipeId = 0; recipeId < n; recipeId++) {
+            RecipeDatabaseRecord record = records.get(recipeId);
             Namespace systemId = record.recipe().systemId();
-            if (!ids.containsKey(systemId)) {
-                ids.put(systemId, ids.size());
+            Integer sIdObj = sysIds.get(systemId);
+            int sId;
+            if (sIdObj == null) {
+                sId = sysIds.size();
+                sysIds.put(systemId, sId);
+                List<Namespace> sTags = record.systemTags();
+                sysTags.put(systemId, sTags);
+                if (sId >= sysTemplateById.length) {
+                    sysTemplateById = Arrays.copyOf(sysTemplateById, sysTemplateById.length << 1);
+                }
+                String[] rawTags = record.searchDocument().rawText(CirrusSearchFields.tag);
+                if (rawTags.length > 0) {
+                    sysTemplateRawTags.put(systemId, rawTags);
+                    sysTemplateById[sId] = rawTags;
+                }
+            } else {
+                sId = sIdObj;
+                String[] rawTags = record.searchDocument().rawText(CirrusSearchFields.tag);
+                if (rawTags.length > 0 && rawTags != sysTemplateById[sId]) {
+                    nonTemplateTags.add(recipeId);
+                }
             }
+            recordSys[recipeId] = sId;
+            String ownerMod = DatabaseCategoryTree.ownerNamespace(record);
+            Integer mId = modIds.get(ownerMod);
+            if (mId == null) {
+                mId = modIds.size();
+                modIds.put(ownerMod, mId);
+            }
+            recordMod[recipeId] = mId;
         }
-        DensePostingBuilder builder = new DensePostingBuilder(ids.size());
-        for (RecipeDatabaseRecord record : records) {
-            builder.increment(Objects.requireNonNull(ids.get(record.recipe().systemId()), "systemId"));
+        DensePostingBuilder sysBuilder = new DensePostingBuilder(sysIds.size());
+        DensePostingBuilder modBuilder = new DensePostingBuilder(modIds.size());
+        for (int i = 0; i < n; i++) {
+            sysBuilder.increment(recordSys[i]);
+            modBuilder.increment(recordMod[i]);
         }
-        builder.allocate();
-        for (int recipeId = 0; recipeId < records.size(); recipeId++) {
-            builder.add(
-                Objects.requireNonNull(ids.get(records.get(recipeId).recipe().systemId()), "systemId"),
-                recipeId
-            );
+        sysBuilder.allocate();
+        modBuilder.allocate();
+        for (int recipeId = 0; recipeId < n; recipeId++) {
+            sysBuilder.add(recordSys[recipeId], recipeId);
+            modBuilder.add(recordMod[recipeId], recipeId);
         }
-        LinkedHashMap<Namespace, int[]> out = new LinkedHashMap<>();
-        for (Map.Entry<Namespace, Integer> entry : ids.entrySet()) {
-            out.put(entry.getKey(), builder.slice(entry.getValue()));
+        LinkedHashMap<Namespace, int[]> sysOut = LinkedHashMap.newLinkedHashMap(sysIds.size());
+        for (Map.Entry<Namespace, Integer> entry : sysIds.entrySet()) {
+            sysOut.put(entry.getKey(), sysBuilder.slice(entry.getValue()));
         }
-        return out;
+        LinkedHashMap<String, int[]> modOut = LinkedHashMap.newLinkedHashMap(modIds.size());
+        for (Map.Entry<String, Integer> entry : modIds.entrySet()) {
+            modOut.put(entry.getKey(), modBuilder.slice(entry.getValue()));
+        }
+        return new MetadataPostings(sysOut, modOut, sysTags, sysTemplateRawTags, nonTemplateTags.toArray());
     }
 
-    private static void sortResults(ArrayList<RecipeDatabaseResult> results) {
-        results.sort(
-            Comparator.comparingInt(RecipeDatabaseResult::matchScore).reversed()
-                    .thenComparingInt(RecipeDatabaseResult::databasePriority)
-                    .thenComparingInt(RecipeDatabaseResult::matchOrder)
-        );
+    private static final Comparator<RecipeDatabaseResult> resultComparator = (left, right) -> {
+        int scoreCmp = Integer.compare(right.matchScore(), left.matchScore());
+        if (scoreCmp != 0) {
+            return scoreCmp;
+        }
+        int prioCmp = Integer.compare(left.databasePriority(), right.databasePriority());
+        if (prioCmp != 0) {
+            return prioCmp;
+        }
+        return Integer.compare(left.matchOrder(), right.matchOrder());
+    };
+
+    private static void sortResultArray(RecipeDatabaseResult[] results) {
+        int n = results.length;
+        if (n < 2) {
+            return;
+        }
+        // O(N) stable descending counting sort when all results share one database priority
+        // and are already in ascending matchOrder (the 99.9% common case).
+        int firstPrio = results[0].databasePriority();
+        int minScore = results[0].matchScore();
+        int maxScore = minScore;
+        int prevOrder = results[0].matchOrder();
+        boolean uniformPrio = true;
+        boolean ascendingOrder = true;
+        for (int i = 1; i < n; i++) {
+            RecipeDatabaseResult r = results[i];
+            if (r.databasePriority() != firstPrio) {
+                uniformPrio = false;
+                break;
+            }
+            int order = r.matchOrder();
+            if (order < prevOrder) {
+                ascendingOrder = false;
+                break;
+            }
+            prevOrder = order;
+            int sc = r.matchScore();
+            if (sc < minScore) {
+                minScore = sc;
+            } else if (sc > maxScore) {
+                maxScore = sc;
+            }
+        }
+        if (uniformPrio && ascendingOrder) {
+            if (minScore == maxScore) {
+                return;
+            }
+            int span = maxScore - minScore + 1;
+            if (span <= 2048) {
+                int[] counts = new int[span];
+                for (int i = 0; i < n; i++) {
+                    counts[maxScore - results[i].matchScore()]++;
+                }
+                int[] offsets = new int[span];
+                int run = 0;
+                for (int b = 0; b < span; b++) {
+                    offsets[b] = run;
+                    run += counts[b];
+                }
+                RecipeDatabaseResult[] sorted = new RecipeDatabaseResult[n];
+                for (int i = 0; i < n; i++) {
+                    RecipeDatabaseResult r = results[i];
+                    sorted[offsets[maxScore - r.matchScore()]++] = r;
+                }
+                System.arraycopy(sorted, 0, results, 0, n);
+                return;
+            }
+        }
+        if (n >= parallelSortThreshold) {
+            Arrays.parallelSort(results, resultComparator);
+        } else {
+            Arrays.sort(results, resultComparator);
+        }
+    }
+
+    private static int[] bitSetToSortedArray(BitSet bits) {
+        int card = bits.cardinality();
+        if (card == 0) {
+            return emptyPosting;
+        }
+        int[] out = new int[card];
+        long[] words = bits.toLongArray();
+        int idx = 0;
+        for (int w = 0; w < words.length; w++) {
+            long word = words[w];
+            int base = w << 6;
+            while (word != 0L) {
+                out[idx++] = base + Long.numberOfTrailingZeros(word);
+                word &= word - 1L;
+            }
+        }
+        return out;
     }
 
     private static int[] intersect(int[] left, int[] right) {
         if (left.length == 0 || right.length == 0) {
             return emptyPosting;
+        }
+        // Galloping binary-search intersection when one posting is much smaller than the other
+        if (left.length * 12 < right.length) {
+            return intersectGalloping(left, right);
+        }
+        if (right.length * 12 < left.length) {
+            return intersectGalloping(right, left);
         }
         int[] out = new int[Math.min(left.length, right.length)];
         int i = 0;
@@ -1233,7 +2700,40 @@ public final class RecipeDatabaseSearchEngine {
                 j++;
             }
         }
-        return count == 0 ? emptyPosting : Arrays.copyOf(out, count);
+        return count == 0 ? emptyPosting : count == out.length ? out : Arrays.copyOf(out, count);
+    }
+
+    private static int[] intersectGalloping(int[] small, int[] large) {
+        int[] out = new int[small.length];
+        int count = 0;
+        int pos = 0;
+        int largeLen = large.length;
+        for (int i = 0; i < small.length && pos < largeLen; i++) {
+            int target = small[i];
+            if (large[pos] == target) {
+                out[count++] = target;
+                pos++;
+                continue;
+            }
+            if (large[pos] > target) {
+                continue;
+            }
+            int step = 1;
+            int hi = pos + step;
+            while (hi < largeLen && large[hi] < target) {
+                pos = hi;
+                step <<= 1;
+                hi = pos + step;
+            }
+            int found = Arrays.binarySearch(large, pos, Math.min(hi + 1, largeLen), target);
+            if (found >= 0) {
+                out[count++] = target;
+                pos = found + 1;
+            } else {
+                pos = -(found + 1);
+            }
+        }
+        return count == 0 ? emptyPosting : count == out.length ? out : Arrays.copyOf(out, count);
     }
 
     private static int[] union(int[] left, int[] right) {
@@ -1332,10 +2832,16 @@ public final class RecipeDatabaseSearchEngine {
     }
 
     private static final class FieldIndex {
+        // Below 32k terms, precomputed 64-bit termCharMasks + String.indexOf takes <0.15ms cold
+        // with zero trigram build overhead; above 32k terms, a trigram CSR pays off immediately.
+        private static final int gramIndexMinTerms = 32_768;
         private final int[] fieldRecords;
         private final int[] scanFallbackRecords;
         private final String[] terms;
-        private final TermIdMap termIds;
+        private final long @Nullable [] termCharMasks;
+        private final int @Nullable [] termNormIds;
+        private final int sharedDictSize;
+        private volatile @Nullable TermIdMap termIds;
         private final EncodedPostings postings;
         private final List<String> textCandidates;
         private final boolean indexed;
@@ -1343,25 +2849,43 @@ public final class RecipeDatabaseSearchEngine {
         private final int recordCount;
         private final @Nullable ContainsCache containsCache;
         private volatile @Nullable TokenDictionary tokenDictionary;
+        private volatile @Nullable TermGramIndex gramIndex;
 
         private FieldIndex(
             int[] fieldRecords,
             int[] scanFallbackRecords,
             String[] terms,
-            TermIdMap termIds,
+            @Nullable TermIdMap termIds,
             EncodedPostings postings,
             List<String> textCandidates,
             boolean indexed,
             int postingCount
         ) {
-            this(fieldRecords, scanFallbackRecords, terms, termIds, postings, textCandidates, indexed, postingCount, 0);
+            this(fieldRecords, scanFallbackRecords, terms, null, null, 0, termIds, postings, textCandidates, indexed, postingCount, 0);
         }
 
         private FieldIndex(
             int[] fieldRecords,
             int[] scanFallbackRecords,
             String[] terms,
-            TermIdMap termIds,
+            @Nullable TermIdMap termIds,
+            EncodedPostings postings,
+            List<String> textCandidates,
+            boolean indexed,
+            int postingCount,
+            int recordCount
+        ) {
+            this(fieldRecords, scanFallbackRecords, terms, null, null, 0, termIds, postings, textCandidates, indexed, postingCount, recordCount);
+        }
+
+        private FieldIndex(
+            int[] fieldRecords,
+            int[] scanFallbackRecords,
+            String[] terms,
+            long @Nullable [] termCharMasks,
+            int @Nullable [] termNormIds,
+            int sharedDictSize,
+            @Nullable TermIdMap termIds,
             EncodedPostings postings,
             List<String> textCandidates,
             boolean indexed,
@@ -1371,6 +2895,9 @@ public final class RecipeDatabaseSearchEngine {
             this.fieldRecords = fieldRecords;
             this.scanFallbackRecords = scanFallbackRecords;
             this.terms = terms;
+            this.termCharMasks = termCharMasks;
+            this.termNormIds = termNormIds;
+            this.sharedDictSize = sharedDictSize;
             this.termIds = termIds;
             this.postings = postings;
             this.textCandidates = textCandidates;
@@ -1397,7 +2924,8 @@ public final class RecipeDatabaseSearchEngine {
         private static FieldIndex buildSinglePass(
             RecipeDatabaseSearchDocument[] documents,
             SearchField field,
-            @Nullable NormalizedTextDictionary sharedDictionary
+            @Nullable NormalizedTextDictionary sharedDictionary,
+            int[] allRecipeIds
         ) {
             if (field == CirrusSearchFields.contains) {
                 return empty();
@@ -1406,7 +2934,7 @@ public final class RecipeDatabaseSearchEngine {
                 return buildScanOnly(documents, field);
             }
             int documentPostingBudget = documentPostingBudget(documents.length);
-            FieldAccumulator accumulator = new FieldAccumulator(documentPostingBudget, sharedDictionary);
+            FieldAccumulator accumulator = new FieldAccumulator(documentPostingBudget, sharedDictionary, allRecipeIds);
             for (int recipeId = 0; recipeId < documents.length; recipeId++) {
                 accumulator.addDocument(recipeId, documents[recipeId], field);
             }
@@ -1647,11 +3175,49 @@ public final class RecipeDatabaseSearchEngine {
             return textCandidates;
         }
 
+        private TermIdMap ensureTermIds() {
+            TermIdMap map = termIds;
+            if (map == null) {
+                synchronized (this) {
+                    map = termIds;
+                    if (map == null) {
+                        if (terms.length == 0) {
+                            map = TermIdMap.emptyValue;
+                        } else {
+                            map = new TermIdMap(terms.length);
+                            for (int i = 0; i < terms.length; i++) {
+                                map.putIfAbsent(terms[i], i);
+                            }
+                        }
+                        termIds = map;
+                    }
+                }
+            }
+            return map;
+        }
+
+        private @Nullable TermGramIndex ensureGramIndex() {
+            if (!indexed || terms.length < gramIndexMinTerms) {
+                return null;
+            }
+            TermGramIndex index = gramIndex;
+            if (index == null) {
+                synchronized (this) {
+                    index = gramIndex;
+                    if (index == null) {
+                        index = TermGramIndex.build(terms);
+                        gramIndex = index;
+                    }
+                }
+            }
+            return index;
+        }
+
         private int @Nullable [] exact(String value) {
             if (!indexed) {
                 return null;
             }
-            int termId = termIds.getOrDefault(value, -1);
+            int termId = ensureTermIds().getOrDefault(value, -1);
             return termId < 0 ? emptyPosting : postings.slice(termId);
         }
 
@@ -1660,7 +3226,15 @@ public final class RecipeDatabaseSearchEngine {
             if (!indexed || cache == null) {
                 return null;
             }
-            return cache.getOrCompute(needle, terms, postings, recordCount);
+            TermGramIndex grams = SearchTexts.accelerated() && terms.length >= gramIndexMinTerms
+                    ? ensureGramIndex()
+                    : null;
+            return cache.getOrCompute(needle, terms, termCharMasks, termNormIds, sharedDictSize, postings, recordCount, grams);
+        }
+
+        private byte @Nullable [] cachedBonusByNormId(String needle) {
+            ContainsCache cache = containsCache;
+            return cache == null ? null : cache.bonusByNormId(needle);
         }
 
         private boolean containsCached(String needle) {
@@ -1755,18 +3329,207 @@ public final class RecipeDatabaseSearchEngine {
     }
 
     /**
+     * Compact trigram CSR + 64-bit character-presence mask index over a field's
+     * dictionary {@code terms[]}. Used exclusively as a zero-false-negative
+     * candidate pre-filter before exact {@code String.indexOf} verification when
+     * {@link SearchTexts#accelerated()} is true.
+     */
+    private static final class TermGramIndex {
+        private static final int bucketCount = 1 << 14;
+        private static final int bucketMask = bucketCount - 1;
+
+        private final long[] termCharMasks;
+        private final int[] trigramOffsets;
+        private final int[] trigramTermIds;
+
+        private TermGramIndex(long[] termCharMasks, int[] trigramOffsets, int[] trigramTermIds) {
+            this.termCharMasks = termCharMasks;
+            this.trigramOffsets = trigramOffsets;
+            this.trigramTermIds = trigramTermIds;
+        }
+
+        private static TermGramIndex build(String[] terms) {
+            // Sequential build avoids nested ForkJoinPool.future.get() starvation when
+            // invoked from inside parallelAll(containsSourceFields).
+            long[] masks = new long[terms.length];
+            return buildSequential(terms, masks);
+        }
+
+        private static TermGramIndex buildSequential(String[] terms, long[] masks) {
+            int n = terms.length;
+            int[] counts = new int[bucketCount];
+            int[] seenStamp = new int[bucketCount];
+            for (int termId = 0; termId < n; termId++) {
+                String term = terms[termId];
+                int len = term.length();
+                masks[termId] = charMask(term);
+                if (len < 3) {
+                    continue;
+                }
+                int stamp = termId + 1;
+                for (int i = 0; i <= len - 3; i++) {
+                    int b = trigramBucket(term.charAt(i), term.charAt(i + 1), term.charAt(i + 2));
+                    if (seenStamp[b] != stamp) {
+                        seenStamp[b] = stamp;
+                        counts[b]++;
+                    }
+                }
+            }
+            int[] offsets = new int[bucketCount + 1];
+            for (int b = 0; b < bucketCount; b++) {
+                offsets[b + 1] = offsets[b] + counts[b];
+            }
+            int[] cursor = Arrays.copyOf(offsets, bucketCount);
+            int[] data = new int[offsets[bucketCount]];
+            Arrays.fill(seenStamp, 0);
+            for (int termId = 0; termId < n; termId++) {
+                String term = terms[termId];
+                int len = term.length();
+                if (len < 3) {
+                    continue;
+                }
+                int stamp = termId + 1;
+                for (int i = 0; i <= len - 3; i++) {
+                    int b = trigramBucket(term.charAt(i), term.charAt(i + 1), term.charAt(i + 2));
+                    if (seenStamp[b] != stamp) {
+                        seenStamp[b] = stamp;
+                        data[cursor[b]++] = termId;
+                    }
+                }
+            }
+            return new TermGramIndex(masks, offsets, data);
+        }
+
+        private int @Nullable [] trigramCandidates(String needle) {
+            int len = needle.length();
+            if (len < 3) {
+                return null;
+            }
+            int trigramCount = len - 2;
+            int[] buckets = new int[trigramCount];
+            int[] sizes = new int[trigramCount];
+            int unique = 0;
+            for (int i = 0; i < trigramCount; i++) {
+                int b = trigramBucket(needle.charAt(i), needle.charAt(i + 1), needle.charAt(i + 2));
+                int sz = trigramOffsets[b + 1] - trigramOffsets[b];
+                if (sz == 0) {
+                    return emptyPosting;
+                }
+                boolean dup = false;
+                for (int j = 0; j < unique; j++) {
+                    if (buckets[j] == b) {
+                        dup = true;
+                        break;
+                    }
+                }
+                if (!dup) {
+                    buckets[unique] = b;
+                    sizes[unique] = sz;
+                    unique++;
+                }
+            }
+            // Insertion-sort up to the rarest 3 buckets
+            for (int i = 1; i < unique; i++) {
+                int b = buckets[i];
+                int sz = sizes[i];
+                int j = i - 1;
+                while (j >= 0 && sizes[j] > sz) {
+                    buckets[j + 1] = buckets[j];
+                    sizes[j + 1] = sizes[j];
+                    j--;
+                }
+                buckets[j + 1] = b;
+                sizes[j + 1] = sz;
+            }
+            int b0 = buckets[0];
+            int[] current = Arrays.copyOfRange(trigramTermIds, trigramOffsets[b0], trigramOffsets[b0 + 1]);
+            int intersectLimit = Math.min(unique, 3);
+            for (int k = 1; k < intersectLimit && current.length > 0; k++) {
+                int bk = buckets[k];
+                current = intersectSlice(current, trigramTermIds, trigramOffsets[bk], trigramOffsets[bk + 1]);
+            }
+            return current;
+        }
+
+        private static int[] intersectSlice(int[] small, int[] data, int from, int to) {
+            int largeLen = to - from;
+            if (small.length == 0 || largeLen <= 0) {
+                return emptyPosting;
+            }
+            int[] out = new int[Math.min(small.length, largeLen)];
+            int count = 0;
+            if (small.length * 12 < largeLen) {
+                int pos = from;
+                for (int i = 0; i < small.length && pos < to; i++) {
+                    int target = small[i];
+                    if (data[pos] == target) {
+                        out[count++] = target;
+                        pos++;
+                        continue;
+                    }
+                    if (data[pos] > target) {
+                        continue;
+                    }
+                    int step = 1;
+                    int hi = pos + step;
+                    while (hi < to && data[hi] < target) {
+                        pos = hi;
+                        step <<= 1;
+                        hi = pos + step;
+                    }
+                    int found = Arrays.binarySearch(data, pos, Math.min(hi + 1, to), target);
+                    if (found >= 0) {
+                        out[count++] = target;
+                        pos = found + 1;
+                    } else {
+                        pos = -(found + 1);
+                    }
+                }
+            } else {
+                int i = 0;
+                int j = from;
+                while (i < small.length && j < to) {
+                    int a = small[i];
+                    int b = data[j];
+                    if (a == b) {
+                        out[count++] = a;
+                        i++;
+                        j++;
+                    } else if (a < b) {
+                        i++;
+                    } else {
+                        j++;
+                    }
+                }
+            }
+            return count == 0 ? emptyPosting : count == out.length ? out : Arrays.copyOf(out, count);
+        }
+
+        private static int trigramBucket(char c0, char c1, char c2) {
+            int h = (c0 * 31 + c1) * 31 + c2;
+            h ^= (h >>> 14);
+            return h & bucketMask;
+        }
+
+        private static long charMask(String text) {
+            long mask = 0L;
+            for (int i = 0, len = text.length(); i < len; i++) {
+                mask |= (1L << (text.charAt(i) & 63));
+            }
+            return mask;
+        }
+    }
+
+    /**
      * Per-field LRU for {@code contains} lookups. Typing extends needles one
      * character at a time, and every term containing a longer needle also
      * contains its prefix, so a cached prefix entry narrows the dictionary
      * scan to its own term subset: forward typing becomes incremental and
-     * backspacing hits the exact entry. Broad single characters carry
-     * near-full postings, so the cache is bounded by cached int payload as
-     * well as entry count.
+     * backspacing hits the exact entry. Cold multi-character needles use the
+     * field's {@link TermGramIndex} to prune the dictionary scan by 50-500x.
      */
     private static final class ContainsCache {
         private static final int entryLimit = 64;
-        // every indexed field owns one cache; keep the aggregate ceiling sane
-        // (~72 MiB across 12 fields) while still holding a full typing chain
         private static final long intsBudget = 1_500_000L;
 
         private final LinkedHashMap<String, CachedContains> entries = new LinkedHashMap<>(16, 0.75f, true);
@@ -1776,11 +3539,20 @@ public final class RecipeDatabaseSearchEngine {
             return entries.get(needle) != null;
         }
 
+        private synchronized byte @Nullable [] bonusByNormId(String needle) {
+            CachedContains hit = entries.get(needle);
+            return hit == null ? null : hit.bonusByNormId();
+        }
+
         private synchronized int[] getOrCompute(
             String needle,
             String[] terms,
+            long @Nullable [] precomputedMasks,
+            int @Nullable [] termNormIds,
+            int sharedDictSize,
             EncodedPostings postings,
-            int recordCount
+            int recordCount,
+            @Nullable TermGramIndex gramIndex
         ) {
             boolean accelerated = SearchTexts.accelerated();
             if (accelerated) {
@@ -1789,50 +3561,127 @@ public final class RecipeDatabaseSearchEngine {
                     return hit.posting();
                 }
             }
-            // with a custom text matcher installed (e.g. pinyin matching),
-            // containment is not substring semantics: prefix narrowing and
-            // caching would be unsound, so fall back to a full scan
             int[] prefixTermIds = accelerated ? longestCachedPrefixTermIds(needle) : null;
+            int[] gramCandidates = accelerated && gramIndex != null && needle.length() >= 3
+                    ? gramIndex.trigramCandidates(needle)
+                    : null;
+            int[] candidateTermIds;
+            if (prefixTermIds != null && gramCandidates != null) {
+                candidateTermIds = prefixTermIds.length <= gramCandidates.length ? prefixTermIds : gramCandidates;
+            } else if (gramCandidates != null) {
+                candidateTermIds = gramCandidates;
+            } else {
+                candidateTermIds = prefixTermIds;
+            }
+            long[] masks = gramIndex != null ? gramIndex.termCharMasks : precomputedMasks;
+
             IntScratch matchedTermIds = new IntScratch();
-            // inverted set instead of pairwise posting merges: a broad needle
-            // touches thousands of slices whose incremental union would copy
-            // gigabytes; setting bits and emitting in id order is O(slices)
-            BitSet matchedRecords = new BitSet(recordCount);
-            if (prefixTermIds == null) {
+            if (candidateTermIds != null) {
+                if (accelerated) {
+                    long needleMask = masks != null ? TermGramIndex.charMask(needle) : 0L;
+                    for (int index = 0; index < candidateTermIds.length; index++) {
+                        int termId = candidateTermIds[index];
+                        if (masks != null && (masks[termId] & needleMask) != needleMask) {
+                            continue;
+                        }
+                        if (terms[termId].indexOf(needle) >= 0) {
+                            matchedTermIds.add(termId);
+                        }
+                    }
+                } else {
+                    for (int index = 0; index < candidateTermIds.length; index++) {
+                        int termId = candidateTermIds[index];
+                        if (SearchTexts.contains(terms[termId], needle)) {
+                            matchedTermIds.add(termId);
+                        }
+                    }
+                }
+            } else if (accelerated && masks != null) {
+                long needleMask = TermGramIndex.charMask(needle);
                 for (int termId = 0; termId < terms.length; termId++) {
-                    if (SearchTexts.contains(terms[termId], needle)) {
+                    if ((masks[termId] & needleMask) == needleMask && terms[termId].indexOf(needle) >= 0) {
                         matchedTermIds.add(termId);
-                        postings.setBits(termId, matchedRecords);
                     }
                 }
             } else {
-                for (int index = 0; index < prefixTermIds.length; index++) {
-                    int termId = prefixTermIds[index];
+                for (int termId = 0; termId < terms.length; termId++) {
                     if (SearchTexts.contains(terms[termId], needle)) {
                         matchedTermIds.add(termId);
-                        postings.setBits(termId, matchedRecords);
                     }
                 }
             }
-            int[] posting = new int[matchedRecords.cardinality()];
-            int out = 0;
-            for (int recipeId = matchedRecords.nextSetBit(0); recipeId
-                    >= 0; recipeId = matchedRecords.nextSetBit(recipeId + 1)) {
-                posting[out++] = recipeId;
-            }
+
+            int[] posting = materializePostingFromMatchedTerms(matchedTermIds, postings, recordCount);
             if (!accelerated) {
                 return posting;
             }
             int[] termIds = matchedTermIds.toArray();
-            entries.put(needle, new CachedContains(termIds, posting));
-            cachedInts += termIds.length + posting.length;
+            byte @Nullable [] bonusTable = null;
+            if (termNormIds != null && sharedDictSize > 0 && sharedDictSize <= 65_536 && posting.length >= 64) {
+                bonusTable = new byte[sharedDictSize];
+                for (int termId : termIds) {
+                    int nid = termNormIds[termId];
+                    if (nid >= 0 && nid < sharedDictSize) {
+                        String val = terms[termId];
+                        int idx = val.indexOf(needle);
+                        if (idx >= 0) {
+                            bonusTable[nid] = (byte) scoreBonusAtIndex(val, needle, idx);
+                        }
+                    }
+                }
+            }
+            entries.put(needle, new CachedContains(termIds, posting, bonusTable));
+            cachedInts += termIds.length + posting.length + (bonusTable == null ? 0 : bonusTable.length / 4);
             while (entries.size() > entryLimit || cachedInts > intsBudget && entries.size() > 1) {
                 var eldest = entries.values().iterator();
                 CachedContains evicted = eldest.next();
                 eldest.remove();
-                cachedInts -= evicted.termIds().length + evicted.posting().length;
+                cachedInts -= evicted.termIds().length
+                        + evicted.posting().length
+                        + (evicted.bonusByNormId() == null ? 0 : evicted.bonusByNormId().length / 4);
             }
             return posting;
+        }
+
+        private static int scoreBonusAtIndex(String value, String needle, int firstIdx) {
+            if (firstIdx == 0) {
+                return value.length() == needle.length() ? 80 : 50;
+            }
+            int pos = firstIdx;
+            while (pos > 0) {
+                char prev = value.charAt(pos - 1);
+                if (prev == ':' || prev == '_' || prev == ' ') {
+                    return 30;
+                }
+                pos = value.indexOf(needle, pos + 1);
+            }
+            return 10;
+        }
+
+        private static int[] materializePostingFromMatchedTerms(
+            IntScratch matchedTermIds,
+            EncodedPostings postings,
+            int recordCount
+        ) {
+            int matchedCount = matchedTermIds.size();
+            if (matchedCount == 0) {
+                return emptyPosting;
+            }
+            if (matchedCount == 1) {
+                return postings.slice(matchedTermIds.get(0));
+            }
+            if (matchedCount == 2) {
+                int t0 = matchedTermIds.get(0);
+                int t1 = matchedTermIds.get(1);
+                if (postings.volume(t0) + postings.volume(t1) <= 512) {
+                    return union(postings.slice(t0), postings.slice(t1));
+                }
+            }
+            BitSet matchedRecords = new BitSet(recordCount);
+            for (int i = 0; i < matchedCount; i++) {
+                postings.setBits(matchedTermIds.get(i), matchedRecords);
+            }
+            return bitSetToSortedArray(matchedRecords);
         }
 
         private int @Nullable [] longestCachedPrefixTermIds(String needle) {
@@ -1846,25 +3695,57 @@ public final class RecipeDatabaseSearchEngine {
         }
     }
 
-    private record CachedContains(int[] termIds, int[] posting) {}
+    private record CachedContains(int[] termIds, int[] posting, byte @Nullable [] bonusByNormId) {}
 
     private static final class FieldAccumulator {
         private static final int invalidTerm = -1;
-        private final FieldDictionary dictionary = new FieldDictionary();
+        private final @Nullable FieldDictionary dictionary;
         private final LinkedHashSet<String> textCandidates = new LinkedHashSet<>();
-        private final IntScratch fieldRecords = new IntScratch();
+        private final int @Nullable [] allRecipeIds;
+        private int fieldRecordCount;
         private final IntScratch scanFallbackRecords = new IntScratch();
         private final BitSet scanFallbackDocuments = new BitSet();
-        private final DensePostingBuilder postings = new DensePostingBuilder(0);
+        private final DensePostingBuilder postings;
         private final IntScratch uniqueScratch = new IntScratch();
         private final int documentPostingBudget;
         private final @Nullable NormalizedTextDictionary sharedDictionary;
+        private final String @Nullable [] sharedFrozen;
         private final int @Nullable [] normToTermIdPlus1;
+        private String[] directTerms;
+        private int[] directTermNormIds;
+        private int[] directCounts;
+        private int directTermCount;
 
         private FieldAccumulator(int documentPostingBudget, @Nullable NormalizedTextDictionary sharedDictionary) {
+            this(documentPostingBudget, sharedDictionary, null);
+        }
+
+        private FieldAccumulator(
+            int documentPostingBudget,
+            @Nullable NormalizedTextDictionary sharedDictionary,
+            int @Nullable [] allRecipeIds
+        ) {
             this.documentPostingBudget = Math.max(1, documentPostingBudget);
             this.sharedDictionary = sharedDictionary;
-            this.normToTermIdPlus1 = sharedDictionary != null ? new int[sharedDictionary.size()] : null;
+            this.allRecipeIds = allRecipeIds;
+            String[] frozen = sharedDictionary != null ? sharedDictionary.frozenValues() : null;
+            this.sharedFrozen = frozen;
+            if (sharedDictionary != null && frozen != null) {
+                this.dictionary = null;
+                this.normToTermIdPlus1 = new int[frozen.length];
+                int initCap = Math.min(Math.max(64, frozen.length / 4), 65_536);
+                this.directTerms = new String[initCap];
+                this.directTermNormIds = new int[initCap];
+                this.directCounts = new int[initCap];
+                this.postings = new DensePostingBuilder(0);
+            } else {
+                this.dictionary = new FieldDictionary();
+                this.normToTermIdPlus1 = sharedDictionary != null ? new int[sharedDictionary.size()] : null;
+                this.directTerms = new String[0];
+                this.directTermNormIds = emptyPosting;
+                this.directCounts = emptyPosting;
+                this.postings = new DensePostingBuilder(0);
+            }
         }
 
         private void addDocument(int recipeId, RecipeDatabaseSearchDocument document, SearchField field) {
@@ -1874,12 +3755,45 @@ public final class RecipeDatabaseSearchEngine {
                 NormalizedTextDictionary docTexts = document.normalizedDictionary();
                 if (usesScanFallback(recipeId, raw, normalizedIds.length)) {
                     if (document.present(field)) {
-                        fieldRecords.add(recipeId);
+                        fieldRecordCount++;
                     }
                     return;
                 }
                 int[] directMap = normToTermIdPlus1;
-                if (directMap != null && docTexts == sharedDictionary) {
+                String[] frozen = sharedFrozen;
+                if (directMap != null && frozen != null && docTexts == sharedDictionary) {
+                    boolean collectCandidates = textCandidates.size() < textCandidateLimit;
+                    for (int index = 0; index < normalizedIds.length; index++) {
+                        if (collectCandidates) {
+                            textCandidates.add(raw[index]);
+                            if (textCandidates.size() >= textCandidateLimit) {
+                                collectCandidates = false;
+                            }
+                        }
+                        int normId = normalizedIds[index];
+                        int encoded = directMap[normId];
+                        if (encoded == 0) {
+                            String term = frozen[normId];
+                            if (term == null || term.isBlank()) {
+                                directMap[normId] = invalidTerm;
+                                continue;
+                            }
+                            int termId = directTermCount++;
+                            if (termId >= directTerms.length) {
+                                int next = directTerms.length << 1;
+                                directTerms = Arrays.copyOf(directTerms, next);
+                                directTermNormIds = Arrays.copyOf(directTermNormIds, next);
+                                directCounts = Arrays.copyOf(directCounts, next);
+                            }
+                            directTerms[termId] = term;
+                            directTermNormIds[termId] = normId;
+                            directCounts[termId] = 1;
+                            directMap[normId] = termId + 1;
+                        } else if (encoded > 0) {
+                            directCounts[encoded - 1]++;
+                        }
+                    }
+                } else if (directMap != null && dictionary != null && docTexts == sharedDictionary) {
                     boolean collectCandidates = textCandidates.size() < textCandidateLimit;
                     for (int index = 0; index < normalizedIds.length; index++) {
                         if (collectCandidates) {
@@ -1899,7 +3813,7 @@ public final class RecipeDatabaseSearchEngine {
                             postings.increment(encoded - 1);
                         }
                     }
-                } else {
+                } else if (dictionary != null) {
                     IntScratch unique = uniqueScratch;
                     unique.clear();
                     for (int index = 0; index < normalizedIds.length; index++) {
@@ -1917,8 +3831,25 @@ public final class RecipeDatabaseSearchEngine {
                 }
             }
             if (document.present(field)) {
-                fieldRecords.add(recipeId);
+                fieldRecordCount++;
             }
+        }
+
+        private int[] buildFieldRecords(RecipeDatabaseSearchDocument[] documents, SearchField field) {
+            if (fieldRecordCount == 0) {
+                return emptyPosting;
+            }
+            if (fieldRecordCount == documents.length && allRecipeIds != null && allRecipeIds.length == documents.length) {
+                return allRecipeIds;
+            }
+            int[] out = new int[fieldRecordCount];
+            int cursor = 0;
+            for (int recipeId = 0; recipeId < documents.length; recipeId++) {
+                if (documents[recipeId].present(field)) {
+                    out[cursor++] = recipeId;
+                }
+            }
+            return out;
         }
 
         private boolean usesScanFallback(int recipeId, String[] raw, int normalizedCount) {
@@ -1934,16 +3865,64 @@ public final class RecipeDatabaseSearchEngine {
         }
 
         private FieldIndex freeze(RecipeDatabaseSearchDocument[] documents, SearchField field) {
-            postings.resize(dictionary.size());
+            int[] finalFieldRecords = buildFieldRecords(documents, field);
+            if (sharedFrozen != null && normToTermIdPlus1 != null) {
+                int termCount = directTermCount;
+                String[] finalTerms = termCount == 0 ? new String[0] : Arrays.copyOf(directTerms, termCount);
+                long[] charMasks = new long[termCount];
+                for (int i = 0; i < termCount; i++) {
+                    charMasks[i] = TermGramIndex.charMask(finalTerms[i]);
+                }
+                int[] finalTermNormIds = termCount == 0 ? emptyPosting : Arrays.copyOf(directTermNormIds, termCount);
+                int[] offsets = new int[termCount + 1];
+                for (int i = 0; i < termCount; i++) {
+                    offsets[i + 1] = offsets[i] + directCounts[i];
+                }
+                int[] cursor = Arrays.copyOf(offsets, termCount);
+                int[] data = new int[offsets[termCount]];
+                int[] directMap = normToTermIdPlus1;
+                boolean hasFallback = !scanFallbackDocuments.isEmpty();
+                for (int recipeId = 0; recipeId < documents.length; recipeId++) {
+                    if (hasFallback && scanFallbackDocuments.get(recipeId)) {
+                        continue;
+                    }
+                    int[] normalizedIds = documents[recipeId].normalizedTextIds(field);
+                    for (int id : normalizedIds) {
+                        int encoded = directMap[id];
+                        if (encoded > 0) {
+                            data[cursor[encoded - 1]++] = recipeId;
+                        }
+                    }
+                }
+                EncodedPostings encodedPostings = data.length == 0
+                        ? EncodedPostings.empty
+                        : new EncodedPostings(offsets, data);
+                return new FieldIndex(
+                    finalFieldRecords,
+                    scanFallbackRecords.toArray(),
+                    finalTerms,
+                    charMasks,
+                    finalTermNormIds,
+                    sharedFrozen.length,
+                    null,
+                    encodedPostings,
+                    List.copyOf(textCandidates),
+                    true,
+                    data.length,
+                    documents.length
+                );
+            }
+            FieldDictionary dict = Objects.requireNonNull(dictionary, "dictionary");
+            postings.resize(dict.size());
             postings.allocate();
             for (int recipeId = 0; recipeId < documents.length; recipeId++) {
                 addPostingData(recipeId, documents[recipeId], field);
             }
             return new FieldIndex(
-                fieldRecords.toArray(),
+                finalFieldRecords,
                 scanFallbackRecords.toArray(),
-                dictionary.terms(),
-                dictionary.idMap(),
+                dict.terms(),
+                dict.idMap(),
                 postings.freeze(),
                 List.copyOf(textCandidates),
                 true,
@@ -1971,10 +3950,11 @@ public final class RecipeDatabaseSearchEngine {
                 }
                 return;
             }
+            FieldDictionary dict = Objects.requireNonNull(dictionary, "dictionary");
             IntScratch unique = uniqueScratch;
             unique.clear();
             for (int id : normalizedIds) {
-                int termId = dictionary.existingId(docTexts.value(id));
+                int termId = dict.existingId(docTexts.value(id));
                 if (termId >= 0) {
                     unique.addIfAbsent(termId);
                 }

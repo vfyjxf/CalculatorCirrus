@@ -10,10 +10,17 @@ import dev.vfyjxf.cirrus.api.planning.human.ResourceRule;
 import dev.vfyjxf.cirrus.api.planning.human.RuleStrength;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningStatus;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import net.minecraft.locale.Language;
+import net.minecraft.network.chat.FormattedText;
+import net.minecraft.util.FormattedCharSequence;
 import org.jetbrains.annotations.Nullable;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -271,38 +278,112 @@ class CommandPaletteEngineTest {
 
     @Test
     void gtPrefixGroupsThreeViewsThreeLayoutsFivePresetsAndFourWorkspaces() {
-        List<PaletteItem> views = query(">视图", plannedSnapshot(), graph, 100); // NOPMD - Chinese palette input under test
+        List<PaletteItem> views = query(">view", plannedSnapshot(), graph, 100);
         assertEquals(3, views.size());
 
-        List<PaletteItem> layouts = query(">布局", plannedSnapshot(), graph, 100); // NOPMD - Chinese palette input under test
+        List<PaletteItem> layouts = query(">LAYOUT", plannedSnapshot(), graph, 100);
         assertEquals(3, layouts.size());
 
-        List<PaletteItem> presets = query(">策略", plannedSnapshot(), graph, 100); // NOPMD - Chinese palette input under test
+        List<PaletteItem> presets = query(">Strategy", plannedSnapshot(), graph, 100);
         assertEquals(5, presets.size());
 
-        List<PaletteItem> workspaces = query(">工作区", plannedSnapshot(), graph, 100); // NOPMD - Chinese palette input under test
+        List<PaletteItem> workspaces = query(">WORKSPACE", plannedSnapshot(), graph, 100);
         assertEquals(4, workspaces.size());
     }
 
     @Test
-    void gtPrefixMatchesChineseAliasesAndIsCaseInsensitive() {
-        assertEquals(List.of("cmd:theme.toggle"), ids(query(">暗色", plannedSnapshot(), graph, 10))); // NOPMD - Chinese palette input under test
-        assertEquals(List.of("cmd:zen.toggle"), ids(query(">禅", plannedSnapshot(), graph, 10))); // NOPMD - Chinese palette input under test
-        assertEquals(List.of("cmd:strategy.toggle_build_channels"), ids(query(">机器", plannedSnapshot(), graph, 10))); // NOPMD - Chinese palette input under test
-        assertEquals(List.of("cmd:action.deepen"), ids(query(">深化", plannedSnapshot(), graph, 10))); // NOPMD - Chinese palette input under test
-        assertEquals(List.of("cmd:action.recompile"), ids(query(">重编译", plannedSnapshot(), graph, 10))); // NOPMD - Chinese palette input under test
-        assertEquals(List.of("cmd:action.export_json"), ids(query(">导出", plannedSnapshot(), graph, 10))); // NOPMD - Chinese palette input under test
-        assertEquals(List.of("cmd:history.undo"), ids(query(">undo", plannedSnapshot(), graph, 10)));
-        assertEquals(List.of("cmd:view.ledger"), ids(query(">ledger", plannedSnapshot(), graph, 10)));
-        assertEquals(List.of("cmd:view.dag"), ids(query(">spatial", plannedSnapshot(), graph, 10)));
+    void gtPrefixMatchesEnglishCaseInsensitivelyAndMultiToken() {
+        assertEquals(List.of("cmd:theme.toggle"), ids(query(">dark", plannedSnapshot(), graph, 10)));
+        assertEquals(List.of("cmd:theme.toggle"), ids(query(">DARK", plannedSnapshot(), graph, 10)));
+        assertEquals(List.of("cmd:theme.toggle"), ids(query(">Toggle Theme", plannedSnapshot(), graph, 10)));
+        assertEquals(List.of("cmd:theme.toggle"), ids(query(">DARK THEME", plannedSnapshot(), graph, 10)));
+        assertEquals(List.of("cmd:zen.toggle"), ids(query(">zen", plannedSnapshot(), graph, 10)));
+        assertEquals(List.of("cmd:zen.toggle"), ids(query(">ZEN", plannedSnapshot(), graph, 10)));
+        assertEquals(List.of("cmd:strategy.toggle_build_channels"), ids(query(">machines", plannedSnapshot(), graph, 10)));
+        assertEquals(List.of("cmd:action.deepen"), ids(query(">deepen", plannedSnapshot(), graph, 10)));
+        assertEquals(List.of("cmd:action.recompile"), ids(query(">RECOMPILE", plannedSnapshot(), graph, 10)));
+        assertEquals(List.of("cmd:action.export_json"), ids(query(">export", plannedSnapshot(), graph, 10)));
+        assertEquals(List.of("cmd:history.undo"), ids(query(">UNDO", plannedSnapshot(), graph, 10)));
+        assertEquals(List.of("cmd:view.ledger"), ids(query(">Ledger", plannedSnapshot(), graph, 10)));
+        assertEquals(List.of("cmd:view.dag"), ids(query(">SPATIAL", plannedSnapshot(), graph, 10)));
+        assertTrue(query(">demo", plannedSnapshot(), graph, 10).isEmpty());
+        assertTrue(query(">showcase", plannedSnapshot(), graph, 10).isEmpty());
         assertEquals(
-            ids(query(">zen", plannedSnapshot(), graph, 10)),
-            ids(query(">ZEN", plannedSnapshot(), graph, 10))
+            ids(query(">dark", plannedSnapshot(), graph, 10)),
+            ids(query("> DARK ", plannedSnapshot(), graph, 10))
         );
-        assertEquals(
-            ids(query(">暗色", plannedSnapshot(), graph, 10)), // NOPMD - Chinese palette input under test
-            ids(query("> 暗色 ", plannedSnapshot(), graph, 10)) // NOPMD - Chinese palette input under test
-        );
+    }
+
+    @Test
+    void gtAndBangPrefixesUseActiveTranslationsWhileKeepingCaseInsensitiveEnglish() throws IOException {
+        Map<String, String> zhTranslations = new HashMap<>();
+        try (InputStream stream = CommandPaletteEngineTest.class
+                .getResourceAsStream("/assets/calculator_cirrus/lang/zh_cn.json")) {
+            assertNotNull(stream, "generated zh_cn.json must be on the test classpath");
+            Language.loadFromJson(stream, zhTranslations::put);
+        }
+        Language previous = Language.getInstance();
+        Language.inject(mapLanguage(zhTranslations));
+        try {
+            assertEquals(3, query(">视图", plannedSnapshot(), graph, 100).size()); // NOPMD - Chinese translation test
+            assertEquals(3, query(">布局", plannedSnapshot(), graph, 100).size()); // NOPMD - Chinese translation test
+            assertEquals(5, query(">策略", plannedSnapshot(), graph, 100).size()); // NOPMD - Chinese translation test
+            assertEquals(4, query(">工作区", plannedSnapshot(), graph, 100).size()); // NOPMD - Chinese translation test
+            List<PaletteItem> dark = query(">暗色", plannedSnapshot(), graph, 10); // NOPMD - Chinese translation test
+            assertEquals(List.of("cmd:theme.toggle"), ids(dark));
+            assertEquals(zhTranslations.get("cirrus.ui.workbench.palette.cmd.theme_toggle"), dark.get(0).displayText());
+            assertEquals(List.of("cmd:zen.toggle"), ids(query(">禅", plannedSnapshot(), graph, 10))); // NOPMD - Chinese translation test
+            assertEquals(List.of("cmd:strategy.toggle_build_channels"), ids(query(">机器", plannedSnapshot(), graph, 10))); // NOPMD - Chinese translation test
+            assertEquals(List.of("cmd:action.deepen"), ids(query(">深化", plannedSnapshot(), graph, 10))); // NOPMD - Chinese translation test
+            assertEquals(List.of("cmd:action.recompile"), ids(query(">重编译", plannedSnapshot(), graph, 10))); // NOPMD - Chinese translation test
+            assertEquals(List.of("cmd:action.export_json"), ids(query(">导出", plannedSnapshot(), graph, 10))); // NOPMD - Chinese translation test
+            // Case-insensitive English still works under zh_cn
+            assertEquals(List.of("cmd:zen.toggle"), ids(query(">ZEN", plannedSnapshot(), graph, 10)));
+            assertEquals(List.of("cmd:view.dag"), ids(query(">Spatial", plannedSnapshot(), graph, 10)));
+            assertEquals(List.of("cmd:theme.toggle"), ids(query(">TOGGLE THEME", plannedSnapshot(), graph, 10)));
+            // Localized feedback verbs & mod rules
+            assertEquals(
+                ownedMachineId("ae2:inscriber"),
+                query("!拥有 ae2:inscriber", plannedSnapshot(), graph, 10).get(0).id() // NOPMD - Chinese translation test
+            );
+            assertEquals(
+                freeResourceId("minecraft:cobble"),
+                query("! 免费 cobble", plannedSnapshot(), graph, 10).get(0).id() // NOPMD - Chinese translation test
+            );
+            assertEquals(
+                ownedMachineId("ae2:inscriber"),
+                query("!OWN ae2:inscriber", plannedSnapshot(), graph, 10).get(0).id()
+            );
+            List<PaletteItem> modRule = query("@ae2", plannedSnapshot(), null, 10);
+            assertTrue(modRule.get(0).displayText().contains("@ae2"));
+            assertFalse(modRule.get(0).displayText().startsWith("Prefer "));
+        } finally {
+            Language.inject(previous);
+        }
+    }
+
+    private static Language mapLanguage(Map<String, String> entries) {
+        return new Language() {
+            @Override
+            public String getOrDefault(String id, String defaultValue) {
+                return entries.getOrDefault(id, defaultValue);
+            }
+
+            @Override
+            public boolean has(String id) {
+                return entries.containsKey(id);
+            }
+
+            @Override
+            public boolean isDefaultRightToLeft() {
+                return false;
+            }
+
+            @Override
+            public FormattedCharSequence getVisualOrder(FormattedText text) {
+                return FormattedCharSequence.EMPTY;
+            }
+        };
     }
 
     @Test
@@ -335,8 +416,14 @@ class CommandPaletteEngineTest {
             freeResourceId("minecraft:iron_ingot"),
             query("!free minecraft:iron_ingot", plannedSnapshot(), graph, 10).get(0).id()
         );
-        assertEquals(ownedMachineId("ae2:inscriber"), query("!拥有 ae2:inscriber", plannedSnapshot(), graph, 10).get(0).id()); // NOPMD - Chinese palette input under test
-        assertEquals(freeResourceId("minecraft:cobble"), query("! 免费 cobble", plannedSnapshot(), graph, 10).get(0).id()); // NOPMD - Chinese palette input under test
+        assertEquals(
+            ownedMachineId("ae2:inscriber"),
+            query("!OWN ae2:inscriber", plannedSnapshot(), graph, 10).get(0).id()
+        );
+        assertEquals(
+            freeResourceId("minecraft:cobble"),
+            query("! FREE cobble", plannedSnapshot(), graph, 10).get(0).id()
+        );
     }
 
     @Test

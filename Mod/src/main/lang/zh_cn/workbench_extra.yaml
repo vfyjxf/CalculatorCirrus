@@ -39,8 +39,6 @@ cirrus:
           tool_repair: 工具修补
           user_rule_overrides: 用户物品与槽位覆写
   system:
-    calculator_cirrus:
-      debug_projection: 调试投影
     minecraft:
       anvil: 铁砧
       blasting: 高炉熔炼
@@ -583,11 +581,13 @@ cirrus:
       tooltip:
         pinned_filter: 悬停查看 · 点击筛选
         pinned_inspect: 悬停查看物品详情 · 松开 [Shift] 关闭
-        pinned_recipe: 悬停查看 · 点击看配方
+        pinned_locked: 已固定 · 松开 [Shift] 关闭
+        pinned_recipe: 悬停查看 · 左键查配方 · 右键查用途
         pinned_scroll_both: 滚轮纵向浏览步骤 · 悬停输入/输出条可横向滚动
         pinned_scroll_filter: 悬停查看 · 滚轮滚动 · 点击筛选
         pinned_scroll_flow: 悬停查看 · 滚轮滚动浏览 · 松开 [Shift] 关闭
-        pinned_scroll_recipe: 悬停查看 · 滚轮滚动 · 点击看配方
+        pinned_scroll_list: 滚轮滚动浏览 · 悬停查看子项 · 松开 [Shift] 关闭
+        pinned_scroll_recipe: 悬停查看 · 滚轮滚动 · 左键查配方 · 右键查用途
       scatter:
         pick_x_axis: X 轴指标
         pick_y_axis: Y 轴指标

@@ -938,27 +938,67 @@ public final class PlanMaterializer {
             cycleLoops
         );
 
-        // 5. Final concrete settlement: any remaining negative balance is world-acquired (or assumed);
-        // any remaining positive balance is exact integer surplus!
+        // 5. Final concrete settlement:
+        //    (a) Respect flow.excludedByproductOutputs(): post-machine byproduct outputs explicitly
+        //        excluded by the solver must NOT be credited toward pre-machine deficits; settle the
+        //        full pre-byproduct deficit externally and carry the later byproduct as exact surplus.
+        //    (b) Respect WorkingCapitalCycle external startup seeds: amplifying cycles (e.g. 1 bucket -> 2
+        //        or 1 spruce_log -> 9) leave positive concreteNet, so settlement must STILL supply any
+        //        missing external startup seed from ownedStock / worldAcquired / assumedResources and
+        //        account for the extra resulting surplus identically!
+        Map<StackKey, Long> excludedByproductReserve = computeExcludedByproductReserve(
+            graph, universe, flow, transientSteps
+        );
         for (Map.Entry<StackKey, Long> e : concreteNet.entrySet()) {
             StackKey key = e.getKey();
             long bal = e.getValue();
-            if (bal < 0L) {
-                int resId = universe.resourceIdOf(key);
-                int cid = resId >= 0 ? graph.classIdOfResource(resId) : -1;
-                if (cid >= 0 && flow.transientAssumed().containsKey(cid) && !flow.transientWorldAcquired().containsKey(cid)) {
-                    assumedResources.merge(key, -bal, Math::addExact);
-                } else {
-                    worldAcquired.merge(key, -bal, Math::addExact);
+            long exRes = excludedByproductReserve.getOrDefault(key, 0L);
+            long preByproductBal = bal - exRes;
+            if (preByproductBal < 0L) {
+                long needExt = -preByproductBal;
+                long availStock = Math.max(0L, belief.ownedStockAmount(key) - ownedStockUsed.getOrDefault(key, 0L));
+                long fromStock = Math.min(needExt, availStock);
+                if (fromStock > 0L) {
+                    ownedStockUsed.merge(key, fromStock, Math::addExact);
+                    needExt -= fromStock;
+                }
+                if (needExt > 0L) {
+                    int resId = universe.resourceIdOf(key);
+                    int cid = resId >= 0 ? graph.classIdOfResource(resId) : -1;
+                    if (cid >= 0 && flow.transientAssumed().containsKey(cid) && !flow.transientWorldAcquired().containsKey(cid)) {
+                        assumedResources.merge(key, needExt, Math::addExact);
+                    } else {
+                        worldAcquired.merge(key, needExt, Math::addExact);
+                    }
+                }
+                long finalBal = Math.addExact(bal, -preByproductBal);
+                if (finalBal > 0L) {
+                    transientSurplus.merge(key, finalBal, Math::addExact);
                 }
             } else if (bal > 0L) {
                 transientSurplus.merge(key, bal, Math::addExact);
             }
         }
 
-        // 5b. Consolidate overlapping cycle loops and attach any concrete 2-step cycles created
-        //     between an active step and an expanded intra-class conversion (e.g. sawmill <-> slab->planks).
+        // 5b. Consolidate overlapping cycle loops and absorb any concrete intra-class conversion
+        //     bridges belonging to the same concrete SCC as an existing working-capital cycle.
         consolidateConcreteCycleLoops(transientSteps, cycleLoops);
+
+        // 5c. Guarantee every working-capital cycle's startup seed has sufficient strictly-external
+        //     supply (ownedStockUsed + worldAcquired + assumedResources + non-loop producers), even
+        //     when an amplifying cycle's own net output made concreteNet >= 0.
+        ensureWorkingCycleExternalSeeds(
+            graph,
+            universe,
+            belief,
+            flow,
+            transientSteps,
+            cycleLoops,
+            ownedStockUsed,
+            worldAcquired,
+            assumedResources,
+            transientSurplus
+        );
 
         // 6. Concrete causal scheduling over ALL steps (main steps + intra-class conversions + machines/catalysts)
         //    so every producer, conversion, machine build, and catalyst precedes its consumers!
@@ -1228,29 +1268,9 @@ public final class PlanMaterializer {
         }
         // Do not let causally-excluded post-machine byproduct outputs justify trimming an upstream
         // producer whose output is needed before the machine exists (e.g. bucket before fluid_laser_base).
-        if (!flow.excludedByproductOutputs().isEmpty()) {
-            Map<CompiledRecipeKey, IntOpenHashSet> excludedByKey = new HashMap<>(flow.excludedByproductOutputs().size() * 2 + 2);
-            for (long pair : flow.excludedByproductOutputs()) {
-                int qrid = (int) (pair >>> 32);
-                int oc = (int) pair;
-                if (qrid >= 0 && qrid < graph.recipeCount()) {
-                    for (QuotientBranch br : graph.recipeOf(qrid).branches()) {
-                        excludedByKey.computeIfAbsent(br.key(), k -> new IntOpenHashSet(2)).add(oc);
-                    }
-                }
-            }
-            for (TransientStep s : transientSteps) {
-                IntOpenHashSet exCls = excludedByKey.get(s.recipeKey());
-                if (exCls == null) {
-                    continue;
-                }
-                for (Map.Entry<StackKey, Long> oe : s.outputs().entrySet()) {
-                    int rid = universe.resourceIdOf(oe.getKey());
-                    if (rid >= 0 && exCls.contains(graph.classIdOfResource(rid))) {
-                        netReserve.merge(oe.getKey(), oe.getValue(), Math::addExact);
-                    }
-                }
-            }
+        Map<StackKey, Long> exResMap = computeExcludedByproductReserve(graph, universe, flow, transientSteps);
+        for (Map.Entry<StackKey, Long> exE : exResMap.entrySet()) {
+            netReserve.merge(exE.getKey(), exE.getValue(), Math::addExact);
         }
         for (int sweep = 0; sweep < 4; sweep++) {
             boolean anyTrimmed = false;
@@ -1404,121 +1424,362 @@ public final class PlanMaterializer {
         return false;
     }
 
+    /**
+     * Normalizes {@code cycleLoops} onto exact non-trivial concrete Tarjan SCCs of {@code steps}.
+     *
+     * <p>Graph-theoretic guarantee:
+     * <ol>
+     *     <li>Every emitted {@link MaterializedCycleLoop} is a complete non-trivial concrete Tarjan SCC
+     *         ({@code |S| >= 2} or a concrete self-loop {@code inputs ∩ outputs != ∅}), so it is
+     *         strictly convex in the concrete dependency graph (no path can exit and re-enter a loop)
+     *         and mutually disjoint from every other loop.</li>
+     *     <li>Quotient-level phantom loops whose concrete steps are actually acyclic (e.g. distinct
+     *         fluid/item members of a shared quotient class) dissolve cleanly into normal DAG steps.</li>
+     *     <li>Every concrete bridge step (including multi-step intra-class conversions) lying inside
+     *         the same concrete SCC as an active cycle is automatically absorbed into that loop.</li>
+     * </ol>
+     */
     private static void consolidateConcreteCycleLoops(
         List<TransientStep> steps,
         List<MaterializedCycleLoop> cycleLoops
     ) {
         int n = steps.size();
-        if (n <= 1) {
+        if (n == 0) {
+            cycleLoops.clear();
             return;
         }
-        // 1. Attach any concrete 2-step recycling cycles formed after intra-class conversion expansion
-        //    (e.g. non-conv step consumes X & outputs Y, conv=true step consumes Y & outputs X).
-        for (int cIdx = 0; cIdx < n; cIdx++) {
-            TransientStep conv = steps.get(cIdx);
-            if (!conv.internalQuotientConversion() || conv.inputs().isEmpty() || conv.outputs().isEmpty()) {
-                continue;
+
+        // Build concrete material-flow adjacency i -> j (step i outputs an input of step j).
+        Map<StackKey, List<Integer>> producers = new HashMap<>(n * 2);
+        for (int i = 0; i < n; i++) {
+            for (StackKey out : steps.get(i).outputs().keySet()) {
+                producers.computeIfAbsent(out, k -> new ArrayList<>(2)).add(i);
             }
-            for (int pIdx = 0; pIdx < n; pIdx++) {
-                if (pIdx == cIdx) {
+        }
+        @SuppressWarnings("unchecked")
+        List<Integer>[] adj = new List[n];
+        boolean[] selfLoop = new boolean[n];
+        for (int i = 0; i < n; i++) {
+            adj[i] = new ArrayList<>(4);
+            TransientStep s = steps.get(i);
+            for (StackKey in : s.inputs().keySet()) {
+                if (s.outputs().containsKey(in)) {
+                    selfLoop[i] = true;
+                    break;
+                }
+            }
+        }
+        for (int j = 0; j < n; j++) {
+            for (StackKey in : steps.get(j).inputs().keySet()) {
+                List<Integer> ps = producers.get(in);
+                if (ps == null) {
                     continue;
                 }
-                TransientStep prod = steps.get(pIdx);
-                if (prod.internalQuotientConversion()) {
-                    continue;
-                }
-                StackKey sharedOutFromConv = null;
-                for (StackKey outC : conv.outputs().keySet()) {
-                    if (prod.inputs().containsKey(outC)) {
-                        sharedOutFromConv = outC;
-                        break;
+                for (int i : ps) {
+                    if (i != j && !adj[i].contains(j)) {
+                        adj[i].add(j);
                     }
                 }
-                if (sharedOutFromConv == null) {
-                    continue;
-                }
-                boolean prodFeedsConv = false;
-                for (StackKey outP : prod.outputs().keySet()) {
-                    if (conv.inputs().containsKey(outP)) {
-                        prodFeedsConv = true;
-                        break;
-                    }
-                }
-                if (!prodFeedsConv) {
-                    continue;
-                }
-                long perBatchSeed = Math.max(1L, prod.inputs().getOrDefault(sharedOutFromConv, 1L) / Math.max(1L, prod.batches()));
-                Map<StackKey, Long> seeds = new LinkedHashMap<>(2);
-                seeds.put(sharedOutFromConv, perBatchSeed);
-                cycleLoops.add(new MaterializedCycleLoop(List.of(pIdx, cIdx), seeds));
             }
         }
 
-        if (cycleLoops.size() <= 1) {
-            return;
+        // Iterative Tarjan SCC on concrete step graph 0..n-1.
+        int[] dfn = new int[n];
+        Arrays.fill(dfn, -1);
+        int[] low = new int[n];
+        boolean[] onStack = new boolean[n];
+        int[] tarjanStack = new int[n];
+        int[] dfsNode = new int[n];
+        int[] dfsEdge = new int[n];
+        int[] sccOf = new int[n];
+        Arrays.fill(sccOf, -1);
+        List<List<Integer>> sccMembers = new ArrayList<>();
+        int sTop = 0;
+        int nextDfn = 0;
+        for (int start = 0; start < n; start++) {
+            if (dfn[start] >= 0) {
+                continue;
+            }
+            int dTop = 0;
+            dfsNode[0] = start;
+            dfsEdge[0] = 0;
+            dfn[start] = low[start] = nextDfn++;
+            tarjanStack[sTop++] = start;
+            onStack[start] = true;
+            while (dTop >= 0) {
+                int u = dfsNode[dTop];
+                int ei = dfsEdge[dTop];
+                if (ei < adj[u].size()) {
+                    dfsEdge[dTop] = ei + 1;
+                    int w = adj[u].get(ei);
+                    if (dfn[w] < 0) {
+                        dfn[w] = low[w] = nextDfn++;
+                        tarjanStack[sTop++] = w;
+                        onStack[w] = true;
+                        dTop++;
+                        dfsNode[dTop] = w;
+                        dfsEdge[dTop] = 0;
+                    } else if (onStack[w] && dfn[w] < low[u]) {
+                        low[u] = dfn[w];
+                    }
+                } else {
+                    if (low[u] == dfn[u]) {
+                        int sid = sccMembers.size();
+                        List<Integer> mems = new ArrayList<>(2);
+                        while (true) {
+                            int w = tarjanStack[--sTop];
+                            onStack[w] = false;
+                            sccOf[w] = sid;
+                            mems.add(w);
+                            if (w == u) {
+                                break;
+                            }
+                        }
+                        sccMembers.add(mems);
+                    }
+                    dTop--;
+                    if (dTop >= 0) {
+                        int p = dfsNode[dTop];
+                        if (low[u] < low[p]) {
+                            low[p] = low[u];
+                        }
+                    }
+                }
+            }
         }
-        // 2. Merge any overlapping MaterializedCycleLoops via Union-Find so no step belongs to two loops.
-        int m = cycleLoops.size();
-        int[] parent = new int[m];
-        for (int i = 0; i < m; i++) {
-            parent[i] = i;
-        }
-        int[] ownerByStep = new int[n];
-        Arrays.fill(ownerByStep, -1);
-        for (int li = 0; li < m; li++) {
-            for (int sIdx : cycleLoops.get(li).transientStepIndices()) {
+
+        // Index solver-provided loop order and seeds per concrete SCC.
+        Map<Integer, List<Integer>> preferredOrderByScc = new LinkedHashMap<>();
+        Map<Integer, Map<StackKey, Long>> seedsByScc = new LinkedHashMap<>();
+        for (MaterializedCycleLoop loop : cycleLoops) {
+            Set<Integer> touchedSccs = new LinkedHashSet<>(4);
+            for (int sIdx : loop.transientStepIndices()) {
                 if (sIdx < 0 || sIdx >= n) {
                     continue;
                 }
-                int prev = ownerByStep[sIdx];
-                if (prev < 0) {
-                    ownerByStep[sIdx] = li;
-                } else {
-                    int ra = findRoot(parent, prev);
-                    int rb = findRoot(parent, li);
-                    if (ra != rb) {
-                        parent[rb] = ra;
+                int sid = sccOf[sIdx];
+                List<Integer> mems = sccMembers.get(sid);
+                if (mems.size() < 2 && !selfLoop[sIdx]) {
+                    continue; // Concrete step is acyclic; do not lock into a phantom loop.
+                }
+                touchedSccs.add(sid);
+                List<Integer> pref = preferredOrderByScc.computeIfAbsent(sid, k -> new ArrayList<>(mems.size()));
+                if (!pref.contains(sIdx)) {
+                    pref.add(sIdx);
+                }
+            }
+            for (int sid : touchedSccs) {
+                Map<StackKey, Long> acc = seedsByScc.computeIfAbsent(sid, k -> new LinkedHashMap<>());
+                for (Map.Entry<StackKey, Long> se : loop.workingSeedAmounts().entrySet()) {
+                    if (se.getValue() > 0L) {
+                        acc.merge(se.getKey(), se.getValue(), Math::max);
                     }
                 }
             }
         }
-        Map<Integer, List<Integer>> mergedStepsByRoot = new LinkedHashMap<>();
-        Map<Integer, Map<StackKey, Long>> mergedSeedsByRoot = new LinkedHashMap<>();
-        for (int li = 0; li < m; li++) {
-            int root = findRoot(parent, li);
-            List<Integer> accSteps = mergedStepsByRoot.computeIfAbsent(root, k -> new ArrayList<>());
-            for (int sIdx : cycleLoops.get(li).transientStepIndices()) {
-                if (sIdx >= 0 && sIdx < n && !accSteps.contains(sIdx)) {
-                    accSteps.add(sIdx);
+
+        // Also promote any newly formed concrete SCC containing an expanded internalQuotientConversion step.
+        List<MaterializedCycleLoop> normalized = new ArrayList<>();
+        Set<Integer> emittedSccs = new LinkedHashSet<>();
+        for (int sid : preferredOrderByScc.keySet()) {
+            emittedSccs.add(sid);
+            emitNormalizedSccLoop(steps, sccMembers.get(sid), preferredOrderByScc.get(sid), seedsByScc.get(sid), normalized);
+        }
+        for (int sid = 0; sid < sccMembers.size(); sid++) {
+            if (emittedSccs.contains(sid)) {
+                continue;
+            }
+            List<Integer> mems = sccMembers.get(sid);
+            if (mems.size() < 2) {
+                continue;
+            }
+            boolean hasConv = false;
+            for (int idx : mems) {
+                if (steps.get(idx).internalQuotientConversion()) {
+                    hasConv = true;
+                    break;
                 }
             }
-            Map<StackKey, Long> accSeeds = mergedSeedsByRoot.computeIfAbsent(root, k -> new LinkedHashMap<>());
-            for (Map.Entry<StackKey, Long> se : cycleLoops.get(li).workingSeedAmounts().entrySet()) {
-                accSeeds.merge(se.getKey(), se.getValue(), Math::max);
+            if (!hasConv) {
+                continue;
             }
+            emittedSccs.add(sid);
+            emitNormalizedSccLoop(steps, mems, List.of(), Map.of(), normalized);
         }
-        List<MaterializedCycleLoop> merged = new ArrayList<>(mergedStepsByRoot.size());
-        for (Map.Entry<Integer, List<Integer>> e : mergedStepsByRoot.entrySet()) {
-            if (!e.getValue().isEmpty()) {
-                Map<StackKey, Long> seeds = mergedSeedsByRoot.get(e.getKey());
-                merged.add(new MaterializedCycleLoop(e.getValue(), seeds != null ? seeds : Map.of()));
-            }
-        }
+
         cycleLoops.clear();
-        cycleLoops.addAll(merged);
+        cycleLoops.addAll(normalized);
     }
 
-    private static int findRoot(int[] parent, int x) {
-        int r = x;
-        while (parent[r] != r) {
-            r = parent[r];
+    private static void emitNormalizedSccLoop(
+        List<TransientStep> steps,
+        List<Integer> allSccMembers,
+        @Nullable List<Integer> preferredOrder,
+        @Nullable Map<StackKey, Long> solverSeeds,
+        List<MaterializedCycleLoop> out
+    ) {
+        List<Integer> ordered = new ArrayList<>(allSccMembers.size());
+        if (preferredOrder != null) {
+            for (int idx : preferredOrder) {
+                if (!ordered.contains(idx)) {
+                    ordered.add(idx);
+                }
+            }
         }
-        while (parent[x] != r) {
-            int next = parent[x];
-            parent[x] = r;
-            x = next;
+        List<Integer> remaining = new ArrayList<>(allSccMembers.size());
+        for (int idx : allSccMembers) {
+            if (!ordered.contains(idx)) {
+                remaining.add(idx);
+            }
         }
-        return r;
+        remaining.sort(Integer::compareTo);
+        ordered.addAll(remaining);
+
+        // Restrict seeds strictly to resources actually consumed inside this concrete SCC.
+        Set<StackKey> consumedInScc = new LinkedHashSet<>();
+        Set<StackKey> producedInScc = new LinkedHashSet<>();
+        for (int idx : ordered) {
+            consumedInScc.addAll(steps.get(idx).inputs().keySet());
+            producedInScc.addAll(steps.get(idx).outputs().keySet());
+        }
+        Map<StackKey, Long> cleanSeeds = new LinkedHashMap<>();
+        if (solverSeeds != null) {
+            for (Map.Entry<StackKey, Long> se : solverSeeds.entrySet()) {
+                if (se.getValue() > 0L && consumedInScc.contains(se.getKey())) {
+                    cleanSeeds.put(se.getKey(), se.getValue());
+                }
+            }
+        }
+        if (cleanSeeds.isEmpty()) {
+            // Pick one concrete internal seed (consumed and produced within this SCC) for newly formed conversion loops.
+            for (int idx : ordered) {
+                TransientStep s = steps.get(idx);
+                if (s.internalQuotientConversion()) {
+                    continue;
+                }
+                for (Map.Entry<StackKey, Long> ie : s.inputs().entrySet()) {
+                    if (producedInScc.contains(ie.getKey())) {
+                        long perBatch = Math.max(1L, ie.getValue() / Math.max(1L, s.batches()));
+                        cleanSeeds.put(ie.getKey(), perBatch);
+                        break;
+                    }
+                }
+                if (!cleanSeeds.isEmpty()) {
+                    break;
+                }
+            }
+        }
+        out.add(new MaterializedCycleLoop(ordered, cleanSeeds));
+    }
+
+    private static Map<StackKey, Long> computeExcludedByproductReserve(
+        QuotientGraph graph,
+        RecipeUniverse universe,
+        SolvedFlowResult flow,
+        List<TransientStep> transientSteps
+    ) {
+        if (flow.excludedByproductOutputs().isEmpty()) {
+            return Map.of();
+        }
+        Map<CompiledRecipeKey, IntOpenHashSet> excludedByKey = new HashMap<>(
+            flow.excludedByproductOutputs().size() * 2 + 2
+        );
+        for (long pair : flow.excludedByproductOutputs()) {
+            int qrid = (int) (pair >>> 32);
+            int oc = (int) pair;
+            if (qrid >= 0 && qrid < graph.recipeCount()) {
+                for (QuotientBranch br : graph.recipeOf(qrid).branches()) {
+                    excludedByKey.computeIfAbsent(br.key(), k -> new IntOpenHashSet(2)).add(oc);
+                }
+            }
+        }
+        Map<StackKey, Long> reserve = new LinkedHashMap<>();
+        for (TransientStep s : transientSteps) {
+            IntOpenHashSet exCls = excludedByKey.get(s.recipeKey());
+            if (exCls == null) {
+                continue;
+            }
+            for (Map.Entry<StackKey, Long> oe : s.outputs().entrySet()) {
+                int rid = universe.resourceIdOf(oe.getKey());
+                if (rid >= 0 && exCls.contains(graph.classIdOfResource(rid))) {
+                    reserve.merge(oe.getKey(), oe.getValue(), Math::addExact);
+                }
+            }
+        }
+        return reserve;
+    }
+
+    private static void ensureWorkingCycleExternalSeeds(
+        QuotientGraph graph,
+        RecipeUniverse universe,
+        ProductionBeliefSnapshot belief,
+        SolvedFlowResult flow,
+        List<TransientStep> transientSteps,
+        List<MaterializedCycleLoop> cycleLoops,
+        Map<StackKey, Long> ownedStockUsed,
+        Map<StackKey, Long> worldAcquired,
+        Map<StackKey, Long> assumedResources,
+        Map<StackKey, Long> transientSurplus
+    ) {
+        if (cycleLoops.isEmpty()) {
+            return;
+        }
+        Set<Integer> allLoopSteps = new HashSet<>();
+        Map<StackKey, Long> requiredSeeds = new LinkedHashMap<>();
+        for (MaterializedCycleLoop loop : cycleLoops) {
+            allLoopSteps.addAll(loop.transientStepIndices());
+            for (Map.Entry<StackKey, Long> se : loop.workingSeedAmounts().entrySet()) {
+                if (se.getValue() > 0L) {
+                    requiredSeeds.merge(se.getKey(), se.getValue(), Math::max);
+                }
+            }
+        }
+        if (requiredSeeds.isEmpty()) {
+            return;
+        }
+        Map<StackKey, Long> externalSupply = new HashMap<>(requiredSeeds.size() * 2 + 4);
+        for (StackKey sk : requiredSeeds.keySet()) {
+            long ext = ownedStockUsed.getOrDefault(sk, 0L)
+                    + worldAcquired.getOrDefault(sk, 0L)
+                    + assumedResources.getOrDefault(sk, 0L);
+            externalSupply.put(sk, ext);
+        }
+        for (int i = 0; i < transientSteps.size(); i++) {
+            if (allLoopSteps.contains(i)) {
+                continue;
+            }
+            for (Map.Entry<StackKey, Long> oe : transientSteps.get(i).outputs().entrySet()) {
+                if (requiredSeeds.containsKey(oe.getKey())) {
+                    externalSupply.merge(oe.getKey(), oe.getValue(), Math::addExact);
+                }
+            }
+        }
+        for (Map.Entry<StackKey, Long> re : requiredSeeds.entrySet()) {
+            StackKey sk = re.getKey();
+            long need = re.getValue();
+            long have = externalSupply.getOrDefault(sk, 0L);
+            if (have >= need) {
+                continue;
+            }
+            long deficit = need - have;
+            long availStock = Math.max(0L, belief.ownedStockAmount(sk) - ownedStockUsed.getOrDefault(sk, 0L));
+            long fromStock = Math.min(deficit, availStock);
+            if (fromStock > 0L) {
+                ownedStockUsed.merge(sk, fromStock, Math::addExact);
+                transientSurplus.merge(sk, fromStock, Math::addExact);
+                deficit -= fromStock;
+            }
+            if (deficit > 0L) {
+                int resId = universe.resourceIdOf(sk);
+                int cid = resId >= 0 ? graph.classIdOfResource(resId) : -1;
+                if (cid >= 0 && flow.transientAssumed().containsKey(cid) && !flow.transientWorldAcquired().containsKey(cid)) {
+                    assumedResources.merge(sk, deficit, Math::addExact);
+                } else {
+                    worldAcquired.merge(sk, deficit, Math::addExact);
+                }
+                transientSurplus.merge(sk, deficit, Math::addExact);
+            }
+        }
     }
 
     private static void orderTransientStepsCausally(
@@ -1863,6 +2124,9 @@ public final class PlanMaterializer {
         for (int round = 0; round < 512; round++) {
             boolean anyRem = false;
             boolean progress = false;
+            Map<StackKey, Long> beforeRound = new HashMap<>(scratchInv);
+            long[] firedInRound = new long[unit.length];
+            Map<StackKey, Long> roundIn = new HashMap<>(8);
             for (int k = 0; k < unit.length; k++) {
                 if (rem[k] <= 0L) {
                     continue;
@@ -1880,12 +2144,15 @@ public final class PlanMaterializer {
                 }
                 if (fire > 0L) {
                     for (Map.Entry<StackKey, Long> ie : s.inputs().entrySet()) {
-                        scratchInv.merge(ie.getKey(), -(ie.getValue() / s.batches()) * fire, Long::sum);
+                        long amt = (ie.getValue() / s.batches()) * fire;
+                        scratchInv.merge(ie.getKey(), -amt, Long::sum);
+                        roundIn.merge(ie.getKey(), amt, Long::sum);
                     }
                     for (Map.Entry<StackKey, Long> oe : s.outputs().entrySet()) {
                         scratchInv.merge(oe.getKey(), (oe.getValue() / s.batches()) * fire, Long::sum);
                     }
                     rem[k] -= fire;
+                    firedInRound[k] = fire;
                     progress = true;
                 }
             }
@@ -1894,6 +2161,40 @@ public final class PlanMaterializer {
             }
             if (!progress) {
                 return false;
+            }
+            // Exact O(1) integer fast-forward for identical repeating rounds (e.g. 132k bucket reuses).
+            long extra = Long.MAX_VALUE;
+            boolean anyFired = false;
+            for (int k = 0; k < unit.length; k++) {
+                if (firedInRound[k] > 0L) {
+                    anyFired = true;
+                    extra = Math.min(extra, rem[k] / firedInRound[k]);
+                }
+            }
+            if (anyFired && extra > 0L && extra < Long.MAX_VALUE) {
+                Set<StackKey> touched = new HashSet<>(beforeRound.keySet());
+                touched.addAll(scratchInv.keySet());
+                for (StackKey tk : touched) {
+                    long delta = scratchInv.getOrDefault(tk, 0L) - beforeRound.getOrDefault(tk, 0L);
+                    if (delta < 0L) {
+                        long availAfter = scratchInv.getOrDefault(tk, 0L);
+                        long needOne = roundIn.getOrDefault(tk, 0L);
+                        extra = Math.min(extra, Math.max(0L, (availAfter - needOne) / (-delta)));
+                    }
+                }
+                if (extra > 0L) {
+                    for (int k = 0; k < unit.length; k++) {
+                        if (firedInRound[k] > 0L) {
+                            rem[k] -= firedInRound[k] * extra;
+                        }
+                    }
+                    for (StackKey tk : touched) {
+                        long delta = scratchInv.getOrDefault(tk, 0L) - beforeRound.getOrDefault(tk, 0L);
+                        if (delta != 0L) {
+                            scratchInv.merge(tk, delta * extra, Long::sum);
+                        }
+                    }
+                }
             }
         }
         return false;

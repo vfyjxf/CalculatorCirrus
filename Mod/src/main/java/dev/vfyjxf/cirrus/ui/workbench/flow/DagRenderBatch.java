@@ -35,7 +35,7 @@ public final class DagRenderBatch {
     }
 
     public void clear() {
-        batch.clear();
+        batch.begin();
     }
 
     public boolean isEmpty() {

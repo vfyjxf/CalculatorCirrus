@@ -18,6 +18,7 @@ import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorTargetRecipeState;
 import dev.vfyjxf.cirrus.ui.widget.calculator.page.DatabasePage;
+import dev.vfyjxf.cirrus.ui.widget.calculator.page.DatabaseViewStateStore;
 import dev.vfyjxf.cirrus.ui.widget.calculator.search.SearchBoxWidget;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchMode;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellContext;
@@ -95,6 +96,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
 
     private final WorkbenchShellContext shellContext;
     private final DatabasePage databasePage;
+    private final DatabaseViewStateStore viewStateStore;
     private final CategorySidebar sidebar;
     private final FilterStrip filterStrip;
     private final ContentFocusBanner contentFocusBanner;
@@ -120,18 +122,50 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
         }
     }
 
-    private final Map<String, List<ResolvedMachineVisual>> systemMachineCache = new HashMap<>();
+    private record CachedSystemMachines(
+        List<ResolvedMachineVisual> visuals,
+        List<ContentStack<Item, ItemStack>> icons,
+        List<String> labels
+    ) {
+        private static final CachedSystemMachines empty = new CachedSystemMachines(List.of(), List.of(), List.of());
+    }
+
+    private final Map<String, CachedSystemMachines> systemMachineCache = new HashMap<>();
     private int cachedMachineRecipeCount = -1;
     private long cycleEpochSecond = System.currentTimeMillis() / 1000L;
+    private int folderMutationVersion;
+    private @Nullable List<DatabaseCategoryTree.CategoryNode> cachedFlatRoots;
+    private @Nullable GroupBy cachedFlatGroupBy;
+    private @Nullable String cachedFlatQuery;
+    private int cachedFlatFolderVersion = -1;
+    private List<DatabaseCategoryTree.FlatRow> cachedFlatRows = List.of();
 
     public DatabaseExplorerWorkspace(WorkbenchShellContext shellContext, DatabasePage databasePage) {
         this.shellContext = Objects.requireNonNull(shellContext, "shellContext");
         this.databasePage = Objects.requireNonNull(databasePage, "databasePage");
+        this.viewStateStore = DatabaseViewStateStore.forRuntime();
+        this.expandedFolders.addAll(viewStateStore.expandedTreeFolders());
+        this.collapsedFolders.addAll(viewStateStore.collapsedTreeFolders());
+        this.sidebarCollapsed = viewStateStore.sidebarCollapsed();
+        String savedGroup = viewStateStore.sidebarGroupBy();
+        if (savedGroup != null) {
+            for (GroupBy candidate : GroupBy.values()) {
+                if (candidate.name().equals(savedGroup)) {
+                    this.groupBy = candidate;
+                    break;
+                }
+            }
+        }
         addStyleClass("workbench-database-explorer");
         useStyle(sizeFull(), flexRow(), gap(4), padding(4), minWidth(0), minHeight(0));
 
         this.sidebar = new CategorySidebar();
-        sidebar.useStyle(widthOf(sidebarExpandedWidth), flexShrink(0), alignSelfStretch(), minHeight(0));
+        sidebar.useStyle(
+            widthOf(sidebarCollapsed ? sidebarCollapsedWidth : sidebarExpandedWidth),
+            flexShrink(0),
+            alignSelfStretch(),
+            minHeight(0)
+        );
         addWidget(sidebar);
 
         this.mainColumn = new WidgetGroup<>();
@@ -185,6 +219,21 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
     }
 
     private void consumePendingContentFocus() {
+        var pendingRecipe = CalculatorTargetRecipeState.consumePendingDatabaseRecipe();
+        var pendingKey = CalculatorTargetRecipeState.consumePendingDatabaseRecipeKey();
+        if (pendingRecipe != null || pendingKey != null) {
+            boolean returnToPlanner = CalculatorTargetRecipeState.consumePendingDatabaseReturnToPlanner();
+            if (returnToPlanner) {
+                databasePage.openProjectionPipeline(
+                    pendingRecipe,
+                    pendingKey,
+                    () -> shellContext.setMode(WorkbenchMode.planner)
+                );
+            } else {
+                databasePage.openRecipeOrDefer(pendingRecipe);
+            }
+            return;
+        }
         TargetDemand pending = CalculatorTargetRecipeState.consumePendingDatabaseContent();
         if (pending != null) {
             databasePage.setContentFocus(pending, DatabasePage.ContentFocusRole.output);
@@ -248,6 +297,8 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
 
     public void setGroupBy(GroupBy groupBy) {
         this.groupBy = Objects.requireNonNull(groupBy, "groupBy");
+        viewStateStore.setSidebarGroupBy(this.groupBy.name());
+        folderMutationVersion++;
         sidebar.resetTreeScroll();
     }
 
@@ -260,6 +311,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
             return;
         }
         this.sidebarCollapsed = collapsed;
+        viewStateStore.setSidebarCollapsed(collapsed);
         if (!lastInSubPage) {
             sidebar.useStyle(
                 widthOf(collapsed ? sidebarCollapsedWidth : sidebarExpandedWidth),
@@ -279,13 +331,26 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
     }
 
     public List<DatabaseCategoryTree.FlatRow> activeTreeRows() {
-        return DatabaseCategoryTree.flatten(
-            activeTreeRoots(),
+        List<DatabaseCategoryTree.CategoryNode> roots = activeTreeRoots();
+        if (roots == cachedFlatRoots
+                && groupBy == cachedFlatGroupBy
+                && folderMutationVersion == cachedFlatFolderVersion
+                && Objects.equals(sidebarSearchQuery, cachedFlatQuery)) {
+            return cachedFlatRows;
+        }
+        List<DatabaseCategoryTree.FlatRow> flattened = DatabaseCategoryTree.flatten(
+            roots,
             expandedFolders,
             collapsedFolders,
             sidebarSearchQuery,
             this::machineLabelsForNode
         );
+        cachedFlatRoots = roots;
+        cachedFlatGroupBy = groupBy;
+        cachedFlatQuery = sidebarSearchQuery;
+        cachedFlatFolderVersion = folderMutationVersion;
+        cachedFlatRows = flattened;
+        return flattened;
     }
 
     public SearchBoxWidget sidebarSearchBox() {
@@ -293,51 +358,51 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
     }
 
     List<ContentStack<Item, ItemStack>> machinesForNode(DatabaseCategoryTree.CategoryNode node) {
-        List<ResolvedMachineVisual> visuals = machineVisualsForNode(node);
-        if (visuals.isEmpty()) {
-            return List.of();
-        }
-        List<ContentStack<Item, ItemStack>> out = new ArrayList<>(visuals.size());
-        for (ResolvedMachineVisual visual : visuals) {
-            out.add(visual.icon());
-        }
-        return List.copyOf(out);
+        return cachedMachinesForNode(node).icons();
     }
 
     private List<ResolvedMachineVisual> machineVisualsForNode(DatabaseCategoryTree.CategoryNode node) {
+        return cachedMachinesForNode(node).visuals();
+    }
+
+    List<String> machineLabelsForNode(DatabaseCategoryTree.CategoryNode node) {
+        return cachedMachinesForNode(node).labels();
+    }
+
+    private CachedSystemMachines cachedMachinesForNode(DatabaseCategoryTree.CategoryNode node) {
         if (node.kind() != DatabaseCategoryTree.NodeKind.system || !node.key().startsWith("sys:")) {
-            return List.of();
+            return CachedSystemMachines.empty;
         }
         int currentTotal = databasePage.totalIndexedRecipeCount();
         if (currentTotal != cachedMachineRecipeCount) {
             systemMachineCache.clear();
             cachedMachineRecipeCount = currentTotal;
         }
-        List<ResolvedMachineVisual> cached = systemMachineCache.get(node.key());
+        CachedSystemMachines cached = systemMachineCache.get(node.key());
         if (cached != null) {
             return cached;
         }
         Namespace systemId = Namespace.maybe(node.key().substring(4));
         if (systemId == null) {
-            return List.of();
+            return CachedSystemMachines.empty;
         }
         List<ResolvedMachineVisual> resolved = resolveMachineVisualsForSystem(systemId);
+        CachedSystemMachines bundle;
+        if (resolved.isEmpty()) {
+            bundle = CachedSystemMachines.empty;
+        } else {
+            List<ContentStack<Item, ItemStack>> icons = new ArrayList<>(resolved.size());
+            List<String> labels = new ArrayList<>(resolved.size());
+            for (ResolvedMachineVisual visual : resolved) {
+                icons.add(visual.icon());
+                labels.add(visual.displayName().getString());
+            }
+            bundle = new CachedSystemMachines(resolved, List.copyOf(icons), List.copyOf(labels));
+        }
         if (!resolved.isEmpty() || currentTotal > 0) {
-            systemMachineCache.put(node.key(), resolved);
+            systemMachineCache.put(node.key(), bundle);
         }
-        return resolved;
-    }
-
-    List<String> machineLabelsForNode(DatabaseCategoryTree.CategoryNode node) {
-        List<ResolvedMachineVisual> machines = machineVisualsForNode(node);
-        if (machines.isEmpty()) {
-            return List.of();
-        }
-        List<String> labels = new ArrayList<>(machines.size());
-        for (ResolvedMachineVisual visual : machines) {
-            labels.add(visual.displayName().getString());
-        }
-        return List.copyOf(labels);
+        return bundle;
     }
 
     private static List<ResolvedMachineVisual> resolveMachineVisualsForSystem(Namespace systemId) {
@@ -618,6 +683,8 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
             expandedFolders.remove(folderKey);
             collapsedFolders.add(folderKey);
         }
+        viewStateStore.setTreeFolderExpanded(folderKey, expanded);
+        folderMutationVersion++;
     }
 
     public List<DatabasePage.ExplorerCategorySummary> activeCategories() {

@@ -335,6 +335,14 @@ final class CoPilotTestFixtures {
         );
     }
 
+    static CompiledRecipeGraph graph(List<CompiledRecipe> customRecipes) {
+        FakeGraph graph = new FakeGraph();
+        for (CompiledRecipe recipe : customRecipes) {
+            graph.put(recipe);
+        }
+        return graph;
+    }
+
     static CompiledRecipeGraph graph() {
         FakeGraph graph = new FakeGraph();
         graph.put(
@@ -398,6 +406,7 @@ final class CoPilotTestFixtures {
         final List<Set<String>> selectedSteps = new ArrayList<>();
         final List<String> focusedSteps = new ArrayList<>();
         final List<StackKey> alternativeRequests = new ArrayList<>();
+        final List<Namespace> openedSimilarSystems = new ArrayList<>();
         final List<LangEntry> toasts = new ArrayList<>();
         boolean reducedMotion;
 
@@ -461,6 +470,15 @@ final class CoPilotTestFixtures {
         }
 
         @Override
+        public void openSimilarRecipeBlocker(
+            Namespace systemId,
+            @Nullable CompiledRecipeKey highlightRecipe,
+            boolean persistToWorld
+        ) {
+            openedSimilarSystems.add(systemId);
+        }
+
+        @Override
         public void toast(LangEntry message) {
             toasts.add(message);
         }
@@ -491,6 +509,9 @@ final class CoPilotTestFixtures {
 
         void put(CompiledRecipe recipe) {
             recipes.put(recipe.key(), recipe);
+            for (OutputSlot out : recipe.outputs()) {
+                producible.add(out.resource());
+            }
         }
 
         void producible(StackKey... resources) {

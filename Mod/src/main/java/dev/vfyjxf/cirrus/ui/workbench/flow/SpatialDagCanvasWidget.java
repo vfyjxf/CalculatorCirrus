@@ -36,7 +36,6 @@ import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellContext;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellWidget;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeButtons;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeText;
-import dev.vfyjxf.cirrus.ui.workbench.copilot.CoPilotPaint;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.RightCoPilotDockWidget;
 import dev.vfyjxf.cirrus.ui.workbench.layout.CriticalPathCalculator;
 import dev.vfyjxf.cirrus.ui.workbench.layout.DagEdgeRoute;
@@ -4139,31 +4138,70 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         }
     }
 
+    private static final int previewBarHeight = 28;
+    private static final int previewSlotSize = 18;
+    private static final int previewSlotGap = 2;
+    private static final int previewArrowW = 14;
+    private static final int previewNavSize = 16;
+    private static final int previewNavGap = 2;
+    private static final int previewNavGroupW = previewNavSize * 3 + previewNavGap * 2;
+    private static final int previewLeftPad = 6;
+    private static final int previewDividerW = 9;
+    private static final int previewRightPad = 5;
+
     public Rect selectionPreviewBounds() {
         return selectionPreviewBounds(width(), height());
     }
 
     private Rect selectionPreviewBounds(int canvasWidth, int canvasHeight) {
-        if (selectedStepIds.isEmpty() || canvasWidth < 220 || canvasHeight < 140) {
+        if (selectedStepIds.isEmpty() || canvasWidth < 180 || canvasHeight < 120) {
             return new Rect(0, 0, 0, 0);
         }
         int x = layoutMode.isVertical() ? DagLocatorRulerWidget.verticalWidth + 16 : 10;
         int y = embeddedInStageHeader ? 10 : capsuleHeight + capsuleInset + 6;
         int rightReserve = minimap.visible() ? minimap.width() + 18 : 12;
         int avail = Math.max(0, canvasWidth - x - rightReserve);
-        if (avail < 160) {
+        int minW = previewLeftPad + previewSlotSize + previewDividerW + previewNavGroupW + previewRightPad;
+        if (avail < minW) {
             return new Rect(0, 0, 0, 0);
         }
-        int w = Math.min(316, avail);
-        return new Rect(x, y, w, 46);
+        int contentW = desiredSelectionContentWidth();
+        int desiredW = previewLeftPad + contentW + previewDividerW + previewNavGroupW + previewRightPad;
+        int w = Math.max(minW, Math.min(avail, desiredW));
+        return new Rect(x, y, w, previewBarHeight);
+    }
+
+    private int desiredSelectionContentWidth() {
+        int selCount = selectedStepIds.size();
+        if (selCount <= 0) {
+            return previewSlotSize;
+        }
+        if (selCount > 1) {
+            int shown = Math.min(4, selCount);
+            int overflowW = selCount > shown ? 18 : 0;
+            return shown * previewSlotSize + Math.max(0, shown - 1) * previewSlotGap + overflowW;
+        }
+        String primaryId = selectedStepIds.iterator().next();
+        StepNodeCardRenderer.StepVisuals data = visuals
+                .getOrDefault(primaryId, StepNodeCardRenderer.StepVisuals.empty());
+        if (!data.inputs().isEmpty()) {
+            int shownIn = Math.min(4, data.inputs().size());
+            int inW = shownIn * previewSlotSize + Math.max(0, shownIn - 1) * previewSlotGap;
+            int overflowW = data.inputs().size() > shownIn ? 16 : 0;
+            int outW = data.primaryOutput() != null ? previewArrowW + previewSlotSize : 0;
+            return inW + overflowW + outW;
+        }
+        return previewSlotSize;
     }
 
     private Rect navButtonRect(Rect card, int indexFromRight) {
-        int size = 16;
-        int gap = 3;
-        int bx = card.x() + card.width() - 6 - (indexFromRight + 1) * size - indexFromRight * gap;
-        int by = card.y() + 6;
-        return new Rect(bx, by, size, size);
+        int bx = card.x()
+                + card.width()
+                - previewRightPad
+                - (indexFromRight + 1) * previewNavSize
+                - indexFromRight * previewNavGap;
+        int by = card.y() + (card.height() - previewNavSize) / 2;
+        return new Rect(bx, by, previewNavSize, previewNavSize);
     }
 
     private void drawSelectionPreviewBar(
@@ -4221,18 +4259,8 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                 ? OreUiPaint.lighten(palette.popoverSurface(), 0.14f)
                 : OreUiPaint.lighten(palette.cardSurface(), 0.35f);
         canvas.fill(card.x() + 1, card.y() + 1, card.width() - 2, 1, highlight);
-
-        // Recessed primary item slot.
-        int slotX = card.x() + 7;
-        int slotY = card.y() + (card.height() - 24) / 2;
-        CoPilotPaint.renderSlotItem(
-            canvas,
-            CoPilotPaint.stackOf(DagRichTooltips.primaryIconOf(primary.step(), data), 1L),
-            slotX,
-            slotY,
-            24,
-            palette
-        );
+        // Subtle 2px category accent strip on left edge
+        canvas.fill(card.x() + 1, card.y() + 1, 2, card.height() - 2, tint.accent());
 
         // Quick-jump nav buttons on right: [◀ prev] [⌖ center] [▶ next].
         String prevId = adjacentStepId(result, primary.stepId(), true);
@@ -4244,91 +4272,89 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         drawNavButton(canvas, centerBtn, CirrusTextures.Icon.locateCenter, true, mouseX, mouseY, palette);
         drawNavButton(canvas, nextBtn, CirrusTextures.Icon.Middle.arrowRight, nextId != null, mouseX, mouseY, palette);
 
-        // Top row: Stage badge + Title.
-        int textX = slotX + 30;
-        int topY = card.y() + 7;
-        String stageBadge = String.format("S%02d", primary.layer() + 1);
-        int badgeW = OreUiPaint.tagPill(
-            canvas,
-            textX,
-            topY,
-            OreUiPaint.minPillHeight,
-            Component.literal(stageBadge),
-            tint.accent(),
-            palette
-        );
-        Component heading = selected.size() == 1
-                ? DagRichTooltips.stepTitle(primary.step(), data, resolver)
-                : Component.literal(selected.size() + " Steps Selected");
-        int titleAvail = Math.max(16, prevBtn.x() - (textX + badgeW + 5) - 6);
-        ChromeText.draw(
-            canvas,
-            ChromeText.fit(canvas, heading, titleAvail),
-            textX + badgeW + 5,
-            ChromeText.centeredY(topY, OreUiPaint.minPillHeight, canvas),
-            palette.textPrimary()
-        );
+        int dividerX = prevBtn.x() - 5;
+        canvas.fill(dividerX, card.y() + 5, 1, card.height() - 10, OreUiPaint.cardDivider(palette));
 
-        // Bottom row: compact mini-icon formula on left + Work/Wait readout on right.
-        int botY = card.y() + 25;
-        double work = 0.0;
-        double wait = 0.0;
-        for (DagNodeBox box : selected) {
-            work += box.step().stepCost().humanActiveSeconds();
-            wait += box.step().stepCost().passiveWaitSeconds();
-        }
-        Component timingComp = wait > 0.05
-                ? CirrusLangs.Workbench.Flow.timeWait.get(WorkbenchFormatters.formatSeconds(wait))
-                : Component.empty();
-        int timingW = wait > 0.05 ? ChromeText.width(canvas, timingComp) : 0;
-        int rightEdge = card.x() + card.width() - 7;
-        if (wait > 0.05) {
-            ChromeText.drawRight(
-                canvas,
-                timingComp,
-                rightEdge,
-                ChromeText.centeredY(botY, 14, canvas),
-                palette.textSecondary()
-            );
-        }
+        // Compact single-row recipe / output strip (zero redundant text or duplicate icon).
+        int fx = card.x() + previewLeftPad;
+        int flowLimit = dividerX - 4;
+        int slotY = card.y() + (card.height() - previewSlotSize) / 2;
 
-        int flowLimit = rightEdge - timingW - 8;
-        int fx = textX;
-        if (selected.size() == 1 && !data.inputs().isEmpty()) {
-            int slotDim = 16;
-            int step = slotDim - 1;
-            int miniSlotY = botY - 1;
-            int outReserve = data.primaryOutput() != null ? slotDim + 16 : 0;
-            int maxIn = Math.min(3, data.inputs().size());
+        if (selected.size() > 1) {
+            int maxShown = Math.min(4, selected.size());
+            int shown = 0;
+            for (int i = 0; i < maxShown; i++) {
+                int overflowReserve = (i + 1 < selected.size() && i + 1 == maxShown) ? 18 : 0;
+                if (fx + previewSlotSize + overflowReserve > flowLimit && shown > 0) {
+                    break;
+                }
+                DagNodeBox box = selected.get(i);
+                StepNodeCardRenderer.StepVisuals boxData = visuals
+                        .getOrDefault(box.stepId(), StepNodeCardRenderer.StepVisuals.empty());
+                StackKey iconKey = DagRichTooltips.primaryIconOf(box.step(), boxData);
+                long amt = boxData.outputAmount() > 0L ? boxData.outputAmount() : Math.max(1L, boxData.count());
+                if (iconKey != null) {
+                    OreUiSlotAmount.drawSlot(canvas, iconKey, amt, fx, slotY, previewSlotSize, palette);
+                } else {
+                    OreUiPaint.slot(canvas, fx, slotY, previewSlotSize, palette);
+                }
+                fx += previewSlotSize + previewSlotGap;
+                shown++;
+            }
+            int remaining = selected.size() - shown;
+            if (remaining > 0 && fx + 12 <= flowLimit) {
+                ChromeText.draw(
+                    canvas,
+                    Component.literal("+" + remaining),
+                    fx + 1,
+                    ChromeText.centeredY(card.y(), card.height(), canvas),
+                    palette.textMuted()
+                );
+            }
+        } else if (!data.inputs().isEmpty()) {
+            boolean hasOut = data.primaryOutput() != null;
+            int outReserve = hasOut ? (previewArrowW + previewSlotSize) : 0;
+            int maxIn = Math.min(4, data.inputs().size());
             int shownIn = 0;
             for (int i = 0; i < maxIn; i++) {
-                if (fx + slotDim > flowLimit - outReserve) {
+                int nextOverflowReserve = (data.inputs().size() > i + 1 && i + 1 == maxIn) ? 16 : 0;
+                if (fx + previewSlotSize + nextOverflowReserve > flowLimit - outReserve) {
                     break;
                 }
                 long amt = i < data.inputAmounts().size() ? data.inputAmounts().get(i).amount() : 1L;
-                OreUiSlotAmount.drawSlot(canvas, data.inputs().get(i), amt, fx, miniSlotY, slotDim, palette);
-                fx += step;
+                OreUiSlotAmount.drawSlot(canvas, data.inputs().get(i), amt, fx, slotY, previewSlotSize, palette);
+                fx += previewSlotSize + previewSlotGap;
                 shownIn++;
             }
-            if (shownIn > 0) {
-                fx += 1;
+            int remainingIn = data.inputs().size() - shownIn;
+            if (remainingIn > 0 && fx + 14 <= flowLimit - outReserve) {
+                Component more = Component.literal("+" + remainingIn);
+                ChromeText.draw(
+                    canvas,
+                    more,
+                    fx,
+                    ChromeText.centeredY(card.y(), card.height(), canvas),
+                    palette.textMuted()
+                );
+                fx += Math.min(16, ChromeText.width(canvas, more) + 2);
+            } else if (shownIn > 0) {
+                fx -= previewSlotGap;
             }
-            if (fx + outReserve <= flowLimit && data.primaryOutput() != null) {
-                int midY = miniSlotY + slotDim / 2;
-                OreUiRecipeGrid.drawRecipeArrow(canvas, fx + 2, fx + 13, midY, palette, false);
-                fx += 15;
+            if (hasOut && fx + outReserve <= flowLimit) {
+                int midY = slotY + previewSlotSize / 2;
+                OreUiRecipeGrid.drawRecipeArrow(canvas, fx + 2, fx + previewArrowW - 3, midY, palette, false);
+                fx += previewArrowW;
                 long outAmt = data.outputAmount() > 0L ? data.outputAmount() : Math.max(1L, data.count());
-                OreUiSlotAmount.drawSlot(canvas, data.primaryOutput(), outAmt, fx, miniSlotY, slotDim, palette);
+                OreUiSlotAmount.drawSlot(canvas, data.primaryOutput(), outAmt, fx, slotY, previewSlotSize, palette);
             }
         } else {
-            Component kind = DagRichTooltips.kindTag(primary.step());
-            ChromeText.draw(
-                canvas,
-                ChromeText.fit(canvas, kind, Math.max(12, flowLimit - fx)),
-                fx,
-                ChromeText.centeredY(botY, 14, canvas),
-                tint.accent()
-            );
+            StackKey primaryIcon = DagRichTooltips.primaryIconOf(primary.step(), data);
+            long outAmt = data.outputAmount() > 0L ? data.outputAmount() : Math.max(1L, data.count());
+            if (primaryIcon != null) {
+                OreUiSlotAmount.drawSlot(canvas, primaryIcon, outAmt, fx, slotY, previewSlotSize, palette);
+            } else {
+                OreUiPaint.slot(canvas, fx, slotY, previewSlotSize, palette);
+            }
         }
     }
 

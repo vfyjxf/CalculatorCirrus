@@ -603,7 +603,7 @@ public final class CirrusPlanningService implements PlanningService {
             } else if (step instanceof StockOverlayStep ov) {
                 List<String> deps = collectResourceDeps(ov.consumedInputs().keySet(), producerStepByRes);
                 Map<Integer, SlotBinding> bindings = projectSlotBindings(ov.slotBindings(), ov.consumedInputs());
-                CostVector cv = new CostVector(0.25, 0.0, 0.0, 0.0, 0.0, 0.5);
+                CostVector cv = new CostVector(0.0, 0.0, 0.0, 0.0, 0.0, 0.5);
                 totalSteps += 0.5;
                 planSteps.add(new ConvertStep(stepId, deps, ov.recipeKey(), ov.batches(), bindings, cv));
                 for (StackKey out : ov.producedOutputs().keySet()) {
@@ -677,7 +677,7 @@ public final class CirrusPlanningService implements PlanningService {
                 double loopWait = iterWaitSec * (double) loop.iterations();
                 totalWaitSec += loopWait;
                 totalSteps += 1.0;
-                CostVector cv = new CostVector(0.5, 0.0, loopWait, 0.0, 0.0, 1.0);
+                CostVector cv = new CostVector(0.0, 0.0, loopWait, 0.0, 0.0, 1.0);
                 planSteps.add(
                     new CycleLoopStep(
                         stepId,
@@ -719,7 +719,7 @@ public final class CirrusPlanningService implements PlanningService {
                     machinesToProvision.merge(machine, count, Integer::sum);
                     double cap = 10.0 * count;
                     totalSetupCap += cap;
-                    CostVector cv = new CostVector(1.0, 0.0, 0.0, cap, 0.0, 1.0);
+                    CostVector cv = new CostVector(0.0, 0.0, 0.0, cap, 0.0, 1.0);
                     planSteps.add(
                         new ProvisionMachineStep(
                             stepId,
@@ -766,7 +766,7 @@ public final class CirrusPlanningService implements PlanningService {
             List.copyOf(catalystsRequired)
         );
         CostVector totalCost = new CostVector(
-            totalSteps * 0.5,
+            0.0,
             0.0,
             totalWaitSec,
             totalSetupCap,
@@ -943,7 +943,7 @@ public final class CirrusPlanningService implements PlanningService {
         double waitSec = cb.durationTicksPerBatch() > 0L
                 ? (cb.durationTicksPerBatch() * (double) cb.batches()) / 20.0
                 : 0.0;
-        CostVector cv = new CostVector(0.5, 0.0, waitSec, 0.0, 0.0, 1.0);
+        CostVector cv = new CostVector(0.0, 0.0, waitSec, 0.0, 0.0, 1.0);
         return new CraftStep(
             stepId,
             stepDeps,

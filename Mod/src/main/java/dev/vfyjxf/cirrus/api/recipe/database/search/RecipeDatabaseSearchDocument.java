@@ -8,7 +8,6 @@ import dev.vfyjxf.cirrus.api.search.SearchFieldSet;
 import dev.vfyjxf.cirrus.api.search.SearchTexts;
 import org.jspecify.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -39,8 +38,16 @@ public final class RecipeDatabaseSearchDocument {
     private final byte[][] textSourceFieldIds;
     private final ContentTerm[][] contentTerms;
     private final double[][] numbers;
-    private final byte[] present;
+    private final long presentMask;
+    private final byte @Nullable [] presentOverflow;
     private final SearchFieldSet fieldSet;
+    // Un-interned per-recipe identity strings kept out of NormalizedTextDictionary
+    // so 1-of-1 recipe ids/paths never bloat the shared dictionary or text FieldIndex.
+    private final @Nullable String recipeIdRaw;
+    private final @Nullable String recipeIdLower;
+    private final @Nullable String recipeNameRaw;
+    private final @Nullable String ownerNamespace;
+    private final int recipeNameOffset;
 
     private RecipeDatabaseSearchDocument(
         SearchFieldSet fieldSet,
@@ -50,7 +57,13 @@ public final class RecipeDatabaseSearchDocument {
         byte[][] textSourceFieldIds,
         ContentTerm[][] contentTerms,
         double[][] numbers,
-        byte[] present
+        long presentMask,
+        byte @Nullable [] presentOverflow,
+        @Nullable String recipeIdRaw,
+        @Nullable String recipeIdLower,
+        @Nullable String recipeNameRaw,
+        @Nullable String ownerNamespace,
+        int recipeNameOffset
     ) {
         this.fieldSet = fieldSet;
         this.rawText = rawText;
@@ -59,7 +72,13 @@ public final class RecipeDatabaseSearchDocument {
         this.textSourceFieldIds = textSourceFieldIds;
         this.contentTerms = contentTerms;
         this.numbers = numbers;
-        this.present = present;
+        this.presentMask = presentMask;
+        this.presentOverflow = presentOverflow;
+        this.recipeIdRaw = recipeIdRaw;
+        this.recipeIdLower = recipeIdLower;
+        this.recipeNameRaw = recipeNameRaw;
+        this.ownerNamespace = ownerNamespace;
+        this.recipeNameOffset = recipeNameOffset;
     }
 
     public static Builder builder() {
@@ -95,7 +114,38 @@ public final class RecipeDatabaseSearchDocument {
     @SuppressWarnings("PMD.MethodReturnsInternalArray") // immutable snapshot shared with the search index
     public String[] rawText(SearchField field) {
         int id = field.id();
-        return id < rawText.length && rawText[id] != null ? rawText[id] : emptyStrings;
+        String[] stored = id < rawText.length ? rawText[id] : null;
+        if (stored != null) {
+            return stored;
+        }
+        if (field == CirrusSearchFields.id && recipeIdRaw != null) {
+            return new String[]{recipeIdRaw};
+        }
+        if (field == CirrusSearchFields.name && recipeNameRaw != null) {
+            return new String[]{recipeNameRaw};
+        }
+        return emptyStrings;
+    }
+
+    public @Nullable String recipeIdRaw() {
+        return recipeIdRaw;
+    }
+
+    public @Nullable String recipeIdLower() {
+        return recipeIdLower;
+    }
+
+    public @Nullable String recipeNameRaw() {
+        return recipeNameRaw;
+    }
+
+    public @Nullable String ownerNamespace() {
+        return ownerNamespace;
+    }
+
+    /** Start index of {@link #recipeNameRaw()} inside {@link #recipeIdLower()}, or {@code -1} if absent. */
+    public int recipeNameOffset() {
+        return recipeNameOffset;
     }
 
     /** Per-entry normalized-text ids into {@link #normalizedDictionary()}, parallel to {@link #rawText(SearchField)}. */
@@ -133,7 +183,28 @@ public final class RecipeDatabaseSearchDocument {
 
     public boolean present(SearchField field) {
         int id = field.id();
-        return id < present.length && present[id] != 0;
+        if (id < 64) {
+            return (presentMask & (1L << id)) != 0L;
+        }
+        return presentOverflow != null && id < presentOverflow.length && presentOverflow[id] != 0;
+    }
+
+    /** Bitmask of present fields with id &lt; 64 for fast scan-only index construction. */
+    public long presentMask() {
+        return presentMask;
+    }
+
+    /** Normalizes {@code value} for {@link NormalizedTextDictionary} without hitting the global string-intern map. */
+    public static int internValue(NormalizedTextDictionary dictionary, String value) {
+        return dictionary.intern(normalizeForDictionary(value));
+    }
+
+    private static String normalizeForDictionary(String value) {
+        SearchTexts.Transformer transform = SearchTexts.transformer();
+        if (transform != null) {
+            return transform.apply(SearchTexts.lowercase(value));
+        }
+        return SearchTexts.lowercase(value);
     }
 
     public record ContentTerm(String value, String normalizedValue, double amount, ContentKind kind) {}
@@ -152,7 +223,7 @@ public final class RecipeDatabaseSearchDocument {
     }
 
     public static final class Builder {
-        private static final int normCacheSize = 512;
+        private static final int normCacheSize = 4096;
         private static final int normCacheMask = normCacheSize - 1;
         private static final ThreadLocal<BuilderScratch> scratchPool = new ThreadLocal<>();
 
@@ -185,6 +256,77 @@ public final class RecipeDatabaseSearchDocument {
 
         public Builder text(SearchField field, String value) {
             textOnly(field, value, field);
+            return this;
+        }
+
+        /**
+         * Pre-built immutable single-field payload shared across all documents of the same
+         * {@code (database, system)} to avoid per-record array allocations and enable O(1)
+         * reference-identity fast paths in category-tree and tag scans.
+         */
+        public record SharedFieldPayload(String[] raw, int[] normalizedIds, byte[] sourceFieldIds) {}
+
+        public Builder recipeIdentity(String idRaw, @Nullable String nameRaw, @Nullable String ownerNamespace) {
+            BuilderScratch s = activeScratch();
+            s.ownerNamespace = ownerNamespace;
+            if (idRaw != null && !idRaw.isBlank()) {
+                s.recipeIdRaw = idRaw;
+                s.recipeIdLower = normalizeForDictionary(idRaw);
+            }
+            if (nameRaw != null && !nameRaw.isBlank()) {
+                s.recipeNameRaw = nameRaw;
+                if (s.recipeIdLower != null) {
+                    String nameLower = normalizeForDictionary(nameRaw);
+                    int colon = s.recipeIdLower.indexOf(':');
+                    if (colon >= 0
+                            && s.recipeIdLower.length() - (colon + 1) == nameLower.length()
+                            && s.recipeIdLower.regionMatches(colon + 1, nameLower, 0, nameLower.length())) {
+                        s.recipeNameOffset = colon + 1;
+                    } else if (s.recipeIdLower.equals(nameLower)) {
+                        s.recipeNameOffset = 0;
+                    } else {
+                        // Non-standard case where name is not a suffix of id: fall back to normal field storage
+                        s.recipeNameOffset = -1;
+                        searchableText(CirrusSearchFields.name, nameRaw);
+                    }
+                } else {
+                    s.recipeNameOffset = -1;
+                    searchableText(CirrusSearchFields.name, nameRaw);
+                }
+            }
+            return this;
+        }
+
+        public Builder sharedField(SearchField field, SharedFieldPayload payload) {
+            if (payload.raw().length == 0 || field == CirrusSearchFields.contains) {
+                return this;
+            }
+            BuilderScratch s = activeScratch();
+            int index = field.id();
+            s.sharedPayloads[index] = payload;
+            s.markTextTouched(index);
+            return this;
+        }
+
+        public Builder preInternedText(SearchField field, String value, int normalizedId) {
+            return preInternedText(field, value, field, normalizedId);
+        }
+
+        public Builder preInternedText(SearchField field, String value, SearchField sourceField, int normalizedId) {
+            if (field != CirrusSearchFields.contains && value != null && !value.isBlank()) {
+                textOnlyInterned(activeScratch(), field, value, sourceField, normalizedId);
+            }
+            return this;
+        }
+
+        public Builder preInternedSearchableText(SearchField field, String value, int normalizedId) {
+            if (value != null && !value.isBlank()) {
+                BuilderScratch s = activeScratch();
+                textOnlyInterned(s, field, value, field, normalizedId);
+                if (field != CirrusSearchFields.text && field != CirrusSearchFields.contains) {
+                    textOnlyInterned(s, CirrusSearchFields.text, value, field, normalizedId);
+                }
+            }
             return this;
         }
 
@@ -277,6 +419,26 @@ public final class RecipeDatabaseSearchDocument {
                 return this;
             }
             int index = field.id();
+            SharedFieldPayload shared = s.sharedPayloads[index];
+            if (shared != null) {
+                // Materialize shared payload into mutable lists before appending extra entries
+                s.sharedPayloads[index] = null;
+                IntList destIds = s.normalizedTextIds[index];
+                if (destIds == null) {
+                    destIds = new IntList();
+                    s.normalizedTextIds[index] = destIds;
+                }
+                StringList destRaw = s.rawList(index);
+                ByteList destSrc = s.byteList(index);
+                String[] sRaw = shared.raw();
+                int[] sIds = shared.normalizedIds();
+                byte[] sSrc = shared.sourceFieldIds();
+                for (int i = 0; i < sIds.length; i++) {
+                    destIds.add(sIds[i]);
+                    destRaw.add(sRaw[i]);
+                    destSrc.add(sSrc[i]);
+                }
+            }
             IntList existing = s.normalizedTextIds[index];
             if (existing != null && existing.size > 0) {
                 IntHashSet dedup = s.textDedupSets[index];
@@ -344,7 +506,8 @@ public final class RecipeDatabaseSearchDocument {
             byte[][] sourceIds = new byte[fieldCount][];
             ContentTerm[][] contentArrays = new ContentTerm[fieldCount][];
             double[][] numberArrays = new double[fieldCount][];
-            byte[] present = new byte[fieldCount];
+            long presentMask = 0L;
+            byte @Nullable [] presentOverflow = fieldCount > 64 ? new byte[fieldCount] : null;
 
             long touched = s.touchedText | s.touchedContent | s.touchedNumbers;
             if (fieldCount <= 64) {
@@ -352,11 +515,36 @@ public final class RecipeDatabaseSearchDocument {
                 while (bits != 0L) {
                     int ordinal = Long.numberOfTrailingZeros(bits);
                     bits &= bits - 1L;
-                    populateField(s, ordinal, raw, normalizedIds, sourceIds, contentArrays, numberArrays, present);
+                    if (populateField(s, ordinal, raw, normalizedIds, sourceIds, contentArrays, numberArrays)) {
+                        presentMask |= (1L << ordinal);
+                    }
                 }
             } else {
                 for (int ordinal = 0; ordinal < fieldCount; ordinal++) {
-                    populateField(s, ordinal, raw, normalizedIds, sourceIds, contentArrays, numberArrays, present);
+                    if (populateField(s, ordinal, raw, normalizedIds, sourceIds, contentArrays, numberArrays)) {
+                        if (ordinal < 64) {
+                            presentMask |= (1L << ordinal);
+                        } else if (presentOverflow != null) {
+                            presentOverflow[ordinal] = 1;
+                        }
+                    }
+                }
+            }
+
+            if (s.recipeIdRaw != null) {
+                int idOrd = CirrusSearchFields.id.id();
+                int textOrd = CirrusSearchFields.text.id();
+                if (idOrd < 64) {
+                    presentMask |= (1L << idOrd);
+                }
+                if (textOrd < 64) {
+                    presentMask |= (1L << textOrd);
+                }
+            }
+            if (s.recipeNameRaw != null && s.recipeNameOffset >= 0) {
+                int nameOrd = CirrusSearchFields.name.id();
+                if (nameOrd < 64) {
+                    presentMask |= (1L << nameOrd);
                 }
             }
 
@@ -368,7 +556,13 @@ public final class RecipeDatabaseSearchDocument {
                 sourceIds,
                 contentArrays,
                 numberArrays,
-                present
+                presentMask,
+                presentOverflow,
+                s.recipeIdRaw,
+                s.recipeIdLower,
+                s.recipeNameRaw,
+                s.ownerNamespace,
+                s.recipeNameOffset
             );
             builtSnapshot = document;
             s.reset();
@@ -379,33 +573,40 @@ public final class RecipeDatabaseSearchDocument {
             return document;
         }
 
-        private void populateField(
+        private boolean populateField(
             BuilderScratch s,
             int ordinal,
             String[][] raw,
             int[][] normalizedIds,
             byte[][] sourceIds,
             ContentTerm[][] contentArrays,
-            double[][] numberArrays,
-            byte[] present
+            double[][] numberArrays
         ) {
-            String[] rawArr = stringArray(s.rawText[ordinal]);
+            SharedFieldPayload shared = s.sharedPayloads[ordinal];
+            boolean hasText;
+            if (shared != null) {
+                raw[ordinal] = shared.raw();
+                normalizedIds[ordinal] = shared.normalizedIds();
+                sourceIds[ordinal] = shared.sourceFieldIds();
+                hasText = true;
+            } else {
+                String[] rawArr = stringArray(s.rawText[ordinal]);
+                hasText = rawArr.length > 0;
+                if (hasText) {
+                    raw[ordinal] = rawArr;
+                    normalizedIds[ordinal] = normalizedIdArray(s.normalizedTextIds[ordinal]);
+                    sourceIds[ordinal] = sourceIdArray(s.textSourceFieldIds[ordinal]);
+                }
+            }
             ContentTerm[] contentArr = contentArray(s.content[ordinal]);
             double[] numberArr = numberArray(s.numbers[ordinal]);
-            if (rawArr.length > 0) {
-                raw[ordinal] = rawArr;
-                normalizedIds[ordinal] = normalizedIdArray(s.normalizedTextIds[ordinal]);
-                sourceIds[ordinal] = sourceIdArray(s.textSourceFieldIds[ordinal]);
-            }
             if (contentArr.length > 0) {
                 contentArrays[ordinal] = contentArr;
             }
             if (numberArr.length > 0) {
                 numberArrays[ordinal] = numberArr;
             }
-            if (rawArr.length > 0 || contentArr.length > 0 || numberArr.length > 0) {
-                present[ordinal] = 1;
-            }
+            return hasText || contentArr.length > 0 || numberArr.length > 0;
         }
 
         private void flushMergedContent(BuilderScratch s) {
@@ -445,8 +646,8 @@ public final class RecipeDatabaseSearchDocument {
                     && Double.isFinite(amount);
         }
 
-        private static String[] stringArray(@Nullable ArrayList<String> values) {
-            return values == null || values.isEmpty() ? emptyStrings : values.toArray(new String[0]);
+        private static String[] stringArray(@Nullable StringList values) {
+            return values == null || values.size == 0 ? emptyStrings : Arrays.copyOf(values.data, values.size);
         }
 
         private static byte @Nullable [] sourceIdArray(@Nullable ByteList values) {
@@ -519,36 +720,42 @@ public final class RecipeDatabaseSearchDocument {
         }
 
         private static String normalize(String value) {
-            return SearchTexts.normalize(value);
+            return normalizeForDictionary(value);
         }
 
         private static final int smallListDedupLimit = 16;
 
         private static final class BuilderScratch {
             private final int fieldCount;
-            private final ArrayList<String>[] rawText;
+            private final StringList[] rawText;
             private final IntList[] normalizedTextIds;
             private final ByteList[] textSourceFieldIds;
             private final IntHashSet[] textDedupSets;
+            private final @Nullable SharedFieldPayload[] sharedPayloads;
             private final ContentList[] content;
             private final DoubleList[] numbers;
             private long touchedText;
             private long touchedContent;
             private long touchedNumbers;
+            private @Nullable String recipeIdRaw;
+            private @Nullable String recipeIdLower;
+            private @Nullable String recipeNameRaw;
+            private @Nullable String ownerNamespace;
+            private int recipeNameOffset = -1;
 
-            // Per-thread direct-mapped reference-identity cache (raw String == -> normalizedId)
+            // Per-thread direct-mapped cache (raw String == or equals -> normalizedId)
             // scoped to a single NormalizedTextDictionary instance.
             private NormalizedTextDictionary dictionary;
             private final String[] normCacheRaw = new String[normCacheSize];
             private final int[] normCacheId = new int[normCacheSize];
 
-            @SuppressWarnings("unchecked")
             private BuilderScratch(int fieldCount, NormalizedTextDictionary dictionary) {
                 this.fieldCount = fieldCount;
-                this.rawText = new ArrayList[fieldCount];
+                this.rawText = new StringList[fieldCount];
                 this.normalizedTextIds = new IntList[fieldCount];
                 this.textSourceFieldIds = new ByteList[fieldCount];
                 this.textDedupSets = new IntHashSet[fieldCount];
+                this.sharedPayloads = new SharedFieldPayload[fieldCount];
                 this.content = new ContentList[fieldCount];
                 this.numbers = new DoubleList[fieldCount];
                 this.dictionary = dictionary;
@@ -562,11 +769,13 @@ public final class RecipeDatabaseSearchDocument {
             }
 
             private int internRaw(String raw) {
-                int slot = ((System.identityHashCode(raw) * 0x9E3779B9) >>> 23) & normCacheMask;
-                if (normCacheRaw[slot] == raw) { // NOPMD UseEqualsToCompareStrings
+                int h = raw.hashCode();
+                int slot = (h ^ (h >>> 16)) & normCacheMask;
+                String cached = normCacheRaw[slot];
+                if (cached == raw || (cached != null && cached.equals(raw))) { // NOPMD UseEqualsToCompareStrings
                     return normCacheId[slot];
                 }
-                int id = dictionary.intern(normalize(raw));
+                int id = dictionary.intern(normalizeForDictionary(raw));
                 normCacheRaw[slot] = raw;
                 normCacheId[slot] = id;
                 return id;
@@ -590,10 +799,10 @@ public final class RecipeDatabaseSearchDocument {
                 }
             }
 
-            private ArrayList<String> rawList(int index) {
-                ArrayList<String> list = rawText[index];
+            private StringList rawList(int index) {
+                StringList list = rawText[index];
                 if (list == null) {
-                    list = new ArrayList<>(4);
+                    list = new StringList();
                     rawText[index] = list;
                 }
                 return list;
@@ -632,6 +841,7 @@ public final class RecipeDatabaseSearchDocument {
                     while (bits != 0L) {
                         int i = Long.numberOfTrailingZeros(bits);
                         bits &= bits - 1L;
+                        sharedPayloads[i] = null;
                         if (rawText[i] != null) rawText[i].clear();
                         if (normalizedTextIds[i] != null) normalizedTextIds[i].size = 0;
                         if (textSourceFieldIds[i] != null) textSourceFieldIds[i].size = 0;
@@ -651,6 +861,7 @@ public final class RecipeDatabaseSearchDocument {
                     }
                 } else {
                     for (int i = 0; i < fieldCount; i++) {
+                        sharedPayloads[i] = null;
                         if (rawText[i] != null) rawText[i].clear();
                         if (normalizedTextIds[i] != null) normalizedTextIds[i].size = 0;
                         if (textSourceFieldIds[i] != null) textSourceFieldIds[i].size = 0;
@@ -662,6 +873,11 @@ public final class RecipeDatabaseSearchDocument {
                 touchedText = 0L;
                 touchedContent = 0L;
                 touchedNumbers = 0L;
+                recipeIdRaw = null;
+                recipeIdLower = null;
+                recipeNameRaw = null;
+                ownerNamespace = null;
+                recipeNameOffset = -1;
             }
         }
 
@@ -807,6 +1023,23 @@ public final class RecipeDatabaseSearchDocument {
             private static int mix(long x) {
                 long h = x * 0x9E3779B97F4A7C15L;
                 return (int) (h ^ (h >>> 32));
+            }
+        }
+
+        private static final class StringList {
+            private String[] data = new String[4];
+            private int size;
+
+            private void add(String value) {
+                if (size == data.length) {
+                    data = Arrays.copyOf(data, data.length << 1);
+                }
+                data[size++] = value;
+            }
+
+            private void clear() {
+                Arrays.fill(data, 0, size, null);
+                size = 0;
             }
         }
 

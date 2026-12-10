@@ -52,7 +52,7 @@ public class SessionTabBarWidget extends Widget implements OreUiTooltipProvider 
     public static final int tabStartX = 4;
     public static final int buttonSize = 20;
     public static final int themeButtonWidth = 56;
-    public static final int zenButtonWidth = 44;
+    public static final int zenButtonWidth = 22;
     public static final int menuWidth = 128;
     public static final int menuRowHeight = 14;
 
@@ -483,7 +483,7 @@ public class SessionTabBarWidget extends Widget implements OreUiTooltipProvider 
 
     public Rect themeRect() {
         int tw = width() < 360 ? 28 : themeButtonWidth;
-        int zw = width() < 360 ? 24 : zenButtonWidth;
+        int zw = zenButtonWidth;
         return new Rect(
             Math.max(0, width() - zw - tw - tabGap * 2 - 4),
             Math.max(0, (height() - tabHeight) / 2),
@@ -493,7 +493,7 @@ public class SessionTabBarWidget extends Widget implements OreUiTooltipProvider 
     }
 
     public Rect zenRect() {
-        int zw = width() < 360 ? 24 : zenButtonWidth;
+        int zw = zenButtonWidth;
         return new Rect(Math.max(0, width() - zw - 4), Math.max(0, (height() - tabHeight) / 2), zw, tabHeight);
     }
 
@@ -918,13 +918,10 @@ public class SessionTabBarWidget extends Widget implements OreUiTooltipProvider 
         int zenInk = shellContext.zenMode()
                 ? OreUiPaint.selectedSoftTextColor(palette)
                 : OreUiPaint.buttonTextColor(palette, zenHover);
-        ChromeButtons.zenGlyph(canvas, zen.x() + 5, zen.y() + Math.max(2, (zen.height() - 2 - 8) / 2), zenInk);
-        ChromeText.drawFitted(
+        ChromeButtons.zenGlyph(
             canvas,
-            Component.translatable("cirrus.ui.workbench.topbar.zen_short"),
-            zen.x() + 16,
-            ChromeText.centeredButtonY(zen.y(), zen.height(), canvas),
-            Math.max(8, zen.width() - 20),
+            zen.x() + Math.max(2, (zen.width() - 8) / 2),
+            zen.y() + Math.max(2, (zen.height() - 2 - 8) / 2),
             zenInk
         );
         if (contextMenuPopup == null) {

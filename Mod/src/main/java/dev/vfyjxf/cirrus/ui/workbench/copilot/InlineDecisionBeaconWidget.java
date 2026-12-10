@@ -24,6 +24,7 @@ import static dev.vfyjxf.cloudlib.api.ui.floating.FloatingMiddlewares.offset;
 import static dev.vfyjxf.cloudlib.api.ui.floating.FloatingMiddlewares.shift;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.flexShrink;
 import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.sizeOf;
+import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.widthOf;
 
 /**
  * Inline canvas decision beacon: an 18x18 breathing diamond that expands a compact decision card in place.
@@ -125,6 +126,7 @@ public class InlineDecisionBeaconWidget extends Widget {
             return;
         }
         PromptCardWidget next = new PromptCardWidget(host, prompt, true, false);
+        next.useStyle(widthOf(PromptCardWidget.compactWidth));
         next.previewListener(previewListener);
         next.candidateRequestListener(candidateRequestListener);
         next.setClickGroup(this);

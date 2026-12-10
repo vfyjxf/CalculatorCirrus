@@ -47,6 +47,7 @@ import org.slf4j.LoggerFactory;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -55,6 +56,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -98,13 +100,14 @@ public final class RecipeDatabaseIndex {
         RecipeDatabaseSearchEngine.empty(),
         null,
         new int[0],
-        Map.of()
+        null
     );
     private final List<RecipeDatabaseRecord> records;
     private final RecipeDatabaseSearchEngine searchEngine;
     private final @Nullable RecipeDatabaseIndex baseIndex;
     private final int[] derivedBaseRecipeIds;
-    private final Map<DatabaseRecipeRef, RecipeDatabaseRecord> derivedRecordsByRef;
+    private final @Nullable RecipeDatabaseRecord @Nullable [] derivedByBaseId;
+    private volatile DatabaseCategoryTree.@Nullable CategoryTrees cachedCategoryTrees;
 
     private RecipeDatabaseIndex(List<RecipeDatabaseRecord> records) {
         this(records, BuildProgress.none());
@@ -117,7 +120,7 @@ public final class RecipeDatabaseIndex {
         progress.update(BuildPhase.buildingSearchIndex, this.records.size(), this.records.size());
         this.baseIndex = null;
         this.derivedBaseRecipeIds = new int[0];
-        this.derivedRecordsByRef = Map.of();
+        this.derivedByBaseId = null;
     }
 
     private RecipeDatabaseIndex(
@@ -125,17 +128,54 @@ public final class RecipeDatabaseIndex {
         RecipeDatabaseSearchEngine searchEngine,
         @Nullable RecipeDatabaseIndex baseIndex,
         int[] derivedBaseRecipeIds,
-        Map<DatabaseRecipeRef, RecipeDatabaseRecord> derivedRecordsByRef
+        @Nullable RecipeDatabaseRecord @Nullable [] derivedByBaseId
     ) {
         this.records = List.copyOf(records);
         this.searchEngine = searchEngine;
         this.baseIndex = baseIndex;
         this.derivedBaseRecipeIds = derivedBaseRecipeIds == null ? new int[0] : derivedBaseRecipeIds.clone();
-        this.derivedRecordsByRef = Map.copyOf(derivedRecordsByRef);
+        this.derivedByBaseId = derivedByBaseId;
     }
 
     public static RecipeDatabaseIndex ofRecords(List<RecipeDatabaseRecord> records) {
         return records == null || records.isEmpty() ? empty : new RecipeDatabaseIndex(records);
+    }
+
+    /**
+     * Returns the precomputed or lazily cached sidebar category trees (Systems, Tags, Mods)
+     * for this index. Calling this on a background thread during index build/prewarm ensures
+     * the UI thread reads the trees in O(1) with zero frame stutter.
+     */
+    public DatabaseCategoryTree.CategoryTrees categoryTrees() {
+        DatabaseCategoryTree.CategoryTrees trees = cachedCategoryTrees;
+        if (trees == null) {
+            synchronized (this) {
+                trees = cachedCategoryTrees;
+                if (trees == null) {
+                    if (records.isEmpty()) {
+                        trees = DatabaseCategoryTree.CategoryTrees.empty;
+                    } else if (baseIndex == null) {
+                        trees = DatabaseCategoryTree.buildAllFromPostings(
+                            records,
+                            searchEngine.systemPostings(),
+                            searchEngine.ownerModPostings(),
+                            searchEngine.systemTemplateRawTags(),
+                            searchEngine.nonTemplateTagRecords()
+                        );
+                    } else {
+                        trees = DatabaseCategoryTree.buildAll(records);
+                    }
+                    cachedCategoryTrees = trees;
+                }
+            }
+        }
+        return trees;
+    }
+
+    /** Pre-warms sidebar category trees and search-engine trigram/token caches off the UI thread. */
+    public void warmInteractiveCaches() {
+        categoryTrees();
+        searchEngine.warmInteractiveCaches();
     }
 
     public static RecipeDatabaseIndex derive(
@@ -144,40 +184,82 @@ public final class RecipeDatabaseIndex {
         List<Namespace> sources,
         List<DatabaseRecipeRef> recipeRefs
     ) {
-        if (catalog == null || database == null) {
+        if (catalog == null || database == null || catalog.records().isEmpty()) {
             return ofRecords(List.of());
         }
         long startNanos = System.nanoTime();
+        List<RecipeDatabaseRecord> catalogRecords = catalog.records();
+        int catalogSize = catalogRecords.size();
         Set<Namespace> enabledSources = new LinkedHashSet<>(sources == null ? List.of() : sources);
         Set<DatabaseRecipeRef> explicitRefs = new LinkedHashSet<>(recipeRefs == null ? List.of() : recipeRefs);
-        LinkedHashMap<DatabaseRecipeRef, RecipeDatabaseRecord> recordsByRef = new LinkedHashMap<>();
-        IntScratch baseRecipeIds = new IntScratch();
-        List<RecipeDatabaseRecord> catalogRecords = catalog.records();
-        for (int recipeId = 0; recipeId < catalogRecords.size(); recipeId++) {
-            RecipeDatabaseRecord record = catalogRecords.get(recipeId);
-            DatabaseRecipeRef ref = DatabaseRecipeRef.fromEntry(record.recipe());
-            if (ref == null) {
-                continue;
+
+        BitSet selected = new BitSet(catalogSize);
+        int selectedCount = 0;
+        for (Namespace source : enabledSources) {
+            int[] posting = catalog.searchEngine.systemPosting(source);
+            for (int recipeId : posting) {
+                if (!selected.get(recipeId)) {
+                    selected.set(recipeId);
+                    selectedCount++;
+                }
             }
-            if (!enabledSources.contains(ref.system()) && !explicitRefs.contains(ref)) {
-                continue;
+        }
+        if (!explicitRefs.isEmpty()) {
+            HashMap<Namespace, HashSet<DatabaseRecipeRef>> refsBySystem = new HashMap<>();
+            for (DatabaseRecipeRef ref : explicitRefs) {
+                if (ref != null && !enabledSources.contains(ref.system())) {
+                    refsBySystem.computeIfAbsent(ref.system(), ignored -> new HashSet<>()).add(ref);
+                }
             }
-            if (!recordsByRef.containsKey(ref)) {
-                recordsByRef.put(ref, withDatabase(record, database));
-                baseRecipeIds.add(recipeId);
+            for (Map.Entry<Namespace, HashSet<DatabaseRecipeRef>> entry : refsBySystem.entrySet()) {
+                int[] posting = catalog.searchEngine.systemPosting(entry.getKey());
+                HashSet<DatabaseRecipeRef> wanted = entry.getValue();
+                for (int recipeId : posting) {
+                    if (selected.get(recipeId)) {
+                        continue;
+                    }
+                    DatabaseRecipeRef ref = DatabaseRecipeRef.fromEntry(catalogRecords.get(recipeId).recipe());
+                    if (ref != null && wanted.contains(ref)) {
+                        selected.set(recipeId);
+                        selectedCount++;
+                    }
+                }
+            }
+        }
+        if (selectedCount == 0) {
+            return ofRecords(List.of());
+        }
+
+        int[] baseRecipeIds = new int[selectedCount];
+        RecipeDatabaseRecord[] derivedRecords = new RecipeDatabaseRecord[selectedCount];
+        @Nullable
+        RecipeDatabaseRecord[] byBaseId = new RecipeDatabaseRecord[catalogSize];
+        long[] words = selected.toLongArray();
+        int idx = 0;
+        for (int w = 0; w < words.length; w++) {
+            long word = words[w];
+            int base = w << 6;
+            while (word != 0L) {
+                int recipeId = base + Long.numberOfTrailingZeros(word);
+                word &= word - 1L;
+                RecipeDatabaseRecord derivedRecord = withDatabase(catalogRecords.get(recipeId), database);
+                baseRecipeIds[idx] = recipeId;
+                derivedRecords[idx] = derivedRecord;
+                byBaseId[recipeId] = derivedRecord;
+                idx++;
             }
         }
         RecipeDatabaseIndex derived = new RecipeDatabaseIndex(
-            List.copyOf(recordsByRef.values()),
+            List.of(derivedRecords),
             catalog.searchEngine,
             catalog,
-            baseRecipeIds.toArray(),
-            recordsByRef
+            baseRecipeIds,
+            byBaseId
         );
         logger.info(
             "Derived recipe database index: database={} catalogRecords={} records={} liveSet={} sources={} recipes={} reusedSearchIndex=true totalMs={}",
             database.id(),
-            catalog.records().size(),
+            catalogSize,
             derived.records().size(),
             derived.derivedBaseRecipeIds.length,
             enabledSources.size(),
@@ -250,6 +332,7 @@ public final class RecipeDatabaseIndex {
 
         int totalSources = enabled.size() * Math.max(1, systemList.size());
         int collectedSources = 0;
+        RecipeApi activeApi = RecipeApiImpl.instance();
         for (DatabaseDefinition database : enabled) {
             reporter.update(BuildPhase.collecting, collectedSources, totalSources);
             for (RecipeEntry<?> entry : normalizedExplicitEntries.getOrDefault(database.id(), List.of())) {
@@ -257,15 +340,16 @@ public final class RecipeDatabaseIndex {
                     rawItems.add(new RawWorkItem(database, entry, normalizedTags.getOrDefault(entry.systemId(), List.of())));
                 }
             }
+            Set<Namespace> sourceSet = HashSet.newHashSet(database.sources().size());
+            sourceSet.addAll(database.sources());
             for (RecipeSystem<?> system : systemList) {
-                if (!database.sources().contains(system.systemId())) {
+                if (!sourceSet.contains(system.systemId())) {
                     collectedSources++;
                     continue;
                 }
                 List<Namespace> tags = normalizedTags.getOrDefault(system.systemId(), List.of());
                 @SuppressWarnings({"rawtypes", "unchecked"})
                 RecipeSystem raw = system;
-                RecipeApi activeApi = RecipeApiImpl.instance();
                 Iterable<?> recipes = activeApi != null ? activeApi.allRecipes(raw) : raw.allRecipes();
                 if (raw instanceof JeiCategoryRecipeSystem<?> jeiSystem) {
                     ArrayList<Object> jeiList = new ArrayList<>();
@@ -335,7 +419,11 @@ public final class RecipeDatabaseIndex {
         }
         int duplicateWorkItems = 0;
         if (!items.isEmpty()) {
-            WorkItemDedupResult deduped = dedupeWorkItems(items);
+            boolean singleDatabaseNoExplicit = enabled.size() == 1
+                    && normalizedExplicitEntries.getOrDefault(enabled.getFirst().id(), List.of()).isEmpty();
+            WorkItemDedupResult deduped = singleDatabaseNoExplicit && items.size() >= 8192 && sharedWorkers > 1
+                    ? dedupeWorkItemsBySystemParallel(items)
+                    : dedupeWorkItems(items);
             items = deduped.items();
             duplicateWorkItems = deduped.duplicates();
             if (duplicateWorkItems > 0) {
@@ -417,37 +505,95 @@ public final class RecipeDatabaseIndex {
 
     private RecipeDatabaseIndex filteredDerived(SearchExpression expression) {
         RecipeDatabaseIndex base = baseIndex;
-        if (base == null) {
+        @Nullable
+        RecipeDatabaseRecord[] lookup = derivedByBaseId;
+        if (base == null || lookup == null) {
             return ofRecords(searchEngine.filter(expression));
         }
-        HashMap<DatabaseRecipeRef, Integer> baseRecipeIdsByRef = new HashMap<>(derivedBaseRecipeIds.length * 2 + 1);
-        for (int recipeId : derivedBaseRecipeIds) {
-            RecipeDatabaseRecord baseRecord = base.records().get(recipeId);
-            DatabaseRecipeRef ref = DatabaseRecipeRef.fromEntry(baseRecord.recipe());
-            if (ref != null) {
-                baseRecipeIdsByRef.putIfAbsent(ref, recipeId);
-            }
+        int[] matchingIds = matchingRecipeIds(expression);
+        if (matchingIds.length == 0) {
+            return ofRecords(List.of());
         }
-
-        List<RecipeDatabaseResult> results = search(expression);
-        IntScratch nextRecipeIds = new IntScratch();
-        LinkedHashMap<DatabaseRecipeRef, RecipeDatabaseRecord> nextRecordsByRef = new LinkedHashMap<>();
-        for (RecipeDatabaseResult result : results) {
-            DatabaseRecipeRef ref = DatabaseRecipeRef.fromEntry(result.record().recipe());
-            Integer baseRecipeId = ref == null ? null : baseRecipeIdsByRef.get(ref);
-            if (ref == null || baseRecipeId == null || nextRecordsByRef.containsKey(ref)) {
-                continue;
-            }
-            nextRecordsByRef.put(ref, result.record());
-            nextRecipeIds.add(baseRecipeId);
+        RecipeDatabaseRecord[] nextRecords = new RecipeDatabaseRecord[matchingIds.length];
+        @Nullable
+        RecipeDatabaseRecord[] nextByBaseId = new RecipeDatabaseRecord[lookup.length];
+        for (int i = 0; i < matchingIds.length; i++) {
+            int baseId = matchingIds[i];
+            RecipeDatabaseRecord rec = lookup[baseId];
+            nextRecords[i] = Objects.requireNonNull(rec, "derived record");
+            nextByBaseId[baseId] = rec;
         }
         return new RecipeDatabaseIndex(
-            List.copyOf(nextRecordsByRef.values()),
+            List.of(nextRecords),
             searchEngine,
             base,
-            nextRecipeIds.toArray(),
-            nextRecordsByRef
+            matchingIds,
+            nextByBaseId
         );
+    }
+
+    /**
+     * Returns sorted matching recipe ids (in {@link #searchEngine}'s id space) for {@code expression}
+     * without allocating result wrappers or rebuilding a filtered index.
+     */
+    public int[] matchingRecipeIds(SearchExpression expression) {
+        if (baseIndex == null) {
+            return searchEngine.matchingRecipeIds(expression);
+        }
+        @Nullable
+        RecipeDatabaseRecord[] lookup = derivedByBaseId;
+        if (lookup == null) {
+            return new int[0];
+        }
+        SearchExpression baseExpression = withoutDerivedOnlyFields(expression);
+        if (baseExpression == null) {
+            IntScratch out = new IntScratch();
+            for (int baseId : derivedBaseRecipeIds) {
+                RecipeDatabaseRecord active = baseId >= 0 && baseId < lookup.length ? lookup[baseId] : null;
+                if (active != null && matchDerivedExpression(expression, baseId, active).matched()) {
+                    out.add(baseId);
+                }
+            }
+            return out.toArray();
+        }
+        int[] baseIds = searchEngine.matchingRecipeIds(baseExpression);
+        IntScratch out = new IntScratch();
+        for (int baseId : baseIds) {
+            RecipeDatabaseRecord active = baseId >= 0 && baseId < lookup.length ? lookup[baseId] : null;
+            if (active != null && matchDerivedExpression(expression, baseId, active).matched()) {
+                out.add(baseId);
+            }
+        }
+        return out.toArray();
+    }
+
+    public List<String> textCandidatesForIds(SearchField field, int[] recipeIds, int limit) {
+        return searchEngine.textCandidatesForIds(field, recipeIds, limit);
+    }
+
+    public Map<SearchField, List<String>> textCandidateMapForIds(
+        List<SearchField> fields,
+        int[] recipeIds,
+        int perFieldLimit
+    ) {
+        return searchEngine.textCandidateMapForIds(fields, recipeIds, perFieldLimit);
+    }
+
+    public List<SearchSuggestionValue> tokenSuggestionsForIds(
+        List<SearchField> fields,
+        int[] recipeIds,
+        String prefix,
+        int limit
+    ) {
+        return searchEngine.tokenSuggestionsForIds(fields, recipeIds, prefix, limit);
+    }
+
+    public List<SearchSuggestionValue> tokenSuggestionsForIds(int[] recipeIds, String prefix, int limit) {
+        return searchEngine.tokenSuggestionsForIds(suggestionTokenFields, recipeIds, prefix, limit);
+    }
+
+    public List<String> numberCandidatesForIds(SearchField field, int[] recipeIds, int limit) {
+        return searchEngine.numberCandidatesForIds(field, recipeIds, limit);
     }
 
     private static final List<SearchField> suggestionTokenFields = List.of(
@@ -554,68 +700,145 @@ public final class RecipeDatabaseIndex {
     }
 
     public List<RecipeDatabaseResult> search(SearchExpression expression, @Nullable Namespace system) {
+        return searchWithOptions(expression, system, null, true);
+    }
+
+    /**
+     * Index-accelerated query path for UI display: pushes {@code categoryFilter}
+     * ({@code sys:...}, {@code dir:...}, {@code mod:...}, {@code tag:...}, {@code tagaxis:...})
+     * into posting intersections before scoring, and optionally skips engine-side sorting
+     * when the caller applies its own sort order.
+     */
+    public List<RecipeDatabaseResult> searchForDisplay(
+        String query,
+        @Nullable String categoryFilter,
+        boolean sorted
+    ) {
+        SearchExpression expression = CirrusSearchFields.parser().parse(query);
+        int[] categoryAllowed = searchEngine.categoryCandidates(categoryFilter);
+        if (categoryAllowed != null && categoryAllowed.length == 0) {
+            return List.of();
+        }
+        return searchWithOptions(expression, null, categoryAllowed, sorted);
+    }
+
+    private List<RecipeDatabaseResult> searchWithOptions(
+        SearchExpression expression,
+        @Nullable Namespace system,
+        int @Nullable [] allowedRecipeIds,
+        boolean sorted
+    ) {
         if (baseIndex == null) {
-            return searchEngine.search(expression, system);
+            return searchEngine.search(expression, system, allowedRecipeIds, sorted);
+        }
+        @Nullable
+        RecipeDatabaseRecord[] lookup = derivedByBaseId;
+        if (lookup == null || derivedBaseRecipeIds.length == 0) {
+            return List.of();
         }
         SearchExpression baseExpression = withoutDerivedOnlyFields(expression);
         if (baseExpression == null) {
-            return searchDerivedLiveSet(expression, system);
+            return searchDerivedLiveSet(expression, system, allowedRecipeIds);
         }
-        List<RecipeDatabaseResult> baseResults = searchEngine.search(baseExpression, system);
+        List<RecipeDatabaseResult> baseResults = searchEngine.search(baseExpression, system, allowedRecipeIds, sorted);
         if (baseResults.isEmpty()) {
             return List.of();
         }
+        boolean hasDerivedOnly = baseExpression != expression;
         ArrayList<RecipeDatabaseResult> out = new ArrayList<>(Math.min(baseResults.size(), records.size()));
         int order = 0;
         for (RecipeDatabaseResult result : baseResults) {
-            DatabaseRecipeRef ref = DatabaseRecipeRef.fromEntry(result.record().recipe());
-            RecipeDatabaseRecord activeRecord = ref == null ? null : derivedRecordsByRef.get(ref);
+            int baseId = result.matchOrder();
+            RecipeDatabaseRecord activeRecord = baseId >= 0 && baseId < lookup.length ? lookup[baseId] : null;
             if (activeRecord != null) {
-                SearchMatch match = matchDerivedExpression(expression, result.matchOrder(), activeRecord);
-                if (match.matched()) {
+                if (!hasDerivedOnly) {
                     out.add(
                         new RecipeDatabaseResult(
                             activeRecord,
-                            match.score(),
+                            result.matchScore(),
                             activeRecord.database().priority(),
                             order++
                         )
                     );
+                } else {
+                    SearchMatch match = matchDerivedExpression(expression, baseId, activeRecord);
+                    if (match.matched()) {
+                        out.add(
+                            new RecipeDatabaseResult(
+                                activeRecord,
+                                match.score(),
+                                activeRecord.database().priority(),
+                                order++
+                            )
+                        );
+                    }
                 }
             }
         }
         return List.copyOf(out);
     }
 
-    private List<RecipeDatabaseResult> searchDerivedLiveSet(SearchExpression expression, @Nullable Namespace system) {
+    private List<RecipeDatabaseResult> searchDerivedLiveSet(
+        SearchExpression expression,
+        @Nullable Namespace system,
+        int @Nullable [] allowedRecipeIds
+    ) {
         RecipeDatabaseIndex base = baseIndex;
-        if (derivedBaseRecipeIds.length == 0 || base == null) {
+        @Nullable
+        RecipeDatabaseRecord[] lookup = derivedByBaseId;
+        if (derivedBaseRecipeIds.length == 0 || base == null || lookup == null) {
             return List.of();
         }
-        ArrayList<RecipeDatabaseResult> out = new ArrayList<>(records.size());
+        int[] sourceIds = allowedRecipeIds == null
+                ? derivedBaseRecipeIds
+                : intersectSortedIds(derivedBaseRecipeIds, allowedRecipeIds);
+        if (sourceIds.length == 0) {
+            return List.of();
+        }
+        ArrayList<RecipeDatabaseResult> out = new ArrayList<>(Math.min(sourceIds.length, records.size()));
         int order = 0;
-        for (int recipeId : derivedBaseRecipeIds) {
-            RecipeDatabaseRecord baseRecord = base.records().get(recipeId);
-            if (system != null && !system.equals(baseRecord.recipe().systemId())) {
+        for (int recipeId : sourceIds) {
+            RecipeDatabaseRecord activeRecord = recipeId >= 0 && recipeId < lookup.length ? lookup[recipeId] : null;
+            if (activeRecord == null) {
                 continue;
             }
-            DatabaseRecipeRef ref = DatabaseRecipeRef.fromEntry(baseRecord.recipe());
-            RecipeDatabaseRecord activeRecord = ref == null ? null : derivedRecordsByRef.get(ref);
-            if (activeRecord != null) {
-                SearchMatch match = matchDerivedExpression(expression, recipeId, activeRecord);
-                if (match.matched()) {
-                    out.add(
-                        new RecipeDatabaseResult(
-                            activeRecord,
-                            match.score(),
-                            activeRecord.database().priority(),
-                            order++
-                        )
-                    );
-                }
+            if (system != null && !system.equals(activeRecord.recipe().systemId())) {
+                continue;
+            }
+            SearchMatch match = matchDerivedExpression(expression, recipeId, activeRecord);
+            if (match.matched()) {
+                out.add(
+                    new RecipeDatabaseResult(
+                        activeRecord,
+                        match.score(),
+                        activeRecord.database().priority(),
+                        order++
+                    )
+                );
             }
         }
         return List.copyOf(out);
+    }
+
+    private static int[] intersectSortedIds(int[] left, int[] right) {
+        int[] out = new int[Math.min(left.length, right.length)];
+        int i = 0;
+        int j = 0;
+        int c = 0;
+        while (i < left.length && j < right.length) {
+            int a = left[i];
+            int b = right[j];
+            if (a == b) {
+                out[c++] = a;
+                i++;
+                j++;
+            } else if (a < b) {
+                i++;
+            } else {
+                j++;
+            }
+        }
+        return c == 0 ? new int[0] : c == out.length ? out : Arrays.copyOf(out, c);
     }
 
     private static @Nullable SearchExpression withoutDerivedOnlyFields(SearchExpression expression) {
@@ -824,8 +1047,10 @@ public final class RecipeDatabaseIndex {
         StackSearchCache stackSearchCache = new StackSearchCache(stackSearchCacheLimit);
         ConcurrentHashMap<Namespace, String> namespaceStringCache = new ConcurrentHashMap<>(1024);
         List<JeiNormalizationPatch> activePatches = ModpackGovernanceRegistry.instance().activePatches();
+        ConcurrentHashMap<SystemTemplateKey, SystemDocumentTemplate> templateCache = new ConcurrentHashMap<>(128);
         parallelChunks(items.size(), recordBuildChunk, "cirrus-database-record-", (from, to) -> {
             ArrayList<RecipeDatabaseFailureRegistry.Failure> capturedFailures = new ArrayList<>(1);
+            HashMap<Namespace, String> localNsStrings = new HashMap<>(512);
             int pendingProgress = 0;
             try (RecipeDatabaseFailureCapture.ChunkScope captureScope = RecipeDatabaseFailureCapture.openChunk(capturedFailures::add)) {
                 for (int cursor = from; cursor < to; cursor++) {
@@ -851,14 +1076,27 @@ public final class RecipeDatabaseIndex {
                             ref,
                             item.entry() == null ? null : item.entry().recipe()
                         );
+                        SystemDocumentTemplate template = item.entry() == null
+                                ? null
+                                : templateFor(
+                                    templateCache,
+                                    item.database(),
+                                    item.entry().systemId(),
+                                    item.tags(),
+                                    namespaceStringCache,
+                                    normalizedTexts,
+                                    activePatches
+                                );
                         RecordBuildResult result = recordForEntry(
                             item.database(),
                             item.entry(),
+                            ref,
                             item.tags(),
+                            template,
                             stackSearchCache,
                             namespaceStringCache,
-                            normalizedTexts,
-                            activePatches
+                            localNsStrings,
+                            normalizedTexts
                         );
                         if (!capturedFailures.isEmpty()) {
                             failedCount.incrementAndGet();
@@ -940,43 +1178,27 @@ public final class RecipeDatabaseIndex {
         progress.update(BuildPhase.resolvingRecords, items.size(), items.size());
         logBuildProgress("resolve", items.size(), items.size(), resolveStartNanos, resolveDebugBucket);
 
+        // items were already deduplicated by dedupeWorkItems before resolution;
+        // compact resolved records directly without allocating a second 100k+ HashSet.
         ArrayList<RecipeDatabaseRecord> records = new ArrayList<>(items.size());
-        Set<DatabaseRecipeRef> seenRefs = HashSet.newHashSet(items.size());
-        Set<RecipeEntry<?>> seenEntriesWithoutRef = new HashSet<>();
-        int duplicateCount = 0;
         progress.update(BuildPhase.dedupingRecords, 0, items.size());
-        for (int index = 0; index < items.size(); index++) {
+        for (int index = 0; index < resolved.length; index++) {
             RecipeDatabaseRecord record = resolved[index];
             if (record != null) {
-                DatabaseRecipeRef ref = items.get(index).ref();
-                if (ref == null) {
-                    ref = recipeRef(record.recipe());
-                }
-                boolean first = ref == null ? seenEntriesWithoutRef.add(record.recipe()) : seenRefs.add(ref);
-                if (first) {
-                    records.add(record);
-                } else {
-                    duplicateCount++;
-                }
-            }
-            int done = index + 1;
-            if (shouldReportProgress(done, items.size())) {
-                progress.update(BuildPhase.dedupingRecords, done, items.size());
+                records.add(record);
             }
         }
         progress.update(BuildPhase.dedupingRecords, items.size(), items.size());
         if (failedCount.get() > 0
                 || unsupportedCount.get() > 0
-                || duplicateCount > 0
                 || records.size() != items.size()) {
             logger.info(
-                "Resolved recipe database records: workItems={}, records={}, failed={}, unsupported={}, duplicates={}, empty={}",
+                "Resolved recipe database records: workItems={}, records={}, failed={}, unsupported={}, duplicates=0, empty={}",
                 items.size(),
                 records.size(),
                 failedCount.get(),
                 unsupportedCount.get(),
-                duplicateCount,
-                items.size() - records.size() - failedCount.get() - unsupportedCount.get() - duplicateCount
+                items.size() - records.size() - failedCount.get() - unsupportedCount.get()
             );
         }
         logResolveStats(resolveStats, items.size());
@@ -1111,28 +1333,36 @@ public final class RecipeDatabaseIndex {
      */
     private static final class StackSearchCache {
         private final int limit;
+        // Fast path for component-free stacks (95%+ of recipes): keyed directly by content object
+        // (e.g. singleton Item / Fluid), avoiding StackKey allocation and DataComponentPatch hashing.
+        private final ConcurrentHashMap<Object, CachedStackStrings> plainCache = new ConcurrentHashMap<>(4096);
         private final ConcurrentHashMap<StackKey, CachedStackStrings> cache = new ConcurrentHashMap<>();
+        private final ConcurrentHashMap<StackKey, CachedStackStrings> overflow = new ConcurrentHashMap<>();
 
         private StackSearchCache(int limit) {
             this.limit = Math.max(1, limit);
         }
 
         private CachedStackStrings strings(ContentStack<?, ?> stack) {
+            var patch = stack.componentsPatch();
+            if (patch == null || patch.isEmpty()) {
+                Object content = stack.content();
+                CachedStackStrings plain = plainCache.get(content);
+                if (plain != null) {
+                    return plain;
+                }
+                return plainCache.computeIfAbsent(content, ignored -> new CachedStackStrings());
+            }
             StackKey key = StackKey.of(stack);
             CachedStackStrings cached = cache.get(key);
             if (cached != null) {
                 return cached;
             }
-            // same probe as the old limit path, but the computed value still lands in
-            // a second-chance map so repeat occurrences stay shared instead of every
-            // chunk re-deriving the strings past the cap
             if (cache.size() >= limit) {
                 return overflow.computeIfAbsent(key, ignored -> new CachedStackStrings());
             }
             return cache.computeIfAbsent(key, ignored -> new CachedStackStrings());
         }
-
-        private final ConcurrentHashMap<StackKey, CachedStackStrings> overflow = new ConcurrentHashMap<>();
     }
 
     private static final class CachedStackStrings {
@@ -1176,16 +1406,205 @@ public final class RecipeDatabaseIndex {
         }
     }
 
-    private static RecordBuildResult recordForEntry(
+    private record SystemTemplateKey(String databaseId, Namespace systemId, List<Namespace> systemTags) {}
+
+    private record SystemDocumentTemplate(
+        String systemIdStr,
+        int systemIdNorm,
+        String systemRoot,
+        int systemRootNorm,
+        String dbId,
+        int dbIdNorm,
+        String dbName,
+        int dbNameNorm,
+        String dbKindName,
+        int dbKindNorm,
+        String[] tagStrings,
+        int[] tagNormIds,
+        boolean hasJunkOrDuplicate,
+        int junkOrDuplicateNorm,
+        List<JeiNormalizationPatch> matchingPatches,
+        RecipeDatabaseSearchDocument.Builder.SharedFieldPayload systemPayload,
+        RecipeDatabaseSearchDocument.Builder.SharedFieldPayload dbPayload,
+        RecipeDatabaseSearchDocument.Builder.SharedFieldPayload profilePayload,
+        RecipeDatabaseSearchDocument.Builder.SharedFieldPayload contextPayload,
+        RecipeDatabaseSearchDocument.Builder.@Nullable SharedFieldPayload tagPayload
+    ) {}
+
+    private static RecipeDatabaseSearchDocument.Builder.SharedFieldPayload buildSharedPayload(
+        SearchField targetField,
+        String[] rawValues,
+        int[] normIds
+    ) {
+        int n = rawValues.length;
+        ArrayList<String> uniqRaw = new ArrayList<>(n);
+        IntScratch uniqNorm = new IntScratch();
+        for (int i = 0; i < n; i++) {
+            String raw = rawValues[i];
+            int nid = normIds[i];
+            if (raw == null || raw.isBlank()) {
+                continue;
+            }
+            boolean dup = false;
+            for (int j = 0; j < uniqNorm.size(); j++) {
+                if (uniqNorm.get(j) == nid) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (!dup) {
+                uniqRaw.add(raw);
+                uniqNorm.add(nid);
+            }
+        }
+        int sz = uniqRaw.size();
+        byte[] srcIds = new byte[sz];
+        Arrays.fill(srcIds, (byte) targetField.id());
+        return new RecipeDatabaseSearchDocument.Builder.SharedFieldPayload(
+            uniqRaw.toArray(new String[0]),
+            uniqNorm.toArray(),
+            srcIds
+        );
+    }
+
+    private static SystemDocumentTemplate templateFor(
+        ConcurrentHashMap<SystemTemplateKey, SystemDocumentTemplate> cache,
         DatabaseDefinition database,
-        RecipeEntry<?> entry,
+        Namespace systemId,
         List<Namespace> systemTags,
-        StackSearchCache cache,
         ConcurrentHashMap<Namespace, String> namespaceStringCache,
         NormalizedTextDictionary normalizedTexts,
         List<JeiNormalizationPatch> activePatches
     ) {
-        if (entry == null) {
+        SystemTemplateKey key = new SystemTemplateKey(database.id(), systemId, systemTags);
+        SystemDocumentTemplate cached = cache.get(key);
+        if (cached != null) {
+            return cached;
+        }
+        return cache.computeIfAbsent(key, ignored -> {
+            String systemIdStr = namespaceString(namespaceStringCache, systemId);
+            String systemRoot = systemId.root();
+            String dbId = database.id();
+            String dbName = database.name();
+            String dbKindName = database.kind().name();
+            int systemIdNorm = RecipeDatabaseSearchDocument.internValue(normalizedTexts, systemIdStr);
+            int systemRootNorm = RecipeDatabaseSearchDocument.internValue(normalizedTexts, systemRoot);
+            int dbIdNorm = RecipeDatabaseSearchDocument.internValue(normalizedTexts, dbId);
+            int dbNameNorm = RecipeDatabaseSearchDocument.internValue(normalizedTexts, dbName);
+            int dbKindNorm = RecipeDatabaseSearchDocument.internValue(normalizedTexts, dbKindName);
+            int tagCount = systemTags.size();
+            String[] tagStrings = new String[tagCount];
+            int[] tagNormIds = new int[tagCount];
+            boolean junkOrDup = false;
+            for (int i = 0; i < tagCount; i++) {
+                Namespace tag = systemTags.get(i);
+                String str = namespaceString(namespaceStringCache, tag);
+                tagStrings[i] = str;
+                tagNormIds[i] = RecipeDatabaseSearchDocument.internValue(normalizedTexts, str);
+                if (RecipeSystemTags.displayOnly.equals(tag) || RecipeSystemTags.mirrorDuplicate.equals(tag)) {
+                    junkOrDup = true;
+                }
+            }
+            int junkNorm = junkOrDup
+                    ? RecipeDatabaseSearchDocument.internValue(normalizedTexts, CanonicalRecipeTag.junkOrDuplicate.id())
+                    : -1;
+            List<JeiNormalizationPatch> relevantPatches = List.of();
+            if (!activePatches.isEmpty()) {
+                ArrayList<JeiNormalizationPatch> filtered = new ArrayList<>();
+                for (JeiNormalizationPatch patch : activePatches) {
+                    boolean sysMatch = patch.matchSystemIds().isEmpty() || patch.matchSystemIds().contains(systemId);
+                    if (sysMatch && (!patch.matchSystemIds().isEmpty() || !patch.matchRecipeIdSubstring().isEmpty())) {
+                        filtered.add(patch);
+                    }
+                }
+                if (!filtered.isEmpty()) {
+                    relevantPatches = List.copyOf(filtered);
+                }
+            }
+            // Pre-build immutable per-field payloads shared by all records of this (database, system)
+            String[] sysRaws = new String[1 + tagCount];
+            int[] sysNorms = new int[1 + tagCount];
+            sysRaws[0] = systemIdStr;
+            sysNorms[0] = systemIdNorm;
+            System.arraycopy(tagStrings, 0, sysRaws, 1, tagCount);
+            System.arraycopy(tagNormIds, 0, sysNorms, 1, tagCount);
+            var systemPayload = buildSharedPayload(CirrusSearchFields.system, sysRaws, sysNorms);
+
+            var dbPayload = buildSharedPayload(
+                CirrusSearchFields.db,
+                new String[]{dbId, dbName},
+                new int[]{dbIdNorm, dbNameNorm}
+            );
+
+            String[] profRaws = new String[1 + tagCount];
+            int[] profNorms = new int[1 + tagCount];
+            profRaws[0] = dbKindName;
+            profNorms[0] = dbKindNorm;
+            System.arraycopy(tagStrings, 0, profRaws, 1, tagCount);
+            System.arraycopy(tagNormIds, 0, profNorms, 1, tagCount);
+            var profilePayload = buildSharedPayload(CirrusSearchFields.profile, profRaws, profNorms);
+
+            String[] ctxRaws = new String[2 + tagCount];
+            int[] ctxNorms = new int[2 + tagCount];
+            ctxRaws[0] = systemIdStr;
+            ctxNorms[0] = systemIdNorm;
+            ctxRaws[1] = dbKindName;
+            ctxNorms[1] = dbKindNorm;
+            System.arraycopy(tagStrings, 0, ctxRaws, 2, tagCount);
+            System.arraycopy(tagNormIds, 0, ctxNorms, 2, tagCount);
+            var contextPayload = buildSharedPayload(CirrusSearchFields.context, ctxRaws, ctxNorms);
+
+            RecipeDatabaseSearchDocument.Builder.@Nullable SharedFieldPayload tagPayload = null;
+            if (tagCount > 0 || junkOrDup) {
+                int tLen = tagCount + (junkOrDup ? 1 : 0);
+                String[] tRaws = new String[tLen];
+                int[] tNorms = new int[tLen];
+                System.arraycopy(tagStrings, 0, tRaws, 0, tagCount);
+                System.arraycopy(tagNormIds, 0, tNorms, 0, tagCount);
+                if (junkOrDup) {
+                    tRaws[tagCount] = CanonicalRecipeTag.junkOrDuplicate.id();
+                    tNorms[tagCount] = junkNorm;
+                }
+                tagPayload = buildSharedPayload(CirrusSearchFields.tag, tRaws, tNorms);
+            }
+
+            return new SystemDocumentTemplate(
+                systemIdStr,
+                systemIdNorm,
+                systemRoot,
+                systemRootNorm,
+                dbId,
+                dbIdNorm,
+                dbName,
+                dbNameNorm,
+                dbKindName,
+                dbKindNorm,
+                tagStrings,
+                tagNormIds,
+                junkOrDup,
+                junkNorm,
+                relevantPatches,
+                systemPayload,
+                dbPayload,
+                profilePayload,
+                contextPayload,
+                tagPayload
+            );
+        });
+    }
+
+    private static RecordBuildResult recordForEntry(
+        DatabaseDefinition database,
+        RecipeEntry<?> entry,
+        @Nullable DatabaseRecipeRef ref,
+        List<Namespace> systemTags,
+        @Nullable SystemDocumentTemplate template,
+        StackSearchCache cache,
+        ConcurrentHashMap<Namespace, String> namespaceStringCache,
+        HashMap<Namespace, String> localNsStrings,
+        NormalizedTextDictionary normalizedTexts
+    ) {
+        if (entry == null || template == null) {
             return RecordBuildResult.empty(ResolveError.unsupported);
         }
         ResolveResult result = entry.resolveResult(ResolveContext.empty());
@@ -1195,17 +1614,31 @@ public final class RecipeDatabaseIndex {
         }
         RecipeProjection projection = resolvedProjection.snapshot();
         RecipeDatabaseSearchDocument searchDocument = document(
-            database,
             entry,
-            systemTags,
+            ref,
+            template,
             projection,
             cache,
             namespaceStringCache,
-            normalizedTexts,
-            activePatches
+            localNsStrings,
+            normalizedTexts
         );
         return RecordBuildResult
                 .resolved(new RecipeDatabaseRecord(entry, database, searchDocument, projection, systemTags));
+    }
+
+    private static String localNamespaceString(
+        HashMap<Namespace, String> localCache,
+        ConcurrentHashMap<Namespace, String> sharedCache,
+        Namespace namespace
+    ) {
+        String cached = localCache.get(namespace);
+        if (cached != null) {
+            return cached;
+        }
+        String resolved = namespaceString(sharedCache, namespace);
+        localCache.put(namespace, resolved);
+        return resolved;
     }
 
     private static String namespaceString(ConcurrentHashMap<Namespace, String> cache, Namespace namespace) {
@@ -1309,52 +1742,60 @@ public final class RecipeDatabaseIndex {
     }
 
     private static RecipeDatabaseSearchDocument document(
-        DatabaseDefinition database,
         RecipeEntry<?> entry,
-        List<Namespace> systemTags,
+        @Nullable DatabaseRecipeRef ref,
+        SystemDocumentTemplate template,
         @Nullable RecipeProjection projection,
         StackSearchCache cache,
         ConcurrentHashMap<Namespace, String> namespaceStringCache,
-        NormalizedTextDictionary normalizedTexts,
-        List<JeiNormalizationPatch> activePatches
+        HashMap<Namespace, String> localNsStrings,
+        NormalizedTextDictionary normalizedTexts
     ) {
         RecipeDatabaseSearchDocument.Builder builder = RecipeDatabaseSearchDocument.builder(normalizedTexts);
-        ResourceLocation id = entry.id();
+        ResourceLocation id = ref != null ? ref.recipe() : entry.id();
         String idStr = id == null ? null : id.toString();
-        builder.searchableText(CirrusSearchFields.id, idStr == null ? entry.toString() : idStr);
+        String ownerNs = id != null ? id.getNamespace() : template.systemRoot();
+        builder.recipeIdentity(idStr == null ? entry.toString() : idStr, id == null ? null : id.getPath(), ownerNs);
         if (id != null) {
-            builder.searchableText(CirrusSearchFields.name, id.getPath());
             builder.text(CirrusSearchFields.mod, id.getNamespace());
         }
-        String systemIdStr = namespaceString(namespaceStringCache, entry.systemId());
-        builder.searchableText(CirrusSearchFields.system, systemIdStr);
-        builder.text(CirrusSearchFields.db, database.id());
-        builder.searchableText(CirrusSearchFields.db, database.name());
-        builder.text(CirrusSearchFields.profile, database.kind().name());
-        builder.text(CirrusSearchFields.mod, entry.systemId().root());
-        builder.text(CirrusSearchFields.context, systemIdStr);
-        builder.text(CirrusSearchFields.context, database.kind().name());
-        for (Namespace tag : systemTags) {
-            String tagStr = namespaceString(namespaceStringCache, tag);
-            builder.searchableText(CirrusSearchFields.system, tagStr);
-            builder.text(CirrusSearchFields.tag, tagStr);
-            builder.text(CirrusSearchFields.profile, tagStr);
-            builder.text(CirrusSearchFields.context, tagStr);
+        builder.sharedField(CirrusSearchFields.system, template.systemPayload());
+        builder.sharedField(CirrusSearchFields.db, template.dbPayload());
+        builder.sharedField(CirrusSearchFields.profile, template.profilePayload());
+        builder.preInternedText(CirrusSearchFields.mod, template.systemRoot(), template.systemRootNorm());
+        builder.sharedField(CirrusSearchFields.context, template.contextPayload());
+        if (template.tagPayload() != null) {
+            builder.sharedField(CirrusSearchFields.tag, template.tagPayload());
         }
-        // Canonical governance tags (displayOnly / mirrorDuplicate / active ModpackGovernance patches):
-        // filtered recipes stay browsable here while carrying their canonical tag marker.
-        if (systemTags.contains(RecipeSystemTags.displayOnly) || systemTags.contains(RecipeSystemTags.mirrorDuplicate)) {
-            builder.text(CirrusSearchFields.tag, CanonicalRecipeTag.junkOrDuplicate.id());
+        // Mirror searchable system/db terms onto text channel using pre-interned ids and exact source weights
+        builder.preInternedText(
+            CirrusSearchFields.text,
+            template.systemIdStr(),
+            CirrusSearchFields.system,
+            template.systemIdNorm()
+        );
+        builder.preInternedText(
+            CirrusSearchFields.text,
+            template.dbName(),
+            CirrusSearchFields.db,
+            template.dbNameNorm()
+        );
+        String[] tagStrings = template.tagStrings();
+        int[] tagNormIds = template.tagNormIds();
+        for (int i = 0; i < tagStrings.length; i++) {
+            builder.preInternedText(CirrusSearchFields.text, tagStrings[i], CirrusSearchFields.system, tagNormIds[i]);
         }
-        if (!activePatches.isEmpty()) {
+        List<JeiNormalizationPatch> matchingPatches = template.matchingPatches();
+        if (!matchingPatches.isEmpty()) {
             String recipeIdStr = idStr == null ? "" : idStr;
-            for (JeiNormalizationPatch patch : activePatches) {
-                boolean sysMatch = patch.matchSystemIds().isEmpty() || patch.matchSystemIds().contains(entry.systemId());
-                boolean idMatch = patch.matchRecipeIdSubstring().isEmpty() || recipeIdStr.contains(patch.matchRecipeIdSubstring());
-                if (sysMatch && idMatch && (!patch.matchSystemIds().isEmpty() || !patch.matchRecipeIdSubstring().isEmpty())) {
+            for (JeiNormalizationPatch patch : matchingPatches) {
+                boolean idMatch = patch.matchRecipeIdSubstring().isEmpty()
+                        || recipeIdStr.contains(patch.matchRecipeIdSubstring());
+                if (idMatch) {
                     for (Namespace addedSysTag : patch.systemTagsToAdd()) {
-                        builder.text(CirrusSearchFields.tag, namespaceString(namespaceStringCache, addedSysTag));
-                        if (RecipeSystemTags.displayOnly.equals(addedSysTag) || RecipeSystemTags.mirrorDuplicate.equals(addedSysTag)) {
+                        builder.text(CirrusSearchFields.tag, localNamespaceString(localNsStrings, namespaceStringCache, addedSysTag));
+                        if (RecipeSystemTags.displayOnly.equals(addedSysTag)
+                                || RecipeSystemTags.mirrorDuplicate.equals(addedSysTag)) {
                             builder.text(CirrusSearchFields.tag, CanonicalRecipeTag.junkOrDuplicate.id());
                         }
                     }
@@ -1365,7 +1806,7 @@ public final class RecipeDatabaseIndex {
             }
         }
         if (projection != null) {
-            addProjection(builder, projection, cache);
+            addProjection(builder, projection, cache, namespaceStringCache, localNsStrings);
         }
         return builder.build();
     }
@@ -1373,18 +1814,20 @@ public final class RecipeDatabaseIndex {
     private static void addProjection(
         RecipeDatabaseSearchDocument.Builder builder,
         RecipeProjection projection,
-        StackSearchCache cache
+        StackSearchCache cache,
+        ConcurrentHashMap<Namespace, String> namespaceStringCache,
+        HashMap<Namespace, String> localNsStrings
     ) {
         for (ProjectionSlot<InputContent> input : projection.inputs()) {
-            addContent(builder, CirrusSearchFields.in, input.content(), cache);
+            addContent(builder, CirrusSearchFields.in, input.content(), cache, namespaceStringCache, localNsStrings);
             if (input.content().notConsumed()) {
-                addContent(builder, CirrusSearchFields.cat, input.content(), cache);
+                addContent(builder, CirrusSearchFields.cat, input.content(), cache, namespaceStringCache, localNsStrings);
             }
         }
         for (ProjectionSlot<OutputContent> output : projection.outputs()) {
-            addContent(builder, CirrusSearchFields.out, output.content(), cache);
+            addContent(builder, CirrusSearchFields.out, output.content(), cache, namespaceStringCache, localNsStrings);
             if (output.content().chance() < RecipeContent.MAX_CHANCE) {
-                addContent(builder, CirrusSearchFields.byproduct, output.content(), cache);
+                addContent(builder, CirrusSearchFields.byproduct, output.content(), cache, namespaceStringCache, localNsStrings);
             }
         }
     }
@@ -1393,7 +1836,9 @@ public final class RecipeDatabaseIndex {
         RecipeDatabaseSearchDocument.Builder builder,
         SearchField field,
         RecipeContent content,
-        StackSearchCache cache
+        StackSearchCache cache,
+        ConcurrentHashMap<Namespace, String> namespaceStringCache,
+        HashMap<Namespace, String> localNsStrings
     ) {
         if (content == null || content.isEmpty()) {
             return;
@@ -1413,15 +1858,12 @@ public final class RecipeDatabaseIndex {
                 }
             }
             case TagStackContent<?> tag -> {
-                builder.searchableContent(
-                    idField(field),
-                    tag.tagKey().location().toString(),
-                    content.amount(),
-                    ContentKind.tagId
-                );
-                builder.text(CirrusSearchFields.tag, tag.tagKey().location().toString());
+                String tagStr = tag.tagKey().location().toString();
+                builder.searchableContent(idField(field), tagStr, content.amount(), ContentKind.tagId);
+                builder.text(CirrusSearchFields.tag, tagStr);
             }
-            case ValueContent<?> value -> addValue(builder, field, value.content(), content.amount());
+            case ValueContent<?> value ->
+                addValue(builder, field, value.content(), content.amount(), namespaceStringCache, localNsStrings);
             default -> {}
         }
     }
@@ -1456,18 +1898,26 @@ public final class RecipeDatabaseIndex {
         RecipeDatabaseSearchDocument.Builder builder,
         SearchField field,
         ContentValue<T> value,
-        double amount
+        double amount,
+        ConcurrentHashMap<Namespace, String> namespaceStringCache,
+        HashMap<Namespace, String> localNsStrings
     ) {
         if (value == null) {
             return;
         }
+        Namespace typeId = value.type().typeId();
         builder.searchableContent(field, value.type().toString(value.content()), amount, ContentKind.otherName);
-        builder.searchableContent(idField(field), value.type().typeId().toString(), amount, ContentKind.otherId);
+        builder.searchableContent(
+            idField(field),
+            localNamespaceString(localNsStrings, namespaceStringCache, typeId),
+            amount,
+            ContentKind.otherId
+        );
         builder.number(field, value.value());
-        if (value.type().typeId().path().contains("time")) {
+        if (typeId.path().contains("time")) {
             builder.number(CirrusSearchFields.time, value.value());
         }
-        if (value.type().typeId().path().contains("energy")) {
+        if (typeId.path().contains("energy")) {
             builder.number(CirrusSearchFields.energy, value.value());
         }
     }
@@ -1569,6 +2019,38 @@ public final class RecipeDatabaseIndex {
         private String recipeClass() {
             return RecipeDatabaseIndex.recipeClass(entry);
         }
+    }
+
+    private static WorkItemDedupResult dedupeWorkItemsBySystemParallel(List<WorkItem> items) {
+        // Items are contiguous per system when built from a single database; partition by systemId
+        // and dedupe each system concurrently since DatabaseRecipeRef includes system().
+        LinkedHashMap<Namespace, ArrayList<WorkItem>> bySystem = new LinkedHashMap<>();
+        for (WorkItem item : items) {
+            Namespace sys = item.entry() == null ? CirrusNamespaces.ofInternal("unknown") : item.entry().systemId();
+            bySystem.computeIfAbsent(sys, ignored -> new ArrayList<>()).add(item);
+        }
+        if (bySystem.size() <= 1) {
+            return dedupeWorkItems(items);
+        }
+        @SuppressWarnings("unchecked")
+        ArrayList<WorkItem>[] groups = bySystem.values().toArray(new ArrayList[0]);
+        WorkItemDedupResult[] partial = new WorkItemDedupResult[groups.length];
+        parallelRanges(groups.length, "cirrus-database-dedup-", (from, to) -> {
+            for (int g = from; g < to; g++) {
+                partial[g] = dedupeWorkItems(groups[g]);
+            }
+        });
+        int totalSize = 0;
+        int totalDups = 0;
+        for (WorkItemDedupResult res : partial) {
+            totalSize += res.items().size();
+            totalDups += res.duplicates();
+        }
+        ArrayList<WorkItem> merged = new ArrayList<>(totalSize);
+        for (WorkItemDedupResult res : partial) {
+            merged.addAll(res.items());
+        }
+        return new WorkItemDedupResult(merged, totalDups);
     }
 
     private static WorkItemDedupResult dedupeWorkItems(List<WorkItem> items) {

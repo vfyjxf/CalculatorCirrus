@@ -39,8 +39,6 @@ cirrus:
           tool_repair: Tool Repair
           user_rule_overrides: User Content & Slot Overrides
   system:
-    calculator_cirrus:
-      debug_projection: Debug Projection
     minecraft:
       anvil: Anvil
       blasting: Blasting
@@ -583,11 +581,13 @@ cirrus:
       tooltip:
         pinned_filter: Hover to view · Click to filter
         pinned_inspect: Hover items to inspect · Release [Shift] to close
-        pinned_recipe: Hover to view · Click for recipes
+        pinned_locked: Pinned · Release [Shift] to close
+        pinned_recipe: Hover to view · Left-click recipes · Right-click uses
         pinned_scroll_both: Scroll steps · Hover input/output strip to scroll horizontally
         pinned_scroll_filter: Hover · Scroll · Click to filter
         pinned_scroll_flow: Hover to inspect · Scroll to browse · Release [Shift] to close
-        pinned_scroll_recipe: Hover · Scroll · Click for recipes
+        pinned_scroll_list: Scroll to browse · Hover entries to inspect · Release [Shift] to close
+        pinned_scroll_recipe: Hover · Scroll · Left-click recipes · Right-click uses
       scatter:
         pick_x_axis: X Axis Metric
         pick_y_axis: Y Axis Metric

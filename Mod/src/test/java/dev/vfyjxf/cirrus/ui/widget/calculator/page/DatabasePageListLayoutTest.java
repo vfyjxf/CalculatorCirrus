@@ -2,6 +2,7 @@ package dev.vfyjxf.cirrus.ui.widget.calculator.page;
 
 import dev.vfyjxf.cirrus.api.content.type.ValueType;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.recipe.RecipeApi;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
@@ -26,12 +27,12 @@ import dev.vfyjxf.cirrus.api.recipe.system.ResolveResult;
 import dev.vfyjxf.cirrus.content.ContentApiImpl;
 import dev.vfyjxf.cirrus.content.ContentRegistryBuilder;
 import dev.vfyjxf.cirrus.internal.InternalPlugin;
-import dev.vfyjxf.cirrus.internal.debug.DebugProjectionPlugin;
 import dev.vfyjxf.cirrus.recipe.RecipeApiImpl;
 import dev.vfyjxf.cirrus.recipe.RecipeApiRegistryBuilder;
 import dev.vfyjxf.cirrus.recipe.content.RecipeContentRendererApi;
 import dev.vfyjxf.cirrus.recipe.content.RecipeContentRendererRegistryBuilder;
 import dev.vfyjxf.cirrus.recipe.execution.ExecutionTargetRecipeState;
+import dev.vfyjxf.cirrus.testmod.DebugProjectionPlugin;
 import dev.vfyjxf.cirrus.ui.execution.widget.ExecutionRecipeLayoutPreviewWidget;
 import dev.vfyjxf.cirrus.ui.execution.widget.JeiRecipePreviewWidget;
 import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorTargetRecipeState;
@@ -43,18 +44,30 @@ import dev.vfyjxf.cirrus.ui.widget.common.CirrusRowWidget;
 import dev.vfyjxf.cirrus.ui.widget.common.CirrusSectionWidget;
 import dev.vfyjxf.cirrus.ui.widget.common.CirrusWrappedTextWidget;
 import dev.vfyjxf.cirrus.ui.widget.toggle.sw.Slide;
+import dev.vfyjxf.cirrus.ui.workbench.WorkbenchIntegrationProvider;
+import dev.vfyjxf.cirrus.ui.workbench.WorkbenchMode;
+import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellWidget;
 import dev.vfyjxf.cirrus.ui.workbench.database.DatabaseExplorerWorkspace;
 import dev.vfyjxf.cirrus.ui.workbench.projection.ProjectionDiffTemplate;
+import dev.vfyjxf.cirrus.ui.workbench.state.PlannerWorkbenchController;
+import dev.vfyjxf.cirrus.ui.workbench.state.SessionTabManager;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltipRenderer;
 import dev.vfyjxf.cloudlib.api.math.Rect;
+import dev.vfyjxf.cloudlib.api.ui.base.CompositeWidget;
+import dev.vfyjxf.cloudlib.api.ui.base.Scene;
+import dev.vfyjxf.cloudlib.api.ui.base.SceneContext;
+import dev.vfyjxf.cloudlib.api.ui.base.SceneHost;
+import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
+import dev.vfyjxf.cloudlib.api.ui.style.UIStyles;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.TooltipEntry;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
 import dev.vfyjxf.taffy.style.AlignItems;
 import dev.vfyjxf.taffy.style.FlexWrap;
 import dev.vfyjxf.taffy.style.TaffyDimension;
+import net.minecraft.client.gui.Font;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
@@ -72,7 +85,9 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -111,6 +126,194 @@ class DatabasePageListLayoutTest {
     void clearTargetRecipeStates() {
         CalculatorTargetRecipeState.clear();
         ExecutionTargetRecipeState.clear();
+    }
+
+    @Test
+    void openProjectionPipelineTracksOriginAndReturnsToDagWhileDatabaseOriginReturnsToList() {
+        RecipeDatabaseIndex idx = indexWithTwoSystems();
+        DatabasePage page = new DatabasePage(idx);
+        RecipeEntry<?> alphaEntry = idx.records().getFirst().recipe();
+        CompiledRecipeKey alphaKey = new CompiledRecipeKey(
+            alphaEntry.systemId(),
+            Optional.ofNullable(alphaEntry.id()),
+            0L
+        );
+
+        // 1. Open from Planner/DAG Inspector -> goes directly to Projection Pipeline, Back returns to DAG
+        AtomicBoolean returnedToDag = new AtomicBoolean(false);
+        assertTrue(page.openProjectionPipeline(null, alphaKey, () -> returnedToDag.set(true)));
+        assertTrue(page.inSubPage());
+        assertEquals(DatabasePage.RecipeDetailOrigin.plannerProjection, page.detailOrigin());
+
+        page.debugCloseRecipeDetail();
+        assertTrue(returnedToDag.get(), "Back button from planner-origin pipeline must return to DAG");
+        assertFalse(page.inSubPage());
+        assertEquals(DatabasePage.RecipeDetailOrigin.databaseList, page.detailOrigin());
+
+        // 2. Open from Database List -> origin is databaseList, Back stays in Database List without calling DAG callback
+        returnedToDag.set(false);
+        assertTrue(page.openRecipe(alphaEntry));
+        assertTrue(page.inSubPage());
+        assertEquals(DatabasePage.RecipeDetailOrigin.databaseList, page.detailOrigin());
+
+        page.debugCloseRecipeDetail();
+        assertFalse(returnedToDag.get(), "Back button from database-origin detail must stay in Database list");
+        assertFalse(page.inSubPage());
+    }
+
+    @Test
+    void shellOpenRecipeInDatabaseMountsProjectionPipelineAcrossFirstAndRepeatVisits() {
+        RecipeDatabaseIndex idx = indexWithTwoSystems();
+        RecipeEntry<?> alphaEntry = idx.records().getFirst().recipe();
+        CompiledRecipeKey alphaKey = new CompiledRecipeKey(
+            alphaEntry.systemId(),
+            Optional.ofNullable(alphaEntry.id()),
+            0L
+        );
+        DatabasePage page = new DatabasePage(idx);
+        WorkbenchIntegrationProvider provider = new WorkbenchIntegrationProvider(() -> page);
+        SessionTabManager tabs = new SessionTabManager(
+            state -> new PlannerWorkbenchController(state, req -> {
+                throw new IllegalStateException("no backend");
+            }, spec -> {
+                throw new IllegalStateException("no source");
+            }, Runnable::run)
+        );
+        WorkbenchShellWidget shell = new WorkbenchShellWidget(provider, tabs, WorkbenchMode.planner);
+        WidgetGroup<Widget> root = new WidgetGroup<>();
+        root.useStyle(UIStyles.sizeFull());
+        root.addWidget(shell);
+        Scene scene = new Scene(root);
+        scene.init();
+        scene.mount(SceneContext.create(new SceneHost() {
+            @Override
+            @SuppressWarnings("NullAway")
+            public Font font() {
+                return null;
+            }
+
+            @Override
+            public int width() {
+                return 960;
+            }
+
+            @Override
+            public int height() {
+                return 540;
+            }
+        }));
+        scene.setLayoutArea(960, 540);
+        shell.applyViewport(960f, 540f);
+        scene.layout();
+        scene.stabilize();
+
+        try {
+            // Visit 0: user browses Database list first, then switches back to Planner
+            shell.setMode(WorkbenchMode.database);
+            scene.layout();
+            scene.stabilize();
+            scene.tick();
+            assertFalse(page.inSubPage());
+
+            shell.setMode(WorkbenchMode.planner);
+            scene.layout();
+            scene.stabilize();
+            scene.tick();
+
+            // Visit 1 (after Database was already mounted & unmounted once!):
+            // open directly from Planner -> Database must mount ProjectionPipelineWidget
+            shell.openRecipeInDatabase(alphaKey);
+            scene.tick();
+            scene.layout();
+            scene.stabilize();
+            scene.tick();
+            assertEquals(WorkbenchMode.database, shell.mode());
+            assertTrue(page.inSubPage(), "Visit 1: page must be in sub-page");
+            assertEquals(DatabasePage.RecipeDetailOrigin.plannerProjection, page.detailOrigin());
+            assertTrue(
+                containsWidgetOfType(page, ProjectionPipelineWidget.class),
+                "Visit 1: ProjectionPipelineWidget must be mounted inside DatabasePage results"
+            );
+
+            // Back button returns to Planner
+            page.debugCloseRecipeDetail();
+            scene.tick();
+            scene.layout();
+            scene.stabilize();
+            assertEquals(WorkbenchMode.planner, shell.mode(), "Back must return to planner");
+            assertFalse(page.inSubPage(), "Back must clear sub-page state");
+
+            // Visit 2: switch to Database via left rail -> must show Database list (NOT stale pipeline!)
+            shell.setMode(WorkbenchMode.database);
+            scene.tick();
+            scene.layout();
+            scene.stabilize();
+            scene.tick();
+            assertFalse(page.inSubPage(), "Normal database mode must not be in sub-page");
+            assertFalse(
+                containsWidgetOfType(page, ProjectionPipelineWidget.class),
+                "Normal database mode must render list, not stale ProjectionPipelineWidget"
+            );
+
+            // Switch back to Planner, then Visit 3: open Projection Pipeline again
+            shell.setMode(WorkbenchMode.planner);
+            scene.tick();
+            scene.layout();
+            scene.stabilize();
+
+            shell.openRecipeInDatabase(alphaKey);
+            scene.tick();
+            scene.layout();
+            scene.stabilize();
+            scene.tick();
+            assertEquals(WorkbenchMode.database, shell.mode());
+            assertTrue(page.inSubPage(), "Visit 3: page must be in sub-page");
+            assertEquals(DatabasePage.RecipeDetailOrigin.plannerProjection, page.detailOrigin());
+            assertTrue(
+                containsWidgetOfType(page, ProjectionPipelineWidget.class),
+                "Visit 3: ProjectionPipelineWidget must be mounted after remount"
+            );
+
+            // Visit 4: leaving via mode switch (not Back button) must also clear planner projection
+            // and show the normal list when returning to Database tab.
+            shell.setMode(WorkbenchMode.planner);
+            scene.tick();
+            scene.layout();
+            scene.stabilize();
+            shell.setMode(WorkbenchMode.database);
+            scene.tick();
+            scene.layout();
+            scene.stabilize();
+            scene.tick();
+            assertFalse(page.inSubPage(), "Visit 4: planner-origin projection must exit after mode switch");
+            assertFalse(
+                containsWidgetOfType(page, ProjectionPipelineWidget.class),
+                "Visit 4: Database tab must render list rather than stale pipeline"
+            );
+        } finally {
+            shell.shutdown();
+            scene.destroy();
+        }
+    }
+
+    private static boolean containsWidgetOfType(Widget root, Class<?> type) {
+        if (type.isInstance(root)) {
+            return true;
+        }
+        if (root instanceof CompositeWidget<?> composite) {
+            for (Widget child : composite.children()) {
+                if (containsWidgetOfType(child, type)) {
+                    return true;
+                }
+            }
+        } else if (root instanceof WidgetGroup<?> group) {
+            for (Widget child : group.children()) {
+                if (containsWidgetOfType(child, type)) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     @Test

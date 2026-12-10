@@ -5,6 +5,7 @@ import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipe;
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
 import dev.vfyjxf.cirrus.api.planning.graph.OutputSlot;
 import dev.vfyjxf.cirrus.api.planning.graph.RawOutputSlot;
+import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
@@ -46,6 +47,9 @@ public final class CalculatorTargetRecipeState {
     private static volatile @Nullable Selection selection;
     private static volatile boolean pending;
     private static volatile @Nullable TargetDemand pendingDatabaseContent;
+    private static volatile @Nullable RecipeEntry<?> pendingDatabaseRecipe;
+    private static volatile @Nullable CompiledRecipeKey pendingDatabaseRecipeKey;
+    private static volatile boolean pendingDatabaseReturnToPlanner;
 
     private CalculatorTargetRecipeState() {}
 
@@ -111,10 +115,49 @@ public final class CalculatorTargetRecipeState {
         return next;
     }
 
+    public static void setDatabaseRecipe(@Nullable RecipeEntry<?> recipe) {
+        setDatabaseRecipe(recipe, null, false);
+    }
+
+    public static void setDatabaseRecipe(@Nullable RecipeEntry<?> recipe, boolean returnToPlanner) {
+        setDatabaseRecipe(recipe, null, returnToPlanner);
+    }
+
+    public static void setDatabaseRecipe(
+        @Nullable RecipeEntry<?> recipe,
+        @Nullable CompiledRecipeKey recipeKey,
+        boolean returnToPlanner
+    ) {
+        pendingDatabaseRecipe = recipe;
+        pendingDatabaseRecipeKey = recipeKey;
+        pendingDatabaseReturnToPlanner = (recipe != null || recipeKey != null) && returnToPlanner;
+    }
+
+    public static @Nullable RecipeEntry<?> consumePendingDatabaseRecipe() {
+        RecipeEntry<?> next = pendingDatabaseRecipe;
+        pendingDatabaseRecipe = null;
+        return next;
+    }
+
+    public static @Nullable CompiledRecipeKey consumePendingDatabaseRecipeKey() {
+        CompiledRecipeKey next = pendingDatabaseRecipeKey;
+        pendingDatabaseRecipeKey = null;
+        return next;
+    }
+
+    public static boolean consumePendingDatabaseReturnToPlanner() {
+        boolean flag = pendingDatabaseReturnToPlanner;
+        pendingDatabaseReturnToPlanner = false;
+        return flag;
+    }
+
     public static void clear() {
         selection = null;
         pending = false;
         pendingDatabaseContent = null;
+        pendingDatabaseRecipe = null;
+        pendingDatabaseRecipeKey = null;
+        pendingDatabaseReturnToPlanner = false;
         versionCounter.incrementAndGet();
     }
 

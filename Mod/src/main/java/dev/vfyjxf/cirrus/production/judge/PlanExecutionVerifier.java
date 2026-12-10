@@ -922,6 +922,9 @@ public final class PlanExecutionVerifier {
         while (rounds++ < maxCycleReplayRounds) {
             boolean anyRemaining = false;
             boolean anyProgress = false;
+            Map<StackKey, Long> beforeRound = new HashMap<>(inventory);
+            Map<Integer, Long> firedInRound = new LinkedHashMap<>();
+            Map<StackKey, Long> roundIn = new HashMap<>(8);
             for (int idx : idxs) {
                 long rem = remBatches.getOrDefault(idx, 0L);
                 if (rem <= 0L) {
@@ -931,8 +934,12 @@ public final class PlanExecutionVerifier {
                 TransientStep step = steps.get(idx);
                 long maxFire = computeMaxFireableBatches(step, rem, inventory);
                 if (maxFire > 0L) {
+                    for (Map.Entry<StackKey, Long> ie : step.inputs().entrySet()) {
+                        roundIn.merge(ie.getKey(), scaleExact(ie.getValue(), maxFire, step.batches()), PlanExecutionVerifier::safeAdd);
+                    }
                     applyScaledStepDelta(step, maxFire, inventory);
                     remBatches.put(idx, rem - maxFire);
+                    firedInRound.put(idx, maxFire);
                     anyProgress = true;
                 }
             }
@@ -963,6 +970,34 @@ public final class PlanExecutionVerifier {
                     )
                 );
                 return;
+            }
+            // Exact O(1) integer fast-forward for identical repeating rounds (e.g. 132k bucket reuses).
+            long extra = Long.MAX_VALUE;
+            for (Map.Entry<Integer, Long> fe : firedInRound.entrySet()) {
+                extra = Math.min(extra, remBatches.getOrDefault(fe.getKey(), 0L) / fe.getValue());
+            }
+            if (!firedInRound.isEmpty() && extra > 0L && extra < Long.MAX_VALUE) {
+                Set<StackKey> touched = new HashSet<>(beforeRound.keySet());
+                touched.addAll(inventory.keySet());
+                for (StackKey tk : touched) {
+                    long delta = inventory.getOrDefault(tk, 0L) - beforeRound.getOrDefault(tk, 0L);
+                    if (delta < 0L) {
+                        long availAfter = inventory.getOrDefault(tk, 0L);
+                        long needOne = roundIn.getOrDefault(tk, 0L);
+                        extra = Math.min(extra, Math.max(0L, (availAfter - needOne) / (-delta)));
+                    }
+                }
+                if (extra > 0L) {
+                    for (Map.Entry<Integer, Long> fe : firedInRound.entrySet()) {
+                        remBatches.put(fe.getKey(), remBatches.getOrDefault(fe.getKey(), 0L) - fe.getValue() * extra);
+                    }
+                    for (StackKey tk : touched) {
+                        long delta = inventory.getOrDefault(tk, 0L) - beforeRound.getOrDefault(tk, 0L);
+                        if (delta != 0L) {
+                            updateInventory(inventory, tk, safeMul(delta, extra));
+                        }
+                    }
+                }
             }
         }
     }

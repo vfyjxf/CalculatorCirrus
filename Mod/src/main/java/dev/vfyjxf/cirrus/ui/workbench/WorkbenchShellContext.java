@@ -1,6 +1,7 @@
 package dev.vfyjxf.cirrus.ui.workbench;
 
 import dev.vfyjxf.cirrus.api.planning.graph.CompiledRecipeGraph;
+import dev.vfyjxf.cirrus.api.planning.model.CompiledRecipeKey;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.recipe.RecipeEntry;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
@@ -8,6 +9,7 @@ import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.workbench.state.PlannerWorkbenchController;
 import dev.vfyjxf.cirrus.ui.workbench.state.SessionTabManager;
 import dev.vfyjxf.cirrus.ui.workbench.state.WorkbenchUiSnapshot;
+import dev.vfyjxf.cloudlib.api.util.Namespace;
 import dev.vfyjxf.cloudlib.data.lang.LangEntry;
 import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
@@ -103,6 +105,24 @@ public interface WorkbenchShellContext {
     }
 
     void sendActivePlanToExecution();
+
+    default void openSimilarRecipeBlocker(
+        Namespace systemId,
+        @Nullable CompiledRecipeKey highlightRecipe,
+        boolean persistToWorld
+    ) {}
+
+    default void openSimilarRecipeBlocker(
+        Namespace systemId,
+        @Nullable CompiledRecipeKey highlightRecipe,
+        @Nullable CompiledRecipeGraph graphOverride,
+        @Nullable WorkbenchUiSnapshot snapshotOverride,
+        boolean persistToWorld
+    ) {
+        openSimilarRecipeBlocker(systemId, highlightRecipe, persistToWorld);
+    }
+
+    default void openRecipeInDatabase(@Nullable CompiledRecipeKey recipeKey) {}
 
     void addListener(Runnable listener);
 

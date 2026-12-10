@@ -1038,7 +1038,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
         int bottomLimit = topY + bodyHeight - 4;
 
         // 1. View & Layout segmented controls
-        ChromeText.draw(canvas, Component.literal("VIEW & LAYOUT"), innerX, y, palette.textMuted());
+        ChromeText.draw(canvas, CirrusLangs.Workbench.Palette.Hub.sectionViewLayout.get(), innerX, y, palette.textMuted());
         y += 11;
         int row1H = 18;
         if (y + row1H <= bottomLimit) {
@@ -1053,11 +1053,11 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
             int viewBtnW = Math.max(36, (viewTotalW - gap * (viewCount - 1)) / viewCount);
             int layoutBtnW = Math.max(28, (layoutTotalW - gap * (layoutCount - 1)) / layoutCount);
 
-            record ToggleDef(String label, String cmdId, boolean active) {}
+            record ToggleDef(Component label, String cmdId, boolean active) {}
             ToggleDef[] views = {
-                    new ToggleDef("Flowchart", "view.dag", currentView == FlowViewMode.spatialDag),
-                    new ToggleDef("Materials", "view.ledger", currentView == FlowViewMode.preparationLedger),
-                    new ToggleDef("Checklist", "view.checklist", currentView == FlowViewMode.executionChecklist)
+                    new ToggleDef(CirrusLangs.Workbench.Palette.Hub.viewFlowchart.get(), "view.dag", currentView == FlowViewMode.spatialDag),
+                    new ToggleDef(CirrusLangs.Workbench.Palette.Hub.viewMaterials.get(), "view.ledger", currentView == FlowViewMode.preparationLedger),
+                    new ToggleDef(CirrusLangs.Workbench.Palette.Hub.viewChecklist.get(), "view.checklist", currentView == FlowViewMode.executionChecklist)
             };
             int vx = innerX;
             for (ToggleDef def : views) {
@@ -1069,9 +1069,9 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
                 vx += viewBtnW + gap;
             }
             ToggleDef[] layouts = {
-                    new ToggleDef("LR", "layout.lr", currentLayout == DagLayoutMode.horizontalLr),
-                    new ToggleDef("TB", "layout.tb", currentLayout == DagLayoutMode.verticalTb),
-                    new ToggleDef("Lane", "layout.swimlane", currentLayout == DagLayoutMode.systemSwimlane)
+                    new ToggleDef(CirrusLangs.Workbench.Palette.Hub.layoutLr.get(), "layout.lr", currentLayout == DagLayoutMode.horizontalLr),
+                    new ToggleDef(CirrusLangs.Workbench.Palette.Hub.layoutTb.get(), "layout.tb", currentLayout == DagLayoutMode.verticalTb),
+                    new ToggleDef(CirrusLangs.Workbench.Palette.Hub.layoutLane.get(), "layout.swimlane", currentLayout == DagLayoutMode.systemSwimlane)
             };
             int lx = innerX + innerW - (layoutBtnW * layoutCount + gap * (layoutCount - 1));
             for (ToggleDef def : layouts) {
@@ -1087,17 +1087,17 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
 
         // 2. Composable Strategy Controls (Balanced + quick toggles + custom editor)
         if (y + 30 <= bottomLimit) {
-            ChromeText.draw(canvas, Component.literal("STRATEGY CONTROLS"), innerX, y, palette.textMuted());
+            ChromeText.draw(canvas, CirrusLangs.Workbench.Palette.Hub.sectionStrategy.get(), innerX, y, palette.textMuted());
             y += 11;
             int presetH = 19;
             StrategyConfig activeStrategy = snapshot.profile().strategy();
-            record StrategyTile(String label, String cmdId, boolean active, int dotColor) {}
+            record StrategyTile(Component label, String cmdId, boolean active, int dotColor) {}
             StrategyTile[] tiles = {
-                    new StrategyTile("Balanced", "preset.balanced", PlanningProfile.defaultPresetId.equals(snapshot.profile().profileId()), palette.focusRing()),
-                    new StrategyTile("New Mach", "strategy.toggle_build_channels", activeStrategy.allowBuildNewChannels(), palette.costK()),
-                    new StrategyTile("Exotic", "strategy.toggle_exotic", activeStrategy.allowExoticTransmutation(), palette.costS()),
-                    new StrategyTile("Wakeup", "strategy.toggle_stock_wakeup", activeStrategy.allowStockWakeupOverlays(), palette.costH()),
-                    new StrategyTile("Custom...", "strategy.open_editor", false, palette.costC())
+                    new StrategyTile(CirrusLangs.Workbench.Palette.Hub.strategyBalanced.get(), "preset.balanced", PlanningProfile.defaultPresetId.equals(snapshot.profile().profileId()), palette.focusRing()),
+                    new StrategyTile(CirrusLangs.Workbench.Palette.Hub.strategyNewMach.get(), "strategy.toggle_build_channels", activeStrategy.allowBuildNewChannels(), palette.costK()),
+                    new StrategyTile(CirrusLangs.Workbench.Palette.Hub.strategyExotic.get(), "strategy.toggle_exotic", activeStrategy.allowExoticTransmutation(), palette.costS()),
+                    new StrategyTile(CirrusLangs.Workbench.Palette.Hub.strategyWakeup.get(), "strategy.toggle_stock_wakeup", activeStrategy.allowStockWakeupOverlays(), palette.costH()),
+                    new StrategyTile(CirrusLangs.Workbench.Palette.Hub.strategyCustom.get(), "strategy.open_editor", false, palette.costC())
             };
             int gap = 4;
             int tileW = Math.max(40, (innerW - gap * (tiles.length - 1)) / tiles.length);
@@ -1118,7 +1118,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
                 canvas.fill(r.x() + 5, dotY, 4, 4, cobalt ? palette.textOnAccent() : tile.dotColor());
                 ChromeText.drawFitted(
                     canvas,
-                    Component.literal(tile.label()),
+                    tile.label(),
                     r.x() + 12,
                     ChromeText.centeredButtonY(r.y(), r.height(), canvas),
                     Math.max(12, r.width() - 15),
@@ -1135,21 +1135,48 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
 
         // 3. Planner Quick Actions (2x3 spacious cards with title + subtitle + keycap)
         if (y + 42 <= bottomLimit) {
-            ChromeText.draw(canvas, Component.literal("PLANNER ACTIONS"), innerX, y, palette.textMuted());
+            ChromeText.draw(canvas, CirrusLangs.Workbench.Palette.Hub.sectionActions.get(), innerX, y, palette.textMuted());
             y += 11;
-            record ActionTile(String title, String sub, String key, String cmdId) {}
+            record ActionTile(Component title, Component sub, String key, String cmdId) {}
             ActionTile[] actions = {
-                    new ActionTile("Deepen Plan", "Relax search budget", "R", "action.deepen"),
-                    new ActionTile("Export Plan JSON", "Copy to clipboard", "Ctrl+E", "action.export_json"),
-                    new ActionTile("Recompile Graph", "Reload recipe index", "F5", "action.recompile"),
-                    new ActionTile("Undo Decision", "Step back history", "Ctrl+Z", "history.undo"),
                     new ActionTile(
-                        OreUiPaint.isDark(palette) ? "Switch to Light" : "Switch to Dark",
-                        "Toggle OreUI theme",
+                        CirrusLangs.Workbench.Palette.Cmd.actionDeepen.get(),
+                        CirrusLangs.Workbench.Palette.Hub.actionDeepenSub.get(),
+                        "R",
+                        "action.deepen"
+                    ),
+                    new ActionTile(
+                        CirrusLangs.Workbench.Palette.Cmd.actionExportJson.get(),
+                        CirrusLangs.Workbench.Palette.Hub.actionExportSub.get(),
+                        "Ctrl+E",
+                        "action.export_json"
+                    ),
+                    new ActionTile(
+                        CirrusLangs.Workbench.Palette.Cmd.actionRecompile.get(),
+                        CirrusLangs.Workbench.Palette.Hub.actionRecompileSub.get(),
+                        "F5",
+                        "action.recompile"
+                    ),
+                    new ActionTile(
+                        CirrusLangs.Workbench.Palette.Cmd.historyUndo.get(),
+                        CirrusLangs.Workbench.Palette.Hub.actionUndoSub.get(),
+                        "Ctrl+Z",
+                        "history.undo"
+                    ),
+                    new ActionTile(
+                        OreUiPaint.isDark(palette)
+                                ? CirrusLangs.Workbench.Palette.Hub.actionThemeLight.get()
+                                : CirrusLangs.Workbench.Palette.Hub.actionThemeDark.get(),
+                        CirrusLangs.Workbench.Palette.Hub.actionThemeSub.get(),
                         "T",
                         "theme.toggle"
                     ),
-                    new ActionTile("Focus Mode", "Hide side docks", "Tab", "zen.toggle")
+                    new ActionTile(
+                        CirrusLangs.Workbench.Palette.Hub.actionFocusTitle.get(),
+                        CirrusLangs.Workbench.Palette.Hub.actionFocusSub.get(),
+                        "Tab",
+                        "zen.toggle"
+                    )
             };
             int colGap = 6;
             int rowGap = 4;
@@ -1181,12 +1208,12 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
                 int titleInk = OreUiPaint.buttonPrimaryTextColor(palette, hover);
                 int subInk = inverted ? OreUiPaint.withAlpha(palette.textOnAccent(), 0.82f) : palette.textMuted();
                 if (cardH >= 26) {
-                    ChromeText.drawFitted(canvas, Component.literal(act.title()), r.x() + 7, r.y() + 4, textW, titleInk);
-                    ChromeText.drawFitted(canvas, Component.literal(act.sub()), r.x() + 7, r.y() + 14, textW, subInk);
+                    ChromeText.drawFitted(canvas, act.title(), r.x() + 7, r.y() + 4, textW, titleInk);
+                    ChromeText.drawFitted(canvas, act.sub(), r.x() + 7, r.y() + 14, textW, subInk);
                 } else {
                     ChromeText.drawFitted(
                         canvas,
-                        Component.literal(act.title()),
+                        act.title(),
                         r.x() + 7,
                         ChromeText.centeredButtonY(r.y(), r.height(), canvas),
                         textW,
@@ -1205,16 +1232,17 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
         int chipH = 16;
         int chipY = Math.min(bottomLimit - chipH, y + 2);
         if (chipY >= topY + 6 && chipY + chipH <= bottomLimit + 2) {
-            String[][] quickScopes = {
-                    {"Search Targets", ""},
-                    {"#Steps", "#"},
-                    {"@Mods", "@"},
-                    {">All Commands", ">"},
-                    {"!Rules", "!"}
+            record QuickScope(Component label, String prefix) {}
+            QuickScope[] quickScopes = {
+                    new QuickScope(CirrusLangs.Workbench.Palette.Hub.chipTargets.get(), ""),
+                    new QuickScope(CirrusLangs.Workbench.Palette.Hub.chipSteps.get(), "#"),
+                    new QuickScope(CirrusLangs.Workbench.Palette.Hub.chipMods.get(), "@"),
+                    new QuickScope(CirrusLangs.Workbench.Palette.Hub.chipCommands.get(), ">"),
+                    new QuickScope(CirrusLangs.Workbench.Palette.Hub.chipRules.get(), "!")
             };
             int cx = innerX;
-            for (String[] sc : quickScopes) {
-                int cw = ChromeText.width(canvas, Component.literal(sc[0])) + 12;
+            for (QuickScope sc : quickScopes) {
+                int cw = ChromeText.width(canvas, sc.label()) + 12;
                 if (cx + cw > innerX + innerW) {
                     break;
                 }
@@ -1223,12 +1251,12 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
                 OreUiPaint.raisedButton(canvas, r.x(), r.y(), r.width(), r.height(), palette, false, hover, false, false);
                 ChromeText.draw(
                     canvas,
-                    Component.literal(sc[0]),
+                    sc.label(),
                     r.x() + 6,
                     ChromeText.centeredButtonY(r.y(), r.height(), canvas),
                     OreUiPaint.buttonTextColor(palette, hover)
                 );
-                modeChipHits.add(new ModeChipHit(r, sc[1]));
+                modeChipHits.add(new ModeChipHit(r, sc.prefix()));
                 cx += cw + 5;
             }
         }
@@ -1238,7 +1266,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
         SceneCanvas canvas,
         CirrusPalette palette,
         Rect rect,
-        String label,
+        Component label,
         boolean active,
         int mouseX,
         int mouseY,
@@ -1261,7 +1289,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
                 false
             );
         }
-        Component fitted = ChromeText.fit(canvas, Component.literal(label), Math.max(8, rect.width() - 8));
+        Component fitted = ChromeText.fit(canvas, label, Math.max(8, rect.width() - 8));
         int tw = ChromeText.width(canvas, fitted);
         ChromeText.draw(
             canvas,

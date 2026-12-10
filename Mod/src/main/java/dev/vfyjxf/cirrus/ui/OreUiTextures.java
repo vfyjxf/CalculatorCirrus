@@ -27,6 +27,21 @@ public final class OreUiTextures {
         return new PressedTexture(face, topShadow, bottomLip, outerInk);
     }
 
+    public static VisualTexture oreBrick(
+        int face,
+        int rim,
+        int lipMid,
+        int lipDeep,
+        int border,
+        int contourColor
+    ) {
+        return new OreBrickTexture(face, rim, lipMid, lipDeep, contourColor != 0 ? contourColor : border);
+    }
+
+    public static VisualTexture oreBrickPressed(int faceActive, int innerRim, int border, int contourColor) {
+        return new OreBrickPressedTexture(faceActive, innerRim, contourColor != 0 ? contourColor : border);
+    }
+
     public static VisualTexture searchField(int face, int topShadow, int bottomLip, int border) {
         return new SearchFieldTexture(face, topShadow, bottomLip, border);
     }
@@ -68,6 +83,7 @@ public final class OreUiTextures {
     public static final class Dark {
         public static final int outerInk = 0xFF0E1117;
         public static final int hoverOutline = 0xFFE8EEF7;
+        public static final int contourWhite = 0xFFF2F4F8;
         public static final int dockFace = 0xF7292F3B;
         public static final int dockHighlight = 0xFF3E4759;
         public static final int dockLedge = 0xFF1B1F29;
@@ -99,12 +115,28 @@ public final class OreUiTextures {
         public static final int buttonHoverLedge = 0xFF333B4C;
         public static final int buttonDownFace = 0xFF29303E;
         public static final int selectedSoftText = 0xFF94D4FF;
-        public static final int ctaPrimaryFace = 0xFF2E7D32;
-        public static final int ctaPrimaryHighlight = 0xFF5EC464;
-        public static final int ctaPrimaryLedge = 0xFF1B521E;
-        public static final int ctaDangerFace = 0xFFC2323C;
-        public static final int ctaDangerHighlight = 0xFFE86872;
-        public static final int ctaDangerLedge = 0xFF821C24;
+        // OreWidget Dark semantic brick tokens (Bedrock Emerald / Crimson / Gold / Cobalt)
+        public static final int ctaPrimaryFace = 0xFF3C8527;
+        public static final int ctaPrimaryHighlight = 0xFF68BD4F;
+        public static final int ctaPrimaryLedge = 0xFF245716;
+        public static final int ctaPrimaryLedgeDeep = 0xFF183B0E;
+        public static final int ctaPrimaryBorder = 0xFF12290C;
+        public static final int ctaDangerFace = 0xFFB82E35;
+        public static final int ctaDangerHighlight = 0xFFE86B70;
+        public static final int ctaDangerLedge = 0xFF7F1D22;
+        public static final int ctaDangerLedgeDeep = 0xFF5C1216;
+        public static final int ctaDangerBorder = 0xFF2B0B0D;
+        public static final int ctaWarningFace = 0xFFD49A24;
+        public static final int ctaWarningHighlight = 0xFFFFE07D;
+        public static final int ctaWarningLedge = 0xFF966812;
+        public static final int ctaWarningLedgeDeep = 0xFF6B480A;
+        public static final int ctaWarningBorder = 0xFF3D2707;
+        public static final int ctaWarningText = 0xFF1E1406;
+        public static final int ctaAccentFace = 0xFF2B6CB0;
+        public static final int ctaAccentHighlight = 0xFF66A8F0;
+        public static final int ctaAccentLedge = 0xFF1B497A;
+        public static final int ctaAccentLedgeDeep = 0xFF123254;
+        public static final int ctaAccentBorder = 0xFF0D213B;
         public static final int meterTrack = 0xFF212631;
         public static final int meterBorder = 0xFF465064;
         public static final int scrollTrack = 0xFF1F242E;
@@ -151,7 +183,8 @@ public final class OreUiTextures {
             2,
             1
         );
-        public static final VisualTexture btnDown = pressed(buttonDownFace, inputShadow, 0xFF495368, outerInk);
+        public static final VisualTexture btnDown = oreBrickPressed(buttonDownFace, buttonUpLedge, outerInk, 0);
+        public static final VisualTexture btnSelectedBrick = oreBrickPressed(buttonDownFace, buttonUpLedge, outerInk, contourWhite);
         /** S1: physically-pressed recessed sky-cobalt for secondary toggles & embedded selected controls. */
         public static final VisualTexture btnSelectedSoft = pressed(0xFF253954, 0xFF121E30, 0xFF3C5C87, 0xFF63BCFC);
         public static final VisualTexture btnSelectedSoftHover = pressed(
@@ -179,21 +212,117 @@ public final class OreUiTextures {
         );
         public static final VisualTexture railActive = btnSelectedSolid;
         public static final VisualTexture railActiveHover = btnSelectedSolidHover;
-        public static final VisualTexture ctaPrimary = raised(
+        public static final VisualTexture ctaPrimary = oreBrick(
             ctaPrimaryFace,
             ctaPrimaryHighlight,
             ctaPrimaryLedge,
-            outerInk,
-            2,
-            1
+            ctaPrimaryLedgeDeep,
+            ctaPrimaryBorder,
+            0
         );
-        public static final VisualTexture ctaDanger = raised(
+        public static final VisualTexture ctaPrimaryHover = oreBrick(
+            0xFF499E30,
+            0xFF8AE070,
+            0xFF2E6B1D,
+            0xFF1F4A13,
+            ctaPrimaryBorder,
+            contourWhite
+        );
+        public static final VisualTexture ctaPrimaryDown = oreBrickPressed(
+            ctaPrimaryLedge,
+            ctaPrimaryLedgeDeep,
+            ctaPrimaryBorder,
+            0
+        );
+        public static final VisualTexture ctaPrimarySelected = oreBrickPressed(
+            ctaPrimaryLedge,
+            ctaPrimaryHighlight,
+            ctaPrimaryBorder,
+            contourWhite
+        );
+        public static final VisualTexture ctaDanger = oreBrick(
             ctaDangerFace,
             ctaDangerHighlight,
             ctaDangerLedge,
-            outerInk,
-            2,
-            1
+            ctaDangerLedgeDeep,
+            ctaDangerBorder,
+            0
+        );
+        public static final VisualTexture ctaDangerHover = oreBrick(
+            0xFFCE3A42,
+            0xFFFF9499,
+            0xFF942429,
+            0xFF6E181D,
+            ctaDangerBorder,
+            contourWhite
+        );
+        public static final VisualTexture ctaDangerDown = oreBrickPressed(
+            ctaDangerLedge,
+            ctaDangerLedgeDeep,
+            ctaDangerBorder,
+            0
+        );
+        public static final VisualTexture ctaDangerSelected = oreBrickPressed(
+            ctaDangerLedge,
+            ctaDangerHighlight,
+            ctaDangerBorder,
+            contourWhite
+        );
+        public static final VisualTexture ctaWarning = oreBrick(
+            ctaWarningFace,
+            ctaWarningHighlight,
+            ctaWarningLedge,
+            ctaWarningLedgeDeep,
+            ctaWarningBorder,
+            0
+        );
+        public static final VisualTexture ctaWarningHover = oreBrick(
+            0xFFE6AC32,
+            0xFFFFEDA8,
+            0xFFAD7A18,
+            0xFF7D550D,
+            ctaWarningBorder,
+            contourWhite
+        );
+        public static final VisualTexture ctaWarningDown = oreBrickPressed(
+            ctaWarningLedge,
+            ctaWarningLedgeDeep,
+            ctaWarningBorder,
+            0
+        );
+        public static final VisualTexture ctaWarningSelected = oreBrickPressed(
+            ctaWarningLedge,
+            ctaWarningHighlight,
+            ctaWarningBorder,
+            contourWhite
+        );
+        public static final VisualTexture ctaAccent = oreBrick(
+            ctaAccentFace,
+            ctaAccentHighlight,
+            ctaAccentLedge,
+            ctaAccentLedgeDeep,
+            ctaAccentBorder,
+            0
+        );
+        public static final VisualTexture ctaAccentHover = oreBrick(
+            0xFF3780CC,
+            0xFF8AC0FA,
+            0xFF225A96,
+            0xFF18406B,
+            ctaAccentBorder,
+            contourWhite
+        );
+        public static final VisualTexture ctaAccentDown = oreBrickPressed(
+            ctaAccentLedge,
+            ctaAccentLedgeDeep,
+            ctaAccentBorder,
+            0
+        );
+        public static final VisualTexture ctaAccentSelected = oreBrickPressed(
+            ctaAccentLedge,
+            ctaAccentHighlight,
+            ctaAccentBorder,
+            contourWhite
         );
         public static final SizedTexture switchOff = oreSwitch(
             false,
@@ -261,6 +390,7 @@ public final class OreUiTextures {
     public static final class Light {
         public static final int outerInk = 0xFF23272F;
         public static final int hoverOutline = 0xFF1A6ED8;
+        public static final int contourWhite = 0xFFFFFFFF;
         public static final int dockFace = 0xFAD6DBE4;
         public static final int dockHighlight = 0xFFF2F5FA;
         public static final int dockLedge = 0xFFAAB2C0;
@@ -297,12 +427,28 @@ public final class OreUiTextures {
         public static final int buttonDownShadow = 0xFF868F9F;
         public static final int buttonDownLip = 0xFFEFF2F7;
         public static final int selectedSoftText = 0xFF0C3263;
-        public static final int ctaPrimaryFace = 0xFF2E7D32;
-        public static final int ctaPrimaryHighlight = 0xFF5EC464;
-        public static final int ctaPrimaryLedge = 0xFF1C5420;
-        public static final int ctaDangerFace = 0xFFC62828;
-        public static final int ctaDangerHighlight = 0xFFEF6666;
-        public static final int ctaDangerLedge = 0xFF8A1919;
+        // OreWidget Light semantic brick tokens
+        public static final int ctaPrimaryFace = 0xFF408C2A;
+        public static final int ctaPrimaryHighlight = 0xFF76D660;
+        public static final int ctaPrimaryLedge = 0xFF2E691E;
+        public static final int ctaPrimaryLedgeDeep = 0xFF235216;
+        public static final int ctaPrimaryBorder = 0xFF2D6120;
+        public static final int ctaDangerFace = 0xFFC2383F;
+        public static final int ctaDangerHighlight = 0xFFEE7B80;
+        public static final int ctaDangerLedge = 0xFF94282E;
+        public static final int ctaDangerLedgeDeep = 0xFF741E23;
+        public static final int ctaDangerBorder = 0xFF7E2429;
+        public static final int ctaWarningFace = 0xFFDBA32C;
+        public static final int ctaWarningHighlight = 0xFFFFE38A;
+        public static final int ctaWarningLedge = 0xFFAE7A1B;
+        public static final int ctaWarningLedgeDeep = 0xFF8C6012;
+        public static final int ctaWarningBorder = 0xFF8A6014;
+        public static final int ctaWarningText = 0xFF2B1D07;
+        public static final int ctaAccentFace = 0xFF3173B8;
+        public static final int ctaAccentHighlight = 0xFF73B1F2;
+        public static final int ctaAccentLedge = 0xFF235891;
+        public static final int ctaAccentLedgeDeep = 0xFF1B4673;
+        public static final int ctaAccentBorder = 0xFF225387;
         public static final int meterTrack = 0xFFBCC4D1;
         public static final int meterBorder = 0xFF7D8696;
         public static final int scrollTrack = 0xFFC0C7D4;
@@ -384,22 +530,119 @@ public final class OreUiTextures {
             2,
             1
         );
-        public static final VisualTexture btnDown = pressed(buttonDownFace, buttonDownShadow, buttonDownLip, outerInk);
-        public static final VisualTexture ctaPrimary = raised(
+        public static final VisualTexture btnDown = oreBrickPressed(buttonDownFace, buttonDownShadow, outerInk, 0);
+        public static final VisualTexture btnSelectedBrick = oreBrickPressed(buttonDownFace, buttonDownShadow, outerInk, hoverOutline);
+        public static final VisualTexture ctaPrimary = oreBrick(
             ctaPrimaryFace,
             ctaPrimaryHighlight,
             ctaPrimaryLedge,
-            0xFF173D1A,
-            2,
-            1
+            ctaPrimaryLedgeDeep,
+            ctaPrimaryBorder,
+            0
         );
-        public static final VisualTexture ctaDanger = raised(
+        public static final VisualTexture ctaPrimaryHover = oreBrick(
+            0xFF4CA333,
+            0xFF94EB80,
+            0xFF367824,
+            0xFF295E1B,
+            ctaPrimaryBorder,
+            contourWhite
+        );
+        public static final VisualTexture ctaPrimaryDown = oreBrickPressed(
+            ctaPrimaryLedge,
+            ctaPrimaryLedgeDeep,
+            ctaPrimaryBorder,
+            0
+        );
+        public static final VisualTexture ctaPrimarySelected = oreBrickPressed(
+            ctaPrimaryLedge,
+            ctaPrimaryHighlight,
+            ctaPrimaryBorder,
+            contourWhite
+        );
+        public static final VisualTexture ctaDanger = oreBrick(
             ctaDangerFace,
             ctaDangerHighlight,
             ctaDangerLedge,
-            0xFF4D1010,
-            2,
-            1
+            ctaDangerLedgeDeep,
+            ctaDangerBorder,
+            0
+        );
+        public static final VisualTexture ctaDangerHover = oreBrick(
+            0xFFD4444C,
+            0xFFFF9EA3,
+            0xFFA63037,
+            0xFF852429,
+            ctaDangerBorder,
+            contourWhite
+        );
+        public static final VisualTexture ctaDangerDown = oreBrickPressed(
+            ctaDangerLedge,
+            ctaDangerLedgeDeep,
+            ctaDangerBorder,
+            0
+        );
+        public static final VisualTexture ctaDangerSelected = oreBrickPressed(
+            ctaDangerLedge,
+            ctaDangerHighlight,
+            ctaDangerBorder,
+            contourWhite
+        );
+        public static final VisualTexture ctaWarning = oreBrick(
+            ctaWarningFace,
+            ctaWarningHighlight,
+            ctaWarningLedge,
+            ctaWarningLedgeDeep,
+            ctaWarningBorder,
+            0
+        );
+        public static final VisualTexture ctaWarningHover = oreBrick(
+            0xFFE8B138,
+            0xFFFFF0B3,
+            0xFFBE8722,
+            0xFF996A16,
+            ctaWarningBorder,
+            contourWhite
+        );
+        public static final VisualTexture ctaWarningDown = oreBrickPressed(
+            ctaWarningLedge,
+            ctaWarningLedgeDeep,
+            ctaWarningBorder,
+            0
+        );
+        public static final VisualTexture ctaWarningSelected = oreBrickPressed(
+            ctaWarningLedge,
+            ctaWarningHighlight,
+            ctaWarningBorder,
+            contourWhite
+        );
+        public static final VisualTexture ctaAccent = oreBrick(
+            ctaAccentFace,
+            ctaAccentHighlight,
+            ctaAccentLedge,
+            ctaAccentLedgeDeep,
+            ctaAccentBorder,
+            0
+        );
+        public static final VisualTexture ctaAccentHover = oreBrick(
+            0xFF3E84CE,
+            0xFF94C8FA,
+            0xFF2A67A8,
+            0xFF215387,
+            ctaAccentBorder,
+            contourWhite
+        );
+        public static final VisualTexture ctaAccentDown = oreBrickPressed(
+            ctaAccentLedge,
+            ctaAccentLedgeDeep,
+            ctaAccentBorder,
+            0
+        );
+        public static final VisualTexture ctaAccentSelected = oreBrickPressed(
+            ctaAccentLedge,
+            ctaAccentHighlight,
+            ctaAccentBorder,
+            contourWhite
         );
         public static final SizedTexture switchOff = oreSwitch(
             false,
@@ -778,6 +1021,139 @@ public final class OreUiTextures {
                     emitter.colored(cx - 2f, y + 3f, 1f, gripH, ledgeColor);
                     emitter.colored(cx + 1f, y + 3f, 1f, gripH, ledgeColor);
                 }
+            }
+        }
+    }
+
+    /**
+     * OreWidget-style 3D brick with 1px crisp border/contour, bright inner rim, and two-tone 3D bottom lip.
+     */
+    private record OreBrickTexture(int face, int rim, int lipMid, int lipDeep, int outerBorder)
+            implements
+                BatchableTexture {
+
+        @Override
+        public void render(GuiGraphics graphics, int x, int y, int width, int height) {
+            if (width <= 0 || height <= 0) {
+                return;
+            }
+            graphics.fill(x, y, x + width, y + height, outerBorder);
+            int ix = x + 1;
+            int iy = y + 1;
+            int iw = width - 2;
+            int ih = height - 2;
+            if (iw <= 0 || ih <= 0) {
+                return;
+            }
+            int lh = ih >= 6 ? 2 : (ih >= 4 ? 1 : 0);
+            int capH = ih - lh;
+            if (lh >= 2) {
+                graphics.fill(ix, iy + capH, ix + iw, iy + capH + 1, lipMid);
+                graphics.fill(ix, iy + capH + 1, ix + iw, iy + ih, lipDeep);
+            } else if (lh == 1) {
+                graphics.fill(ix, iy + capH, ix + iw, iy + ih, lipMid);
+            }
+            graphics.fill(ix, iy, ix + iw, iy + capH, face);
+            graphics.fill(ix, iy, ix + iw, iy + 1, rim);
+            graphics.fill(ix, iy, ix + 1, iy + capH, rim);
+            graphics.fill(ix + iw - 1, iy, ix + iw, iy + capH, rim);
+            if (lh > 0 && capH >= 3) {
+                graphics.fill(ix, iy + capH - 1, ix + iw, iy + capH, rim);
+            }
+        }
+
+        @Override
+        public void emit(VertexEmitter emitter, float x, float y, float width, float height, int color) {
+            if (width <= 0f || height <= 0f) {
+                return;
+            }
+            emitter.colored(x, y, width, height, mul(outerBorder, color));
+            float ix = x + 1f;
+            float iy = y + 1f;
+            float iw = width - 2f;
+            float ih = height - 2f;
+            if (iw <= 0f || ih <= 0f) {
+                return;
+            }
+            float lh = ih >= 6f ? 2f : (ih >= 4f ? 1f : 0f);
+            float capH = ih - lh;
+            if (lh >= 2f) {
+                emitter.colored(ix, iy + capH, iw, 1f, mul(lipMid, color));
+                emitter.colored(ix, iy + capH + 1f, iw, lh - 1f, mul(lipDeep, color));
+            } else if (lh > 0f) {
+                emitter.colored(ix, iy + capH, iw, lh, mul(lipMid, color));
+            }
+            emitter.colored(ix, iy, iw, capH, mul(face, color));
+            int hi = mul(rim, color);
+            emitter.colored(ix, iy, iw, 1f, hi);
+            emitter.colored(ix, iy, 1f, capH, hi);
+            emitter.colored(ix + iw - 1f, iy, 1f, capH, hi);
+            if (lh > 0f && capH >= 3f) {
+                emitter.colored(ix, iy + capH - 1f, iw, 1f, hi);
+            }
+        }
+    }
+
+    /**
+     * OreWidget Fixed-Base Mechanical Press Physics: the bottom edge stays locked in place while the
+     * upper cap depresses smoothly into the 2px bottom lip with darkened active face and inset rim.
+     */
+    private record OreBrickPressedTexture(int faceActive, int innerRim, int outerBorder) implements BatchableTexture {
+
+        @Override
+        public void render(GuiGraphics graphics, int x, int y, int width, int height) {
+            if (width <= 0 || height <= 0) {
+                return;
+            }
+            int travel = height >= 14 ? 2 : (height >= 8 ? 1 : 0);
+            int cy = y + travel;
+            int ch = height - travel;
+            if (ch <= 0) {
+                return;
+            }
+            graphics.fill(x, cy, x + width, cy + ch, outerBorder);
+            int ix = x + 1;
+            int iy = cy + 1;
+            int iw = width - 2;
+            int ih = ch - 2;
+            if (iw <= 0 || ih <= 0) {
+                return;
+            }
+            graphics.fill(ix, iy, ix + iw, iy + ih, faceActive);
+            graphics.fill(ix, iy, ix + iw, iy + 1, innerRim);
+            graphics.fill(ix, iy, ix + 1, iy + ih, innerRim);
+            graphics.fill(ix + iw - 1, iy, ix + iw, iy + ih, innerRim);
+            if (ih >= 3) {
+                graphics.fill(ix, iy + ih - 1, ix + iw, iy + ih, innerRim);
+            }
+        }
+
+        @Override
+        public void emit(VertexEmitter emitter, float x, float y, float width, float height, int color) {
+            if (width <= 0f || height <= 0f) {
+                return;
+            }
+            float travel = height >= 14f ? 2f : (height >= 8f ? 1f : 0f);
+            float cy = y + travel;
+            float ch = height - travel;
+            if (ch <= 0f) {
+                return;
+            }
+            emitter.colored(x, cy, width, ch, mul(outerBorder, color));
+            float ix = x + 1f;
+            float iy = cy + 1f;
+            float iw = width - 2f;
+            float ih = ch - 2f;
+            if (iw <= 0f || ih <= 0f) {
+                return;
+            }
+            emitter.colored(ix, iy, iw, ih, mul(faceActive, color));
+            int rimCol = mul(innerRim, color);
+            emitter.colored(ix, iy, iw, 1f, rimCol);
+            emitter.colored(ix, iy, 1f, ih, rimCol);
+            emitter.colored(ix + iw - 1f, iy, 1f, ih, rimCol);
+            if (ih >= 3f) {
+                emitter.colored(ix, iy + ih - 1f, iw, 1f, rimCol);
             }
         }
     }

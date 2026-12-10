@@ -105,7 +105,9 @@ public final class ProductionOfflineHarness {
     public record HarnessOptions(
         List<Path> traceSources,
         List<String> packFilter,
+        List<String> targetFilter,
         Path outDir,
+        @Nullable Path proofOutDir,
         int sampleCount,
         List<String> scenarios,
         boolean simulateHandoff,
@@ -145,7 +147,9 @@ public final class ProductionOfflineHarness {
     public static HarnessOptions parseArgs(String[] args) {
         List<Path> traceSources = new ArrayList<>();
         List<String> packFilter = new ArrayList<>();
+        List<String> targetFilter = new ArrayList<>();
         Path outDir = Path.of("offline_harness_out");
+        Path proofOutDir = null;
         int sampleCount = 60;
         List<String> scenarios = new ArrayList<>();
         boolean simulateHandoff = true;
@@ -168,7 +172,16 @@ public final class ProductionOfflineHarness {
                         }
                     }
                 }
+                case "--targets" -> {
+                    for (String tg : requireArg(args, ++i, "--targets").split(",")) {
+                        String t = tg.trim();
+                        if (!t.isEmpty()) {
+                            targetFilter.add(t);
+                        }
+                    }
+                }
                 case "--out" -> outDir = Path.of(requireArg(args, ++i, "--out"));
+                case "--export-proofs" -> proofOutDir = Path.of(requireArg(args, ++i, "--export-proofs"));
                 case "--sample-count" -> sampleCount = Integer.parseInt(requireArg(args, ++i, "--sample-count"));
                 case "--scenarios" -> {
                     for (String s : requireArg(args, ++i, "--scenarios").split(",")) {
@@ -197,7 +210,9 @@ public final class ProductionOfflineHarness {
         return new HarnessOptions(
             List.copyOf(traceSources),
             List.copyOf(packFilter),
+            List.copyOf(targetFilter),
             outDir,
+            proofOutDir,
             sampleCount,
             List.copyOf(scenarios),
             simulateHandoff,
@@ -268,8 +283,19 @@ public final class ProductionOfflineHarness {
                 StandardCharsets.UTF_8
             );
 
-            List<TargetSpec> targets = sampleTargets(model, opts.sampleCount(), opts.seed());
+            List<TargetSpec> targets = opts.targetFilter().isEmpty()
+                    ? sampleTargets(model, opts.sampleCount(), opts.seed())
+                    : selectExplicitTargets(model, opts.targetFilter());
             List<ContextScenario> scenarios = ContextScenarioMatrix.buildScenarios(model, opts.scenarios());
+
+            Path proofSingleDir = null;
+            Path proofJsonlPath = null;
+            if (opts.proofOutDir() != null) {
+                Files.createDirectories(opts.proofOutDir());
+                proofSingleDir = opts.proofOutDir().resolve("single");
+                Files.createDirectories(proofSingleDir);
+                proofJsonlPath = opts.proofOutDir().resolve(packId + "_proofs.jsonl.gz");
+            }
 
             UnifiedProductionSolver solver = new UnifiedProductionSolver();
             PlanMaterializer materializer = new PlanMaterializer();
@@ -334,7 +360,17 @@ public final class ProductionOfflineHarness {
                             ),
                             StandardCharsets.UTF_8
                         )
-                    )) {
+                    );
+                    BufferedWriter proofWriter = proofJsonlPath != null
+                            ? new BufferedWriter(
+                                new OutputStreamWriter(
+                                    new GZIPOutputStream(
+                                        new BufferedOutputStream(Files.newOutputStream(proofJsonlPath), 65536)
+                                    ),
+                                    StandardCharsets.UTF_8
+                                )
+                            )
+                            : null) {
                 int samplesWritten = 0;
 
                 for (ContextScenario sc : scenarios) {
@@ -519,6 +555,31 @@ public final class ProductionOfflineHarness {
                             JsonObject sampleRow = buildReadableSample(packId, sc.id(), ts, plan, verdict);
                             sampleWriter.write(compactGson.toJson(sampleRow));
                             sampleWriter.newLine();
+                        }
+
+                        if (proofWriter != null && plan.isFeasible()) {
+                            JsonObject proof = PlanProofBundleExporter.buildProofBundle(
+                                packId,
+                                sc.id(),
+                                ts.key().displayId(),
+                                universe,
+                                model,
+                                query,
+                                plan
+                            );
+                            proofWriter.write(compactGson.toJson(proof));
+                            proofWriter.newLine();
+                            if (proofSingleDir != null
+                                    && (!opts.targetFilter().isEmpty()
+                                            || (ts.anchor() && "fresh_start".equals(sc.id())))) {
+                                String safeName = sanitizeFilename(packId + "_" + sc.id() + "_" + ts.key().displayId())
+                                        + ".json";
+                                Files.writeString(
+                                    proofSingleDir.resolve(safeName),
+                                    prettyGson.toJson(proof),
+                                    StandardCharsets.UTF_8
+                                );
+                            }
                         }
                     }
                 }
@@ -860,6 +921,37 @@ public final class ProductionOfflineHarness {
         return Double.isFinite(v) ? Math.round(v * 1000.0) / 1000.0 : 0.0;
     }
 
+    private static List<TargetSpec> selectExplicitTargets(AnalyzedProductionModel model, List<String> wanted) {
+        RecipeUniverse u = model.universe();
+        QuotientGraph qg = model.quotientGraph();
+        Map<String, StackKey> byExact = new LinkedHashMap<>();
+        Map<String, StackKey> byCanonical = new LinkedHashMap<>();
+        for (int rid = 0; rid < u.resourceCount(); rid++) {
+            StackKey key = u.resourceOf(rid);
+            byExact.putIfAbsent(key.displayId(), key);
+            byCanonical.putIfAbsent(key.canonicalKey(), key);
+        }
+        List<TargetSpec> selected = new ArrayList<>();
+        Set<StackKey> seen = new LinkedHashSet<>();
+        for (String raw : wanted) {
+            StackKey matched = byCanonical.get(raw);
+            if (matched == null) {
+                matched = byExact.get(raw);
+            }
+            if (matched != null && seen.add(matched)) {
+                int rid = u.resourceIdOf(matched);
+                int cid = rid >= 0 ? qg.classIdOfResource(rid) : -1;
+                int prod = cid >= 0 ? qg.producersOfClass(cid).length : 0;
+                selected.add(new TargetSpec(matched, namespaceOf(matched), "explicit", prod, true));
+            }
+        }
+        return selected;
+    }
+
+    private static String sanitizeFilename(String raw) {
+        return raw.replaceAll("[^A-Za-z0-9._-]+", "_");
+    }
+
     private static String requireArg(String[] args, int idx, String flag) {
         if (idx >= args.length) {
             throw new IllegalArgumentException("Missing value after " + flag);
@@ -873,7 +965,9 @@ public final class ProductionOfflineHarness {
                     Usage: ProductionOfflineHarness --traces <dir-or-zip> [options]
                       --traces <path>        Directory of trace zips/json.gz or a single file (repeatable)
                       --packs <csv>          Substring filter for pack names
+                      --targets <csv>        Explicit target displayId/canonicalKey list (skips random sampling)
                       --out <dir>            Output directory (default: offline_harness_out)
+                      --export-proofs <dir>  Export self-contained cirrus_mass_proof_v1 JSON/JSONL.GZ bundles
                       --sample-count <N>     Sampled targets per pack including anchors (default: 60, <=0 = all)
                       --scenarios <csv>      Context scenarios (fresh_start,stocked_base,adversarial_constraints)
                       --no-handoff-sim       Disable multi-turn SimulatedPlayerOracle resume benchmark

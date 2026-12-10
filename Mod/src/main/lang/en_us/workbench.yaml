@@ -56,6 +56,30 @@ cirrus:
         alternative_recipes: Alternative Recipes (%s)
         applied_option: Applied
         apply_option: Apply
+        badge_in_use: In Use
+        badge_owned: Owned
+        btn_allow: Allow
+        btn_alts: Alts
+        btn_ban: Ban
+        btn_base_supply: Base Supply
+        btn_block_similar: Block Similar
+        btn_build_chain: Build Chain
+        btn_confirm: Confirm
+        btn_confirm_owned: Confirm Owned
+        btn_craft_now: Craft
+        btn_dont_use: Skip
+        btn_in_stock: Stock
+        btn_include: Include
+        btn_keep_expanded: Keep Chain
+        btn_obtainable: Obtainable
+        btn_own_all: Own All
+        btn_owned: Owned
+        btn_owned_reuse: Owned (Reuse)
+        btn_ready: Ready
+        btn_relax: Relax
+        btn_relax_all: Relax All
+        btn_undo: Undo
+        btn_use: Use
         collapse_tag_candidates: Show fewer candidates
         declare_owned_action: Own x%s
         declare_stock_apply: Set
@@ -70,6 +94,8 @@ cirrus:
         empty_clean: No pending decisions. The plan is clean.
         impact_percent: '%s%% Impact'
         inputs_label: Inputs
+        legend_bag: Bag
+        legend_supply: Supply
         leverage: Impact
         machine_label: Machine
         mod_preferences: Mod Preferences
@@ -78,12 +104,19 @@ cirrus:
         mod_stance_ban: Off
         mod_stance_open: Default
         mod_stance_prefer: Prefer
+        need_amount_chip: Need %s
         need_gather_line: 'Need to gather: %s'
         no_alternatives: No other recipes produce this item
         output_label: Output
         owned_count_label: Owned
+        projection_configure: Config
+        projection_configure_desc: Open this recipe in Database to configure projection plugins and overrides
+        projection_raw: Raw
+        projection_result: Result
+        projection_title: Projection
         prompt_kind:
           catalyst: Reusable Tool
+          conflict: Rule Conflict
           leaf: Supply Source
           machine: Machine Choice
           readiness: Facility Check
@@ -102,9 +135,20 @@ cirrus:
         route_owned_only: Owned
         route_recommended: Best
         route_steps: '%s steps'
+        scope_pill_pack: Pack
+        scope_pill_session: Plan
+        scope_pill_world: Save
         scope_session: This Plan
         scope_world: World Save
         select_step_hint: Click a step to view details or pick another recipe
+        similar_block_category: Block Category
+        similar_block_selected: Block Selected
+        similar_cancel: Cancel
+        similar_clear: Clear
+        similar_empty: No recipes found in this category
+        similar_filter_placeholder: Filter recipes...
+        similar_select_all: All
+        similar_title: Block Similar Recipes
         skip: Skip
         switch_alt_recipe: Use alt
         tab_drop: Quick Drop
@@ -115,11 +159,15 @@ cirrus:
         tag_search_placeholder: Filter candidates...
         tag_select_hint: Pick a candidate below
         tooltip:
-          card_footer: Hover an option to preview · Click to apply
+          alts_drawer: Expand or collapse alternative recipes
+          block_similar: Selectively or bulk-ban recipes in this category
+          card_footer: Hover icons for details · Click actions to apply
           choice_badge: ACTION
           click_apply: Click to apply and replan immediately
+          cut_diagram: Setting as base supply cuts the upstream crafting chain
+          owned_machine: Machine owned in base
           rule_scope: Applies To
-          scope_footer: Click This Plan or This World to switch
+          scope_footer: Click to toggle scope (This Plan / World Save)
           scope_session: This Plan
           scope_session_badge: TEMPORARY
           scope_session_desc: Applies only to this planning tab.
@@ -128,8 +176,10 @@ cirrus:
           scope_world_badge: SAVED
           scope_world_desc: Saved to this world so future plans remember your choice.
           scope_world_title: Saved in World
-          stock_bar_desc: Use +16 / +64 and click Set if you have this item stored outside your bag.
-          stock_bar_title: Tell Cirrus How Many You Have
+          stock_bar_desc: Enter or step your stock count, then click Set to deduct it.
+          stock_bar_title: Declare Stock on Hand
+          toggle_cluster_tile: Click to toggle ownership of this machine
+          unowned_machine: Machine not yet declared owned
         use_recipe: Use
       dnd:
         drop_add_target: Drop to add a target
@@ -397,9 +447,56 @@ cirrus:
           prompt: Assistant Prompt
           recent_target: Recent Target
           set_target: Set as Target
+        cmd:
+          action_deepen: Deepen Plan
+          action_deepen.keywords: deepen, refine, budget, relax
+          action_export_json: Export Plan JSON
+          action_export_json.keywords: export, json, clipboard
+          action_recompile: Recompile Recipe Graph
+          action_recompile.keywords: recompile, compile, reload, graph
+          history_redo: Redo Decision
+          history_redo.keywords: redo, history
+          history_undo: Undo Last Decision
+          history_undo.keywords: undo, revert, history
+          layout_lr: Horizontal Layout
+          layout_lr.keywords: layout, horizontal, lr
+          layout_swimlane: Swimlane Layout
+          layout_swimlane.keywords: layout, swimlane, lane
+          layout_tb: Vertical Layout
+          layout_tb.keywords: layout, vertical, tb
+          preset_balanced: 'Strategy: Balanced Default'
+          preset_balanced.keywords: preset, strategy, balanced
+          strategy_open_editor: 'Strategy: Customize Weights & Presets'
+          strategy_open_editor.keywords: strategy, weights, preset, custom
+          strategy_toggle_build_channels: 'Strategy: Toggle New Machines / Channels'
+          strategy_toggle_build_channels.keywords: strategy, machines, channels, build
+          strategy_toggle_exotic: 'Strategy: Toggle Exotic / Shop Routes'
+          strategy_toggle_exotic.keywords: strategy, exotic, shop, transmutation
+          strategy_toggle_stock_wakeup: 'Strategy: Toggle Stock-Wakeup Recycling'
+          strategy_toggle_stock_wakeup.keywords: strategy, stock, wakeup, recycle
+          theme_toggle: Toggle Theme
+          theme_toggle.keywords: theme, dark, light
+          view_checklist: Execution Checklist
+          view_checklist.keywords: view, checklist, execution
+          view_dag: Spatial DAG View
+          view_dag.keywords: view, dag, spatial, flowchart
+          view_ledger: Preparation Ledger
+          view_ledger.keywords: view, ledger, preparation, materials
+          workspace_database: 'Workspace: Database'
+          workspace_database.keywords: workspace, database
+          workspace_facilities: 'Workspace: Facilities'
+          workspace_facilities.keywords: workspace, facilities
+          workspace_planner: 'Workspace: Planner'
+          workspace_planner.keywords: workspace, planner
+          workspace_settings: 'Workspace: Settings'
+          workspace_settings.keywords: workspace, settings
+          zen_toggle: Toggle Zen Mode
+          zen_toggle.keywords: zen, focus
         empty_commands: No matching commands
         empty_prompts: No pending decisions
         empty_recent: No recent commands
+        feedback_free: 'free %s'
+        feedback_own: 'own 1× %s'
         hint_add_basket: Enter adds the target to the basket
         hint_command: Enter run command
         hint_esc_close: Esc close
@@ -408,8 +505,43 @@ cirrus:
         hint_recent: Enter re-open recent target
         hint_resource: Enter plan target · Shift+Enter add to basket
         hint_step: Enter to jump to step
+        hub:
+          action_deepen_sub: Relax search budget
+          action_export_sub: Copy to clipboard
+          action_focus_title: Focus Mode
+          action_focus_sub: Hide side docks
+          action_recompile_sub: Reload recipe index
+          action_theme_dark: Switch to Dark
+          action_theme_light: Switch to Light
+          action_theme_sub: Toggle OreUI theme
+          action_undo_sub: Step back history
+          chip_commands: '>All Commands'
+          chip_mods: '@Mods'
+          chip_rules: '!Rules'
+          chip_steps: '#Steps'
+          chip_targets: Search Targets
+          layout_lane: Lane
+          layout_lr: LR
+          layout_tb: TB
+          section_actions: PLANNER ACTIONS
+          section_strategy: STRATEGY CONTROLS
+          section_view_layout: VIEW & LAYOUT
+          strategy_balanced: Balanced
+          strategy_custom: Custom...
+          strategy_exotic: Exotic
+          strategy_new_mach: New Mach
+          strategy_wakeup: Wakeup
+          view_checklist: Checklist
+          view_flowchart: Flowchart
+          view_materials: Materials
+        mod_ban: 'Ban @%s'
+        mod_penalize: 'Penalize @%s'
+        mod_prefer: 'Prefer @%s'
         no_results: No results
         placeholder: Type a command or search...
+        verb:
+          free: free
+          own: own
       pareto:
         badge_ready: READY
         badge_warn: WARN

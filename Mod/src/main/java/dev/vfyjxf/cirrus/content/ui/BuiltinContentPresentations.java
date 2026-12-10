@@ -39,6 +39,8 @@ import dev.vfyjxf.cirrus.recipe.content.DurabilityContentVisual;
 import dev.vfyjxf.cirrus.recipe.content.EnergyToolContentVisual;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
+import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
+import dev.vfyjxf.cirrus.ui.workbench.tooltip.RecipeContentRichTooltips;
 import dev.vfyjxf.cloudlib.api.ui.texture.VisualTexture;
 import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -403,11 +405,14 @@ public final class BuiltinContentPresentations {
                         List<FluidRequirementTooltipComponent.FluidRow> fluidRows = new ArrayList<>();
                         for (ContentStack<?, ?> required : content.requiredFluids()) {
                             long amt = Math.max(1L, required.amount());
-                            var location = required.kind().getLocation();
-                            Component name = Component.literal(
-                                location == null ? required.content().toString() : location.toString()
+                            Component name = Component.literal(RecipeContentRichTooltips.displayNameOf(required));
+                            fluidRows.add(
+                                new FluidRequirementTooltipComponent.FluidRow(
+                                    required,
+                                    name,
+                                    WorkbenchFormatters.formatFluidDetailed(amt)
+                                )
                             );
-                            fluidRows.add(new FluidRequirementTooltipComponent.FluidRow(required, name, amt + " mB"));
                         }
                         if (!fluidRows.isEmpty()) {
                             tooltip.add(new FluidRequirementTooltipComponent(fluidRows), Tooltip.body);

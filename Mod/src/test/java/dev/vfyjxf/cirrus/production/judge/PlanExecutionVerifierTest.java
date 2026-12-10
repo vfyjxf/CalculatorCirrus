@@ -41,6 +41,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -925,5 +926,131 @@ class PlanExecutionVerifierTest {
         assertTrue(rep.passed(), "Expected multi-batch external bootstrap seed to be preserved without false over-batching, issues: " + rep.issues());
         assertFalse(rep.hasIssueCode("CYCLE_STALLED_MISSING_SEED"), "Issues: " + rep.issues());
         assertFalse(rep.hasIssueCode("OVER_BATCHED_STEP"), "Issues: " + rep.issues());
+    }
+
+    @Test
+    void vanillaStationPreferenceNeverViolatesReachRankOrFormsMachineBootstrapCycle() {
+        StackKey ore = OfflineContentTypes.item("testmod:starcore_ore");
+        StackKey starcore = OfflineContentTypes.item("testmod:starcore");
+        StackKey cinder = OfflineContentTypes.item("testmod:cinder_brick");
+        StackKey vanillaBlaster = OfflineContentTypes.item("minecraft:blast_furnace");
+        StackKey moddedBlaster = OfflineContentTypes.item("testmod:modded_blaster");
+        StackKey target = OfflineContentTypes.item("testmod:final_rune");
+
+        RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
+                .worldTruth(
+                    WorldTruthSnapshot.builder()
+                            .worldSource(ore, WorldSourceKind.blockDrop, 1.0, false)
+                            .worldSource(moddedBlaster, WorldSourceKind.blockDrop, 2.0, false)
+                            .build()
+                )
+                .metadataAvailability(MetadataAvailability.fullRuntime);
+        int oreId = ub.internResource(ore);
+        int starId = ub.internResource(starcore);
+        int cinderId = ub.internResource(cinder);
+        int vBlastId = ub.internResource(vanillaBlaster);
+        ub.internResource(moddedBlaster);
+        int targetId = ub.internResource(target);
+
+        Namespace blastSys = Namespace.ofMc("blasting");
+        // Blasting accepts BOTH craftable minecraft:blast_furnace (downstream!) and world-source modded_blaster (upstream!).
+        ub.addRecipe(
+            blastSys, Optional.of(ResourceLocation.parse("testmod:blast_starcore")), new MachineCapabilityId(blastSys),
+            List.of(OfflineContentTypes.machine(vanillaBlaster), OfflineContentTypes.machine(moddedBlaster)),
+            false, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(new ConsumedInputSlot(ub.internPool(Optional.empty(), new int[]{oreId}), 1L, SlotMatchMode.identity, Optional.empty())),
+            List.of(), List.of(), List.of(new ProducedOutputSlot(starId, 1L, 1.0f)), 0L, 0L
+        );
+        // Cinder brick requires starcore; minecraft:blast_furnace is crafted from cinder brick (forming a trap cycle!).
+        ub.addRecipe(
+            craftSys, Optional.of(ResourceLocation.parse("testmod:craft_cinder")), new MachineCapabilityId(craftSys),
+            List.of(), true, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(new ConsumedInputSlot(ub.internPool(Optional.empty(), new int[]{starId}), 1L, SlotMatchMode.identity, Optional.empty())),
+            List.of(), List.of(), List.of(new ProducedOutputSlot(cinderId, 1L, 1.0f)), 0L, 0L
+        );
+        ub.addRecipe(
+            craftSys, Optional.of(ResourceLocation.parse("testmod:craft_blast_furnace")), new MachineCapabilityId(craftSys),
+            List.of(), true, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(new ConsumedInputSlot(ub.internPool(Optional.empty(), new int[]{cinderId}), 1L, SlotMatchMode.identity, Optional.empty())),
+            List.of(), List.of(), List.of(new ProducedOutputSlot(vBlastId, 1L, 1.0f)), 0L, 0L
+        );
+        ub.addRecipe(
+            craftSys, Optional.of(ResourceLocation.parse("testmod:craft_rune")), new MachineCapabilityId(craftSys),
+            List.of(), true, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(new ConsumedInputSlot(ub.internPool(Optional.empty(), new int[]{cinderId}), 1L, SlotMatchMode.identity, Optional.empty())),
+            List.of(), List.of(), List.of(new ProducedOutputSlot(targetId, 1L, 1.0f)), 0L, 0L
+        );
+
+        RecipeUniverse uni = ub.build();
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(uni);
+        ProductionBeliefSnapshot belief = ProductionBeliefSnapshot.empty();
+        BeliefReachabilityIndex index = new BeliefReachabilityIndex(model, belief, true);
+        ProductionQuery query = ProductionQuery.transientCraft(target, 1L);
+
+        SolvedFlowResult flow = new UnifiedProductionSolver().solve(index, query, new PureJavaMipBackend());
+        MaterializedProductionPlan plan = new PlanMaterializer().materialize(model, belief, query, flow);
+        PlanVerificationReport rep = new PlanExecutionVerifier().verify(model, belief, index, query, flow, plan);
+
+        assertTrue(plan.isFeasible(), "Expected feasible acyclic plan");
+        assertTrue(rep.passed(), "Expected zero causal/bootstrap cycles, issues: " + rep.issues());
+        assertFalse(rep.hasIssueCode("INVENTORY_UNDERFLOW"), "Issues: " + rep.issues());
+        assertFalse(plan.newFacilitiesToBuild().contains(vanillaBlaster), "Must not self-bootstrap downstream blast_furnace");
+    }
+
+    @Test
+    void highVolumeWorkingCapitalCycleFastForwardsExactlyWithoutRoundLimitFailure() {
+        StackKey bucket = OfflineContentTypes.item("testmod:bucket");
+        StackKey filled = OfflineContentTypes.item("testmod:filled_bucket");
+        StackKey fluid = OfflineContentTypes.item("testmod:fluid_unit");
+
+        RecipeUniverse.Builder ub = RecipeUniverse.builder(1L)
+                .worldTruth(
+                    WorldTruthSnapshot.builder()
+                            .worldSource(bucket, WorldSourceKind.blockDrop, 1.0, false)
+                            .build()
+                )
+                .metadataAvailability(MetadataAvailability.fullRuntime);
+        int bId = ub.internResource(bucket);
+        int fId = ub.internResource(filled);
+        int flId = ub.internResource(fluid);
+
+        int rFill = ub.addRecipe(
+            craftSys, Optional.of(ResourceLocation.parse("testmod:fill")), new MachineCapabilityId(craftSys),
+            List.of(), true, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(new ConsumedInputSlot(ub.internPool(Optional.empty(), new int[]{bId}), 1L, SlotMatchMode.identity, Optional.empty())),
+            List.of(), List.of(), List.of(new ProducedOutputSlot(fId, 1L, 1.0f)), 0L, 0L
+        );
+        int rDrain = ub.addRecipe(
+            craftSys, Optional.of(ResourceLocation.parse("testmod:drain")), new MachineCapabilityId(craftSys),
+            List.of(), true, RecipeEvidenceTier.tierA, 1.0, Set.of(), Set.of(), false,
+            List.of(new ConsumedInputSlot(ub.internPool(Optional.empty(), new int[]{fId}), 1L, SlotMatchMode.identity, Optional.empty())),
+            List.of(), List.of(),
+            List.of(new ProducedOutputSlot(flId, 1L, 1.0f), new ProducedOutputSlot(bId, 1L, 1.0f)),
+            0L, 0L
+        );
+        RecipeUniverse uni = ub.build();
+        AnalyzedProductionModel model = AnalyzedProductionModel.analyze(uni);
+        ProductionBeliefSnapshot belief = ProductionBeliefSnapshot.empty();
+        BeliefReachabilityIndex index = new BeliefReachabilityIndex(model, belief, true);
+        long rounds = 100_000L;
+        ProductionQuery query = ProductionQuery.transientCraft(fluid, rounds);
+
+        MaterializedProductionPlan plan = makePlan(
+            List.of(
+                new TransientStep(uni.recipeOf(rFill).key(), craftSys, rounds, Map.of(bucket, rounds), Map.of(filled, rounds), null, false),
+                new TransientStep(uni.recipeOf(rDrain).key(), craftSys, rounds, Map.of(filled, rounds), Map.of(fluid, rounds, bucket, rounds), null, false)
+            ),
+            Map.of(),
+            Map.of(bucket, 1L),
+            Map.of(),
+            Map.of(bucket, 1L),
+            List.of(),
+            List.of(),
+            List.of(new MaterializedCycleLoop(List.of(0, 1), Map.of(bucket, 1L)))
+        );
+
+        PlanVerificationReport rep = new PlanExecutionVerifier().verify(model, belief, index, query, null, plan);
+        assertTrue(rep.passed(), "Expected 100k-round working-capital cycle to pass via exact fast-forward, issues: " + rep.issues());
+        assertEquals(0L, rep.metrics().maxInventoryUnderflow());
     }
 }

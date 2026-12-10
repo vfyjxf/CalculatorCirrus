@@ -23,14 +23,18 @@ import dev.vfyjxf.cirrus.api.planning.plan.SetupLineStep;
 import dev.vfyjxf.cirrus.api.planning.service.PlanningResult;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusContentBridge;
+import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.CoPilotPaint;
+import dev.vfyjxf.cloudlib.data.lang.LangEntry;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.locale.Language;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.ResourceLocation;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.IllegalFormatException;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -38,6 +42,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 public final class CommandPaletteEngine {
 
@@ -81,81 +86,204 @@ public final class CommandPaletteEngine {
     private static final Comparator<PaletteItem> resultOrder = Comparator.comparingInt(PaletteItem::score).reversed()
             .thenComparing(PaletteItem::id);
 
-    /** Command table; the Chinese keywords are search aliases so Chinese input reaches the same command. */
+    private static final Pattern keywordSplitter = Pattern.compile("[,\\uFF0C\\u3001;\\s]+");
+
     private static final List<CommandSpec> commands = List.of(
-        command("view.dag", "Spatial DAG View", "dag", "spatial", "视图", "空间图"), // NOPMD - Chinese search alias
-        command("view.ledger", "Preparation Ledger", "ledger", "preparation", "视图", "备料", "总账"), // NOPMD - Chinese search alias
-        command("view.checklist", "Execution Checklist", "checklist", "execution", "视图", "执行", "检查"), // NOPMD - Chinese search alias
-        command("layout.lr", "Horizontal Layout", "horizontal", "lr", "布局", "横向", "水平"), // NOPMD - Chinese search alias
-        command("layout.tb", "Vertical Layout", "vertical", "tb", "布局", "纵向", "垂直"), // NOPMD - Chinese search alias
-        command("layout.swimlane", "Swimlane Layout", "swimlane", "lane", "布局", "泳道"), // NOPMD - Chinese search alias
-        command("preset.balanced", "Strategy: Balanced Default", "preset", "strategy", "balanced", "预设", "均衡", "策略"), // NOPMD - Chinese search alias
+        command(
+            "view.dag",
+            CirrusLangs.Workbench.Palette.Cmd.viewDag,
+            CirrusLangs.Workbench.Palette.Cmd.viewDagKeywords,
+            "Spatial DAG View",
+            "view",
+            "dag",
+            "spatial",
+            "flowchart"
+        ),
+        command(
+            "view.ledger",
+            CirrusLangs.Workbench.Palette.Cmd.viewLedger,
+            CirrusLangs.Workbench.Palette.Cmd.viewLedgerKeywords,
+            "Preparation Ledger",
+            "view",
+            "ledger",
+            "preparation",
+            "materials"
+        ),
+        command(
+            "view.checklist",
+            CirrusLangs.Workbench.Palette.Cmd.viewChecklist,
+            CirrusLangs.Workbench.Palette.Cmd.viewChecklistKeywords,
+            "Execution Checklist",
+            "view",
+            "checklist",
+            "execution"
+        ),
+        command(
+            "layout.lr",
+            CirrusLangs.Workbench.Palette.Cmd.layoutLr,
+            CirrusLangs.Workbench.Palette.Cmd.layoutLrKeywords,
+            "Horizontal Layout",
+            "layout",
+            "horizontal",
+            "lr"
+        ),
+        command(
+            "layout.tb",
+            CirrusLangs.Workbench.Palette.Cmd.layoutTb,
+            CirrusLangs.Workbench.Palette.Cmd.layoutTbKeywords,
+            "Vertical Layout",
+            "layout",
+            "vertical",
+            "tb"
+        ),
+        command(
+            "layout.swimlane",
+            CirrusLangs.Workbench.Palette.Cmd.layoutSwimlane,
+            CirrusLangs.Workbench.Palette.Cmd.layoutSwimlaneKeywords,
+            "Swimlane Layout",
+            "layout",
+            "swimlane",
+            "lane"
+        ),
+        command(
+            "preset.balanced",
+            CirrusLangs.Workbench.Palette.Cmd.presetBalanced,
+            CirrusLangs.Workbench.Palette.Cmd.presetBalancedKeywords,
+            "Strategy: Balanced Default",
+            "preset",
+            "strategy",
+            "balanced"
+        ),
         command(
             "strategy.toggle_build_channels",
+            CirrusLangs.Workbench.Palette.Cmd.strategyToggleBuildChannels,
+            CirrusLangs.Workbench.Palette.Cmd.strategyToggleBuildChannelsKeywords,
             "Strategy: Toggle New Machines / Channels",
             "strategy",
             "machines",
             "channels",
-            "build",
-            "机器", // NOPMD - Chinese search alias
-            "信道", // NOPMD - Chinese search alias
-            "新建", // NOPMD - Chinese search alias
-            "策略" // NOPMD - Chinese search alias
+            "build"
         ),
         command(
             "strategy.toggle_exotic",
+            CirrusLangs.Workbench.Palette.Cmd.strategyToggleExotic,
+            CirrusLangs.Workbench.Palette.Cmd.strategyToggleExoticKeywords,
             "Strategy: Toggle Exotic / Shop Routes",
             "strategy",
             "exotic",
             "shop",
-            "transmutation",
-            "奇异", // NOPMD - Chinese search alias
-            "商店", // NOPMD - Chinese search alias
-            "转化", // NOPMD - Chinese search alias
-            "策略" // NOPMD - Chinese search alias
+            "transmutation"
         ),
         command(
             "strategy.toggle_stock_wakeup",
+            CirrusLangs.Workbench.Palette.Cmd.strategyToggleStockWakeup,
+            CirrusLangs.Workbench.Palette.Cmd.strategyToggleStockWakeupKeywords,
             "Strategy: Toggle Stock-Wakeup Recycling",
             "strategy",
             "stock",
             "wakeup",
-            "recycle",
-            "回收", // NOPMD - Chinese search alias
-            "库存唤醒", // NOPMD - Chinese search alias
-            "策略" // NOPMD - Chinese search alias
+            "recycle"
         ),
         command(
             "strategy.open_editor",
+            CirrusLangs.Workbench.Palette.Cmd.strategyOpenEditor,
+            CirrusLangs.Workbench.Palette.Cmd.strategyOpenEditorKeywords,
             "Strategy: Customize Weights & Presets",
             "strategy",
             "weights",
             "preset",
-            "custom",
-            "自定义", // NOPMD - Chinese search alias
-            "权重", // NOPMD - Chinese search alias
-            "策略" // NOPMD - Chinese search alias
+            "custom"
         ),
-        command("theme.toggle", "Toggle Theme", "theme", "dark", "light", "主题", "暗色", "亮色", "切换主题"), // NOPMD - Chinese search alias
-        command("zen.toggle", "Toggle Zen Mode", "zen", "focus", "禅", "专注", "沉浸"), // NOPMD - Chinese search alias
-        command("action.deepen", "Deepen Plan", "deepen", "refine", "深化", "放宽"), // NOPMD - Chinese search alias
-        command("action.export_json", "Export Plan JSON", "export", "json", "导出", "导出json"), // NOPMD - Chinese search alias
+        command(
+            "theme.toggle",
+            CirrusLangs.Workbench.Palette.Cmd.themeToggle,
+            CirrusLangs.Workbench.Palette.Cmd.themeToggleKeywords,
+            "Toggle Theme",
+            "theme",
+            "dark",
+            "light"
+        ),
+        command(
+            "zen.toggle",
+            CirrusLangs.Workbench.Palette.Cmd.zenToggle,
+            CirrusLangs.Workbench.Palette.Cmd.zenToggleKeywords,
+            "Toggle Zen Mode",
+            "zen",
+            "focus"
+        ),
+        command(
+            "action.deepen",
+            CirrusLangs.Workbench.Palette.Cmd.actionDeepen,
+            CirrusLangs.Workbench.Palette.Cmd.actionDeepenKeywords,
+            "Deepen Plan",
+            "deepen",
+            "refine",
+            "budget"
+        ),
+        command(
+            "action.export_json",
+            CirrusLangs.Workbench.Palette.Cmd.actionExportJson,
+            CirrusLangs.Workbench.Palette.Cmd.actionExportJsonKeywords,
+            "Export Plan JSON",
+            "export",
+            "json"
+        ),
         command(
             "action.recompile",
+            CirrusLangs.Workbench.Palette.Cmd.actionRecompile,
+            CirrusLangs.Workbench.Palette.Cmd.actionRecompileKeywords,
             "Recompile Recipe Graph",
             "recompile",
             "compile",
-            "reload",
-            "重编译", // NOPMD - Chinese search alias
-            "编译", // NOPMD - Chinese search alias
-            "重载" // NOPMD - Chinese search alias
+            "reload"
         ),
-        command("history.undo", "Undo Last Decision", "undo", "revert", "撤销", "回退"), // NOPMD - Chinese search alias
-        command("history.redo", "Redo Decision", "redo", "重做"), // NOPMD - Chinese search alias
-        command("workspace.planner", "Workspace: Planner", "workspace", "planner", "工作区", "规划"), // NOPMD - Chinese search alias
-        command("workspace.facilities", "Workspace: Facilities", "workspace", "facilities", "工作区", "设施"), // NOPMD - Chinese search alias
-        command("workspace.database", "Workspace: Database", "workspace", "database", "工作区", "数据库"), // NOPMD - Chinese search alias
-        command("workspace.settings", "Workspace: Settings", "workspace", "settings", "工作区", "设置") // NOPMD - Chinese search alias
+        command(
+            "history.undo",
+            CirrusLangs.Workbench.Palette.Cmd.historyUndo,
+            CirrusLangs.Workbench.Palette.Cmd.historyUndoKeywords,
+            "Undo Last Decision",
+            "undo",
+            "revert"
+        ),
+        command(
+            "history.redo",
+            CirrusLangs.Workbench.Palette.Cmd.historyRedo,
+            CirrusLangs.Workbench.Palette.Cmd.historyRedoKeywords,
+            "Redo Decision",
+            "redo"
+        ),
+        command(
+            "workspace.planner",
+            CirrusLangs.Workbench.Palette.Cmd.workspacePlanner,
+            CirrusLangs.Workbench.Palette.Cmd.workspacePlannerKeywords,
+            "Workspace: Planner",
+            "workspace",
+            "planner"
+        ),
+        command(
+            "workspace.facilities",
+            CirrusLangs.Workbench.Palette.Cmd.workspaceFacilities,
+            CirrusLangs.Workbench.Palette.Cmd.workspaceFacilitiesKeywords,
+            "Workspace: Facilities",
+            "workspace",
+            "facilities"
+        ),
+        command(
+            "workspace.database",
+            CirrusLangs.Workbench.Palette.Cmd.workspaceDatabase,
+            CirrusLangs.Workbench.Palette.Cmd.workspaceDatabaseKeywords,
+            "Workspace: Database",
+            "workspace",
+            "database"
+        ),
+        command(
+            "workspace.settings",
+            CirrusLangs.Workbench.Palette.Cmd.workspaceSettings,
+            CirrusLangs.Workbench.Palette.Cmd.workspaceSettingsKeywords,
+            "Workspace: Settings",
+            "workspace",
+            "settings"
+        )
     );
 
     private static final Map<String, CommandSpec> commandsById = indexCommands();
@@ -461,9 +589,30 @@ public final class CommandPaletteEngine {
         }
         String namespace = lower(rawQuery);
         List<PaletteItem> items = new ArrayList<>();
-        items.add(modRuleItem(namespace, "Prefer @" + namespace, modPreferPrefix, 30));
-        items.add(modRuleItem(namespace, "Penalize @" + namespace, modPenalizePrefix, 20));
-        items.add(modRuleItem(namespace, "Ban @" + namespace, modBanPrefix, 10));
+        items.add(
+            modRuleItem(
+                namespace,
+                resolveFormatted(CirrusLangs.Workbench.Palette.modPrefer, "Prefer @%s", namespace),
+                modPreferPrefix,
+                30
+            )
+        );
+        items.add(
+            modRuleItem(
+                namespace,
+                resolveFormatted(CirrusLangs.Workbench.Palette.modPenalize, "Penalize @%s", namespace),
+                modPenalizePrefix,
+                20
+            )
+        );
+        items.add(
+            modRuleItem(
+                namespace,
+                resolveFormatted(CirrusLangs.Workbench.Palette.modBan, "Ban @%s", namespace),
+                modBanPrefix,
+                10
+            )
+        );
         if (graph == null) {
             return items;
         }
@@ -539,17 +688,15 @@ public final class CommandPaletteEngine {
         if (verb.isEmpty() || argument.isEmpty()) {
             return List.of();
         }
-        return switch (verb) {
-            case "own", "拥有", "声明拥有" -> { // NOPMD - Chinese verb alias
-                PaletteItem item = ownMachineItem(argument, graph);
-                yield item == null ? List.of() : List.of(item);
-            }
-            case "free", "免费", "设为免费" -> { // NOPMD - Chinese verb alias
-                PaletteItem item = freeResourceItem(argument, graph);
-                yield item == null ? List.of() : List.of(item);
-            }
-            default -> List.of();
-        };
+        if (matchesVerb(verb, CirrusLangs.Workbench.Palette.verbOwn, "own")) {
+            PaletteItem item = ownMachineItem(argument, graph);
+            return item == null ? List.of() : List.of(item);
+        }
+        if (matchesVerb(verb, CirrusLangs.Workbench.Palette.verbFree, "free")) {
+            PaletteItem item = freeResourceItem(argument, graph);
+            return item == null ? List.of() : List.of(item);
+        }
+        return List.of();
     }
 
     private static @Nullable PaletteItem ownMachineItem(String argument, @Nullable CompiledRecipeGraph graph) {
@@ -562,7 +709,7 @@ public final class CommandPaletteEngine {
         return new PaletteItem(
             feedbackItemPrefix + "own:" + machine.canonicalKey(),
             categoryCommand,
-            "own 1× " + key.displayId(),
+            resolveFormatted(CirrusLangs.Workbench.Palette.feedbackOwn, "own 1\u00d7 %s", key.displayId()),
             null,
             key,
             commandBase + scoreExact,
@@ -586,7 +733,7 @@ public final class CommandPaletteEngine {
         return new PaletteItem(
             feedbackItemPrefix + "free:" + resource.canonicalKey(),
             categoryCommand,
-            "free " + resource.displayId(),
+            resolveFormatted(CirrusLangs.Workbench.Palette.feedbackFree, "free %s", resource.displayId()),
             null,
             resource,
             commandBase + scoreExact,
@@ -612,7 +759,7 @@ public final class CommandPaletteEngine {
         return new PaletteItem(
             commandItemPrefix + spec.id(),
             categoryCommand,
-            spec.label(),
+            resolveTranslation(spec.label(), spec.englishLabel()),
             null,
             null,
             score,
@@ -625,12 +772,101 @@ public final class CommandPaletteEngine {
         if (query.isEmpty()) {
             return 0;
         }
+        String translatedLabel = resolveTranslation(spec.label(), spec.englishLabel());
+        String translatedKeywords = resolveTranslation(spec.keywords(), "");
         int best = match(query, spec.id());
-        best = Math.max(best, match(query, spec.label()));
-        for (String keyword : spec.keywords()) {
+        best = Math.max(best, match(query, translatedLabel));
+        if (!translatedLabel.equalsIgnoreCase(spec.englishLabel())) {
+            best = Math.max(best, match(query, spec.englishLabel()));
+        }
+        if (!translatedKeywords.isEmpty()) {
+            for (String keyword : splitKeywords(translatedKeywords)) {
+                best = Math.max(best, match(query, keyword));
+            }
+        }
+        for (String keyword : spec.englishKeywords()) {
             best = Math.max(best, match(query, keyword));
         }
-        return best;
+        if (best >= 0) {
+            return best;
+        }
+        if (query.indexOf(' ') >= 0) {
+            String[] tokens = query.split("\\s+");
+            StringBuilder combined = new StringBuilder();
+            combined.append(lower(spec.id())).append(' ').append(lower(translatedLabel)).append(' ')
+                    .append(lower(spec.englishLabel()));
+            if (!translatedKeywords.isEmpty()) {
+                combined.append(' ').append(lower(translatedKeywords));
+            }
+            for (String keyword : spec.englishKeywords()) {
+                combined.append(' ').append(lower(keyword));
+            }
+            String haystack = combined.toString();
+            int tokenScore = scoreSubstring;
+            for (String token : tokens) {
+                if (token.isEmpty()) {
+                    continue;
+                }
+                if (!haystack.contains(token)) {
+                    return -1;
+                }
+                tokenScore -= 8;
+            }
+            return Math.max(100, tokenScore);
+        }
+        return -1;
+    }
+
+    private static boolean matchesVerb(String loweredVerb, LangEntry verbEntry, String englishFallback) {
+        if (loweredVerb.equals(englishFallback)) {
+            return true;
+        }
+        String translated = resolveTranslation(verbEntry, "");
+        if (translated.isEmpty()) {
+            return false;
+        }
+        for (String alias : splitKeywords(translated)) {
+            if (lower(alias).equals(loweredVerb)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static List<String> splitKeywords(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        String[] parts = keywordSplitter.split(raw.trim());
+        List<String> out = new ArrayList<>(parts.length);
+        for (String part : parts) {
+            if (!part.isEmpty()) {
+                out.add(part);
+            }
+        }
+        return out;
+    }
+
+    private static String resolveTranslation(LangEntry entry, String fallback) {
+        try {
+            Language lang = Language.getInstance();
+            String key = entry.key();
+            if (lang != null && lang.has(key)) {
+                return lang.getOrDefault(key, fallback);
+            }
+        } catch (RuntimeException | LinkageError ignored) {
+            // Headless unit test without Minecraft Language initialized.
+        }
+        return fallback;
+    }
+
+    private static String resolveFormatted(LangEntry entry, String englishFormat, Object... args) {
+        String pattern = resolveTranslation(entry, englishFormat);
+        try {
+            return String.format(Locale.ROOT, pattern, args);
+        } catch (IllegalFormatException ignored) {
+            return String.format(Locale.ROOT, englishFormat, args);
+        }
     }
 
     private static int match(String query, String haystack) {
@@ -756,9 +992,21 @@ public final class CommandPaletteEngine {
         return Map.copyOf(index);
     }
 
-    private static CommandSpec command(String id, String label, String... keywords) {
-        return new CommandSpec(id, label, List.of(keywords));
+    private static CommandSpec command(
+        String id,
+        LangEntry label,
+        LangEntry keywords,
+        String englishLabel,
+        String... englishKeywords
+    ) {
+        return new CommandSpec(id, label, keywords, englishLabel, List.of(englishKeywords));
     }
 
-    private record CommandSpec(String id, String label, List<String> keywords) {}
+    private record CommandSpec(
+        String id,
+        LangEntry label,
+        LangEntry keywords,
+        String englishLabel,
+        List<String> englishKeywords
+    ) {}
 }
