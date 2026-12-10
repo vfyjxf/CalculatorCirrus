@@ -1,0 +1,689 @@
+cirrus:
+  ui:
+    workbench:
+      action:
+        answer: Use Suggested
+        ban_recipe: Ban Recipe
+        ban_resource: Ban Resource
+        ban_system: Ban System
+        batch_ban: Ban Selected Recipes
+        batch_own: Declare Selected Machines Owned
+        break_cycle: Break Cycle
+        cost_override: Custom Cost
+        declare_owned: Declare Owned
+        declare_owned_multi: Declare Owned (Batch)
+        locate_dag: Show in Flowchart
+        mod_ban: Ban Mod
+        mod_penalize: Penalize Mod
+        mod_prefer: Prefer Mod
+        open_in_db: Open in Database
+        override_stock: Set Stock
+        pin_recipe: Lock Recipe
+        reject_step: Avoid Step
+        relax_all: Relax All Conflicting Rules
+        relax_one: Relax Rule
+        replace_recipe: Replace Recipe
+        treat_free: Treat as Free
+      axis:
+        equip: Equip
+        steps: Steps
+        stock: Stock
+        wait: Wait
+        work: Work
+      checklist:
+        close_on_send: Close after sending
+        phase:
+          build: Machines & Lines
+          craft: Intermediate Crafts
+          final: Target Steps
+          prepare: Prepare
+        pre_tasks: Preparation Tasks
+        probe_auto: Automated
+        probe_guide: Guided Only
+        probe_manual: Manual
+        step:
+          acquire: Gather %s
+          convert: Convert %s
+          craft: Craft %s
+          cycle: Cycle %s
+          line_pull: Pull %s
+          provision: Build %s
+          setup_line: Setup Line · %s
+        summary: Recipe batches %s · Auto support %s/%s · Pre-flight tasks %s
+      copilot:
+        active_recipe: Active
+        all_tag_candidates: Show all tag candidates
+        alternative_recipes: Alternative Recipes (%s)
+        applied_option: Applied
+        apply_option: Apply
+        badge_in_use: In Use
+        badge_owned: Owned
+        btn_allow: Allow
+        btn_alts: Alts
+        btn_ban: Ban
+        btn_base_supply: Base Supply
+        btn_block_similar: Block Similar
+        btn_build_chain: Build Chain
+        btn_confirm: Confirm
+        btn_confirm_owned: Confirm Owned
+        btn_craft_now: Craft
+        btn_dont_use: Skip
+        btn_in_stock: Stock
+        btn_include: Include
+        btn_keep_expanded: Keep Chain
+        btn_obtainable: Obtainable
+        btn_own_all: Own All
+        btn_owned: Owned
+        btn_owned_reuse: Owned (Reuse)
+        btn_ready: Ready
+        btn_relax: Relax
+        btn_relax_all: Relax All
+        btn_undo: Undo
+        btn_use: Use
+        collapse_tag_candidates: Show fewer candidates
+        declare_owned_action: Own x%s
+        declare_stock_apply: Set
+        declare_stock_label: Have stock
+        declare_stock_short: 'Have: %s'
+        delta: Cost Delta
+        drop_ban_hint: Drop here to ban this resource
+        drop_effect_ban: Banned
+        drop_effect_free: Free
+        drop_effect_owned: Owned
+        drop_free_hint: Drop here to treat as a free source
+        empty_clean: No pending decisions. The plan is clean.
+        impact_percent: '%s%% Impact'
+        inputs_label: Inputs
+        legend_bag: Bag
+        legend_supply: Supply
+        leverage: Impact
+        machine_label: Machine
+        mod_preferences: Mod Preferences
+        mod_preferences_hint: 'Click a mod to cycle: Default / Prefer / Avoid / Off'
+        mod_stance_avoid: Avoid
+        mod_stance_ban: Off
+        mod_stance_open: Default
+        mod_stance_prefer: Prefer
+        need_amount_chip: Need %s
+        need_gather_line: 'Need to gather: %s'
+        no_alternatives: No other recipes produce this item
+        output_label: Output
+        owned_count_label: Owned
+        projection_configure: Config
+        projection_configure_desc: Open this recipe in Database to configure projection plugins and overrides
+        projection_raw: Raw
+        projection_result: Result
+        projection_title: Projection
+        prompt_kind:
+          catalyst: Reusable Tool
+          conflict: Rule Conflict
+          leaf: Supply Source
+          machine: Machine Choice
+          readiness: Facility Check
+          recipe: Recipe Check
+          route: Route Choice
+          source: Source Choice
+          tag: Material Choice
+          trip: Field Gather
+        route_actions: Route Controls
+        route_apply: Use Route
+        route_ban: Ban
+        route_for_target: 'for %s'
+        route_hidden_shortcut: Shortcut
+        route_new_facilities: '+%s new'
+        route_own_all: 'Own (%s)'
+        route_owned_only: Owned
+        route_recommended: Best
+        route_steps: '%s steps'
+        scope_pill_pack: Pack
+        scope_pill_session: Plan
+        scope_pill_world: Save
+        scope_session: This Plan
+        scope_world: World Save
+        select_step_hint: Click a step to view details or pick another recipe
+        similar_block_category: Block Category
+        similar_block_selected: Block Selected
+        similar_cancel: Cancel
+        similar_clear: Clear
+        similar_empty: No recipes found in this category
+        similar_filter_placeholder: Filter recipes...
+        similar_select_all: All
+        similar_title: Block Similar Recipes
+        skip: Skip
+        switch_alt_recipe: Use alt
+        tab_drop: Quick Drop
+        tab_inspector: Inspector
+        tab_prompts: Decisions
+        tag_candidate_tooltip: 'Click to pin this item as the default for #%s'
+        tag_no_match: No matching candidates
+        tag_search_placeholder: Filter candidates...
+        tag_select_hint: Pick a candidate below
+        tooltip:
+          alts_drawer: Expand or collapse alternative recipes
+          block_similar: Selectively or bulk-ban recipes in this category
+          card_footer: Hover icons for details · Click actions to apply
+          choice_badge: ACTION
+          click_apply: Click to apply and replan immediately
+          cut_diagram: Setting as base supply cuts the upstream crafting chain
+          owned_machine: Machine owned in base
+          rule_scope: Applies To
+          scope_footer: Click to toggle scope (This Plan / World Save)
+          scope_session: This Plan
+          scope_session_badge: TEMPORARY
+          scope_session_desc: Applies only to this planning tab.
+          scope_session_title: This Plan Only
+          scope_world: World Save
+          scope_world_badge: SAVED
+          scope_world_desc: Saved to this world so future plans remember your choice.
+          scope_world_title: Saved in World
+          stock_bar_desc: Enter or step your stock count, then click Set to deduct it.
+          stock_bar_title: Declare Stock on Hand
+          toggle_cluster_tile: Click to toggle ownership of this machine
+          unowned_machine: Machine not yet declared owned
+        use_recipe: Use
+      dnd:
+        drop_add_target: Drop to add a target
+        drop_ban_resource: Drop to ban the resource
+        drop_compare_plan: Drop to compare this plan
+        drop_free_source: Drop to mark as base supply
+        drop_invalid: This item cannot be dropped here
+        drop_override_stock: Drop to set stock
+        drop_own_machine: Drop to declare machine ownership
+        drop_pin_recipe: Drop to pin this recipe
+        drop_replace_target: Drop to replace the target
+      facilities:
+        add: Add
+        author_mode_off: 'Author Mode: OFF'
+        author_mode_on: 'Author Mode: ON'
+        auto_feed: Auto Feed
+        auto_recipes: Automated Recipes
+        batch_time: Batch %s
+        bound_world: World Synced
+        buffer_cap: Buffer %s
+        cancel: Cancel
+        declare_machine: Declare Machine
+        delete: Delete
+        detached_banner: Local Only
+        edit: Edit
+        empty_lines: No automated lines yet
+        empty_machines: No machines declared yet
+        empty_opt_in: No optional recipe types found
+        empty_recipes: No automated recipes yet
+        empty_rules: No rules match the filter
+        export_failed: 'Export failed: %s'
+        export_json: Export JSON
+        export_modpack: Export Pack
+        export_modpack_fail: 'Failed to export pack rules: %s'
+        export_modpack_ok: Exported %s patches & %s rules to %s
+        export_ok: Facilities exported to %s
+        field_search: Search…
+        floor_machines: Owned Machines
+        import_failed: 'Import failed: %s'
+        import_json: Import JSON
+        import_ok: Facilities imported from %s
+        import_ok_count: Imported %s recipes from this plan
+        import_session: Import From Current Plan
+        line_enabled: Enabled
+        lines: Automated Lines
+        machine_search: Search machines
+        missing_field: 'Missing or invalid fields: %s'
+        new_line: New Line
+        new_rule: New Rule
+        no_graph: Planner graph is not published yet
+        opt_in: Optional Recipe Types
+        opt_in_hint: Disabled by default; unlock to include in planning
+        parallel_slots: Slots %s
+        pull_cost: Pull %s
+        recipe_count: Recipes %s
+        reload_modpack: Reload
+        reload_modpack_ok: Reloaded %s patches & %s modpack rules and rebuilt graph
+        rule_field:
+          allow_build: Allow New Build
+          banned_recipe: Banned Source Recipe
+          c: C · Complexity
+          free_base: Free Base Source
+          h: H · Human
+          k: K · Machines
+          machine: Machine
+          member: Preferred Member
+          mod: Mod
+          'off': 'Off'
+          'on': 'On'
+          opt_in: Allow Optional Type
+          p: P · Passive
+          recipe: Recipe
+          resource: Resource
+          s: S · Materials
+          scope: Applies To
+          strength: Strength
+          system: System
+          tag: Tag
+          target_resource: Crafting Target
+        rule_kind:
+          cost: Custom Cost
+          cycle: Cycle Break
+          machine: Machine
+          mod: Mod Namespace
+          recipe: Recipe
+          resource: Resource
+          system: Recipe System
+          tag: Tag Default
+        rule_search: Search rules
+        rule_sentence:
+          cost: Set unit cost of [%s] to Work %s / Wait %s / Machines %s / Materials %s / Complexity %s
+          cycle: When crafting [%s], ban the source recipe [%s]
+          machine: Apply [%s] to machine [%s] (allow new build = %s)
+          mod: Apply [%s] to the whole mod [%s]
+          recipe: Apply [%s] to recipe [%s]
+          resource: Apply [%s] to resource [%s] (free base source = %s)
+          system: Apply [%s] to [%s] (allow optional = %s)
+          tag: When tag [%s] is used, prefer [%s] with [%s]
+        rule_type: Rule Type
+        rules: Guidance Rules
+        save_rule: Save Rule
+        scan_confirm: Scan & Confirm
+        scope:
+          default: Modpack Default
+          query: Query Local
+          session: This Plan
+          world: World Save
+        scope_all: All
+        scope_default: Modpack Default
+        search_placeholder: Search facilities and rules
+        sentence_prefix: When
+        speed_multiplier: Speed ×%s
+        strength:
+          hard_ban: Hard Ban
+          hard_pin: Hard Pin
+          soft_penalize: Soft Penalize
+          soft_prefer: Soft Prefer
+        strength_any: Any Strength
+        throughput: '%s/min'
+        type_any: Any Type
+        units: Units %s
+        unlock: Unlock
+      flow:
+        align_left: Align Left
+        align_row: Align Row
+        align_top: Align Top
+        auto_layout: Auto Layout
+        banner:
+          budget_exceeded: Planning budget exceeded — no route found
+          compiling: Building recipe graph…
+          conflict: Conflicting rules
+          no_target: No target yet
+          planning: Planning…
+          satisfied_by_stock: Target already satisfied by stock
+          unreachable: No feasible route
+        batches_suffix: '%s batches'
+        build_count: Build ×%s
+        checklist: Execution Checklist
+        clear_selection: Clear Selection
+        collapse_loops: Collapse Cycles
+        dag: Flowchart
+        edge:
+          consumed: uses %s
+          produced: produces %s
+          source: From %s
+          target: To %s
+        edge_curved: Curved
+        edge_orthogonal: Right-Angle
+        edge_straight: Straight
+        empty_view: This view is not wired yet
+        expand_loops: Expand Cycles
+        fit: Fit to View
+        from_prefix: 'From: %s'
+        home: Reset Camera
+        inputs_prefix: 'In: %s'
+        kind:
+          acquire: ACQUIRE
+          build: BUILD
+          convert: CONVERT
+          craft: CRAFT
+          cycle: CYCLE
+          line: AUTO LINE
+          pull: LINE PULL
+        lane:
+          acquire_lines: External Gathering & Existing Lines
+          machines_lines: Machine Assembly & Line Setup
+        layout_bt: Bottom to Top
+        layout_lr: Left to Right
+        layout_rl: Right to Left
+        layout_swimlane: By Machine
+        layout_tb: Top to Bottom
+        ledger: Materials
+        locator_collapse_hint: Hide the step bar to get more canvas space.
+        locator_expand_hint: Click to show the step bar.
+        locator_ruler: Locator
+        lod_blueprint: Blueprint Detail
+        lod_macro: Macro Overview
+        lod_micro: Recipe Detail
+        minimap: Minimap
+        node:
+          auto: AUTO
+          byproducts: +%s byproducts
+          crafted_first: Crafted First
+          hand_craft: Hand Craft
+          iterations: ×%s rounds
+          line_pull: Line Pull · %s
+          net_delta: +%s extra / round
+          player_prepared: Player Prepared
+          reversible_pack: Pack / Unpack
+          setup_line: Build Automated Line
+          working_seed: Seed
+          cycle_self_amp: Self-Amp
+          cycle_regen: Regen Loop
+          cycle_coupled: Coupled Loops
+          cycle_recycle: Recycle Loop
+          cycle_steps_rounds: '×%s · %s steps'
+          cycle_per_round: '%s/round'
+          cycle_seed_growth: '×%s → +%s/r'
+          cycle_seed_conserved: '×%s recycled'
+          cycle_expand_hint: 'Click [+] or double-click to open cycle subgraph'
+          cycle_collapse_hint: 'Click [-] or double-click to collapse subgraph'
+          cycle_expand_pin_hint: 'Hold [Shift] to pin & scroll · Click [+] or double-click to open'
+          cycle_collapse_pin_hint: 'Hold [Shift] to pin & scroll · Click [-] or double-click to collapse'
+          equiv_any_tag: 'Any %s'
+          equiv_any_tag_partial: 'Any %s (%s/%s)'
+          equiv_any_named: 'Any %s (+%s)'
+          equiv_pill_mixable: 'Any · %s'
+          equiv_pill_uniform: 'Same · %s'
+          equiv_pill_family: 'Family · %s'
+          equiv_tip_section: 'Equivalent Materials'
+          equiv_tip_mixable: 'Mixable across batches (%s proven)'
+          equiv_tip_uniform: 'Same type per batch (%s proven)'
+          equiv_tip_tag_exact: 'Exact tag %s'
+          equiv_tip_tag_partial: 'Tag %s (%s/%s valid)'
+          cycle_focus_hint: 'Zoom & fit this cycle subgraph'
+          cycle_feed_heading: 'Feed In (Net Consumed)'
+          cycle_seed_heading: 'Working Seed / Circulating Carriers'
+          cycle_output_heading: 'Net Output'
+          cycle_pipeline_heading: 'Single-Iteration Flow (%s steps)'
+          cycle_return_arc: 'Return Carrier'
+          cycle_bay_feed_desc: 'Consumed external inputs imported into this cycle subgraph'
+          cycle_bay_catalyst_desc: 'Non-consumed catalysts and working seeds retained inside the loop'
+          cycle_bay_output_desc: 'Net products and byproducts exported from this cycle subgraph'
+          cycle_return_bus_desc: 'Internal carriers looped back to earlier steps each round'
+          cycle_port_seed: SEED
+          cycle_port_feed: IN
+          cycle_port_out: OUT
+          cycle_port_byp: BYP
+        selection:
+          summary: '%s steps · H %s · P %s · K %s · S %s · C %s'
+        time:
+          both: Work %s · Wait %s
+          instant: Instant
+          wait: Wait %s
+          work: Work %s
+        zoom_percent: '%s%%'
+      ledger:
+        acquire: To Acquire
+        available: Available
+        consumed: Consumed
+        done: Ready
+        empty_section: No items in this section
+        have: Have %s
+        have_all: Have All
+        machines_lines: Machines & Lines
+        missing: Missing %s
+        need: Need %s
+        need_build_status: Build ×%s
+        owned_status: Owned
+        reserved: Reserved
+        stack_breakdown: '%s stacks'
+        stock_coverage: Stock Ready
+        stock_reserved: Stock & Reserved
+        surplus: Surplus Byproducts
+        what_if_stock: What-If Stock
+      mode:
+        database: Database
+        facilities: Facilities
+        planner: Planner
+        settings: Settings
+      palette:
+        category:
+          command: Command
+          current_node: Current Plan
+          prompt: Assistant Prompt
+          recent_target: Recent Target
+          set_target: Set as Target
+        cmd:
+          action_deepen: Deepen Plan
+          action_deepen.keywords: deepen, refine, budget, relax
+          action_export_json: Export Plan JSON
+          action_export_json.keywords: export, json, clipboard
+          action_recompile: Recompile Recipe Graph
+          action_recompile.keywords: recompile, compile, reload, graph
+          history_redo: Redo Decision
+          history_redo.keywords: redo, history
+          history_undo: Undo Last Decision
+          history_undo.keywords: undo, revert, history
+          layout_lr: Horizontal Layout
+          layout_lr.keywords: layout, horizontal, lr
+          layout_swimlane: Swimlane Layout
+          layout_swimlane.keywords: layout, swimlane, lane
+          layout_tb: Vertical Layout
+          layout_tb.keywords: layout, vertical, tb
+          preset_balanced: 'Mode: Balanced'
+          preset_balanced.keywords: mode, preset, strategy, balanced
+          preset_few_machines: 'Mode: Few Machines'
+          preset_few_machines.keywords: mode, preset, strategy, machines, minimal
+          preset_few_steps: 'Mode: Few Steps'
+          preset_few_steps.keywords: mode, preset, strategy, steps, fast, short
+          preset_one_off: 'Mode: One-Off'
+          preset_one_off.keywords: mode, preset, strategy, handcraft, one-off
+          preset_save_materials: 'Mode: Save Materials'
+          preset_save_materials.keywords: mode, preset, strategy, materials, conserve, frugal
+          preset_stay_at_base: 'Mode: Stay at Base'
+          preset_stay_at_base.keywords: mode, preset, strategy, homebound, base, stay
+          theme_toggle: Toggle Theme
+          theme_toggle.keywords: theme, dark, light
+          view_checklist: Execution Checklist
+          view_checklist.keywords: view, checklist, execution
+          view_dag: Spatial DAG View
+          view_dag.keywords: view, dag, spatial, flowchart
+          view_ledger: Preparation Ledger
+          view_ledger.keywords: view, ledger, preparation, materials
+          workspace_database: 'Workspace: Database'
+          workspace_database.keywords: workspace, database
+          workspace_facilities: 'Workspace: Facilities'
+          workspace_facilities.keywords: workspace, facilities
+          workspace_planner: 'Workspace: Planner'
+          workspace_planner.keywords: workspace, planner
+          workspace_settings: 'Workspace: Settings'
+          workspace_settings.keywords: workspace, settings
+          zen_toggle: Toggle Zen Mode
+          zen_toggle.keywords: zen, focus
+        empty_commands: No matching commands
+        empty_prompts: No pending decisions
+        empty_recent: No recent commands
+        feedback_free: 'free %s'
+        feedback_own: 'own 1× %s'
+        hint_add_basket: Enter adds the target to the basket
+        hint_command: Enter run command
+        hint_esc_close: Esc close
+        hint_persist_world: Hold Shift to persist to the world save
+        hint_prompt: Enter jump to decision
+        hint_recent: Enter re-open recent target
+        hint_resource: Enter plan target · Shift+Enter add to basket
+        hint_step: Enter to jump to step
+        hub:
+          action_deepen_sub: Relax search budget
+          action_export_sub: Copy to clipboard
+          action_focus_title: Focus Mode
+          action_focus_sub: Hide side docks
+          action_recompile_sub: Reload recipe index
+          action_theme_dark: Switch to Dark
+          action_theme_light: Switch to Light
+          action_theme_sub: Toggle OreUI theme
+          action_undo_sub: Step back history
+          chip_commands: '>All Commands'
+          chip_mods: '@Mods'
+          chip_rules: '!Rules'
+          chip_steps: '#Steps'
+          chip_targets: Search Targets
+          layout_lane: Lane
+          layout_lr: LR
+          layout_tb: TB
+          section_actions: PLANNER ACTIONS
+          section_strategy: PLANNING MODE
+          section_view_layout: VIEW & LAYOUT
+          strategy_balanced: Balanced
+          strategy_few_machines: Few Machines
+          strategy_few_steps: Few Steps
+          strategy_one_off: One-Off
+          strategy_save_materials: Save Materials
+          strategy_stay_at_base: Stay at Base
+          view_checklist: Checklist
+          view_flowchart: Flowchart
+          view_materials: Materials
+        mod_ban: 'Ban @%s'
+        mod_penalize: 'Penalize @%s'
+        mod_prefer: 'Prefer @%s'
+        no_results: No results
+        placeholder: Type a command or search...
+        verb:
+          free: free
+          own: own
+      pareto:
+        badge_ready: READY
+        badge_warn: WARN
+        better_dir: Better Direction
+        card_footer_active: Active plan · Click ▸ to toggle details
+        card_footer_candidate: Left-click to switch · Right-click or drag to Compare
+        card_summary: '%s steps · +%s machines'
+        card_summary_no_machines: '%s steps · Ready'
+        cards_mode: Cards
+        cert_invalid: Check Failed
+        cert_valid: Verified
+        compare_slot_hint: Drag or right-click a plan to compare
+        compare_slot_same_plan_hint: Same as active plan — pick another
+        compare_slot_single_hint: Only 1 plan found (nothing to compare)
+        compare_slot_title: Plan Compare Slot
+        compare_slot_tooltip_body: Drag or right-click any alternative plan here to compare time, materials, and steps.
+        compare_slot_tooltip_clear: Comparing against %s · Click to clear
+        compare_slot_tooltip_single: Only 1 plan was found for this target. Adjust weights or rules to generate alternatives to compare.
+        diff_added: Added
+        diff_removed: Removed
+        scatter_mode: Scatter
+        x_axis: X Axis
+        y_axis: Y Axis
+      settings:
+        appearance: Appearance
+        compile_rate: Compile Rate
+        dag_edge_style: Default Line Style
+        dag_layout: Default Chart Layout
+        database: Database
+        default_preset: Default Objective
+        default_scope: Default Rule Saving
+        diagnostics: Debug & Stats
+        edge_dock_enabled: Show Magnetic Edge Dock
+        execution: Execution
+        execution_auto_peek_enabled: Auto-Open Execution Overlay on Active Plan
+        export_stats: Export Stats
+        export_stats_failed: 'Failed to export stats: %s'
+        export_stats_ok: Stats saved to %s
+        grid_snap: Grid Snap
+        hard_budget: Hard Budget (ms)
+        keep_rate: Recipe Keep Rate
+        no_graph: Planner graph is not published yet
+        persist_world: Persist Feedback To World
+        planner: Planner
+        production_analytics: Production Analytics
+        progression: Progression
+        progression.nether: Nether
+        progression.overworld: Overworld
+        progression.the_end: The End
+        recompile: Recompile Graph
+        recompile_done: Graph v%s · %s ms
+        recompile_running: Reloading recipes…
+        reduced_motion: Reduced Motion
+        soft_budget: Soft Budget (ms)
+        stat:
+          attach_epoch: Reload count
+          capture_failed: Recipes failed in capture
+          compiled: Compiled recipes
+          cycle_macros: Cycle macros
+          excluded_display: Excluded display systems
+          largest_scc: Largest SCC
+          published_version: Published version
+          reversible_edges: Pack/unpack links
+          systems_failed: Systems failed
+          systems_visited: Systems visited
+          total_raw: Raw recipes
+        system_health: System Health
+        theme: Theme
+        ui_scale_factor: UI Scale
+        ui_scale_mode: UI Scale Mode
+        ui_scale_mode.adaptive: Auto (Crisp)
+        ui_scale_mode.fixed: Fixed Density
+        ui_scale_mode.vanilla: Vanilla GUI Scale
+      tab:
+        basket_badge: '%s targets'
+        close: Close Tab
+        close_others: Close Other Tabs
+        fork: Duplicate Tab
+        max_tabs_hint: At most 8 tabs can be open
+        new_tab: New Tab
+        rename: Rename Tab
+      theme:
+        atelier_stone: Atelier Stone
+        obsidian_blueprint: Obsidian Blueprint
+      timeline:
+        initial: Initial Plan
+        jump_hint: Click a step to jump to that choice
+        promote_all_world: Promote All to World
+        promote_world: Promote to World
+        remove_rule: Remove Rule
+        save_count_world: Save %s to World
+      toast:
+        world_persist_unavailable: Can't save to this world right now; kept for this plan only
+      topbar:
+        add_target: Add Target
+        auto_replan: Auto-replan on edit
+        basket: Target Basket
+        basket_summary: '%s target(s) · %s total'
+        cmd_palette_hint: Ctrl+K opens the command palette
+        custom_weights: Custom Weights
+        deepen: Deepen
+        live_stock: Live Ingredient Stock
+        live_stock_footer: Click to toggle using existing inventory
+        live_stock_off_desc: Plans crafting the full target from scratch without counting items you already have.
+        live_stock_on_desc: Plans crafting the target amount while using items you already have for ingredients and middle steps (not the final item itself).
+        plan_now: Plan Now
+        preset: Preset
+        preset_active_badge: ACTIVE
+        preset_apply_footer: Click to apply this planning mode
+        preset_balanced: Balanced
+        preset_balanced_desc: Balances new machines, raw material usage, and crafting steps.
+        preset_few_machines: Few Machines
+        preset_few_machines_desc: Prefers existing machines and simpler setups over building new equipment.
+        preset_few_steps: Few Steps
+        preset_few_steps_desc: Prioritizes shorter crafting chains with fewer intermediate steps.
+        preset_mode_badge: MODE
+        preset_mode_title: Planning Mode
+        preset_one_off: One-Off
+        preset_one_off_desc: Strongly avoids building new machines or entering new mods for a one-time craft.
+        preset_save_materials: Save Materials
+        preset_save_materials_desc: Favors higher-yield processing chains to minimize raw material consumption.
+        preset_stay_at_base: Stay at Base
+        preset_stay_at_base_desc: Strongly penalizes field gathering so crafting stays inside your base.
+        preset_switch_footer: Click to switch planning mode
+        quick_add: Quick Add
+        redo: Redo
+        refresh_stock: Refresh Stock
+        replanning: Replanning…
+        reset_session: Clear Plan
+        search_placeholder: Search target...
+        send_execution: Send to Execution
+        sent_no_recipe: No auto-craftable recipe steps in this plan yet; pick a crafting target first.
+        sent_no_recipe_title: Cannot Queue Plan
+        sent_toast: Plan sent to the execution overlay
+        sent_toast_badge: ×%s · %s steps
+        sent_toast_body: '%s (Queue #%s) — open a Crafting Table to execute from the left JEI bookmark panel.'
+        sent_toast_detail: '%s · %s ×%s (%s stages) — open a Crafting Table to execute'
+        sent_toast_simple: '%s · %s ×%s — open a Crafting Table to execute'
+        sent_toast_title: Queued for Execution
+        undo: Undo
+        zen_enter: Focus Mode
+        zen_exit: Exit Focus Mode

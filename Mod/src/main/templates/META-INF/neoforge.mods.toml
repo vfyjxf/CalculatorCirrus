@@ -1,16 +1,23 @@
 modLoader = "javafml"
 loaderVersion = "${loader_version_range}"
 license = "${mod_license}"
+issueTrackerURL = "https://github.com/vfyjxf/CalculatorCirrus/issues"
 
 [[mods]]
 modId = "${mod_id}"
 version = "${mod_version}"
 displayName = "${mod_name}"
+displayURL = "https://github.com/vfyjxf/CalculatorCirrus"
+logoFile = "logo.png"
+logoBlur = true
 authors = "${mod_authors}"
 description = '''${mod_description}'''
 
 [[mixins]]
 config = "${mod_id}.mixins.json"
+
+[[accessTransformers]]
+file = "META-INF/accesstransformer.cfg"
 
 [[dependencies.${ mod_id }]]
 modId = "neoforge"
@@ -39,3 +46,11 @@ type = "required"
 versionRange = "[${cloudlib_version},)"
 ordering = "AFTER"
 side = "BOTH"
+
+[[dependencies.${ mod_id }]]
+modId = "emi"
+type = "incompatible"
+versionRange = "[0,)"
+reason = "EMI is not supported and is forever and prohibited from being supported"
+ordering = "NONE"
+side = "CLIENT"

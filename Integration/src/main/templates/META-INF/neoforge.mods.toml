@@ -1,13 +1,20 @@
 modLoader = "javafml"
 loaderVersion = "${loader_version_range}"
 license = "${mod_license}"
+issueTrackerURL = "https://github.com/vfyjxf/CalculatorCirrus/issues"
+
+[[accessTransformers]]
+file = "META-INF/accesstransformer.cfg"
 
 [[mods]]
 modId = "cirrus_integration"
 version = "${mod_version}"
-displayName = "Calcalator Cirrus Integration"
+displayName = "Calculator Cirrus Integrations"
+displayURL = "https://github.com/vfyjxf/CalculatorCirrus"
+logoFile = "logo.png"
+logoBlur = true
 authors = "${mod_authors}"
-description = '''The internal support for the Calcalator mod.'''
+description = '''Mod integrations for Calculator Cirrus.'''
 
 [[dependencies.cirrus_integration]]
 modId = "neoforge"
@@ -31,7 +38,98 @@ ordering = "AFTER"
 side = "BOTH"
 
 [[dependencies.cirrus_integration]]
-modId = "gtceu"
+modId = "jei"
+type = "required"
+versionRange = "[${jei_version},)"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.cirrus_integration]]
+modId = "mekanism"
+type = "optional"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.cirrus_integration]]
+modId = "mekanismgenerators"
+type = "optional"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.cirrus_integration]]
+modId = "ae2"
+type = "optional"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.cirrus_integration]]
+modId = "extendedae"
+type = "optional"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.cirrus_integration]]
+modId = "advanced_ae"
+type = "optional"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.cirrus_integration]]
+modId = "occultism"
+type = "optional"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.cirrus_integration]]
+modId = "industrialforegoing"
+type = "optional"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.cirrus_integration]]
+modId = "extendedcrafting"
+type = "optional"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.cirrus_integration]]
+modId = "powah"
+type = "optional"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.cirrus_integration]]
+modId = "farmersdelight"
+type = "optional"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.cirrus_integration]]
+modId = "apotheosis"
+type = "optional"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.cirrus_integration]]
+modId = "apothic_enchanting"
+type = "optional"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.cirrus_integration]]
+modId = "malum"
+type = "optional"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.cirrus_integration]]
+modId = "fluxnetworks"
+type = "optional"
+ordering = "AFTER"
+side = "BOTH"
+
+[[dependencies.cirrus_integration]]
+modId = "xycraft_machines"
 type = "optional"
 ordering = "AFTER"
 side = "BOTH"

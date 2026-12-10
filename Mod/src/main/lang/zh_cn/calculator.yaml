@@ -1,0 +1,506 @@
+cirrus:
+  ui:
+    calc:
+      action:
+        deepen: 继续推演
+        deepen.desc: 用更大的预算重新推演，尝试解析剩余待定输入。
+        execution_path: 设置执行器路径
+        execution_path.desc: 把当前已计算的路径交给执行器，不重新计算。
+        home: 返回完整配方树
+        materials: 显示或隐藏材料清单
+        settings: 计算器设置
+        settings.desc: 打开规则、库存敏感和路径计算设置。
+        tree_expand: 展开整棵配方树
+      amount: 目标数量
+      amount.desc: 用鼠标滚轮或键盘调整请求数量。
+      amount.middle_click: 鼠标中键打开数字计算器。
+      calculate: 计算
+      calculate.desc: 按当前目标和数量生成配方计划。
+      calculated: 已完成
+      calculating: 正在计算...
+      empty: 无计划
+      mat: 材料
+      matrix:
+        count: '%s 步'
+        duration: 时间
+        energy: 能耗
+        input: 入
+        machine: 机器
+        output: 出
+        process: 步骤
+        title: 矩阵
+      milestones:
+        collect: 收集 %s 个 %s
+        default_phase: 计划
+        make: 制作 %s 个 %s
+        source: 基础材料来源
+        step: 执行 %s
+        title: 里程碑
+      pending_banner: '%s 个输入暂无来源（其中 %s 个可继续推演）'
+      recalculate: 重新计算
+      target_slot: 目标配方产物
+      target_slot.desc: 计算器会围绕这个物品生成计划。
+      target_slot.empty: 还没有选择目标物品。
+      tree:
+        candidate: 候选
+        candidates: 候选
+        category: 分类
+        chance:
+          short: 率
+        child_count: 子步骤：%s
+        click_set: 点击设置
+        close: 关闭
+        collapse: 收起
+        consumed: 消耗量
+        current: 当前
+        duration_line: 耗时 %s
+        expand: 展开
+        machine_candidates: 机器候选
+        machine_count: '%s 台机器'
+        material:
+          byproduct: 副产物 / 多余
+          catalyst: 催化剂 / 工具
+          external_input: 外部输入
+          intermediate: 中间产物
+        material_list: 材料清单
+        material_search:
+          placeholder: 搜索物料 / missing / need>=64
+        missing: 缺少
+        missing.short: 缺
+        more: 更多
+        need:
+          short: 需
+        no_recipe_data: 无配方数据
+        output_count: '%s 个输出'
+        produced: 产出量
+        produced.short: 产
+        required: 需求量
+        step_count: 步骤数
+        tool:
+          short: 工具
+        total_energy: 总能量
+        total_time: 总时间
+        usage: 用量
+      view:
+        matrix: 矩阵
+        milestones: 里程碑
+        tree: 配方树
+    calculator:
+      database:
+        action:
+          set_calculator: 设为计算器目标
+          set_calculator.desc: 把这个配方设为配方计算器目标。
+          set_execution: 设为执行器目标
+          set_execution.desc: 把这个配方设为执行器面板目标。
+        active: '写入: %s'
+        all_results: 返回
+        all_results.desc: 返回上一个配方数据库视图
+        builtin: 内置
+        builtin.read_only.desc: 内置数据库是只读的；创建自定义数据库后才能添加系统或配方
+        bulk:
+          clear: 移除当前
+          clear.desc: 移除当前系统页面里显示的所有单独保存配方
+          select: 添加当前
+          select.desc: 添加当前系统页面里显示的所有配方
+        candidates: 候选
+        candidates.original: 原始
+        candidates.projected: 解析后
+        contents:
+          more: 另 %s 个
+        create: 新建数据库
+        create.cancel: 取消创建
+        create.cancel.desc: 关闭数据库命名输入框，不创建数据库
+        create.confirm: 创建
+        create.confirm.desc: 用这个名称创建空数据库并设为当前目标
+        create.desc: 输入名称后创建新的空配方数据库
+        create.name.desc: 先输入名称，再创建数据库
+        create.name.placeholder: 数据库名称
+        current: '当前: %s'
+        database: 数据库
+        delete: 删除数据库
+        delete.builtin.desc: 内置数据库不能删除
+        delete.cancel: 取消
+        delete.cancel.desc: 保留当前数据库
+        delete.confirm: 确认删除
+        delete.confirm.desc: 删除当前数据库并切回内置数据库
+        delete.desc: 准备删除当前数据库
+        detail:
+          inputs: 输入
+          outputs: 输出
+        details: '配方: %s'
+        effect:
+          added: '新增 %s #%s'
+          after: 之后
+          before: 之前
+          context: 生效条件
+          context.default: 默认
+          delta: 变化
+          factor: 倍率
+          input: 输入
+          input_changes: '%s 条输入变化'
+          output: 输出
+          output_changes: '%s 条输出变化'
+          phase: 步骤
+          phase.content_transformer: 内容变换
+          phase.projection_transformer: 规则解析
+          phase.resolve_effect: 解析效果
+          removed: '移除 %s #%s'
+          replaced: '改变 %s #%s'
+          runnable: 可执行
+          runnable.no: 否
+          runnable.yes: 是
+          source: 来源
+        effect_settings: 生效条件
+        effects: 规则影响
+        effects.merge: 合并变化
+        effects.merge.desc: 把同一槽位上的连续规则改动合并显示。
+        effects.merged_count: 合并 %s 条
+        effects.more: 另 %s 条影响
+        effects.none: 没有规则改动
+        empty: 没有匹配配方
+        group:
+          system: '系统: %s'
+        include_system: 包含整个系统
+        indexing: 正在构建配方索引
+        invalid_query: 搜索表达式无效
+        next: '下一项: %s'
+        parameters: 参数
+        parameters.none: 没有可配置参数
+        pipeline:
+          all: 全部
+          all_changes: 全部变更
+          base: 原始配方
+          blocked: 已拦截
+          changes: '%s 项变换'
+          decorator_chain: 装饰器链：
+          output: 解析结果
+          pass_through: 直通
+          title: 配方处理流程
+        plugin:
+          builtin: 内置规则
+          builtin.desc: Calculator Cirrus 内置的核心解析规则
+          clause: 规则
+          effects: '%s 条效果'
+          order: 顺序
+          resolve: 解析
+        plugins: 插件
+        plugins.none: 没有插件变化
+        preview: 配方预览
+        projection: 规则解析
+        recipe:
+          available: 选中后把这个配方加入当前数据库
+          included_by_source: 已通过启用的配方系统包含
+          selected: 已保存到当前数据库
+          status:
+            available: 可添加
+            included_by_source: 系统包含
+            selected: 已保存
+        recipes:
+          more: 另有 %s 个匹配配方
+        refresh: 刷新
+        results: 结果
+        screening:
+          advisory: 已筛选：规划时降权
+          excluded: 已筛选：规划时排除
+        search: 搜索配方
+        search.desc: 用文本或搜索表达式筛选配方
+        search.predicate.byproduct.desc: 按副产物或次要输出筛选。
+        search.predicate.cat.desc: 按催化剂筛选。
+        search.predicate.chance.desc: 按输出概率筛选。
+        search.predicate.compare.desc: 比较时间、能量、概率、tier 或等级等数值字段。
+        search.predicate.context.desc: 按规则环境筛选。
+        search.predicate.db.desc: 按数据库名称筛选。
+        search.predicate.energy.desc: 按能量消耗筛选。
+        search.predicate.exact.desc: 要求精确匹配。
+        search.predicate.group.desc: 对搜索条件分组。
+        search.predicate.has.desc: 匹配任意输入、输出、催化剂或副产物。
+        search.predicate.id.desc: 按配方或注册表 id 筛选。
+        search.predicate.in.desc: 按配方输入筛选。
+        search.predicate.level.desc: 按配方等级筛选。
+        search.predicate.machine.desc: 按机器名称筛选。
+        search.predicate.mod.desc: 按模组命名空间筛选。
+        search.predicate.name.desc: 按显示名称筛选。
+        search.predicate.not.desc: 排除匹配的配方。
+        search.predicate.or.desc: 匹配表达式任意一侧。
+        search.predicate.out.desc: 按配方输出筛选。
+        search.predicate.plan.desc: 按路径规划元数据筛选。
+        search.predicate.profile.desc: 按路径配置元数据筛选。
+        search.predicate.quote.desc: 开始输入带空格的短语。
+        search.predicate.system.desc: 按配方系统或配方类型筛选。
+        search.predicate.tag.desc: 按物品或流体标签文本筛选。
+        search.predicate.text.desc: 搜索配方通用文本。
+        search.predicate.tier.desc: 按配方 tier 筛选。
+        search.predicate.time.desc: 按处理时间筛选。
+        search.predicate.tooltip.desc: 按 tooltip 文本筛选。
+        search.predicate.wildcard.desc: 使用通配符匹配。
+        select: 当前数据库
+        select.desc: 从 JEI 添加的配方会保存到这个数据库
+        shortcut:
+          default_click: 查看规则详情
+          header: 快捷键
+          open_calculator: 在计算器里打开
+          set_calculator_target: 设为计算器目标
+        sort: 排序
+        sort.ascending: 正序
+        sort.database: 库
+        sort.desc: 循环切换结果排序方式
+        sort.descending: 倒序
+        sort.name: 名称
+        sort.relevance: 最佳
+        sort.system: 系统
+        source:
+          available: 选中后包含这个系统里的全部配方
+          disabled: 当前数据库已保存，但暂时停用
+          enabled: 这个系统里的全部配方已包含
+        source_recipes:
+          desc: 打开这个系统，单独添加其中的配方
+        sources: 来源
+        sources.builtin.desc: 先创建或选择自定义数据库，再编辑配方来源
+        sources.desc: 管理当前数据库可使用的配方系统
+        system: 系统
+        system_recipes: 系统配方
+        view:
+          grid: 网格
+          grid.desc: 以紧凑卡片展示配方
+          list: 列表
+          list.desc: 以高密度列表展示配方
+      jei:
+        database:
+          added: 已添加到数据库：%s
+          already_present: 数据库中已存在：%s
+          failed: 保存配方数据库失败
+          tooltip: 添加配方到当前数据库
+          tooltip.current: 当前数据库：%s
+          unsupported: 此配方不能添加到数据库
+        open:
+          tooltip: 打开计算器
+        plan_flow:
+          dag_action_done: 已完成
+          dag_action_mark: 标记
+          dag_action_recipe: 配方
+          dag_fit: 适应视图
+          dag_toggle_dir: 切换横向 / 纵向布局
+          dag_tooltip_deps: 依赖 %s 个前置步骤 · 点击追踪上下游
+          dag_tooltip_root: 基础输入 · 点击追踪下游流向
+          dag_zoom_in: 放大视图
+          dag_zoom_out: 缩小视图
+          dock_empty_all: 此路径无需额外原料
+          dock_empty_missing: 所有原材料均已在背包中备齐
+          dock_filter_all: 全部
+          dock_filter_missing: 缺口
+          dock_filter_steps: 步骤
+          dock_filter_tip: 切换：全部原料 / 仅看缺口 / 步骤进度
+          dock_menu_filter: 筛选
+          dock_menu_progress: 进度操作
+          dock_menu_sort: 排序
+          dock_menu_title: 材料统计显示选项
+          dock_menu_unit: 单位
+          dock_menu_view: 视图
+          dock_reset_steps: 重置步骤勾选进度
+          dock_sort_amount: 排序：数量降序
+          dock_sort_missing: 排序：缺口优先
+          dock_sort_qty_label: 数量
+          dock_sort_ready: 排序：已齐优先
+          dock_sort_ready_label: 已齐
+          dock_sort_short_label: 缺口
+          dock_step_tip_toggle: 左键勾选完成 · 右键查看配方
+          dock_tip_actions: 左键查看合成 · 右键查看用途
+          dock_tip_have: 拥有：%s
+          dock_tip_missing: 缺少：-%s
+          dock_tip_need: 需求：%s
+          dock_tip_ready: ✓ 背包库存充足
+          dock_tip_unit_hint: 按住 Shift 或在选项菜单中切换数量 / 按组
+          dock_title: 材料
+          dock_unit_count_tip: 精确数量（按数字显示，如 144）
+          dock_unit_raw: 数量
+          dock_unit_stack: 按组
+          dock_unit_stack_suffix: 组
+          dock_unit_stack_tip: 按组换算（按物品堆叠上限，如 2组+16）
+          dock_unit_tip: 切换按物品堆叠上限换算成组 / 精确数量显示
+          dock_view_grid: 切换为明细列表视图
+          dock_view_grid_label: 网格
+          dock_view_list: 切换为槽位网格视图
+          dock_view_list_label: 列表
+          meta_steps: '%s 步'
+          open_calc: 在计算器中打开
+          open_calc_desc: 在计算器工作台中查看或按当前倍率重新规划
+          scale_hint: 点击重置为 ×1 · 按住 Shift 点 ± 快速按 4 倍调整
+          scale_minus: 减少批次倍率
+          scale_plus: 增加批次倍率
+          scale_reset: 批次倍率 (×%s)
+          send_exec: 发送至执行器
+          send_exec_desc: 把这条路线直接加入自动合成队列
+          stations_auto: 自动
+          stations_build: 需制作 ×%s
+          stations_catalysts: 模具 / 催化剂
+          stations_empty: 此路径无需加工设备
+          stations_hand_craft: 工作台 / 手搓
+          stations_meta: '%s 步 · %s 批'
+          stations_surplus: 余料 / 副产物
+          stations_tip_click: 左键查看合成 · 右键查看用途
+          stations_title: 所需机器 (%s)
+          tab_flow: 合成流程
+          tab_stations: 所需机器
+          title: Cirrus 生产路径
+        target:
+          tooltip: 设为计算器目标并打开计算器
+          unsupported: 此配方不能作为计算器目标
+      open: 打开合成计算器
+      rules:
+        action:
+          add: 添加
+          advanced: 高级
+          apply: 应用
+          back: 返回
+          clear: 清空
+          copy: 复制
+          details: 详情
+          exclude: 排除匹配项
+          exclude.short: 排除
+          include: 包含匹配项
+          include.short: 包含
+          new: 新建
+          next: 下一页
+          only: 只使用匹配项
+          only.short: 仅用
+          override: '%s（替换原有设置）'
+          pick: 选择
+          previous: 上一页
+          remove: 删除
+          select_filtered: 全选筛选
+        advanced_editor: 高级规则编辑
+        condition:
+          all: 全部满足 %s 条条件
+          always: 总是生效
+          any: 任意满足 %s 条条件
+          any_material: 配方使用或产生 %s
+          input_material: 输入使用 %s
+          none: 不满足 %s 条条件
+          not: 不满足（%s）
+          output_material: 输出产生 %s
+          tag: 配方带标签 %s
+        disabled: 关
+        effect:
+          penalty: 扣分 %s
+          reject: 拒绝候选
+          reward: 加分 %s
+          stock: 库存权重 %s
+        empty: 未选择规则
+        enabled: 开
+        field:
+          action: 动作
+          amount: 数值
+          collection: 集合
+          editable: 可编辑
+          hard_amp: 硬放大
+          id: ID
+          material: 材料
+          name: 名称
+          override: 替换已有
+          policy: 处理方式
+          preset: 预设
+          rollback: 回溯步数
+          scope: 范围
+          score_key: 分值
+          shortlist: 候选数
+          soft_amp: 软放大
+          source_tag: 标签
+          strength: 权重
+          tie_eps: 近似平局
+          type: 类型
+          unresolved: 缺失项
+          when: 条件
+        hint:
+          penalty: 降低此材料的优先级
+          reject: 排除使用此材料的配方
+          reward: 提高此材料的优先级
+          stock: 库存不足时降低优先级
+        if: 若
+        material_picker: 选择材料
+        material_picker.results: 材料候选
+        material_picker.search.placeholder: 搜索 JEI 材料
+        material_picker.selected: 已选 %s
+        material_picker.visible: 显示 %s
+        new_name:
+          placeholder: 规则名称
+        no_clauses: 没有简单规则
+        no_source_filters: 没有来源过滤
+        penalty_rule: 扣分 %s
+        read_only: 只读
+        reject_rule: 拒绝 %s
+        reward_rule: 加分 %s
+        scope:
+          any: 全部
+          input: 输入
+          output: 输出
+        score_rule: 评分规则
+        section:
+          builder: 常用规则
+          clauses: 简单规则
+          profile: 配置
+          source_policy: 原料来源设置
+          summary: 概要
+        simple:
+          penalty: 扣分
+          reject: 拒绝
+          reward: 加分
+          stock: 库存
+        source_filter: 来源过滤
+        stock_rule: 库存 %s
+        then: 则
+        title: 路由规则
+      settings:
+        calculator_rule: 计算规则
+        calculator_rule.active: 当前规则
+        calculator_rule.assured: 稳妥
+        calculator_rule.desc: 选择计算器展开配方时使用的规则配置。
+        calculator_rule.execution: 执行默认
+        calculator_rule.preview: 预览展开
+        calculator_rule.strict: 严格
+        category:
+          database: 数据库
+          execution: 执行
+          planning: 规划
+          rules: 规则
+        current: 当前：%s
+        database_auto_refresh: 打开时刷新数据库
+        database_auto_refresh.desc: 打开计算器界面时刷新当前配方数据库。
+        execution_planner_mode: 执行规划器
+        execution_planner_mode.desc: 关闭共用计算器路径后，执行器路径计算使用的规划器。
+        execution_use_calculator_path: 使用计算器路径
+        execution_use_calculator_path.desc: 执行器路径计算使用计算器当前数据库、规则、规划器和库存偏好设置。
+        inventory_sensitivity: 库存偏好
+        inventory_sensitivity.balanced: 平衡
+        inventory_sensitivity.desc: 控制已有库存对候选配方选择的影响强度。
+        inventory_sensitivity.high: 高
+        inventory_sensitivity.low: 低
+        jei_target_auto_close: 选择目标后关闭 JEI
+        jei_target_auto_close.desc: 把 JEI 配方送入计算器后自动关闭 JEI 配方界面。
+        options: 选项：%s
+        planner_mode: 规划器
+        planner_mode.assured_bounded: 有界
+        planner_mode.assured_proven: 证明
+        planner_mode.auto: 自动
+        planner_mode.cost_aware: 成本感知
+        planner_mode.desc: 选择计算器路径展开时使用的路由规划器。
+        planner_mode.standard: 标准
+        projection_uses_global_database: 规则解析使用全局数据库
+        projection_uses_global_database.desc: 从计算器查看规则详情时沿用已保存的数据库设置；关闭后只看当前配方。
+        range: 范围：%s - %s
+        read_other_worlds: 读取其他存档规则
+        read_other_worlds.desc: 允许规则选择读取其他存档保存的规则文件。
+        recipe_screening: 配方筛选
+        recipe_screening.desc: 将垃圾、重复与伪配方（考古、战利品伪装、机器回收等）排除出规划，并在数据库浏览中打标。
+        stock_policy: 库存变动处理
+        stock_policy.consume: 消耗
+        stock_policy.desc: 控制计划重建时如何处理真实世界中已经消耗的库存。
+        stock_policy.preserve: 保留
+        switch:
+          'off': 关
+          'on': 开
+          state: 当前：%s
+        title: 计算器设置
+        trace: 默认开启追踪
+        trace.desc: 开始执行时在容器界面上显示槽位引导。
+        use_live_stock: 使用当前库存
+        use_live_stock.desc: 按目标数量规划制作时，用可访问库存抵扣原料与中间产物（不抵扣目标成品本身）。

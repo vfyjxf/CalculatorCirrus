@@ -1,0 +1,8 @@
+key:
+  calculator_cirrus:
+    calculator:
+      browse_hovered_recipes: Hold to Browse Hovered Item Recipes
+      open_workbench: Open Planning Workbench
+      toggle_execution_panel: Toggle Execution Overlay
+  categories:
+    calculator_cirrus: Calculator Cirrus

@@ -1,0 +1,98 @@
+cirrus:
+  calculator:
+    set_value: Set Value
+  ui:
+    content:
+      active_badge: ACTIVE
+      alternatives.desc: 'Any of the following materials can satisfy this slot:'
+      alternatives.title: Interchangeable Ingredient
+      candidates_label: Matching Ingredients
+      chance.expected: Expected %s / craft
+      chance.title: Output Chance
+      compound.desc: 'Matches if any sub-condition below is satisfied:'
+      compound.title: Matches Any Condition
+      cost_per_craft: '-%s / craft'
+      custom_rule.desc: Custom ingredient rule provided by mod integration
+      custom_rule.title: Custom Rule
+      data_component.exact: Exact Components
+      data_component.exact_desc: 'Component signature must match exactly:'
+      data_component.exact_footer: Strict Exact · Missing or extra components fail
+      data_component.filter: Component Filter
+      data_component.filter_desc: 'Must include the following data components:'
+      data_component.filter_footer: Additional extra components are allowed
+      data_component.removed: (removed)
+      difference.base_scope: 'Base: %s'
+      difference.excluded_badge: EXCLUDED
+      difference.excluded_hint: Red × marks excluded variants (cannot be used)
+      difference.title: Excludes Variants
+      durability.full_uses: Full Tool Uses
+      durability.reuse_footer: Non-destructive reuse · Retains tool after craft
+      durability.single_cost: Cost / Craft
+      durability.uses_value: '%s crafts'
+      durability.whole_tool: Consumes whole tool
+      durability_cost: Durability Requirement
+      durability_cost.desc: Requires this tool and consumes %s durability per craft
+      durability_cost.name: '%s (-%s Durability)'
+      durability_cost.uses: '%s crafts per tool (%s max durability)'
+      energy.footer: Forge Energy · Recharge tool as needed
+      energy.full_uses: Full Charge Uses
+      energy.single_cost: Cost / Craft
+      energy.uses_value: '%s crafts (%s FE)'
+      energy_tool_cost: Powered Tool Requirement
+      energy_tool_cost.desc: Requires this powered tool and consumes %s FE per craft
+      energy_tool_cost.name: '%s (-%s FE)'
+      energy_tool_cost.uses: '%s crafts per charge (%s FE capacity)'
+      fluid_container: Fluid Container
+      fluid_container.desc: Any container holding the required fluid
+      fluid_container.return_empty: Returns empty container after craft
+      intersection.desc: 'Must satisfy all of the following constraints:'
+      intersection.title: Must Satisfy All
+      pin_inspect_footer: Hold [Shift] to pin tooltip and inspect
+      pin_scroll_footer: Hold [Shift] to pin · Scroll to browse all entries
+      tag.desc: 'Accepts any entry under this tag:'
+      tag.empty: Empty tag (no matching entries)
+      tag.title: Tag Ingredient
+    launcher:
+      dock:
+        calculator_hint: Press [%s] to open · Hold [%s] on items to filter recipes
+        drag_hint: Drag to snap along any GUI edge
+      focus:
+        plan_action: Plan
+        role_any: All
+        role_input: Uses
+        role_output: Recipes
+      hold_to_plan:
+        charging: Opening recipe picker...
+        hint: Hold to browse recipes
+      toast:
+        execution_closed: Execution Overlay closed
+        execution_no_driver_closed: No execution driver here (Overlay set to Closed)
+        execution_no_driver_open: No execution driver here (Overlay set to Open)
+        execution_opened: Execution Overlay opened
+    summary:
+      catalysts: Catalysts
+      inputs: Inputs
+      outputs: Outputs
+      progress: 'Have: %s / Need: %s'
+      progress.pct: 'Progress: %s'
+      spec:
+        energy: Energy
+        time: Time
+      specs: Operational Specs
+      title: Resource Summary
+    value_type:
+      ae: AE Energy
+      direction:
+        input: Consumed (Input)
+        output: Produced (Output)
+      energy: Forge Energy
+      eu: EU Power
+      label:
+        chance: Chance
+        role: Role
+        value: Value
+      mana: Mana
+      time: Processing Time
+      tooltip:
+        amount: 'Value: %s'
+      vis: Vis

@@ -1,0 +1,506 @@
+cirrus:
+  ui:
+    calc:
+      action:
+        deepen: Deepen
+        deepen.desc: Re-run the router with a larger budget to resolve the remaining pending inputs.
+        execution_path: Set execution path
+        execution_path.desc: Send the already calculated path to the executor without routing again.
+        home: Return to full recipe tree
+        materials: Show or hide materials
+        settings: Calculator settings
+        settings.desc: Open calculator rules, stock sensitivity, and planning settings.
+        tree_expand: Expand the full recipe tree
+      amount: Target amount
+      amount.desc: Use the mouse wheel or keyboard to adjust the requested count.
+      amount.middle_click: Middle-click to open the number calculator.
+      calculate: Calculate
+      calculate.desc: Build a recipe plan for the selected target and amount.
+      calculated: Calculated
+      calculating: Calculating...
+      empty: No plan
+      mat: MAT
+      matrix:
+        count: '%s steps'
+        duration: Time
+        energy: Energy
+        input: In
+        machine: Machine
+        output: Out
+        process: Step
+        title: Matrix
+      milestones:
+        collect: Collect %sx %s
+        default_phase: Plan
+        make: Make %sx %s
+        source: Material source
+        step: Run %s
+        title: Milestones
+      pending_banner: '%s inputs have no source yet (%s can be explored further)'
+      recalculate: Recalculate
+      target_slot: Target recipe output
+      target_slot.desc: This is the item the calculator will plan for.
+      target_slot.empty: No target item is selected.
+      tree:
+        candidate: Candidate
+        candidates: Candidates
+        category: Category
+        chance:
+          short: Rate
+        child_count: 'Sub-steps: %s'
+        click_set: Click to set
+        close: Close
+        collapse: Collapse
+        consumed: Consumed
+        current: Current
+        duration_line: Time %s
+        expand: Expand
+        machine_candidates: Machine candidates
+        machine_count: '%s machines'
+        material:
+          byproduct: Byproduct / extra
+          catalyst: Catalyst / tool
+          external_input: External input
+          intermediate: Intermediate
+        material_list: Materials
+        material_search:
+          placeholder: Search materials / missing / need>=64
+        missing: Missing
+        missing.short: Miss
+        more: More
+        need:
+          short: Need
+        no_recipe_data: No recipe data
+        output_count: '%s outputs'
+        produced: Produced
+        produced.short: Out
+        required: Required
+        step_count: Steps
+        tool:
+          short: Tool
+        total_energy: Total energy
+        total_time: Total time
+        usage: Usage
+      view:
+        matrix: Matrix
+        milestones: Milestones
+        tree: Recipe Tree
+    calculator:
+      database:
+        action:
+          set_calculator: Set calculator target
+          set_calculator.desc: Use this recipe as the calculator target.
+          set_execution: Set execution target
+          set_execution.desc: Use this recipe as the execution overlay target.
+        active: 'Write to: %s'
+        all_results: Back
+        all_results.desc: Return to the previous recipe database view
+        builtin: Builtin
+        builtin.read_only.desc: Builtin is read-only; create a custom database to add systems or recipes
+        bulk:
+          clear: Remove shown
+          clear.desc: Remove every explicitly saved recipe currently shown on this system page
+          select: Add shown
+          select.desc: Add every recipe currently shown on this system page
+        candidates: Candidates
+        candidates.original: Original
+        candidates.projected: After Rules
+        contents:
+          more: +%s more
+        create: New database
+        create.cancel: Cancel creation
+        create.cancel.desc: Close the database name field without creating a database
+        create.confirm: Create
+        create.confirm.desc: Create an empty database with this name and select it
+        create.desc: Name a new empty recipe database
+        create.name.desc: Enter a name before creating the database
+        create.name.placeholder: Database name
+        current: 'Current: %s'
+        database: Database
+        delete: Delete database
+        delete.builtin.desc: The builtin database cannot be deleted
+        delete.cancel: Cancel
+        delete.cancel.desc: Keep the active database
+        delete.confirm: Confirm delete
+        delete.confirm.desc: Delete the active database and switch back to Builtin
+        delete.desc: Prepare to delete the active database
+        detail:
+          inputs: Inputs
+          outputs: Outputs
+        details: 'Recipe: %s'
+        effect:
+          added: 'Added %s #%s'
+          after: After
+          before: Before
+          context: Condition
+          context.default: Default
+          delta: Delta
+          factor: Factor
+          input: Input
+          input_changes: '%s input changes'
+          output: Output
+          output_changes: '%s output changes'
+          phase: Phase
+          phase.content_transformer: Content
+          phase.projection_transformer: Recipe Rules
+          phase.resolve_effect: Resolve
+          removed: 'Removed %s #%s'
+          replaced: 'Changed %s #%s'
+          runnable: Runnable
+          runnable.no: 'No'
+          runnable.yes: 'Yes'
+          source: Source
+        effect_settings: Effect Conditions
+        effects: Rule Effects
+        effects.merge: Merge changes
+        effects.merge.desc: Merge consecutive rule changes on the same slot.
+        effects.merged_count: '%s merged'
+        effects.more: +%s more effects
+        effects.none: No rule changes
+        empty: No matching recipes
+        group:
+          system: 'System: %s'
+        include_system: Include whole system
+        indexing: Building recipe index
+        invalid_query: Invalid search expression
+        next: 'Next: %s'
+        parameters: Parameters
+        parameters.none: No configurable parameters
+        pipeline:
+          all: All
+          all_changes: All changes
+          base: Original
+          blocked: Blocked
+          changes: '%s transforms'
+          decorator_chain: 'Decorators:'
+          output: After Rules
+          pass_through: Pass-through
+          title: Recipe Rules
+        plugin:
+          builtin: Built-in Rules
+          builtin.desc: Core recipe rules included with Calculator Cirrus
+          clause: Clause
+          effects: '%s effects'
+          order: Order
+          resolve: Resolve
+        plugins: Plugins
+        plugins.none: No plugin changes
+        preview: Recipe Preview
+        projection: Recipe Rules
+        recipe:
+          available: Select to add this recipe to the active database
+          included_by_source: Already included because this recipe system is enabled
+          selected: Saved in the active database
+          status:
+            available: Available
+            included_by_source: System
+            selected: Saved
+        recipes:
+          more: +%s more matching recipes
+        refresh: Refresh
+        results: Results
+        screening:
+          advisory: 'Screened: deprioritized in planning'
+          excluded: 'Screened out: excluded from planning'
+        search: Search recipes
+        search.desc: Filter recipes with text or search expressions
+        search.predicate.byproduct.desc: Filters by byproducts or secondary outputs.
+        search.predicate.cat.desc: Filters by catalysts.
+        search.predicate.chance.desc: Filters by output chance.
+        search.predicate.compare.desc: Compares numeric fields such as time, energy, chance, tier, or level.
+        search.predicate.context.desc: Filter by rule context.
+        search.predicate.db.desc: Filters by database name.
+        search.predicate.energy.desc: Filters by energy usage.
+        search.predicate.exact.desc: Requires an exact value match.
+        search.predicate.group.desc: Groups search terms.
+        search.predicate.has.desc: Matches any input, output, catalyst, or byproduct.
+        search.predicate.id.desc: Filters by recipe or registry id.
+        search.predicate.in.desc: Filters by recipe inputs.
+        search.predicate.level.desc: Filters by recipe level.
+        search.predicate.machine.desc: Filters by machine name.
+        search.predicate.mod.desc: Filters by mod namespace.
+        search.predicate.name.desc: Filters by display name.
+        search.predicate.not.desc: Excludes matching recipes.
+        search.predicate.or.desc: Matches either side of the expression.
+        search.predicate.out.desc: Filters by recipe outputs.
+        search.predicate.plan.desc: Filters by routing plan metadata.
+        search.predicate.profile.desc: Filters by routing profile metadata.
+        search.predicate.quote.desc: Starts a quoted phrase.
+        search.predicate.system.desc: Filters by recipe system or recipe type.
+        search.predicate.tag.desc: Filters by item or fluid tag text.
+        search.predicate.text.desc: Searches the general recipe text.
+        search.predicate.tier.desc: Filters by recipe tier.
+        search.predicate.time.desc: Filters by processing time.
+        search.predicate.tooltip.desc: Filters by tooltip text.
+        search.predicate.wildcard.desc: Uses wildcard pattern matching.
+        select: Active database
+        select.desc: Recipes added from JEI are saved to this database
+        shortcut:
+          default_click: View recipe rule details
+          header: Shortcuts
+          open_calculator: Open in calculator
+          set_calculator_target: Set calculator target
+        sort: Sort
+        sort.ascending: Ascending
+        sort.database: DB
+        sort.desc: Cycles the result ordering
+        sort.descending: Descending
+        sort.name: Name
+        sort.relevance: Best
+        sort.system: System
+        source:
+          available: Select to include every recipe from this system
+          disabled: Stored in this database, currently disabled
+          enabled: Every recipe from this system is included
+        source_recipes:
+          desc: Open this system to add individual recipes
+        sources: Sources
+        sources.builtin.desc: Create or select a custom database before editing recipe sources
+        sources.desc: Manage recipe systems available to the active database
+        system: System
+        system_recipes: System recipes
+        view:
+          grid: Grid
+          grid.desc: Showing compact recipe cards
+          list: List
+          list.desc: Showing dense recipe rows
+      jei:
+        database:
+          added: 'Added to database: %s'
+          already_present: 'Already in database: %s'
+          failed: Failed to save recipe database
+          tooltip: Add recipe to current database
+          tooltip.current: 'Current database: %s'
+          unsupported: This recipe cannot be added to a database
+        open:
+          tooltip: Open Calculator
+        plan_flow:
+          dag_action_done: Done
+          dag_action_mark: Mark
+          dag_action_recipe: Recipe
+          dag_fit: Fit Flow to View
+          dag_toggle_dir: Toggle Horizontal / Vertical Flow
+          dag_tooltip_deps: Requires %s upstream step(s) · Click to trace
+          dag_tooltip_root: Base input · Click to trace downstream
+          dag_zoom_in: Zoom In
+          dag_zoom_out: Zoom Out
+          dock_empty_all: No raw materials required
+          dock_empty_missing: All materials are ready in inventory
+          dock_filter_all: All
+          dock_filter_missing: Short
+          dock_filter_steps: Steps
+          dock_filter_tip: Cycle All Materials / Missing Only / Step Progress
+          dock_menu_filter: Filter
+          dock_menu_progress: Progress
+          dock_menu_sort: Sort
+          dock_menu_title: Material Display Options
+          dock_menu_unit: Unit
+          dock_menu_view: View
+          dock_reset_steps: Reset Step Progress
+          dock_sort_amount: 'Sort: Largest Amount'
+          dock_sort_missing: 'Sort: Missing First'
+          dock_sort_qty_label: Qty
+          dock_sort_ready: 'Sort: Ready First'
+          dock_sort_ready_label: Ready
+          dock_sort_short_label: Short
+          dock_step_tip_toggle: 'Left-click: toggle done · Right-click: recipe'
+          dock_tip_actions: 'Left-click: recipes · Right-click: uses'
+          dock_tip_have: 'Have: %s'
+          dock_tip_missing: 'Missing: -%s'
+          dock_tip_need: 'Need: %s'
+          dock_tip_ready: ✓ Ready in inventory
+          dock_tip_unit_hint: Hold Shift or toggle Count/Stacks in menu
+          dock_title: Materials
+          dock_unit_count_tip: Exact Count (e.g. 144)
+          dock_unit_raw: Count
+          dock_unit_stack: Stacks
+          dock_unit_stack_suffix: ''
+          dock_unit_stack_tip: Group by Stack Size (e.g. 2×64+16)
+          dock_unit_tip: Toggle Stack / Exact Count Display (by item max stack size)
+          dock_view_grid: Switch to List View
+          dock_view_grid_label: Grid
+          dock_view_list: Switch to Grid View
+          dock_view_list_label: List
+          meta_steps: '%s steps'
+          open_calc: Open in Calculator
+          open_calc_desc: Inspect & re-plan this target in Calculator Workbench
+          scale_hint: Click to reset · Shift-click ± for ×4
+          scale_minus: Decrease Batch Multiplier
+          scale_plus: Increase Batch Multiplier
+          scale_reset: Batch Multiplier (×%s)
+          send_exec: Send to Executioner
+          send_exec_desc: Send this plan straight to the Auto-Crafter
+          stations_auto: Auto
+          stations_build: Build ×%s
+          stations_catalysts: Catalysts & Tools
+          stations_empty: No crafting stations required
+          stations_hand_craft: Hand Craft
+          stations_meta: '%s steps · %s batches'
+          stations_surplus: Surplus & Byproducts
+          stations_tip_click: 'Left-click: recipes · Right-click: uses'
+          stations_title: Machines (%s)
+          tab_flow: Flow
+          tab_stations: Stations
+          title: Cirrus Plan Flow
+        target:
+          tooltip: Set calculator target and open Calculator
+          unsupported: This recipe cannot be used as a calculator target
+      open: Open Calculator
+      rules:
+        action:
+          add: Add
+          advanced: Advanced
+          apply: Apply
+          back: Back
+          clear: Clear
+          copy: Copy
+          details: Details
+          exclude: Exclude matches
+          exclude.short: Block
+          include: Include matches
+          include.short: Allow
+          new: New
+          next: Next
+          only: Use only matches
+          only.short: Only
+          override: '%s (replace existing)'
+          pick: Pick
+          previous: Previous
+          remove: Remove
+          select_filtered: Select filtered
+        advanced_editor: Advanced rule editor
+        condition:
+          all: All of %s conditions
+          always: Always
+          any: Any of %s conditions
+          any_material: Recipe uses or makes %s
+          input_material: Input uses %s
+          none: None of %s conditions
+          not: Not (%s)
+          output_material: Output makes %s
+          tag: Recipe has tag %s
+        disabled: 'Off'
+        effect:
+          penalty: Penalty %s
+          reject: Reject candidate
+          reward: Reward %s
+          stock: Stock weight %s
+        empty: No rule selected
+        enabled: 'On'
+        field:
+          action: Action
+          amount: Amount
+          collection: Set
+          editable: Editable
+          hard_amp: Hard Amp
+          id: ID
+          material: Material
+          name: Name
+          override: Replace Existing
+          policy: Rule Mode
+          preset: Preset
+          rollback: Backtrack Limit
+          scope: Applies To
+          score_key: Score
+          shortlist: Shortlist
+          soft_amp: Soft Amp
+          source_tag: Tag
+          strength: Weight
+          tie_eps: Tie
+          type: Type
+          unresolved: Missing
+          when: When
+        hint:
+          penalty: Prefer alternatives over this material
+          reject: Block recipes using this material
+          reward: Prefer recipes using this material
+          stock: Penalize this material when stock is short
+        if: IF
+        material_picker: Pick Materials
+        material_picker.results: Ingredients
+        material_picker.search.placeholder: Search JEI ingredients
+        material_picker.selected: '%s selected'
+        material_picker.visible: Showing %s
+        new_name:
+          placeholder: Rule name
+        no_clauses: No simple rules
+        no_source_filters: No source filters
+        penalty_rule: Penalty %s
+        read_only: Read only
+        reject_rule: Reject %s
+        reward_rule: Reward %s
+        scope:
+          any: Any
+          input: Input
+          output: Output
+        score_rule: Score Rule
+        section:
+          builder: Quick Rules
+          clauses: Simple Rules
+          profile: Profile
+          source_policy: Ingredient Sourcing
+          summary: Summary
+        simple:
+          penalty: Penalty
+          reject: Reject
+          reward: Reward
+          stock: Stock
+        source_filter: Source Filter
+        stock_rule: Stock %s
+        then: THEN
+        title: Routing Rules
+      settings:
+        calculator_rule: Calculator rule
+        calculator_rule.active: Active rule
+        calculator_rule.assured: Assured
+        calculator_rule.desc: Selects which rule profile the calculator uses while expanding recipes.
+        calculator_rule.execution: Execution
+        calculator_rule.preview: Preview
+        calculator_rule.strict: Strict
+        category:
+          database: Database
+          execution: Execution
+          planning: Planning
+          rules: Rules
+        current: 'Current: %s'
+        database_auto_refresh: Refresh database on open
+        database_auto_refresh.desc: Refresh the active recipe database when the calculator screen opens.
+        execution_planner_mode: Execution planner
+        execution_planner_mode.desc: Planner used by execution routing when calculator path sharing is disabled.
+        execution_use_calculator_path: Use calculator path
+        execution_use_calculator_path.desc: Execution routing uses the calculator's active database, rule, planner, and stock-bias settings.
+        inventory_sensitivity: Stock bias
+        inventory_sensitivity.balanced: Balanced
+        inventory_sensitivity.desc: Controls how strongly existing inventory affects candidate selection.
+        inventory_sensitivity.high: High
+        inventory_sensitivity.low: Low
+        jei_target_auto_close: Close JEI after target selection
+        jei_target_auto_close.desc: Close the JEI recipe screen after sending a recipe into the calculator.
+        options: 'Options: %s'
+        planner_mode: Planner
+        planner_mode.assured_bounded: Bounded
+        planner_mode.assured_proven: Proven
+        planner_mode.auto: Auto
+        planner_mode.cost_aware: Cost-Aware
+        planner_mode.desc: Selects the routing planner used by calculator path expansion.
+        planner_mode.standard: Standard
+        projection_uses_global_database: Use global database for recipe rules
+        projection_uses_global_database.desc: Use your saved database settings when inspecting recipe rules. Turn off to inspect only the current recipe.
+        range: 'Range: %s - %s'
+        read_other_worlds: Read other save rules
+        read_other_worlds.desc: Allow rule selection to include rule files saved by other worlds.
+        recipe_screening: Recipe screening
+        recipe_screening.desc: Filter junk, duplicate and pseudo recipes (archaeology, loot-in-disguise, machine recycling) out of planning and mark them in the database browser.
+        stock_policy: When inventory changes
+        stock_policy.consume: Consume
+        stock_policy.desc: Controls how stock consumed by the live world is treated when plans are rebuilt.
+        stock_policy.preserve: Preserve
+        switch:
+          'off': 'Off'
+          'on': 'On'
+          state: 'Current: %s'
+        title: Calculator Settings
+        trace: Trace by default
+        trace.desc: Show execution trace overlays when a plan starts.
+        use_live_stock: Use live stock
+        use_live_stock.desc: Deducts accessible inventory for ingredients and intermediates while still planning to craft the requested target amount.

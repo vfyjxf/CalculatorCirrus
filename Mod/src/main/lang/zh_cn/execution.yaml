@@ -1,0 +1,560 @@
+cirrus:
+  ui:
+    execution:
+      cockpit:
+        audit_checkpoint_resumed: '已从第 #%s 步继续执行'
+        audit_checkpoint_saved: '已在第 #%s 步保存进度'
+        audit_jumped: '已跳到第 #%s 步'
+        audit_queue_added: 已加入队列：%s ×%s
+        audit_reset: 已重置执行进度
+        audit_skipped: '已跳过第 #%s 步'
+        audit_stage_done: '已完成 #%s %s'
+        banner_bp_continue: 继续执行
+        banner_bp_hit: 已在第 %s 步暂停
+        banner_bp_skip: 跳过此步
+        banner_continue: 继续
+        banner_cp_found: 发现上次未完成的进度
+        banner_cp_restart: 重头开始
+        banner_cp_resume: 继续执行
+        banner_cp_stage: 上次进度：第 %s/%s 步
+        banner_paused_generic: 执行已暂停
+        banner_paused_missing: 缺少材料，已自动暂停
+        banner_skip: 跳步
+        bp_add: 在此步前暂停
+        bp_desc: 自动合成到这一步前会自动停下，方便你检查材料或手动操作。
+        bp_enabled: 已启用（到达时自动暂停）
+        bp_remove: 取消暂停点
+        bp_tag: 断点
+        btn_auto: ▶ 自动执行
+        btn_auto_short: ▶ 自动
+        btn_pause: ⏸ 暂停
+        btn_reset: 重置
+        btn_resume: ▶ 继续
+        btn_resume_cp: 续跑
+        btn_save_cp: 存进度
+        btn_skip: 跳步
+        btn_step: 单步
+        diag_breakpoint_detail: 到达你设置的断点已自动暂停，确认无误后点击继续或跳步。
+        diag_breakpoint_title: '已在第 #%s 步暂停'
+        diag_generic_title: 执行已暂停
+        diag_grid_blocked_title: 工作台槽位操作失败
+        diag_inv_full_detail: 请腾出背包空槽位以便安全收纳合成产物。
+        diag_inv_full_title: 背包已满 · 已暂停
+        diag_missing_detail: 请补充上方标红的缺口材料后点击「重试」或继续执行。
+        diag_missing_title: 缺少材料 · 已暂停
+        diag_plan_detail: 当前配方未能翻译为可执行槽位步骤，请在计算器中重新规划。
+        diag_plan_title: 无法构建执行计划
+        diag_station_detail: 请打开这一步需要的合成方块，或手动做好后点跳步。
+        diag_station_title: 工作台/设备不匹配
+        diag_waiting_output_detail: 材料已摆入工作台网格，正在等待服务端刷新结果或点击重试。
+        diag_waiting_output_title: 等待工作台产出同步
+        drawer_clear: 清空
+        drawer_diagnostics: 异常与暂停
+        drawer_done_count: 已完成步骤
+        drawer_elapsed: 已用时间
+        drawer_errors: '%s 项异常'
+        drawer_eta: 预计剩余
+        drawer_filter_all: 全部
+        drawer_filter_err: 错误
+        drawer_filter_info: 信息
+        drawer_filter_warn: 警告
+        drawer_healthy: 系统运行正常
+        drawer_no_events: 暂无执行事件记录
+        drawer_no_issues: 当前没有异常或暂停
+        drawer_progress: 当前进度
+        drawer_rate: 速度
+        drawer_replan: 重新规划
+        drawer_severity_breakdown: 事件分布
+        drawer_telemetry: 运行日志
+        edit_path_desc: 打开计算器规划界面并载入当前目标与倍率，方便修改配方分支或路径。
+        edit_path_title: 在计算器中编辑当前路径
+        flow_collecting: 取出成品
+        flow_craft_collect: 合成并取出
+        flow_feeding: 摆料 %s/%s
+        flow_missing: 缺 %s 项
+        flow_ready_craft: 准备合成
+        flow_waiting_output: 等待成品...
+        graph_empty_idle: 尚未载入执行计划
+        graph_empty_idle_sub: 在计算器点“发送到执行”或从 JEI 选定配方
+        graph_empty_planning: 正在生成执行图...
+        graph_empty_planning_sub: 正在匹配背包材料与工作台配方
+        graph_hint: 点击跳步 · 圆点断点
+        graph_tip_expand: 展开执行图
+        graph_tip_fold: 折叠执行图
+        graph_title: 执行图
+        graph_title_progress: 执行图 · %s/%s
+        hide_desc: 进度会自动保存，下次打开可以直接接着做。
+        hide_title: 收起执行面板
+        history_clear: 清空
+        history_desc: 查看并重新载入之前关闭执行器时保存的执行路径。
+        history_done: 已完成
+        history_empty: 暂无历史执行路径
+        history_header: 历史路径 (%s)
+        history_load: 载入
+        history_paused: 已暂停
+        history_resume: 续跑
+        history_stages: '%s 步 · %s'
+        history_title: 最近执行路径
+        mat_badge_missing: 缺 %s
+        mat_badge_ready: 齐备
+        mat_empty_none: 暂无需要统计的材料
+        mat_empty_ready: 所有材料均已齐备 ✓
+        mat_filter_all: 全部
+        mat_filter_missing: 仅缺料
+        mat_filter_ready: 已齐备
+        mat_kv_missing: 还缺少
+        mat_kv_owned: 当前持有
+        mat_kv_progress: 备料进度
+        mat_kv_required: 总需求
+        mat_no_match: 未找到匹配“%s”的材料
+        mat_order_tip: 切换升序/降序
+        mat_search_placeholder: 搜索材料...
+        mat_search_tip: 搜索材料
+        mat_search_tip_desc: 点击展开搜索框，按名称实时筛选材料。
+        mat_sort_name: 名称
+        mat_sort_progress: 进度
+        mat_sort_required: 总量
+        mat_sort_shortfall: 缺口
+        mat_sort_stage: 步骤
+        mat_sort_tip: 排序方式：%s
+        mat_sort_tip_desc: 点击切换排序（缺口 / 进度% / 总量 / 名称 / 步骤顺序）。
+        mat_summary_missing: 缺 %s 种
+        mat_summary_ready: 齐备 %s/%s
+        mat_tip_expand: 展开材料统计
+        mat_tip_filter_desc: 点击切换是否只看还缺少的材料。
+        mat_tip_fold: 折叠材料统计
+        mat_tip_fold_desc: 点击标题栏可折叠材料统计，为执行图腾出更多纵向空间。
+        mat_tip_show_all: 显示全部材料
+        mat_tip_show_missing: 仅显示缺少的材料
+        mat_title: 材料统计
+        minus_desc: 点击 -1，按住 Shift 点击 -10。
+        minus_title: 减少执行次数
+        phase_collecting: 取出成品
+        phase_crafting: 合成中
+        phase_gathering: 备料中
+        phase_hit_bp: 命中断点
+        phase_manual_step: 手动步骤
+        phase_paused: 已暂停
+        phase_paused_full: 背包空间不足
+        phase_paused_missing: 缺少材料
+        phase_paused_station: 需要对应工作台
+        phase_placing: 摆放材料
+        phase_prepare_mats: 准备材料
+        phase_wait_manual: 等待手动操作
+        phase_wait_station: 等待工作台
+        plus_desc: 点击 +1，按住 Shift 点击 +10。
+        plus_title: 增加执行次数
+        progress_planning: 正在规划执行步骤...
+        progress_stages: 第 %s/%s 步 · %s%%
+        progress_waiting: 等待接收合成计划
+        queue_empty: 暂无排队计划
+        queue_label: 队列 %s/%s
+        queue_remove: 从队列移除
+        queue_tip: 执行队列（共 %s 项）
+        queue_tip_desc: 在排队的多个制作计划间自由切换，每个计划独立保存进度。
+        spotlight_follow: 跟随当前
+        spotlight_inspecting: '查看 #%s'
+        spotlight_no_grid: 这一步没有合成网格
+        spotlight_tip_expand: 展开当前配方
+        spotlight_tip_fold: 折叠当前配方
+        spotlight_tip_follow: 切回当前正在执行的配方。
+        spotlight_title: 当前配方
+        stage_action_inspect: 查看完整配方
+        stage_action_jump: 跳到这一步
+        stage_action_retry: 重试
+        stage_action_skip: 跳过这一步
+        stage_deps: 依赖 %s
+        stage_footer: 点卡片跳到这一步 · 点左侧圆点设暂停点
+        stage_kv_bp: 用户断点
+        stage_kv_formula: 配方
+        stage_kv_state: 当前状态
+        stage_kv_times: 执行次数
+        stage_manual_hint: 需要玩家手动操作后点击继续
+        stage_prep_hint: 准备并检查材料
+        stage_ready: 材料已齐
+        stage_short: 缺 %s 项
+        stage_station_crafting: 工作台
+        stage_station_crafting_2x2: 随身合成
+        stage_station_machine: 配方
+        stage_station_manual: 手动
+        stage_station_smelting: 烧炼
+        stage_status_active: 执行中
+        stage_status_done: 已完成
+        stage_status_paused: 已暂停
+        stage_status_pending: 待执行
+        status_breakpoint: 断点暂停
+        status_done: 已完成
+        status_idle: 待命
+        status_missing: 缺材料
+        status_paused: 已暂停
+        status_planning: 规划中
+        status_ready: 就绪
+        status_running: 执行中
+        tip_cancel_plan_desc: 取消并删除当前执行计划及其进度存档；若队列中已无其他计划，将自动收起执行器面板。
+        tip_cancel_plan_title: 删除当前执行计划
+        tip_pause_desc: 立刻暂停自动合成，进度会停在当前这一步。
+        tip_pause_title: 暂停自动执行
+        tip_reset_desc: 重置进度并清除存档点，从第 1 步重新开始。
+        tip_reset_title: 重置执行进度
+        tip_resume_cp_desc: 恢复到上次保存的制作进度。
+        tip_resume_cp_stage: 直接回到第 %s / %s 步继续合成。
+        tip_resume_cp_title: 继续上次进度
+        tip_resume_title: 继续执行
+        tip_run_desc: 按当前速度连续执行合成步骤，遇到缺料或用户断点时自动暂停。
+        tip_run_title: 开始自动执行
+        tip_save_cp_desc: 记住当前做到哪一步，关掉工作台去拿材料后再回来也能接着做。
+        tip_save_cp_title: 保存当前进度
+        tip_skip_desc: 如果这一步你已经自己做好了，可以直接跳到下一步。
+        tip_skip_title: 跳过这一步
+        tip_speed_cycle_desc: 左键打开滑块与数字调速面板 · 右键循环切档 · 滚轮微调。
+        tip_speed_desc: 调整自动合成节奏。低速适合观察与防卡顿，MAX 适合大批量快速合成。
+        tip_speed_pin_footer: 按住 [Shift] 固定后可拖动滑块或直接输入速率
+        tip_speed_slider_heading: 执行速率 (次/秒)
+        tip_speed_title: '执行速度: %s'
+        tip_step_desc: 一次跑完当前这一步合成。
+        tip_step_title: 执行一步
+        title: 自动合成器
+        trace_desc: 在工作台槽位上显示当前步骤的材料移动引导线与高亮框。
+        trace_off: 开启槽位高亮追踪
+        trace_on: 关闭槽位高亮追踪
+      debug:
+        opened: 已打开执行 Overlay 调试界面
+        player_required: 当前没有可用于打开调试界面的玩家
+        title: 执行 Overlay 调试界面
+      jei:
+        target:
+          count: x%s
+          prefix: 执行目标：
+          tooltip: 设为执行器目标
+          unsupported: 此配方不能作为执行目标
+      overlay:
+        button:
+          auto: 自动
+          auto_active: 自动*
+          burst: B+3
+          reset: 重置
+          step: A
+        calculating: 正在计算执行计划...
+        calculating.short: 计算中
+        control:
+          panel:
+            close: 关闭执行器面板
+            open: 打开执行器面板
+          playback: 执行
+          playback.pause: 暂停执行
+          playback.start: 开始执行
+          step: 单步推进
+          step.desc: 推进一个执行步骤
+        current_recipe: 当前执行配方
+        current_recipe.none: 暂无执行中的配方
+        current_recipe.simple: 等待具体输入/产出
+        dock:
+          ingredients: 配料
+          ingredients.desc1: 配方原料列表
+          ingredients.desc2: 需求、库存与缺口
+          inspect: 配料
+          inspect.desc1: 配方原料列表
+          inspect.desc2: 需求、库存与缺口
+          page:
+            next: 下一页
+            prev: 上一页
+          recipe: 配方
+          recipe.desc1: 配方概览
+          recipe.desc2: 输入/输出与进度
+          timeline: 时间线
+          timeline.desc1: 执行时间线
+          timeline.desc2: 步骤状态与推进
+          title: 标签页
+        driver: 驱动
+        empty: 暂无执行任务
+        help:
+          dock: 标签按钮切换窗口
+          shift_wheel: Shift+滚轮：输入/路径滚动
+          wheel: 滚轮：流程滚动
+        ingredients:
+          group:
+            available: 当前持有
+            catalyst: 催化剂
+            missing: 缺失材料
+          sort: 排序方式
+          sort.desc: 点击切换材料排序模式
+          sort.mode.available: 持有优先
+          sort.mode.missing: 缺失优先
+          sort.mode.name: 按名称
+          view:
+            grid: 网格
+            grid.desc: 以网格方式查看材料
+            list: 列表
+            list.desc: 以列表方式查看材料
+        input:
+          hint:
+            page: 滚轮或分页按钮浏览输入
+          page:
+            edge: 已经到头了
+            next: 下一页输入
+            prev: 上一页输入
+          title: 输入
+        material:
+          have: 有
+          miss: 缺
+          more: 另 %s 项
+          need: 需
+          none: 暂无材料需求
+          none_missing: 暂无缺失材料
+          title: 材料
+          unique: 种类
+          view:
+            missing: 缺失材料
+            total: 总需求
+        node:
+          progress: '%s/%s'
+        path:
+          hint:
+            scroll: Shift+滚轮滚动路径
+        rate:
+          hint:
+            drag: 拖动滑条调整速率
+            type: 点击数值框输入精确速率
+        side:
+          any: 任意端
+          client: 客户端
+          player: 玩家操作
+          server: 服务端
+        status:
+          completed: 已完成
+          failed: 失败
+          paused: 已暂停
+          pending: 等待中
+          running: 执行中
+        summary:
+          alert: 告警
+          error: 错误
+          execution: 执行
+          have: 当前
+          left: 余
+          need: 需
+          queue: 队列
+          rate: 速率
+          target: 目标
+          warn: 警告
+        tab:
+          materials: 材料面板
+          materials.desc: 查看缺失材料与需求统计
+          overview: 配方概览
+          overview.desc: 查看当前目标、进度和执行控制
+          timeline: 时间线
+          timeline.desc: 查看当前步骤和后续路径
+        target:
+          compatible: 可执行
+          fixed: 固定目标
+          mismatch: 不匹配
+          none: 未设置目标
+          unknown: 未知
+        tooltip:
+          batch: 批次
+          current: 当前
+          depth: 深度
+          done: 完成
+          edit: 编辑
+          executing: 执行中
+          executor: 执行器
+          kind: 类型
+          next: 下一步
+          node_kind:
+            operational: 操作步骤
+            recipe: 合成步骤
+          now: 当前
+          order: 序号
+          path: 路径
+          progress: 进度
+          queued: 排队中
+          range: 范围
+          run_status: 运行状态
+          status: 状态
+          step: 步骤
+          steps: 步骤
+          typing: 输入中
+        trace: 可视化追踪
+        trace.disable: 关闭槽位与物品流向追踪
+        trace.enable: 开启槽位与物品流向追踪
+        trace.force_reopen: 按住 Shift 点击可强制重新打开当前交互
+        trace.idle: 等待执行
+        trace.phase.collect: 收集产物
+        trace.phase.execute: 执行配方
+        trace.phase.open: 打开交互
+        trace.phase.prepare: 准备输入
+        trace.slot_count: '%s 个槽位高亮，%s 条流向'
+        trace.state.disabled: 已关闭
+        trace.state.enabled: 已开启
+      routing_failed:
+        detail: 目标：%s｜原因：%s
+        detail.generic: 目标：%s
+        summary:
+          generic: 无法生成执行计划
+      slot:
+        automatic:
+          available: 可自动执行
+        manual:
+          closed: 交互界面未打开
+          collect: 需要手动收集产物
+          execute: 需要手动执行配方
+          prepare: 需要手动准备输入
+        pause:
+          collect:
+            click_failed:
+              detail: 暂停于收集产物步骤：执行器尝试转移结果槽内容时点击失败。
+              summary: 无法自动收集产物：槽位点击失败
+            closed:
+              detail: 暂停于收集产物步骤：请先保持对应容器打开。
+              summary: 无法自动收集产物：交互界面未打开
+            manual:
+              detail: 暂停于收集产物步骤：当前驱动只能提示玩家手动拿走结果。
+            no_interaction:
+              detail: 暂停于收集产物步骤：当前交互仅支持观测，不支持自动点击。
+              summary: 无法自动收集产物：当前驱动没有点击能力
+          execute:
+            click_failed:
+              detail: 暂停于执行配方步骤：执行器未能完成结果槽点击或前置摆放点击。
+              summary: 无法自动执行配方：点击结果槽失败
+            closed:
+              detail: 暂停于执行配方步骤：请先打开对应容器。
+              summary: 无法自动执行配方：交互界面未打开
+            manual:
+              detail: 暂停于执行配方步骤：当前驱动只能提示玩家手动完成本轮交互。
+            missing_output:
+              detail: 暂停于执行配方步骤：当前布局没有结果槽，或结果槽中没有检测到目标产物。
+              summary: 无法自动执行配方：没有可收取的结果槽
+            no_interaction:
+              detail: 暂停于执行配方步骤：当前交互仅支持观测，不支持自动点击。
+              summary: 无法自动执行配方：当前驱动没有点击能力
+            no_placements:
+              detail: 暂停于执行配方步骤：当前库存或网格状态无法形成有效摆放方案。
+              summary: 无法自动执行配方：没有可执行的输入摆放
+            no_resolver:
+              detail: 暂停于执行配方步骤：执行器无法把计划输入映射到具体槽位。
+              summary: 无法自动执行配方：缺少槽位放置映射
+          manual:
+            summary: 已暂停
+          open:
+            closed:
+              detail: 暂停于打开交互步骤：当前容器未处于打开状态。
+              summary: 等待打开目标交互界面
+          prepare:
+            click_failed:
+              detail: 暂停于准备输入步骤：清理或放置材料时至少一次槽位点击没有成功。
+              summary: 无法自动准备输入：槽位点击失败
+            closed:
+              detail: 暂停于准备输入步骤：请先打开对应容器，再继续执行。
+              summary: 无法自动准备输入：交互界面未打开
+            manual:
+              detail: 暂停于准备输入步骤：当前驱动只能给出引导，不能代替玩家放置材料。
+            no_interaction:
+              detail: 暂停于准备输入步骤：当前交互仅支持观测，不支持自动点击。
+              summary: 无法自动准备输入：当前驱动没有点击能力
+            no_placements:
+              detail: 暂停于准备输入步骤：当前库存或网格状态无法解析出可执行的输入放置方案。
+              summary: 无法自动准备输入：没有可用输入可放入网格
+            no_resolver:
+              detail: 暂停于准备输入步骤：执行器不知道该把材料放到哪些槽位。
+              summary: 无法自动准备输入：缺少槽位放置映射
+          station:
+            requires_crafting_table:
+              detail: 该配方需要 3×3 合成网格，无法在物品栏 2×2 网格中合成，请打开工作台继续。
+              summary: 需要 3×3 工作台
+            wrong_station:
+              detail: 当前打开的界面不支持执行该配方，请切换到对应加工台或跳过此步骤。
+              summary: 当前加工台不支持此配方
+          validation:
+            missing_input:
+              detail: 无法在这里自动合成：找不到可用的输入槽位。
+            missing_output:
+              detail: 无法在这里自动合成：找不到成品输出槽位。
+        retranslate:
+          force_reopen:
+            summary: 交互重新打开，正在刷新执行计划
+          inventory_changed:
+            summary: 可访问库存已变化，正在刷新执行计划
+        validation:
+          missing_input: 缺少输入槽位
+          missing_output: 缺少输出槽位
+      step:
+        collect: 收集产出
+        collect.desc: 收集 %s 组预期产物。
+        ensure_access: 检查可访问性
+        ensure_access.desc: 检查是否可访问 %s 个所需资源。
+        ensure_access.input.desc: 检查是否可访问 %s 个匹配输入。
+        ensure_capacity: 检查容量
+        ensure_capacity.desc: 确保有空间容纳 %s 个产物。
+        execute: 执行配方
+        execute.desc: 执行配方 %s 次。
+        manual: 手动步骤
+        open: 打开交互
+        open.desc: 打开用于 %s 批合成的交互界面。
+        prepare: 准备输入
+        prepare.desc: 把 %s 组输入放入配方。
+        reserve: 预留催化剂
+        reserve.desc: 保留 %s 个催化剂，不消耗它。
+        store: 存储产出
+        store.desc: 存储 %s 个产出资源。
+        withdraw: 提取资源
+        withdraw.desc: 把 %s 个资源移动到执行库存。
+      target:
+        pause:
+          plan_unavailable:
+            detail: 规划运行时无法解析该配方；请检查配方输入后重试
+            summary: 无法为当前目标生成执行计划
+      tooltip:
+        preview:
+          batch: 批次 %s
+          catalysts: 催化剂
+          inputs: 输入
+          outputs: 输出
+      workbench:
+        flow:
+          cleanup: 取出成品
+          cleanup.detail: 必要时把产出的木板转存到目标库存。
+          craft: 执行合成
+          craft.detail: 共 %s 轮，每轮完成一次原木到木板转换。
+          cycle: 第 %s/%s 轮
+          cycle.detail: 放入 %s 个原木并取出 %s 个木板。
+          execute:
+            detail: 按 A/B 或开启自动后，客户端会自动放置输入并收集本轮产物。
+          gather: 收集材料
+          gather.detail: 检查背包可访问性并准备原木。
+          setup: 准备工作台
+          setup.detail: 打开工作台并保证背包有足够空间。
+          target: 合成 %s 个橡木木板
+        manual:
+          execute:
+            detail: 检测到产出在背包、结果槽或鼠标上后才会继续执行。
+            step1: 把 %s 个橡木原木放入工作台并取出 %s 个木板。
+            step2: 完成后按 A 确认此步骤。
+            summary: 先完成本轮 %s 个橡木木板合成，再按 A 确认
+          open:
+            detail: 默认不实现自动找机器/切机器，由玩家手动打开。
+            step1: 请先手动打开工作台界面。
+            step2: 准备好后按 A 继续。
+            summary: 请先打开工作台再继续
+        warning:
+          click_failed:
+            detail: 客户端未能完成一次槽位点击，请保持工作台界面打开后重试。
+            summary: 自动点击执行失败
+          cursor_occupied:
+            detail: 请先清空鼠标携带物品后再继续自动执行。
+            summary: 鼠标上有物品，无法自动点击
+          grid_blocked:
+            detail: 请清理 3x3 输入槽，确保至少有一个可放置原木的位置。
+            summary: 工作台输入槽被占用
+          inventory_unavailable: 当前无法访问玩家背包
+          missing_capacity:
+            detail: 还需要 %s 的空闲容量。
+            summary: 背包空间不足：%1$s（%2$s / %3$s）
+          missing_stock:
+            detail: 还缺少 %s 才能继续此步骤。
+            summary: 库存不足：%1$s（%2$s / %3$s）
+          result_missing:
+            detail: 请确认工作台配方输入正确并可产出目标物品。
+            summary: 未检测到可收取的配方结果
+          result_waiting:
+            detail: 已执行点击，结果槽尚未就绪，下一次自动推进会继续尝试收取。
+            summary: 等待工作台结果刷新

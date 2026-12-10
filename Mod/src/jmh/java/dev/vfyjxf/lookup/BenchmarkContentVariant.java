@@ -16,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 @Measurement(iterations = 5, time = 500, timeUnit = TimeUnit.MILLISECONDS)
 @Fork(3)
 @State(Scope.Thread)
+@SuppressWarnings("PMD.PublicNonFinalInstanceField")
 public class BenchmarkContentVariant {
 
     @Param({"25", "50", "100"})
@@ -27,7 +28,7 @@ public class BenchmarkContentVariant {
     public HashMap<ItemStub, Object> hashMap;
     public Object2ObjectOpenHashMap<ItemStub, Object> openHashMap;
     public Object2ObjectArrayMap<ItemStub, Object> arrayMap;
-    public UnifiedMap<ItemStub,Object> unifiedMap;
+    public UnifiedMap<ItemStub, Object> unifiedMap;
 
     public Object dummyValue = new Object();
 
@@ -88,8 +89,8 @@ public class BenchmarkContentVariant {
     static class ItemStub {
         private final int id;
 
-        public ItemStub(int id) {this.id = id;}
+        public ItemStub(int id) {
+            this.id = id;
+        }
     }
 }
-
-

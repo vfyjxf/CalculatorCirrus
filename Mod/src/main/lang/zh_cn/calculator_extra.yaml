@@ -1,0 +1,24 @@
+cirrus:
+  ui:
+    calculator:
+      database:
+        badge_crafting_hud: 制作悬浮条
+        badge_plan_target: 设为目标
+        footer_card_actions: 点击查看详情 · 右侧图标可设为目标
+        footer_crafting_hud: 左键固定到游戏内制作悬浮条
+        footer_plan_target: 左键设为目标 · Shift+左键直接去规划
+        footer_toggle_recipe: 点击启用或关闭这条配方
+        pipeline:
+          all_footer: 点击查看全部规则的合并改动
+          applied_changes: 已应用改动
+          changes_label: 改动数
+          filter_footer: 点击只看这条规则的改动并调整参数
+          plugin_label: 规则
+          plugins_count: 生效规则
+          select_footer: 点击查看并调整它的参数
+          stage_label: 阶段
+          total_changes: 总改动数
+cirrus.ui.calculator.database.pipeline.no_edits: 无改动
+cirrus.ui.calculator.database.pipeline.prepare: 准备阶段
+cirrus.ui.calculator.database.pipeline.runnable: 可执行
+cirrus.ui.calculator.database.pipeline.skipped: 已跳过

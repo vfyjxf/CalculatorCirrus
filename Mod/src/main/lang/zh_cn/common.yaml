@@ -1,0 +1,98 @@
+cirrus:
+  calculator:
+    set_value: 设置值
+  ui:
+    content:
+      active_badge: 当前
+      alternatives.desc: 以下任意一种材料均可满足槽位：
+      alternatives.title: 可替换原料
+      candidates_label: 匹配原料
+      chance.expected: 期望 %s / 次
+      chance.title: 产出概率
+      compound.desc: 满足以下任意一个子条件即可：
+      compound.title: 满足任一条件
+      cost_per_craft: '-%s / 次'
+      custom_rule.desc: 由模组集成提供的自定义条件规则
+      custom_rule.title: 自定义规则
+      data_component.exact: 严格组件匹配
+      data_component.exact_desc: 组件签名必须完全一致（无额外差异）：
+      data_component.exact_footer: 严格匹配 · 多出或缺少均不匹配
+      data_component.filter: 组件过滤
+      data_component.filter_desc: 只需包含以下指定数据组件：
+      data_component.filter_footer: 允许存在其他额外组件
+      data_component.removed: （已移除）
+      difference.base_scope: 基础范围：%s
+      difference.excluded_badge: 已排除
+      difference.excluded_hint: 红框 × = 被排除变体（不可用于该配方）
+      difference.title: 排除特定变体
+      durability.full_uses: 满耐久可用
+      durability.reuse_footer: 非破坏性复用 · 合成后保留工具本体
+      durability.single_cost: 单次消耗
+      durability.uses_value: '%s 次'
+      durability.whole_tool: 将耗尽整件工具
+      durability_cost: 耐久消耗要求
+      durability_cost.desc: 需要此工具，每次合成消耗 %s 点耐久
+      durability_cost.name: '%s（消耗 %s 耐久）'
+      durability_cost.uses: 每个工具可合成 %s 次（最大耐久 %s）
+      energy.footer: Forge Energy · 需提前充能
+      energy.full_uses: 满电可用
+      energy.single_cost: 单次耗电
+      energy.uses_value: '%s 次 (%s FE)'
+      energy_tool_cost: 电力工具消耗要求
+      energy_tool_cost.desc: 需要此电力工具，每次合成消耗 %s FE
+      energy_tool_cost.name: '%s（消耗 %s FE）'
+      energy_tool_cost.uses: 每次满电可合成 %s 次（容量 %s FE）
+      fluid_container: 流体容器
+      fluid_container.desc: 任意装有所需流体的容器
+      fluid_container.return_empty: 合成后返还空容器
+      intersection.desc: 物品必须同时符合以下全部约束：
+      intersection.title: 同时满足约束
+      pin_inspect_footer: 按住 [Shift] 固定此提示并交互查看
+      pin_scroll_footer: 按住 [Shift] 固定此提示 · 滚轮滚动查看全部
+      tag.desc: 接受此标签下的任意物品：
+      tag.empty: 空标签（无匹配项）
+      tag.title: 标签原料
+    launcher:
+      dock:
+        calculator_hint: 按 [%s] 打开 · 悬停物品长按 [%s] 筛选配方
+        drag_hint: 拖动可沿界面四边自由磁吸停靠
+      focus:
+        plan_action: 规划
+        role_any: 全部
+        role_input: 用途
+        role_output: 产物
+      hold_to_plan:
+        charging: 正在打开配方筛选...
+        hint: 长按筛选配方
+      toast:
+        execution_closed: 执行面板已收起
+        execution_no_driver_closed: 当前界面暂不支持自动执行（已设为默认收起）
+        execution_no_driver_open: 当前界面暂不支持自动执行（已设为默认展开）
+        execution_opened: 执行面板已展开
+    summary:
+      catalysts: 催化剂/工具
+      inputs: 外部原材料
+      outputs: 预期产出
+      progress: '已有: %s / 需要: %s'
+      progress.pct: '进度: %s'
+      spec:
+        energy: 能量
+        time: 时间
+      specs: 运行参数
+      title: 资源总计
+    value_type:
+      ae: AE 能量
+      direction:
+        input: 消耗
+        output: 产出
+      energy: 能量 (FE)
+      eu: EU 电力
+      label:
+        chance: 概率
+        role: 角色
+        value: 数值
+      mana: 魔力 (Mana)
+      time: 耗时
+      tooltip:
+        amount: 数值：%s
+      vis: 灵气 (Vis)

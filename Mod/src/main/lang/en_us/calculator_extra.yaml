@@ -1,0 +1,24 @@
+cirrus:
+  ui:
+    calculator:
+      database:
+        badge_crafting_hud: CRAFTING HUD
+        badge_plan_target: PLAN TARGET
+        footer_card_actions: Click to inspect · Icons set target
+        footer_crafting_hud: 'Click: Pin recipe to the crafting HUD'
+        footer_plan_target: 'Click: Set target · Shift+Click: Open in Planner'
+        footer_toggle_recipe: Click to enable or disable this recipe
+        pipeline:
+          all_footer: Click to show all changes together
+          applied_changes: Changes Applied
+          changes_label: Changes
+          filter_footer: Click to filter by this rule and edit its settings
+          plugin_label: Rule
+          plugins_count: Active Rules
+          select_footer: Click to inspect and edit its settings
+          stage_label: Stage
+          total_changes: Total Changes
+cirrus.ui.calculator.database.pipeline.no_edits: No edits
+cirrus.ui.calculator.database.pipeline.prepare: Prepare
+cirrus.ui.calculator.database.pipeline.runnable: Runnable
+cirrus.ui.calculator.database.pipeline.skipped: Skipped

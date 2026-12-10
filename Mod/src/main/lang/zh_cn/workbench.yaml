@@ -1,0 +1,689 @@
+cirrus:
+  ui:
+    workbench:
+      action:
+        answer: 采纳推荐
+        ban_recipe: 禁用配方
+        ban_resource: 禁用资源
+        ban_system: 禁用系统
+        batch_ban: 批量禁用配方
+        batch_own: 批量声明机器已拥有
+        break_cycle: 解除循环
+        cost_override: 自定义成本
+        declare_owned: 声明已拥有
+        declare_owned_multi: 批量声明已拥有
+        locate_dag: 在流程图中定位
+        mod_ban: 禁用模组
+        mod_penalize: 降低模组优先级
+        mod_prefer: 偏好模组
+        open_in_db: 在数据库中打开
+        override_stock: 设置已有库存
+        pin_recipe: 固定配方
+        reject_step: 绕开此步
+        relax_all: 放宽全部冲突规则
+        relax_one: 放宽规则
+        replace_recipe: 替换配方
+        treat_free: 视为免费
+      axis:
+        equip: 设备
+        steps: 步骤
+        stock: 原料成本
+        wait: 等待
+        work: 人工
+      checklist:
+        close_on_send: 发送后关闭
+        phase:
+          build: 建机搭线
+          craft: 中间合成/循环
+          final: 目标终步
+          prepare: 备料
+        pre_tasks: 准备任务
+        probe_auto: 可自动化
+        probe_guide: 仅可引导
+        probe_manual: 仅手动
+        step:
+          acquire: 采集 %s
+          convert: 转换 %s
+          craft: 合成 %s
+          cycle: 循环 %s
+          line_pull: 拉取 %s
+          provision: 建造 %s
+          setup_line: 搭建产线 · %s
+        summary: 可执行配方批次 %s · 自动交互支持 %s/%s · 前置玩家任务 %s
+      copilot:
+        active_recipe: 当前
+        all_tag_candidates: 展开全部候选物品
+        alternative_recipes: 可选配方 (%s)
+        applied_option: 已采用
+        apply_option: 采用
+        badge_in_use: 在用
+        badge_owned: 已有
+        btn_allow: 可用
+        btn_alts: 替代品
+        btn_ban: 禁用
+        btn_base_supply: 设为基础供给
+        btn_block_similar: 屏蔽同类
+        btn_build_chain: 按前置现建
+        btn_confirm: 确认
+        btn_confirm_owned: 确认已有
+        btn_craft_now: 现做
+        btn_dont_use: 不用
+        btn_in_stock: 现货
+        btn_include: 纳入
+        btn_keep_expanded: 保持展开
+        btn_obtainable: 可获取
+        btn_own_all: 全已有
+        btn_owned: 已有
+        btn_owned_reuse: 已有（复用）
+        btn_ready: 已就绪
+        btn_relax: 放宽
+        btn_relax_all: 全放宽
+        btn_undo: 撤销
+        btn_use: 采用
+        collapse_tag_candidates: 收起候选列表
+        declare_owned_action: 声明已有 ×%s
+        declare_stock_apply: 应用
+        declare_stock_label: 已有库存
+        declare_stock_short: 已有：%s
+        delta: 成本增量
+        drop_ban_hint: 拖到这里禁用该资源
+        drop_effect_ban: 禁用
+        drop_effect_free: 免费
+        drop_effect_owned: 已有
+        drop_free_hint: 拖到这里视为免费基源
+        empty_clean: 当前没有待处理决策，方案状态良好。
+        impact_percent: 影响 %s%%
+        inputs_label: 输入材料
+        legend_bag: 背包
+        legend_supply: 供给
+        leverage: 影响度
+        machine_label: 设备
+        mod_preferences: 模组偏好
+        mod_preferences_hint: 点击模组切换：默认 / 常用 / 少用 / 禁用
+        mod_stance_avoid: 少用
+        mod_stance_ban: 禁用
+        mod_stance_open: 默认
+        mod_stance_prefer: 常用
+        need_amount_chip: 需 %s
+        need_gather_line: 当前需获取：%s
+        no_alternatives: 暂无其他可生产此物品的配方
+        output_label: 产出
+        owned_count_label: 已有数量
+        projection_configure: 配置
+        projection_configure_desc: 跳转到数据库页面调整该配方的投影插件与覆盖规则
+        projection_raw: 原始
+        projection_result: 结果
+        projection_title: 配方投影
+        prompt_kind:
+          catalyst: 复用工具
+          conflict: 规则冲突
+          leaf: 原料来源
+          machine: 机器选择
+          readiness: 设施确认
+          recipe: 配方确认
+          route: 路线选择
+          source: 来源选择
+          tag: 材料选择
+          trip: 外出采集
+        route_actions: 路径控制
+        route_apply: 采用此路线
+        route_ban: 屏蔽
+        route_for_target: '用于 %s'
+        route_hidden_shortcut: 捷径/耗时
+        route_new_facilities: '+%s 新设施'
+        route_own_all: '已有 (%s)'
+        route_owned_only: 现有设施
+        route_recommended: 推荐
+        route_steps: '%s 步'
+        scope_pill_pack: 整合包
+        scope_pill_session: 本次
+        scope_pill_world: 存档
+        scope_session: 仅本次
+        scope_world: 世界存档
+        select_step_hint: 点击任意步骤查看详情或更换配方
+        similar_block_category: 屏蔽整类
+        similar_block_selected: 屏蔽选中
+        similar_cancel: 取消
+        similar_clear: 清空
+        similar_empty: 该分类暂无可屏蔽配方
+        similar_filter_placeholder: 筛选配方...
+        similar_select_all: 全选
+        similar_title: 屏蔽同类配方
+        skip: 跳过
+        switch_alt_recipe: 改用
+        tab_drop: 快捷投递
+        tab_inspector: 详查
+        tab_prompts: 决策
+        tag_candidate_tooltip: '点击将此物品固定为 #%s 的默认候选'
+        tag_no_match: 无匹配候选物品
+        tag_search_placeholder: 搜索候选物品...
+        tag_select_hint: 从下方网格选择材料
+        tooltip:
+          alts_drawer: 展开或收起可替代的生产配方列表
+          block_similar: 批量屏蔽该分类中的部分或全部配方
+          card_footer: 悬停图标查看详情 · 点击按钮立即应用
+          choice_badge: 操作
+          click_apply: 点击应用并立即重新规划
+          cut_diagram: 设为基础供给将截断左侧上游合成链
+          owned_machine: 基地已拥有此机器
+          rule_scope: 生效范围
+          scope_footer: 点击切换生效范围（仅本次 / 当前存档）
+          scope_session: 仅本次有效
+          scope_session_badge: 临时
+          scope_session_desc: 仅对当前规划标签生效，关闭后不保存。
+          scope_session_title: 仅本次有效
+          scope_world: 当前世界存档
+          scope_world_badge: 持久
+          scope_world_desc: 保存到当前世界存档，后续规划会自动记住你的偏好。
+          scope_world_title: 保存到当前存档
+          stock_bar_desc: 输入或增减手头已有库存后点“应用”即可扣减需求。
+          stock_bar_title: 告知已有现货
+          toggle_cluster_tile: 点击勾选或取消此机器的已有状态
+          unowned_machine: 尚未声明拥有此机器
+        use_recipe: 选用
+      dnd:
+        drop_add_target: 拖放以添加目标
+        drop_ban_resource: 拖放以禁用资源
+        drop_compare_plan: 拖放以对比此方案
+        drop_free_source: 拖放以设为常备材料
+        drop_invalid: 此物品不能拖放到这里
+        drop_override_stock: 松手设置已有库存
+        drop_own_machine: 拖放以声明已拥有机器
+        drop_pin_recipe: 拖放以钉选此配方
+        drop_replace_target: 拖放以替换目标
+      facilities:
+        add: 添加
+        author_mode_off: '作者模式: 关'
+        author_mode_on: '作者模式: 开'
+        auto_feed: 自动供料
+        auto_recipes: 自动化配方
+        batch_time: 单批耗时 %s
+        bound_world: 已关联存档
+        buffer_cap: 缓冲上限 %s
+        cancel: 取消
+        declare_machine: 添加机器
+        delete: 删除
+        detached_banner: 仅本次生效
+        edit: 编辑
+        empty_lines: 还没有添加产线
+        empty_machines: 还没有添加机器
+        empty_opt_in: 当前没有可选系统
+        empty_recipes: 还没有添加自动化配方
+        empty_rules: 没有匹配的规则
+        export_failed: 导出失败：%s
+        export_json: 导出 JSON
+        export_modpack: 导出整合包
+        export_modpack_fail: 导出整合包规则失败：%s
+        export_modpack_ok: 已导出 %s 条补丁与 %s 条规则至 %s
+        export_ok: 设施配置已导出到 %s
+        field_search: 搜索…
+        floor_machines: 已有机器
+        import_failed: 导入失败：%s
+        import_json: 导入 JSON
+        import_ok: 已从 %s 导入设施配置
+        import_ok_count: 已从当前计划导入 %s 条配方
+        import_session: 从当前计划导入
+        line_enabled: 启用
+        lines: 自动化产线
+        machine_search: 搜索机器
+        missing_field: 缺少或非法字段：%s
+        new_line: 新建产线
+        new_rule: 新建规则
+        no_graph: 规划图尚未发布
+        opt_in: 可选配方类型
+        opt_in_hint: 默认禁用，解锁后参与规划
+        parallel_slots: 并行槽 %s
+        pull_cost: 拉取耗时 %s
+        recipe_count: 配方数 %s
+        reload_modpack: 重载预设
+        reload_modpack_ok: 已重载 %s 条补丁与 %s 条整合包规则并触发重建
+        rule_field:
+          allow_build: 允许新建
+          banned_recipe: 禁用来源配方
+          c: C · 复杂度
+          free_base: 免费基源
+          h: H · 人工
+          k: K · 建机
+          machine: 机器
+          member: 首选成员
+          mod: 模组
+          'off': 关
+          'on': 开
+          opt_in: 解锁可选系统
+          p: P · 被动
+          recipe: 配方
+          resource: 资源
+          s: S · 原料
+          scope: 生效范围
+          strength: 强度
+          system: 系统
+          tag: 标签
+          target_resource: 合成目标
+        rule_kind:
+          cost: 自定义成本
+          cycle: 断环
+          machine: 机器
+          mod: 模组命名空间
+          recipe: 配方
+          resource: 资源
+          system: 配方系统
+          tag: 标签默认
+        rule_search: 搜索规则
+        rule_sentence:
+          cost: 将 [%1$s] 的单位成本设为：手操 %2$s / 等待 %3$s / 建机 %4$s / 原料 %5$s / 复杂度 %6$s
+          cycle: 当合成目标 [%1$s] 时，禁止使用来源配方 [%2$s]（断环）
+          machine: 对机器 [%2$s] 执行 [%1$s]（允许新建 = %3$s）
+          mod: 对整个模组 [%2$s] 执行 [%1$s]
+          recipe: 对配方 [%2$s] 执行 [%1$s]
+          resource: 对资源 [%2$s] 执行 [%1$s]（免费基源 = %3$s）
+          system: 对配方系统 [%2$s] 执行 [%1$s]（解锁 = %3$s）
+          tag: 使用标签 [%1$s] 时，以 [%3$s] 选用 [%2$s]
+        rule_type: 规则类型
+        rules: 引导规则
+        save_rule: 保存规则
+        scan_confirm: 扫描与确认
+        scope:
+          default: 整合包默认
+          query: 本次查询
+          session: 仅本次
+          world: 世界存档
+        scope_all: 全部
+        scope_default: 整合包默认
+        search_placeholder: 搜索设施与规则
+        sentence_prefix: 当
+        speed_multiplier: 速度 ×%s
+        strength:
+          hard_ban: 硬封禁
+          hard_pin: 硬钉选
+          soft_penalize: 软惩罚
+          soft_prefer: 软偏好
+        strength_any: 任意强度
+        throughput: '%s/分'
+        type_any: 任意类型
+        units: 台数 %s
+        unlock: 解锁
+      flow:
+        align_left: 向左靠齐
+        align_row: 横排
+        align_top: 向上靠齐
+        auto_layout: 自动布局
+        banner:
+          budget_exceeded: 超出规划预算，未找到合成路线
+          compiling: 正在构建配方图…
+          conflict: 规则冲突
+          no_target: 尚未选择目标
+          planning: 规划中…
+          satisfied_by_stock: 现有库存已经够了
+          unreachable: 找不到合成路线
+        batches_suffix: '%s 批'
+        build_count: 建造 ×%s
+        checklist: 步骤清单
+        clear_selection: 取消选择
+        collapse_loops: 折叠循环
+        dag: 流程图
+        edge:
+          consumed: 本步消耗 %s
+          produced: 总产 %s
+          source: 来源 %s
+          target: 去向 %s
+        edge_curved: 曲线
+        edge_orthogonal: 直角折线
+        edge_straight: 直线
+        empty_view: 该视图尚未接入
+        expand_loops: 展开循环
+        fit: 适应视图
+        from_prefix: 来自：%s
+        home: 重置镜头
+        inputs_prefix: 输入：%s
+        kind:
+          acquire: 采集
+          build: 建机
+          convert: 转换
+          craft: 合成
+          cycle: 循环
+          line: 建线
+          pull: 拉取
+        lane:
+          acquire_lines: 外部采集与已有产线
+          machines_lines: 机器装配与产线建设
+        layout_bt: 自下而上
+        layout_lr: 自左向右
+        layout_rl: 自右向左
+        layout_swimlane: 按机器分组
+        layout_tb: 自上而下
+        ledger: 材料清单
+        locator_collapse_hint: 收起步骤导航条，腾出更多画布空间。
+        locator_expand_hint: 点击展开步骤导航条。
+        locator_ruler: 定位尺
+        lod_blueprint: 蓝图详情
+        lod_macro: 宏观总览
+        lod_micro: 配方细节
+        minimap: 小地图
+        node:
+          auto: 自动
+          byproducts: 副产物 +%s
+          crafted_first: 前置合成
+          hand_craft: 手搓
+          iterations: ×%s 轮
+          line_pull: 产线拉取 · %s
+          net_delta: 每轮多出 +%s
+          player_prepared: 玩家预备
+          reversible_pack: 可打包拆包
+          setup_line: 搭建自动化产线
+          working_seed: 工作种子
+          cycle_self_amp: 自增殖
+          cycle_regen: 再生闭环
+          cycle_coupled: 耦合多环
+          cycle_recycle: 回用循环
+          cycle_steps_rounds: '×%s 轮 · %s 步'
+          cycle_per_round: '%s/轮'
+          cycle_seed_growth: '种子×%s → +%s/轮'
+          cycle_seed_conserved: '×%s 闭环回收'
+          cycle_expand_hint: '点击 [+] 或双击展开循环子图'
+          cycle_collapse_hint: '点击 [-] 或双击收起循环子图'
+          cycle_expand_pin_hint: '按住 [Shift] 固定并滚动流程 · 点击 [+] 或双击展开子图'
+          cycle_collapse_pin_hint: '按住 [Shift] 固定并滚动流程 · 点击 [-] 或双击收起子图'
+          equiv_any_tag: '任意 %s'
+          equiv_any_tag_partial: '任意 %s（%s/%s）'
+          equiv_any_named: '任意 %s 等 %s 种'
+          equiv_pill_mixable: '任意·%s种'
+          equiv_pill_uniform: '同种·%s种'
+          equiv_pill_family: '同构·%s'
+          equiv_tip_section: '等价可替换材料'
+          equiv_tip_mixable: '可跨批混用（已证明 %s 种）'
+          equiv_tip_uniform: '单批需同种（已证明 %s 种）'
+          equiv_tip_tag_exact: '完整标签 %s'
+          equiv_tip_tag_partial: '标签 %s（%s/%s 可用）'
+          cycle_focus_hint: '缩放并居中聚焦此循环子图'
+          cycle_feed_heading: '持续进料（净消耗）'
+          cycle_seed_heading: '工作种子 / 闭环载体'
+          cycle_output_heading: '净产出与副产'
+          cycle_pipeline_heading: '单轮内部流程（%s 步）'
+          cycle_return_arc: '回流载体'
+          cycle_bay_feed_desc: '从外部导入并在此循环子图中消耗的原料'
+          cycle_bay_catalyst_desc: '循环内部保留的不消耗催化剂与工作种子'
+          cycle_bay_output_desc: '从循环子图对外导出的净产物与副产物'
+          cycle_return_bus_desc: '每轮循环中回流至前置步骤的内部载体'
+          cycle_port_seed: 种子
+          cycle_port_feed: 进料
+          cycle_port_out: 净出
+          cycle_port_byp: 副产
+        selection:
+          summary: '%s 步 · 人工 %s · 等待 %s · 建机 %s · 原料 %s · 复杂度 %s'
+        time:
+          both: 人工 %s · 等待 %s
+          instant: 即时
+          wait: 等待 %s
+          work: 人工 %s
+        zoom_percent: '%s%%'
+      ledger:
+        acquire: 需采集
+        available: 可用量
+        consumed: 消耗量
+        done: 已齐
+        empty_section: 当前分类暂无项目
+        have: 有 %s
+        have_all: 已有全部
+        machines_lines: 机器与产线
+        missing: 缺 %s
+        need: 需 %s
+        need_build_status: 需制作 ×%s
+        owned_status: 已拥有
+        reserved: 保留量
+        stack_breakdown: '%s 组'
+        stock_coverage: 库存已备齐
+        stock_reserved: 库存与保留
+        surplus: 剩余副产物
+        what_if_stock: 库存推演
+      mode:
+        database: 数据库
+        facilities: 设施
+        planner: 规划
+        settings: 设置
+      palette:
+        category:
+          command: 命令
+          current_node: 当前计划步骤
+          prompt: 助手提示
+          recent_target: 最近目标
+          set_target: 设为目标
+        cmd:
+          action_deepen: 深化方案
+          action_deepen.keywords: 深化, 放宽, 搜索预算
+          action_export_json: 导出方案 JSON
+          action_export_json.keywords: 导出, 导出json, 剪贴板
+          action_recompile: 重编译配方图
+          action_recompile.keywords: 重编译, 编译, 重载
+          history_redo: 重做决策
+          history_redo.keywords: 重做, 历史
+          history_undo: 撤销上次决策
+          history_undo.keywords: 撤销, 回退, 历史
+          layout_lr: 横向布局
+          layout_lr.keywords: 布局, 横向, 水平
+          layout_swimlane: 泳道布局
+          layout_swimlane.keywords: 布局, 泳道
+          layout_tb: 纵向布局
+          layout_tb.keywords: 布局, 纵向, 垂直
+          preset_balanced: 模式：均衡
+          preset_balanced.keywords: 模式, 预设, 均衡, 策略
+          preset_few_machines: 模式：少造机器
+          preset_few_machines.keywords: 模式, 预设, 策略, 机器, 少造机器
+          preset_few_steps: 模式：最少步骤
+          preset_few_steps.keywords: 模式, 预设, 策略, 步骤, 最短, 快速
+          preset_one_off: 模式：临时手搓
+          preset_one_off.keywords: 模式, 预设, 策略, 手搓, 单次, 临时
+          preset_save_materials: 模式：节省原料
+          preset_save_materials.keywords: 模式, 预设, 策略, 原料, 省料, 材料
+          preset_stay_at_base: 模式：留在基地
+          preset_stay_at_base.keywords: 模式, 预设, 策略, 基地, 宅家, 不出门
+          theme_toggle: 切换主题
+          theme_toggle.keywords: 主题, 暗色, 亮色, 切换主题
+          view_checklist: 执行检查清单
+          view_checklist.keywords: 视图, 执行, 检查, 清单
+          view_dag: 空间流程图视图
+          view_dag.keywords: 视图, 空间图, 流程图
+          view_ledger: 备料总账
+          view_ledger.keywords: 视图, 备料, 总账, 材料
+          workspace_database: 工作区：数据库
+          workspace_database.keywords: 工作区, 数据库
+          workspace_facilities: 工作区：设施
+          workspace_facilities.keywords: 工作区, 设施
+          workspace_planner: 工作区：规划
+          workspace_planner.keywords: 工作区, 规划
+          workspace_settings: 工作区：设置
+          workspace_settings.keywords: 工作区, 设置
+          zen_toggle: 切换专注模式
+          zen_toggle.keywords: 禅, 专注, 沉浸
+        empty_commands: 没有匹配的命令
+        empty_prompts: 暂无待处理决策
+        empty_recent: 暂无最近命令
+        feedback_free: 设为免费 %s
+        feedback_own: 声明已拥有 1× %s
+        hint_add_basket: 回车将目标加入篮子
+        hint_command: 回车执行命令
+        hint_esc_close: Esc 关闭
+        hint_persist_world: 按住 Shift 持久化到世界存档
+        hint_prompt: 回车跳转到决策
+        hint_recent: 回车重开最近目标
+        hint_resource: 回车设为目标 · Shift+回车加入篮子
+        hint_step: 回车定位到该步骤
+        hub:
+          action_deepen_sub: 放宽搜索预算
+          action_export_sub: 复制到剪贴板
+          action_focus_title: 专注模式
+          action_focus_sub: 隐藏两侧面板
+          action_recompile_sub: 重载配方索引
+          action_theme_dark: 切换深色主题
+          action_theme_light: 切换浅色主题
+          action_theme_sub: 切换 OreUI 主题
+          action_undo_sub: 回退上次操作
+          chip_commands: '>全部命令'
+          chip_mods: '@模组'
+          chip_rules: '!规则'
+          chip_steps: '#步骤'
+          chip_targets: 搜索目标
+          layout_lane: 泳道
+          layout_lr: 横向
+          layout_tb: 纵向
+          section_actions: 规划快捷操作
+          section_strategy: 规划模式
+          section_view_layout: 视图与布局
+          strategy_balanced: 均衡
+          strategy_few_machines: 少造机器
+          strategy_few_steps: 最少步骤
+          strategy_one_off: 临时手搓
+          strategy_save_materials: 节省原料
+          strategy_stay_at_base: 留在基地
+          view_checklist: 执行清单
+          view_flowchart: 流程图
+          view_materials: 材料清单
+        mod_ban: 禁用 @%s
+        mod_penalize: 降低优先级 @%s
+        mod_prefer: 偏好 @%s
+        no_results: 无结果
+        placeholder: 输入命令或搜索…
+        verb:
+          free: free, 免费, 设为免费
+          own: own, 拥有, 声明拥有
+      pareto:
+        badge_ready: 就绪
+        badge_warn: 警告
+        better_dir: 优化方向
+        card_footer_active: 当前激活方案 · 点击 ▸ 展开/收起详情
+        card_footer_candidate: 左键切换 · 右键或拖至左下角对比
+        card_summary: '%s 步 · 需建 %s 机'
+        card_summary_no_machines: '%s 步 · 无需建机'
+        cards_mode: 卡片
+        cert_invalid: 校验未通过
+        cert_valid: 校验通过
+        compare_slot_hint: 拖入或右键候选方案卡以对比
+        compare_slot_same_plan_hint: 与当前方案相同，请选择其他候选方案
+        compare_slot_single_hint: 当前仅 1 个方案（暂无可对比方案）
+        compare_slot_title: 方案对比
+        compare_slot_tooltip_body: 把上方的候选方案拖到这里，或直接右键点击它，就能和当前方案对比耗时、消耗与步骤差异。
+        compare_slot_tooltip_clear: 正在对比：%s · 左键点击清除对比
+        compare_slot_tooltip_single: 当前目标只生成了 1 套方案。调整权重或规则产生多个备选方案后，就能在这里对比。
+        diff_added: 新增
+        diff_removed: 移除
+        scatter_mode: 散点
+        x_axis: X 轴
+        y_axis: Y 轴
+      settings:
+        appearance: 外观
+        compile_rate: 有效编译率
+        dag_edge_style: 默认连线样式
+        dag_layout: 默认流程图布局
+        database: 数据库
+        default_preset: 默认目标
+        default_scope: 默认规则保存范围
+        diagnostics: 调试与统计
+        edge_dock_enabled: 显示界面边缘磁吸拉手
+        execution: 执行
+        execution_auto_peek_enabled: 有活跃执行计划时自动展开执行器
+        export_stats: 导出统计
+        export_stats_failed: 导出统计失败：%s
+        export_stats_ok: 统计已保存到 %s
+        grid_snap: 网格吸附
+        hard_budget: 硬预算（毫秒）
+        keep_rate: 配方保留率
+        no_graph: 规划图尚未发布
+        persist_world: 反馈默认持久化到世界
+        planner: 规划
+        production_analytics: 产线分析与信念账本
+        progression: 进度
+        progression.nether: 下界
+        progression.overworld: 主世界
+        progression.the_end: 末地
+        recompile: 重编译图
+        recompile_done: 规划图 v%s · %s ms
+        recompile_running: 重新加载配方中…
+        reduced_motion: 减弱动效
+        soft_budget: 软预算（毫秒）
+        stat:
+          attach_epoch: 重载次数
+          capture_failed: 采集失败配方数
+          compiled: 已编译配方数
+          cycle_macros: 循环宏数量
+          excluded_display: 被排除的展示类系统
+          largest_scc: 最大强连通分量规模
+          published_version: 已发布版本
+          reversible_edges: 可逆打包配方
+          systems_failed: 失败系统数
+          systems_visited: 已扫描系统数
+          total_raw: 原始配方数
+        system_health: 系统健康度
+        theme: 主题
+        ui_scale_factor: 界面缩放倍率
+        ui_scale_mode: 界面缩放模式
+        ui_scale_mode.adaptive: 自动（清晰独立）
+        ui_scale_mode.fixed: 固定像素密度
+        ui_scale_mode.vanilla: 跟随原版缩放
+      tab:
+        basket_badge: '%s 个目标'
+        close: 关闭标签
+        close_others: 关闭其他标签
+        fork: 复制标签
+        max_tabs_hint: 最多可同时打开 8 个标签
+        new_tab: 新建标签
+        rename: 重命名标签
+      theme:
+        atelier_stone: 工坊浅石
+        obsidian_blueprint: 黑曜蓝图
+      timeline:
+        initial: 初始方案
+        jump_hint: 点击记录跳回当时那一步
+        promote_all_world: 全部提升到世界
+        promote_world: 提升到世界
+        remove_rule: 移除规则
+        save_count_world: 保存 %s 条到存档
+      toast:
+        world_persist_unavailable: 暂时没法存进存档，这次改动只在当前计划里生效
+      topbar:
+        add_target: 添加目标
+        auto_replan: 修改后自动重算
+        basket: 目标清单
+        basket_summary: '%s 项目标 · 共 %s 个'
+        cmd_palette_hint: Ctrl+K 打开命令面板
+        custom_weights: 自定义权重
+        deepen: 展开明细
+        live_stock: 自动扣减库存
+        live_stock_footer: 点击开关：是否扣除已有库存
+        live_stock_off_desc: 完全从零规划所设数量的目标，不扣除你现有的库存。
+        live_stock_on_desc: 按设定数量规划成品，并用背包/箱子里已有的物品扣减原料和半成品（成品本身不扣）。
+        plan_now: 立即规划
+        preset: 预设
+        preset_active_badge: 当前
+        preset_apply_footer: 点击应用此规划模式
+        preset_balanced: 均衡
+        preset_balanced_desc: 在新建机器、原料消耗与合成步骤之间保持均衡。
+        preset_few_machines: 少造机器
+        preset_few_machines_desc: 优先复用已有设备，尽量减少需要新建的机器数量。
+        preset_few_steps: 最少步骤
+        preset_few_steps_desc: 优先选择中间步骤更少、链路更短的合成方案。
+        preset_mode_badge: 模式
+        preset_mode_title: 规划模式
+        preset_one_off: 临时手搓
+        preset_one_off_desc: 尽量不造新机器、不跨新模组，适合临时单次合成。
+        preset_save_materials: 节省原料
+        preset_save_materials_desc: 倾向更高产出倍率的产线，尽量减少原始材料消耗。
+        preset_stay_at_base: 留在基地
+        preset_stay_at_base_desc: 大幅提高野外采集代价，优先用基地内可合成的路线。
+        preset_switch_footer: 点击切换规划模式
+        quick_add: 快捷添加
+        redo: 重做
+        refresh_stock: 刷新库存
+        replanning: 重新规划中…
+        reset_session: 清空计划
+        search_placeholder: 搜索目标...
+        send_execution: 发送到执行
+        sent_no_recipe: 当前方案没有可自动合成的配方步骤，请先选择合成目标。
+        sent_no_recipe_title: 无法发送到执行
+        sent_toast: 已发送到执行面板
+        sent_toast_badge: ×%s · %s 步
+        sent_toast_body: '%s（队列 #%s）— 打开工作台即可在左侧 JEI 书签区开始执行。'
+        sent_toast_detail: '%s · %s ×%s (%s 步) — 打开工作台即可开始执行'
+        sent_toast_simple: '%s · %s ×%s — 打开工作台即可开始执行'
+        sent_toast_title: 已加入执行队列
+        undo: 撤销
+        zen_enter: 进入专注模式
+        zen_exit: 退出专注模式

@@ -1,79 +1,178 @@
 plugins {
+    id 'java-library'
     id 'net.neoforged.moddev'
+    id 'net.minecraftforge.accesstransformers' version '5.0.3'
     id 'maven-publish'
-    id 'io.freefair.lombok' version '8.7.1'
 }
+
+version = project(':Mod').mod_version
+group = project(':Mod').mod_group_id
+
+base {
+    archivesName = 'cirrus-integration'
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+def integrationNames = [
+    'mekanism',
+    'ae2',
+    'occultism',
+    'industrialforegoing',
+    'extendedcrafting',
+    'powah',
+    'farmersdelight',
+    'apotheosis',
+    'malum',
+    'fluxnetworks',
+    'xycraft',
+]
+
+sourceSets {
+    // Shared integration base classes & JEI rule utilities (dev.vfyjxf.cirrus.integration.common).
+    // Note: JavaPlugin already registers src/main/java and src/main/resources on sourceSets.main.
+    main {
+    }
+    test {
+        compileClasspath += sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.runtimeClasspath
+    }
+    integrationNames.each { name ->
+        create(name) {
+            java.srcDir "src/${name}/java"
+            resources.srcDir "src/${name}/resources"
+            compileClasspath += sourceSets.main.output + sourceSets.main.compileClasspath
+            runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
+        }
+    }
+}
+
+def integrationSourceSets = integrationNames.collect { name -> sourceSets.getByName(name) }
 
 neoForge {
     version = project.neo_version
 
+    parchment {
+        mappingsVersion = project.parchment_mappings_version
+        minecraftVersion = project.parchment_minecraft_version
+    }
+
     mods {
         "cirrus_integration" {
             sourceSet(sourceSets.main)
-        }
-    }
-
-    unitTest {
-        enable()
-        testedMod = mods.cirrus_integration
-    }
-}
-
-repositories {
-    mavenCentral()
-    maven { url = "https://maven.firstdarkdev.xyz/snapshots" } // LDLib
-    exclusiveContent {
-        forRepository {
-            maven {
-                name = "Modrinth"
-                url = "https://api.modrinth.com/maven"
+            integrationSourceSets.each { ss ->
+                sourceSet(ss)
             }
-        }
-        filter {
-            includeGroup "maven.modrinth"
-        }
-    }
-    maven { // Registrate
-        url "https://maven.tterrag.com/"
-    }
-    maven {
-        name = 'GTCEu Maven'
-        url = 'https://maven.gtceu.com'
-        content {
-            includeGroup 'com.gregtechceu.gtceu'
         }
     }
 }
 
 configurations {
-    runtimeClasspath.extendsFrom localRuntime
+    integrationNames.each { name ->
+        named("${name}CompileOnly") { extendsFrom compileOnly }
+        named("${name}Implementation") { extendsFrom implementation }
+    }
 }
 
 dependencies {
-    compileOnly("dev.vfyjxf:cloudlib")
+    // Shared compile-time APIs available to main and all mod integration sourceSets.
     compileOnly(project(":Mod"))
-    localRuntime(project(":Mod"))
-//    compileOnly("dev.vfyjxf:cloudlib")
-//    implementation("maven.modrinth:gregtechceu-modern:mc1.21.1-1.4.6:slim")
-//    implementation("aztech:Modern-Industrialization:2.3.11")
-    implementation("com.gregtechceu.gtceu:gtceu-${}:${gtm_version}") { transitive = false }
-    implementation("org.eclipse.collections:eclipse-collections-api:11.1.0")
-    implementation("org.eclipse.collections:eclipse-collections:11.1.0")
-
-    compileOnly 'com.google.auto.service:auto-service:1.1.1'
-    annotationProcessor 'com.google.auto.service:auto-service:1.1.1'
+    compileOnly("dev.vfyjxf.cloudlib:cloudlib:${cloudlib_version}")
+    compileOnly("mezz.jei:jei-${minecraft_version}-common-api:${jei_version}")
+    compileOnly("mezz.jei:jei-${minecraft_version}-neoforge-api:${jei_version}")
 
     testImplementation(project(":Mod"))
-}
+    testImplementation("dev.vfyjxf.cloudlib:cloudlib:${cloudlib_version}")
+    testImplementation("mezz.jei:jei-${minecraft_version}-common-api:${jei_version}")
+    testImplementation("mezz.jei:jei-${minecraft_version}-neoforge-api:${jei_version}")
+    testImplementation("org.junit.jupiter:junit-jupiter:5.7.1")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 
-test {
-    useJUnitPlatform()
-}
+    // Mod-specific API dependencies stay strictly isolated in their own sourceSet.
+    mekanismCompileOnly("mekanism:Mekanism:${mekanism_version}:api")
+    mekanismCompileOnly("mekanism:Mekanism:${mekanism_version}") {
+        transitive = false
+    }
+    mekanismCompileOnly("mekanism:Mekanism:${mekanism_version}:generators") {
+        transitive = false
+    }
 
-lombok {
-    version = "1.18.32"
-}
+    ae2CompileOnly("org.appliedenergistics:appliedenergistics2:${ae2_version}") {
+        transitive = false
+    }
+    ae2CompileOnly("maven.modrinth:glodium:${glodium_version}") {
+        transitive = false
+    }
+    ae2CompileOnly("curse.maven:ex-pattern-provider-892005:${extendedae_curse_file}") {
+        transitive = false
+    }
+    ae2CompileOnly("maven.modrinth:advancedae:${advancedae_version}") {
+        transitive = false
+    }
+    ae2CompileOnly("io.github.pedroksl:ae2addonlib:${ae2addonlib_version}") {
+        transitive = false
+    }
 
+    occultismCompileOnly("maven.modrinth:occultism:${occultism_version}") {
+        transitive = false
+    }
+
+    industrialforegoingCompileOnly("maven.modrinth:industrial-foregoing:${industrialforegoing_version}") {
+        transitive = false
+    }
+    industrialforegoingCompileOnly("maven.modrinth:titanium:${titanium_version}") {
+        transitive = false
+    }
+
+    extendedcraftingCompileOnly("maven.modrinth:extended-crafting:${extendedcrafting_version}") {
+        transitive = false
+    }
+    extendedcraftingCompileOnly("maven.modrinth:cucumber:${cucumber_version}") {
+        transitive = false
+        accessTransformers.configure(it) {
+            config = project.file('src/main/resources/META-INF/accesstransformer.cfg')
+        }
+    }
+
+    powahCompileOnly("maven.modrinth:powah:${powah_version}") {
+        transitive = false
+    }
+
+    farmersdelightCompileOnly("maven.modrinth:farmers-delight:${farmersdelight_version}") {
+        transitive = false
+    }
+
+    apotheosisCompileOnly("maven.modrinth:apotheosis:${apotheosis_version}") {
+        transitive = false
+    }
+    apotheosisCompileOnly("maven.modrinth:apothic-enchanting:${apothic_enchanting_version}") {
+        transitive = false
+    }
+    apotheosisCompileOnly("maven.modrinth:apothic-attributes:${apothic_attributes_version}") {
+        transitive = false
+    }
+    apotheosisCompileOnly("maven.modrinth:placebo:${placebo_version}") {
+        transitive = false
+    }
+
+    malumCompileOnly("maven.modrinth:malum:${malum_version}") {
+        transitive = false
+    }
+    malumCompileOnly("curse.maven:lodestone-616457:${lodestone_curse_file}") {
+        transitive = false
+    }
+
+    fluxnetworksCompileOnly("curse.maven:flux-networks-248020:${fluxnetworks_curse_file}") {
+        transitive = false
+    }
+
+    xycraftCompileOnly("curse.maven:xycraft-machines-653791:${xycraft_machines_curse_file}") {
+        transitive = false
+    }
+    xycraftCompileOnly("curse.maven:xycraft-653786:${xycraft_core_curse_file}") {
+        transitive = false
+    }
+}
 
 var generateModMetadata = tasks.register("generateModMetadata", ProcessResources) {
     def base = project(":Mod")
@@ -96,3 +195,32 @@ var generateModMetadata = tasks.register("generateModMetadata", ProcessResources
 }
 sourceSets.main.resources.srcDir generateModMetadata
 neoForge.ideSyncTask generateModMetadata
+
+tasks.named("jar", Jar) {
+    dependsOn integrationSourceSets.collect { it.classesTaskName }
+    from(rootProject.file('LICENSE')) {
+        into ''
+    }
+    integrationSourceSets.each { ss ->
+        from(ss.output)
+    }
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    manifest {
+        attributes(
+                'Specification-Title': 'CalculatorCirrus Integrations',
+                'Specification-Vendor': project(':Mod').mod_authors,
+                'Specification-Version': '1',
+                'Implementation-Title': 'cirrus-integration',
+                'Implementation-Version': project.version.toString(),
+                'Implementation-Vendor': project(':Mod').mod_authors
+        )
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+tasks.named('test', Test) {
+    useJUnitPlatform()
+}
