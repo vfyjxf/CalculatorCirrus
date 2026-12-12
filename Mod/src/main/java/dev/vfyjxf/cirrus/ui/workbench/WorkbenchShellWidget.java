@@ -48,9 +48,11 @@ import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltip;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiRichTooltipOverlayWidget;
 import dev.vfyjxf.cirrus.ui.workbench.tooltip.OreUiTooltipProvider;
 import dev.vfyjxf.cloudlib.api.event.EventDispatch;
+import dev.vfyjxf.cloudlib.api.ui.base.CoordinateSpace;
 import dev.vfyjxf.cloudlib.api.ui.base.Scene;
 import dev.vfyjxf.cloudlib.api.ui.base.SceneContext;
 import dev.vfyjxf.cloudlib.api.ui.base.SceneHandle;
+import dev.vfyjxf.cloudlib.api.ui.base.SceneLayer;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
@@ -91,7 +93,7 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
     public static final int zPopover = 60;
     private static final int zPalette = 80;
     private static final int zToast = 100;
-    private static final int zTooltip = 120;
+    private static final int zTooltip = 10000;
     private static final float dockWidthUnset = -1f;
     private static final long graphPollIntervalNanos = 200_000_000L;
 
@@ -194,6 +196,8 @@ public class WorkbenchShellWidget extends WidgetGroup<Widget> implements Workben
         addWidget(rightExpandTab).useStyle(UIStyles.zIndex(zDock));
         addWidget(recipeAssistant).useStyle(UIStyles.zIndex(zPopover));
         addWidget(similarRecipeBlocker).useStyle(UIStyles.zIndex(zPopover));
+        tooltipOverlay.setSceneLayer(SceneLayer.floating);
+        tooltipOverlay.setCoordinateSpace(CoordinateSpace.scene);
         addWidget(tooltipOverlay).useStyle(UIStyles.zIndex(zTooltip));
 
         onLayout(this::resolveShellLayout);

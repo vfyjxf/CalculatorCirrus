@@ -24,7 +24,7 @@ cirrus:
         bp_desc: 自动合成到这一步前会自动停下，方便你检查材料或手动操作。
         bp_enabled: 已启用（到达时自动暂停）
         bp_remove: 取消暂停点
-        bp_tag: 断点
+        bp_tag: 暂停点
         btn_auto: ▶ 自动执行
         btn_auto_short: ▶ 自动
         btn_pause: ⏸ 暂停
@@ -34,7 +34,7 @@ cirrus:
         btn_save_cp: 存进度
         btn_skip: 跳步
         btn_step: 单步
-        diag_breakpoint_detail: 到达你设置的断点已自动暂停，确认无误后点击继续或跳步。
+        diag_breakpoint_detail: 到达你设置的暂停点已自动停下，确认无误后点击继续或跳步。
         diag_breakpoint_title: '已在第 #%s 步暂停'
         diag_generic_title: 执行已暂停
         diag_grid_blocked_title: 工作台槽位操作失败
@@ -42,7 +42,7 @@ cirrus:
         diag_inv_full_title: 背包已满 · 已暂停
         diag_missing_detail: 请补充上方标红的缺口材料后点击「重试」或继续执行。
         diag_missing_title: 缺少材料 · 已暂停
-        diag_plan_detail: 当前配方未能翻译为可执行槽位步骤，请在计算器中重新规划。
+        diag_plan_detail: 当前配方无法生成自动摆放步骤，请在计算器中重新规划。
         diag_plan_title: 无法构建执行计划
         diag_station_detail: 请打开这一步需要的合成方块，或手动做好后点跳步。
         diag_station_title: 工作台/设备不匹配
@@ -58,13 +58,13 @@ cirrus:
         drawer_filter_err: 错误
         drawer_filter_info: 信息
         drawer_filter_warn: 警告
-        drawer_healthy: 系统运行正常
+        drawer_healthy: 运行正常
         drawer_no_events: 暂无执行事件记录
         drawer_no_issues: 当前没有异常或暂停
         drawer_progress: 当前进度
         drawer_rate: 速度
         drawer_replan: 重新规划
-        drawer_severity_breakdown: 事件分布
+        drawer_severity_breakdown: 日志统计
         drawer_telemetry: 运行日志
         edit_path_desc: 打开计算器规划界面并载入当前目标与倍率，方便修改配方分支或路径。
         edit_path_title: 在计算器中编辑当前路径
@@ -78,7 +78,7 @@ cirrus:
         graph_empty_idle_sub: 在计算器点“发送到执行”或从 JEI 选定配方
         graph_empty_planning: 正在生成执行图...
         graph_empty_planning_sub: 正在匹配背包材料与工作台配方
-        graph_hint: 点击跳步 · 圆点断点
+        graph_hint: 点击跳步 · 圆点设暂停
         graph_tip_expand: 展开执行图
         graph_tip_fold: 折叠执行图
         graph_title: 执行图
@@ -132,7 +132,7 @@ cirrus:
         phase_collecting: 取出成品
         phase_crafting: 合成中
         phase_gathering: 备料中
-        phase_hit_bp: 命中断点
+        phase_hit_bp: 已到暂停点
         phase_manual_step: 手动步骤
         phase_paused: 已暂停
         phase_paused_full: 背包空间不足
@@ -165,7 +165,7 @@ cirrus:
         stage_action_skip: 跳过这一步
         stage_deps: 依赖 %s
         stage_footer: 点卡片跳到这一步 · 点左侧圆点设暂停点
-        stage_kv_bp: 用户断点
+        stage_kv_bp: 暂停点
         stage_kv_formula: 配方
         stage_kv_state: 当前状态
         stage_kv_times: 执行次数
@@ -182,7 +182,7 @@ cirrus:
         stage_status_done: 已完成
         stage_status_paused: 已暂停
         stage_status_pending: 待执行
-        status_breakpoint: 断点暂停
+        status_breakpoint: 暂停点已触发
         status_done: 已完成
         status_idle: 待命
         status_missing: 缺材料
@@ -200,16 +200,16 @@ cirrus:
         tip_resume_cp_stage: 直接回到第 %s / %s 步继续合成。
         tip_resume_cp_title: 继续上次进度
         tip_resume_title: 继续执行
-        tip_run_desc: 按当前速度连续执行合成步骤，遇到缺料或用户断点时自动暂停。
+        tip_run_desc: 按当前速度连续执行合成步骤，遇到缺料或暂停点时自动停下。
         tip_run_title: 开始自动执行
         tip_save_cp_desc: 记住当前做到哪一步，关掉工作台去拿材料后再回来也能接着做。
         tip_save_cp_title: 保存当前进度
         tip_skip_desc: 如果这一步你已经自己做好了，可以直接跳到下一步。
         tip_skip_title: 跳过这一步
         tip_speed_cycle_desc: 左键打开滑块与数字调速面板 · 右键循环切档 · 滚轮微调。
-        tip_speed_desc: 调整自动合成节奏。低速适合观察与防卡顿，MAX 适合大批量快速合成。
-        tip_speed_pin_footer: 按住 [Shift] 固定后可拖动滑块或直接输入速率
-        tip_speed_slider_heading: 执行速率 (次/秒)
+        tip_speed_desc: 调整自动合成速度：低速方便观察与防卡顿，最高速适合大批量制作。
+        tip_speed_pin_footer: 按住 [Shift] 固定后可拖动滑块或直接输入速度
+        tip_speed_slider_heading: 执行速度 (次/秒)
         tip_speed_title: '执行速度: %s'
         tip_step_desc: 一次跑完当前这一步合成。
         tip_step_title: 执行一步
@@ -218,9 +218,9 @@ cirrus:
         trace_off: 开启槽位高亮追踪
         trace_on: 关闭槽位高亮追踪
       debug:
-        opened: 已打开执行 Overlay 调试界面
+        opened: 已打开执行面板调试界面
         player_required: 当前没有可用于打开调试界面的玩家
-        title: 执行 Overlay 调试界面
+        title: 执行面板调试界面
       jei:
         target:
           count: x%s
@@ -395,68 +395,68 @@ cirrus:
         automatic:
           available: 可自动执行
         manual:
-          closed: 交互界面未打开
-          collect: 需要手动收集产物
-          execute: 需要手动执行配方
-          prepare: 需要手动准备输入
+          closed: 容器界面未打开
+          collect: 需要手动拿走成品
+          execute: 需要手动合成
+          prepare: 需要手动放入材料
         pause:
           collect:
             click_failed:
-              detail: 暂停于收集产物步骤：执行器尝试转移结果槽内容时点击失败。
-              summary: 无法自动收集产物：槽位点击失败
+              detail: 收集成品时槽位点击失败，已暂停。
+              summary: 无法自动拿走成品：槽位点击失败
             closed:
-              detail: 暂停于收集产物步骤：请先保持对应容器打开。
-              summary: 无法自动收集产物：交互界面未打开
+              detail: 收集成品时请保持对应容器打开。
+              summary: 无法自动拿走成品：容器未打开
             manual:
-              detail: 暂停于收集产物步骤：当前驱动只能提示玩家手动拿走结果。
+              detail: 此界面仅支持手动拿走成品。
             no_interaction:
-              detail: 暂停于收集产物步骤：当前交互仅支持观测，不支持自动点击。
-              summary: 无法自动收集产物：当前驱动没有点击能力
+              detail: 此界面只支持查看，不支持自动点击。
+              summary: 无法自动拿走成品：界面不支持自动点击
           execute:
             click_failed:
-              detail: 暂停于执行配方步骤：执行器未能完成结果槽点击或前置摆放点击。
-              summary: 无法自动执行配方：点击结果槽失败
+              detail: 自动点击合成槽位失败，已暂停。
+              summary: 无法自动合成：点击槽位失败
             closed:
-              detail: 暂停于执行配方步骤：请先打开对应容器。
-              summary: 无法自动执行配方：交互界面未打开
+              detail: 请先打开对应容器再继续。
+              summary: 无法自动合成：容器未打开
             manual:
-              detail: 暂停于执行配方步骤：当前驱动只能提示玩家手动完成本轮交互。
+              detail: 此界面仅支持手动完成合成。
             missing_output:
-              detail: 暂停于执行配方步骤：当前布局没有结果槽，或结果槽中没有检测到目标产物。
-              summary: 无法自动执行配方：没有可收取的结果槽
+              detail: 当前界面没有结果槽，或结果槽里没有出现目标成品。
+              summary: 无法自动合成：没有可收取的成品
             no_interaction:
-              detail: 暂停于执行配方步骤：当前交互仅支持观测，不支持自动点击。
-              summary: 无法自动执行配方：当前驱动没有点击能力
+              detail: 此界面只支持查看，不支持自动点击。
+              summary: 无法自动合成：界面不支持自动点击
             no_placements:
-              detail: 暂停于执行配方步骤：当前库存或网格状态无法形成有效摆放方案。
-              summary: 无法自动执行配方：没有可执行的输入摆放
+              detail: 材料不足或合成格被占用，无法自动摆放材料。
+              summary: 无法自动合成：无法摆放材料
             no_resolver:
-              detail: 暂停于执行配方步骤：执行器无法把计划输入映射到具体槽位。
-              summary: 无法自动执行配方：缺少槽位放置映射
+              detail: 无法识别这个界面的材料槽位布局。
+              summary: 无法自动合成：槽位布局不支持
           manual:
             summary: 已暂停
           open:
             closed:
-              detail: 暂停于打开交互步骤：当前容器未处于打开状态。
-              summary: 等待打开目标交互界面
+              detail: 对应容器尚未打开。
+              summary: 等待打开对应容器
           prepare:
             click_failed:
-              detail: 暂停于准备输入步骤：清理或放置材料时至少一次槽位点击没有成功。
-              summary: 无法自动准备输入：槽位点击失败
+              detail: 清理或放入材料时槽位点击失败，已暂停。
+              summary: 无法自动放入材料：槽位点击失败
             closed:
-              detail: 暂停于准备输入步骤：请先打开对应容器，再继续执行。
-              summary: 无法自动准备输入：交互界面未打开
+              detail: 请先打开对应容器，再继续执行。
+              summary: 无法自动放入材料：容器未打开
             manual:
-              detail: 暂停于准备输入步骤：当前驱动只能给出引导，不能代替玩家放置材料。
+              detail: 此界面仅支持引导提示，无法自动放入材料。
             no_interaction:
-              detail: 暂停于准备输入步骤：当前交互仅支持观测，不支持自动点击。
-              summary: 无法自动准备输入：当前驱动没有点击能力
+              detail: 此界面只支持查看，不支持自动点击。
+              summary: 无法自动放入材料：界面不支持自动点击
             no_placements:
-              detail: 暂停于准备输入步骤：当前库存或网格状态无法解析出可执行的输入放置方案。
-              summary: 无法自动准备输入：没有可用输入可放入网格
+              detail: 材料不足或合成格被占用，无法自动摆放材料。
+              summary: 无法自动放入材料：没有可放入的材料
             no_resolver:
-              detail: 暂停于准备输入步骤：执行器不知道该把材料放到哪些槽位。
-              summary: 无法自动准备输入：缺少槽位放置映射
+              detail: 无法识别这个界面的材料槽位布局。
+              summary: 无法自动放入材料：槽位布局不支持
           station:
             requires_crafting_table:
               detail: 该配方需要 3×3 合成网格，无法在物品栏 2×2 网格中合成，请打开工作台继续。
@@ -480,28 +480,28 @@ cirrus:
       step:
         collect: 收集产出
         collect.desc: 收集 %s 组预期产物。
-        ensure_access: 检查可访问性
-        ensure_access.desc: 检查是否可访问 %s 个所需资源。
-        ensure_access.input.desc: 检查是否可访问 %s 个匹配输入。
-        ensure_capacity: 检查容量
-        ensure_capacity.desc: 确保有空间容纳 %s 个产物。
-        execute: 执行配方
+        ensure_access: 检查材料
+        ensure_access.desc: 检查背包中是否有 %s 个所需材料。
+        ensure_access.input.desc: 检查背包中是否有 %s 个匹配材料。
+        ensure_capacity: 检查背包空间
+        ensure_capacity.desc: 确保背包有空间放 %s 个成品。
+        execute: 执行合成
         execute.desc: 执行配方 %s 次。
         manual: 手动步骤
-        open: 打开交互
-        open.desc: 打开用于 %s 批合成的交互界面。
-        prepare: 准备输入
-        prepare.desc: 把 %s 组输入放入配方。
+        open: 打开容器
+        open.desc: 打开用于 %s 批合成的容器界面。
+        prepare: 准备材料
+        prepare.desc: 把 %s 组材料放入配方。
         reserve: 预留催化剂
         reserve.desc: 保留 %s 个催化剂，不消耗它。
-        store: 存储产出
-        store.desc: 存储 %s 个产出资源。
-        withdraw: 提取资源
-        withdraw.desc: 把 %s 个资源移动到执行库存。
+        store: 存放成品
+        store.desc: 存放 %s 个成品。
+        withdraw: 取出材料
+        withdraw.desc: 把 %s 个材料拿到背包里。
       target:
         pause:
           plan_unavailable:
-            detail: 规划运行时无法解析该配方；请检查配方输入后重试
+            detail: 无法解析这个配方，请检查所需材料后重试。
             summary: 无法为当前目标生成执行计划
       tooltip:
         preview:
@@ -520,7 +520,7 @@ cirrus:
           execute:
             detail: 按 A/B 或开启自动后，客户端会自动放置输入并收集本轮产物。
           gather: 收集材料
-          gather.detail: 检查背包可访问性并准备原木。
+          gather.detail: 检查背包并准备原木。
           setup: 准备工作台
           setup.detail: 打开工作台并保证背包有足够空间。
           target: 合成 %s 个橡木木板
@@ -531,7 +531,7 @@ cirrus:
             step2: 完成后按 A 确认此步骤。
             summary: 先完成本轮 %s 个橡木木板合成，再按 A 确认
           open:
-            detail: 默认不实现自动找机器/切机器，由玩家手动打开。
+            detail: 请先手动打开对应的工作台或机器。
             step1: 请先手动打开工作台界面。
             step2: 准备好后按 A 继续。
             summary: 请先打开工作台再继续

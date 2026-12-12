@@ -1,2 +1,4 @@
 cirrus.ui.execution.anvil_combine: Anvil Combine / Repair
 cirrus.ui.execution.jei_recipe: JEI Recipe
+cirrus.ui.execution.jei_preview.switch_jei: Switch to native JEI recipe view
+cirrus.ui.execution.jei_preview.switch_oreui: Switch to OreUI recipe view

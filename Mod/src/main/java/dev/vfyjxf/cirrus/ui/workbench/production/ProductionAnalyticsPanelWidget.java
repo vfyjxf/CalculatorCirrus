@@ -56,21 +56,25 @@ import static dev.vfyjxf.cloudlib.api.ui.style.UIStyles.minWidth;
 public final class ProductionAnalyticsPanelWidget extends WidgetGroup<Widget> {
 
     public enum AnalyticsTab {
-        audit("Audit"),
-        thermo("Thermo"),
-        wormholes("Wormholes"),
-        beliefs("Beliefs"),
-        plan("Plan");
+        audit("tab_index"),
+        thermo("tab_recipes"),
+        wormholes("tab_converters"),
+        beliefs("tab_saved"),
+        plan("tab_plan");
 
-        private final String label;
+        private final String langKey;
 
-        AnalyticsTab(String label) {
-            this.label = label;
+        AnalyticsTab(String langKey) {
+            this.langKey = langKey;
         }
 
-        public String label() {
-            return label;
+        public Component label() {
+            return tr(langKey);
         }
+    }
+
+    private static Component tr(String suffix, Object... args) {
+        return Component.translatable("cirrus.ui.workbench.settings.analytics." + suffix, args);
     }
 
     private static final int tabButtonHeight = 16;
@@ -115,7 +119,7 @@ public final class ProductionAnalyticsPanelWidget extends WidgetGroup<Widget> {
         tabBar.useStyle(flexRow(), alignItemsCenter(), alignSelfStretch(), gap(3), minWidth(0));
         for (AnalyticsTab tab : AnalyticsTab.values()) {
             CirrusButtonWidget btn = new CirrusButtonWidget(56, tabButtonHeight)
-                    .label(Component.literal(tab.label()))
+                    .label(tab.label())
                     .selected(() -> activeTab == tab)
                     .onPress(() -> selectTab(tab));
             btn.useStyle(flexGrow(1), minWidth(36));
@@ -159,7 +163,7 @@ public final class ProductionAnalyticsPanelWidget extends WidgetGroup<Widget> {
                 boolean enabled = store.snapshot().enabledWormholeIds().contains(id);
                 String shortId = id.length() > 16 ? id.substring(0, 16) : id;
                 CirrusButtonWidget toggleBtn = new CirrusButtonWidget(96, tabButtonHeight)
-                        .label(Component.literal((enabled ? "Disable " : "Enable ") + shortId))
+                        .label(tr(enabled ? "btn_disable" : "btn_enable", shortId))
                         .onPress(() -> toggleWormhole(id));
                 toggleBtn.useStyle(flexGrow(1), minWidth(64));
                 actionBar.addWidget(toggleBtn);
@@ -171,10 +175,10 @@ public final class ProductionAnalyticsPanelWidget extends WidgetGroup<Widget> {
             if (!entries.isEmpty()) {
                 LedgerEntry latest = entries.getLast();
                 CirrusButtonWidget revertBtn = new CirrusButtonWidget(112, tabButtonHeight)
-                        .label(Component.literal("Revert Latest"))
+                        .label(tr("btn_undo_latest"))
                         .onPress(() -> {
                             if (store.removeByEntryId(latest.entryId())) {
-                                toastSink.accept(Component.literal("Reverted belief: " + latest.entryId()));
+                                toastSink.accept(tr("toast_undone", latest.targetDisplayId()));
                                 onBeliefMutated.run();
                                 rebuildActionBar();
                             }
@@ -183,10 +187,10 @@ public final class ProductionAnalyticsPanelWidget extends WidgetGroup<Widget> {
                 actionBar.addWidget(revertBtn);
 
                 CirrusButtonWidget clearBtn = new CirrusButtonWidget(84, tabButtonHeight)
-                        .label(Component.literal("Clear All"))
+                        .label(tr("btn_clear_all"))
                         .onPress(() -> {
                             store.clearAll();
-                            toastSink.accept(Component.literal("Cleared all custom production beliefs."));
+                            toastSink.accept(tr("toast_cleared"));
                             onBeliefMutated.run();
                             rebuildActionBar();
                         });
@@ -194,8 +198,8 @@ public final class ProductionAnalyticsPanelWidget extends WidgetGroup<Widget> {
                 actionBar.addWidget(clearBtn);
             }
         } else {
-            CirrusButtonWidget exportBtn = new CirrusButtonWidget(124, tabButtonHeight)
-                    .label(Component.literal("Export Analytics JSON"))
+            CirrusButtonWidget exportBtn = new CirrusButtonWidget(132, tabButtonHeight)
+                    .label(tr("btn_export_json"))
                     .onPress(() -> {
                         String json = hub.exportPrettyJson(
                             runtimeHost.sharedBeliefStore(),
@@ -212,21 +216,21 @@ public final class ProductionAnalyticsPanelWidget extends WidgetGroup<Widget> {
         ProductionBeliefStore store = runtimeHost.sharedBeliefStore();
         if (store.snapshot().enabledWormholeIds().contains(wormholeId)) {
             store.disableWormhole(wormholeId);
-            toastSink.accept(Component.literal("Disabled wormhole: " + wormholeId));
+            toastSink.accept(tr("toast_conv_disabled", wormholeId));
         } else {
-            store.enableWormhole(wormholeId, BeliefProvenance.playerConfirmed, "Toggled in Wormhole Analytics");
-            toastSink.accept(Component.literal("Enabled wormhole: " + wormholeId));
+            store.enableWormhole(wormholeId, BeliefProvenance.playerConfirmed, "Toggled in Diagnostics");
+            toastSink.accept(tr("toast_conv_enabled", wormholeId));
         }
         onBeliefMutated.run();
         rebuildActionBar();
     }
 
-    private record DisplayRow(String label, String value) {}
+    private record DisplayRow(Component label, Component value) {}
 
     private List<DisplayRow> currentRows() {
         ProductionAnalyticsHub hub = runtimeHost.currentAnalyticsHub();
         if (hub == null) {
-            return List.of(new DisplayRow("Production Engine", "Waiting for catalog publish..."));
+            return List.of(new DisplayRow(tr("waiting_label"), tr("waiting_value")));
         }
         return switch (activeTab) {
             case audit -> buildAuditRows(hub);
@@ -242,15 +246,60 @@ public final class ProductionAnalyticsPanelWidget extends WidgetGroup<Widget> {
         QuotientAnalytics q = audit.quotient();
         var meta = audit.metadataAvailability();
         List<DisplayRow> rows = new ArrayList<>();
-        rows.add(new DisplayRow("Phase 1 Analysis", String.format(Locale.ROOT, "%.1f ms", audit.totalAnalysisMicros() / 1_000.0)));
-        rows.add(new DisplayRow("Resources -> Quotient Classes", q.rawResourceCount() + " -> " + q.quotientClassCount()));
-        rows.add(new DisplayRow("Recipes -> Quotient Recipes", q.rawRecipeCount() + " -> " + q.quotientRecipeCount()));
-        rows.add(new DisplayRow("Multi-Member Classes / Internal", q.multiMemberClassCount() + " / " + q.internalConversionRecipeCount()));
-        rows.add(new DisplayRow("Pools -> Bipartite Hubs", q.rawPoolCount() + " -> " + q.quotientPoolHubCount()));
-        rows.add(new DisplayRow("Hidden-Machine Guards Skipped", Integer.toString(q.machineGatedPairsSkipped())));
+        rows.add(
+            new DisplayRow(
+                tr("audit_analysis_time"),
+                Component.literal(String.format(Locale.ROOT, "%.1f ms", audit.totalAnalysisMicros() / 1_000.0))
+            )
+        );
+        rows.add(
+            new DisplayRow(
+                tr("audit_items_grouped"),
+                Component.literal(q.rawResourceCount() + " -> " + q.quotientClassCount())
+            )
+        );
+        rows.add(
+            new DisplayRow(
+                tr("audit_recipes_deduped"),
+                Component.literal(q.rawRecipeCount() + " -> " + q.quotientRecipeCount())
+            )
+        );
+        rows.add(
+            new DisplayRow(
+                tr("audit_equiv_groups"),
+                Component.literal(q.multiMemberClassCount() + " / " + q.internalConversionRecipeCount())
+            )
+        );
+        rows.add(
+            new DisplayRow(
+                tr("audit_pools_merged"),
+                Component.literal(q.rawPoolCount() + " -> " + q.quotientPoolHubCount())
+            )
+        );
+        rows.add(
+            new DisplayRow(
+                tr("audit_machine_skipped"),
+                Component.literal(Integer.toString(q.machineGatedPairsSkipped()))
+            )
+        );
         int truthCount = hub.model().universe().worldTruth().worldSources().size();
-        rows.add(new DisplayRow("World Truth Sources / Complete", truthCount + " / " + meta.hasWorldTruth()));
-        rows.add(new DisplayRow("Duration / Energy / Chance Meta", meta.hasDurations() + " / " + meta.hasEnergy() + " / " + meta.hasChances()));
+        rows.add(
+            new DisplayRow(
+                tr("audit_natural_sources"),
+                tr("audit_natural_value", truthCount, tr(meta.hasWorldTruth() ? "state_complete" : "state_partial"))
+            )
+        );
+        rows.add(
+            new DisplayRow(
+                tr("audit_meta_flags"),
+                Component.empty()
+                        .append(yesNo(meta.hasDurations()))
+                        .append(" / ")
+                        .append(yesNo(meta.hasEnergy()))
+                        .append(" / ")
+                        .append(yesNo(meta.hasChances()))
+            )
+        );
         return rows;
     }
 
@@ -258,36 +307,33 @@ public final class ProductionAnalyticsPanelWidget extends WidgetGroup<Widget> {
         ThermodynamicsAnalytics t = hub.thermodynamicsAnalytics();
         AnalyzedProductionModel model = hub.model();
         List<DisplayRow> rows = new ArrayList<>();
-        rows.add(new DisplayRow("Core Recipes", Integer.toString(model.regimeCounts().getOrDefault(RecipeRegime.core, 0))));
-        rows.add(new DisplayRow("Generators", Integer.toString(model.regimeCounts().getOrDefault(RecipeRegime.generator, 0))));
-        rows.add(new DisplayRow("Stock-Only Salvage", Integer.toString(t.salvageRecipeCount())));
-        rows.add(new DisplayRow("Farkas Conservation Anomalies", Integer.toString(t.anomalyRecipeCount())));
-        rows.add(new DisplayRow("Mandatory Breeder SCCs", Integer.toString(t.mandatoryBreederSccCount())));
-        rows.add(new DisplayRow("Wormhole Recipes Gated", Integer.toString(model.regimeCounts().getOrDefault(RecipeRegime.wormholeInfrastructure, 0))));
-        rows.add(new DisplayRow("Excluded Non-Craftable", Integer.toString(model.regimeCounts().getOrDefault(RecipeRegime.excludedNonCraftable, 0))));
-        rows.add(new DisplayRow("Natural Roots Identified", Integer.toString(t.rootClassCount())));
+        rows.add(new DisplayRow(tr("recipe_core"), Component.literal(Integer.toString(model.regimeCounts().getOrDefault(RecipeRegime.core, 0)))));
+        rows.add(new DisplayRow(tr("recipe_generators"), Component.literal(Integer.toString(model.regimeCounts().getOrDefault(RecipeRegime.generator, 0)))));
+        rows.add(new DisplayRow(tr("recipe_salvage"), Component.literal(Integer.toString(t.salvageRecipeCount()))));
+        rows.add(new DisplayRow(tr("recipe_anomalies"), Component.literal(Integer.toString(t.anomalyRecipeCount()))));
+        rows.add(new DisplayRow(tr("recipe_loops"), Component.literal(Integer.toString(t.mandatoryBreederSccCount()))));
+        rows.add(new DisplayRow(tr("recipe_converters_gated"), Component.literal(Integer.toString(model.regimeCounts().getOrDefault(RecipeRegime.wormholeInfrastructure, 0)))));
+        rows.add(new DisplayRow(tr("recipe_excluded"), Component.literal(Integer.toString(model.regimeCounts().getOrDefault(RecipeRegime.excludedNonCraftable, 0)))));
+        rows.add(new DisplayRow(tr("recipe_natural_roots"), Component.literal(Integer.toString(t.rootClassCount()))));
         return rows;
     }
 
     private List<DisplayRow> buildWormholeRows(ProductionAnalyticsHub hub) {
         List<CandidateMetrics> detected = hub.wormholeAnalytics().detectedWormholes();
         if (detected.isEmpty()) {
-            return List.of(new DisplayRow("Detected Wormholes", "0 (clean pack)"));
+            return List.of(new DisplayRow(tr("conv_detected"), tr("conv_none")));
         }
         var enabledIds = runtimeHost.sharedBeliefStore().snapshot().enabledWormholeIds();
         List<DisplayRow> rows = new ArrayList<>(Math.min(maxVisibleRows, detected.size()));
         for (int i = 0; i < Math.min(maxVisibleRows, detected.size()); i++) {
             CandidateMetrics wm = detected.get(i);
-            String state = enabledIds.contains(wm.identifier()) ? "[ON] " : "[OFF] ";
-            String metric = String.format(
-                Locale.ROOT,
-                "%d out / %d mods (dH=%.1f NMI=%.2f)",
+            Component label = tr(enabledIds.contains(wm.identifier()) ? "conv_on" : "conv_off", wm.identifier());
+            Component metric = tr(
+                "conv_entry",
                 wm.externalOutputClassCount(),
-                wm.externalOutputNamespaceCount(),
-                wm.rootEntropyGain(),
-                wm.namespaceNmi()
+                wm.externalOutputNamespaceCount()
             );
-            rows.add(new DisplayRow(state + wm.identifier(), metric));
+            rows.add(new DisplayRow(label, metric));
         }
         return rows;
     }
@@ -295,20 +341,25 @@ public final class ProductionAnalyticsPanelWidget extends WidgetGroup<Widget> {
     private List<DisplayRow> buildBeliefRows(ProductionAnalyticsHub hub) {
         BeliefLedgerAnalytics ledger = hub.beliefLedger(runtimeHost.sharedBeliefStore());
         if (ledger.totalEntryCount() == 0) {
-            return List.of(new DisplayRow("Belief Ledger", "Empty (0 player/scan entries)"));
+            return List.of(new DisplayRow(tr("saved_empty_label"), tr("saved_empty_value")));
         }
         List<DisplayRow> rows = new ArrayList<>();
-        rows.add(new DisplayRow("Total Active Beliefs", Integer.toString(ledger.totalEntryCount())));
+        rows.add(
+            new DisplayRow(
+                tr("saved_active_count"),
+                Component.literal(Integer.toString(ledger.totalEntryCount()))
+            )
+        );
         List<LedgerEntry> entries = ledger.entries();
         int limit = Math.min(maxVisibleRows - 1, entries.size());
         for (int i = 0; i < limit; i++) {
             LedgerEntry e = entries.get(entries.size() - 1 - i);
-            rows.add(
-                new DisplayRow(
-                    e.kind().name() + ": " + e.targetDisplayId(),
-                    "x" + e.quantity() + " [" + e.provenance().name() + "]"
-                )
-            );
+            Component label = Component.empty()
+                    .append(entryKindLabel(e.kind()))
+                    .append(": ")
+                    .append(Component.literal(e.targetDisplayId()));
+            Component val = tr("entry_value", e.quantity(), provenanceLabel(e.provenance()));
+            rows.add(new DisplayRow(label, val));
         }
         return rows;
     }
@@ -317,20 +368,101 @@ public final class ProductionAnalyticsPanelWidget extends WidgetGroup<Widget> {
         @Nullable
         MaterializedProductionPlan plan = runtimeHost.latestPlan();
         if (plan == null) {
-            return List.of(new DisplayRow("Latest Plan", "No query solved yet"));
+            return List.of(new DisplayRow(tr("plan_empty_label"), tr("plan_empty_value")));
         }
         PlanTelemetryAnalytics tel = Objects.requireNonNull(hub.planTelemetry(plan));
         List<DisplayRow> rows = new ArrayList<>();
-        rows.add(new DisplayRow("Status / Mode", tel.status() + " / " + tel.mode()));
-        rows.add(new DisplayRow("Backend / Total Time", tel.backendId() + " (" + String.format(Locale.ROOT, "%.1f ms", tel.totalMicros() / 1_000.0) + ")"));
-        rows.add(new DisplayRow("Timing (reach/pA/price/mip)", String.format(Locale.ROOT, "%.1f / %.1f / %.1f / %.1f ms", tel.reachabilityMicros() / 1_000.0, tel.phaseAMicros() / 1_000.0, tel.pricingMicros() / 1_000.0, tel.phaseBMipMicros() / 1_000.0)));
-        rows.add(new DisplayRow("RMP Matrix (rows x cols / bin)", tel.rmpRows() + " x " + tel.rmpCols() + " (bin=" + tel.rmpBinaryVars() + ")"));
-        rows.add(new DisplayRow("LP Solves / Pivots / B&B Nodes", tel.totalLpSolves() + " / " + tel.totalSimplexPivots() + " / " + tel.branchNodesExplored()));
-        rows.add(new DisplayRow("Transient Steps / New Facilities", tel.transientStepCount() + " / " + tel.newFacilitiesToBuildCount()));
-        rows.add(new DisplayRow("Steady Machines (Unknown Dur)", tel.totalSteadyMachinesNeeded() + " (" + tel.durationUnknownMachineCount() + ")"));
-        rows.add(new DisplayRow("Exact Conservation Audit", (tel.transientExactConserved() && tel.steadyConserved()) ? "VERIFIED (err=0)" : "ERR=" + tel.maxTransientError()));
-        rows.add(new DisplayRow("Blocker Decisions Surfaced", Integer.toString(tel.blockerDecisionCount())));
+        rows.add(new DisplayRow(tr("plan_status_mode"), Component.literal(tel.status() + " / " + tel.mode())));
+        rows.add(
+            new DisplayRow(
+                tr("plan_solve_time"),
+                Component.literal(
+                    tel.backendId() + " (" + String.format(Locale.ROOT, "%.1f ms", tel.totalMicros() / 1_000.0) + ")"
+                )
+            )
+        );
+        rows.add(
+            new DisplayRow(
+                tr("plan_stage_times"),
+                Component.literal(
+                    String.format(
+                        Locale.ROOT,
+                        "%.1f / %.1f / %.1f / %.1f ms",
+                        tel.reachabilityMicros() / 1_000.0,
+                        tel.phaseAMicros() / 1_000.0,
+                        tel.pricingMicros() / 1_000.0,
+                        tel.phaseBMipMicros() / 1_000.0
+                    )
+                )
+            )
+        );
+        rows.add(
+            new DisplayRow(
+                tr("plan_problem_size"),
+                tr("plan_problem_size_value", tel.rmpRows(), tel.rmpCols(), tel.rmpBinaryVars())
+            )
+        );
+        rows.add(
+            new DisplayRow(
+                tr("plan_iterations"),
+                Component.literal(
+                    tel.totalLpSolves() + " / " + tel.totalSimplexPivots() + " / " + tel.branchNodesExplored()
+                )
+            )
+        );
+        rows.add(
+            new DisplayRow(
+                tr("plan_steps_machines"),
+                Component.literal(tel.transientStepCount() + " / " + tel.newFacilitiesToBuildCount())
+            )
+        );
+        rows.add(
+            new DisplayRow(
+                tr("plan_steady_machines"),
+                Component.literal(tel.totalSteadyMachinesNeeded() + " (" + tel.durationUnknownMachineCount() + ")")
+            )
+        );
+        rows.add(
+            new DisplayRow(
+                tr("plan_balance_check"),
+                (tel.transientExactConserved() && tel.steadyConserved())
+                        ? tr("plan_balance_ok")
+                        : tr("plan_balance_err", tel.maxTransientError())
+            )
+        );
+        rows.add(new DisplayRow(tr("plan_decisions"), Component.literal(Integer.toString(tel.blockerDecisionCount()))));
         return rows;
+    }
+
+    private static Component yesNo(boolean flag) {
+        return tr(flag ? "flag_yes" : "flag_no");
+    }
+
+    public static Component entryKindLabel(ProductionBeliefStore.EntryKind kind) {
+        return switch (kind) {
+            case ownedStock -> tr("kind_owned_stock");
+            case ownedFacility -> tr("kind_owned_facility");
+            case baseSupply -> tr("kind_base_supply");
+            case confirmedWorldSource -> tr("kind_confirmed_world_source");
+            case blockedWorldSource -> tr("kind_blocked_world_source");
+            case bannedResource -> tr("kind_banned_resource");
+            case enabledWormhole -> tr("kind_enabled_converter");
+            case preferredSystem -> tr("kind_preferred_system");
+            case avoidedSystem -> tr("kind_avoided_system");
+            case ecosystemStance -> tr("kind_ecosystem_stance");
+            case worldDomainAccess -> tr("kind_world_domain_access");
+            case preferredResource -> tr("kind_preferred_resource");
+            case pinnedRecipe -> tr("kind_pinned_recipe");
+            case bannedRecipe -> tr("kind_banned_recipe");
+        };
+    }
+
+    private static Component provenanceLabel(BeliefProvenance provenance) {
+        return switch (provenance) {
+            case packTruth -> tr("prov_default");
+            case scannedCandidate -> tr("prov_scanned");
+            case playerConfirmed -> tr("prov_manual");
+        };
     }
 
     private final class AnalyticsTableView extends Widget {
@@ -350,10 +482,10 @@ public final class ProductionAnalyticsPanelWidget extends WidgetGroup<Widget> {
                 }
                 DisplayRow row = rows.get(i);
                 int textY = ChromeText.centeredY(rowY, tableRowHeight, canvas);
-                Component valComp = Component.literal(row.value());
+                Component valComp = row.value();
                 int valW = ChromeText.width(canvas, valComp);
                 int maxLabelW = Math.max(0, width() - 16 - valW);
-                ChromeText.drawFitted(canvas, Component.literal(row.label()), 6, textY, maxLabelW, theme.textSecondary());
+                ChromeText.drawFitted(canvas, row.label(), 6, textY, maxLabelW, theme.textSecondary());
                 ChromeText.drawRight(canvas, valComp, width() - 6, textY, theme.textPrimary());
             }
         }

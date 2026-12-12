@@ -1990,7 +1990,10 @@ public final class OreUiRichTooltipRenderer {
             cursorY += listRowHeight;
         }
         if (list.entries().size() > visible) {
-            Component more = Component.literal("+" + (list.entries().size() - visible) + " more");
+            Component more = Component.translatable(
+                "cirrus.ui.workbench.tooltip.more_items",
+                list.entries().size() - visible
+            );
             ChromeText.draw(canvas, more, x + 18, cursorY + 1, palette.textMuted());
         }
     }

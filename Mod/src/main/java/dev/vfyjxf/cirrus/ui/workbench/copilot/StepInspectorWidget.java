@@ -925,7 +925,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
                     builder.icon(slot.resource());
                 }
                 if (tile.onClick() != null) {
-                    builder.footer(Component.literal("Click to run extension action"));
+                    builder.footer(Component.translatable("cirrus.ui.workbench.inspector.click_run_extension"));
                 }
                 return builder.build();
             }
@@ -1368,7 +1368,7 @@ public class StepInspectorWidget extends WidgetGroup<Widget> implements OreUiToo
         canvas.fill(cardX + 1, cardY + 1, 2, sectionHeaderHeight - 1, palette.costC());
         CoPilotPaint.text(
             canvas,
-            Component.literal("Extensions"),
+            Component.translatable("cirrus.ui.workbench.inspector.extensions"),
             cardX + sectionCardPad + 2,
             ChromeText.centeredY(cardY, sectionHeaderHeight, canvas),
             palette.textPrimary()

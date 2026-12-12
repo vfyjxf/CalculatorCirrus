@@ -1489,15 +1489,22 @@ public class PreparationLedgerWidget extends CompositeWidget<Widget> implements 
         Component name = Component.literal(displayedAcquireName(row));
         OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(name).icon(iconKey)
                 .badge(
-                    missing > 0L ? "MISSING " + WorkbenchFormatters.formatResourceAmount(row.resource(), missing) : "READY",
+                    missing > 0L
+                            ? Component.translatable(
+                                "cirrus.ui.workbench.ledger.badge_missing",
+                                WorkbenchFormatters.formatResourceAmount(row.resource(), missing)
+                            )
+                            : Component.translatable("cirrus.ui.workbench.ledger.badge_ready"),
                     missing > 0L ? OreUiRichTooltip.Tone.costH : OreUiRichTooltip.Tone.positive
                 )
                 .meter(
-                    "Stock Progress",
+                    Component.translatable("cirrus.ui.workbench.ledger.stock_progress"),
                     ratio,
-                    WorkbenchFormatters.formatResourceAmount(row.resource(), have) + " / "
-                            + WorkbenchFormatters.formatResourceAmount(row.resource(), row.neededAmount()) + " (" + Math.round(ratio * 100.0)
-                            + "%)",
+                    Component.literal(
+                        WorkbenchFormatters.formatResourceAmount(row.resource(), have) + " / "
+                                + WorkbenchFormatters.formatResourceAmount(row.resource(), row.neededAmount()) + " ("
+                                + Math.round(ratio * 100.0) + "%)"
+                    ),
                     missing > 0L ? OreUiRichTooltip.Tone.costH : OreUiRichTooltip.Tone.positive
                 );
         boolean addedEquivGrid = false;

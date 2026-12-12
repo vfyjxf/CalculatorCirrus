@@ -17,7 +17,6 @@ import dev.vfyjxf.cirrus.api.planning.plan.VerificationCertificate;
 import dev.vfyjxf.cirrus.planning.bridge.WorldFacilityRegistry;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.workbench.facilities.FacilitiesHost;
-import dev.vfyjxf.cirrus.ui.workbench.settings.ProgressionPreset;
 import dev.vfyjxf.cirrus.ui.workbench.settings.SettingsHost;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagLayoutMode;
 import dev.vfyjxf.cirrus.ui.workbench.state.WorkbenchUiSnapshot;
@@ -191,7 +190,6 @@ class FacilitiesSettingsHostAdapterTest {
         assertEquals(80, host.softBudgetMs());
         assertEquals(250, host.hardBudgetMs());
         assertFalse(host.defaultPersistWorld());
-        assertEquals(ProgressionPreset.overworld, host.progressionPreset());
         assertTrue(host.gridSnap());
     }
 

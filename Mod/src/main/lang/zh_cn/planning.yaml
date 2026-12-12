@@ -6,7 +6,7 @@ cirrus:
     cost_override: 自定义成本来源
     natural: 野外采集
     player_base: 玩家自设基地常备
-    player_free: 玩家免费基源
+    player_free: 免费材料
     rare_natural: 稀有野外采集
     spi: 估算采集来源
     unknown: 外部获取
@@ -16,40 +16,40 @@ cirrus:
     too_many_rules_to_localize: 生效的规则太多（超过 16 条），没法自动找出冲突项，请检查或清空临时规则。
   planning:
     conflict:
-      allow_build_channels: 当前策略禁止建造新机器或催化剂，请允许建造新设施或将已有设施标记为已拥有。
-      channel_bootstrap_cycle: 所需机器或催化剂存在循环自举依赖，请先将其中一台设施标记为已拥有以打破死锁。
+      allow_build_channels: 当前模式不允许新建机器，请改为允许建机，或将已有机器标为“已有”。
+      channel_bootstrap_cycle: 所需机器之间互相依赖，请先将其中一台标为“已有”以解开循环。
     pause:
-      closeChannelRoutes: 多条候选路线总成本接近
-      cutRoundsExceeded: 求解达到切割轮数上限
-      softTimeLimitExceeded: 求解达到时间软上限
-      unreachableSourceBlocker: 配方图中缺少起点资源或设施
+      closeChannelRoutes: 多条备选路线成本接近
+      cutRoundsExceeded: 规划搜索达到轮次上限
+      softTimeLimitExceeded: 规划已达时间上限
+      unreachableSourceBlocker: 缺少可获取的基础材料或机器
     prompt:
       close_routes:
-        desc: 计入新建机器与催化剂成本后，以下路线总代价相近，请选择你偏好的工艺路径。
+        desc: 计入新建机器与工具成本后，以下路线总代价相近，请选择你偏好的路线。
         title: 选择生产路线
       early_stop:
-        desc: 搜索已达到切割轮数或耗时上限，请选择一条候选分支继续规划。
-        title: 选择分支继续规划
+        desc: 规划已达搜索上限，请选择一个方案继续。
+        title: 选择方案继续规划
       facility_readiness:
-        desc: 该路线需要新建多项设施。如果基地里已经建好，可直接一键标记为已拥有以省去筹备步骤。
-        title: 确认所需设施
+        desc: 该路线需要新建多项机器。如果基地里已经建好，可直接一键标为已有以省去建造步骤。
+        title: 确认所需机器
       option:
-        already_own_facilities: 我已拥有这些设施
+        already_own_facilities: 我已拥有这些机器
         direct_supply: 直接提供该原料
-        exotic_shortcut: 启用高耗时/捷径系统
+        exotic_shortcut: 允许特殊捷径配方
         ignore_blocker: 忽略（暂不解锁）
-        mark_facility_available: 已有 / 可在世界建造该设施
-        mark_world_obtainable: 标记为可世界获取（设为起点）
+        mark_facility_available: 已有 / 可在世界建造该机器
+        mark_world_obtainable: 标为可自然获取
         recommended_route: 采用推荐路线
       source_boundary:
-        desc: 存在直接获取、生物掉落或高隐性耗时捷径（如养蜂离心）与常规合成的分叉，请由你决定采用哪种来源。
+        desc: 除了常规合成，还可以直接采集、打怪掉落或走耗时较长的特殊途径（如养蜂），请选择偏好来源。
         title: 选择获取来源或捷径
       unreachable_facility:
-        desc: 配方图中找不到该设施的合成起点（或存在设施互锁环）。如果你已有或在世界中可直接建造，确认后将记住到当前存档。
-        title: 确认缺失设施
+        desc: 找不到这台机器的制作方法（或前置互相依赖）。如果你已有或可直接建造，确认后会记住到当前存档。
+        title: 确认缺失机器
       unreachable_resource:
-        desc: 配方图中找不到该根源物品或闭环的合成起点。如果可在世界中获取（掉落/探索/挖掘），标记后将记住到当前存档。
-        title: 确认缺失起点资源
+        desc: 找不到该物品的合成来源。如果它可直接采集、挖掘或掉落获得，标记后会记住到当前存档。
+        title: 确认缺失原料来源
   prompt:
     expensive_leaf:
       explanation: 这种原料在本次计算里占比很高，可以告诉计算器你手头拿它方不方便。
@@ -74,7 +74,7 @@ cirrus:
         skip_system: 跳过此类配方
       title: 需要建造这台机器吗？
     machine_fork:
-      explanation: 造一台这台机器可以明显省时间或省材料。
+      explanation: 造一台这机器可以明显省时间或省材料。
       option:
         accept_build: 建造机器
         already_owned: 我已拥有
@@ -101,10 +101,10 @@ cirrus:
         ban_system: 禁止整个系统
       title: 可疑或循环配方
     tag_choice:
-      explanation: 该原料标签含大量候选项，指定常用材料可使路线更贴合你的库存。
+      explanation: 这个标签包含很多同类物品，选一个常用的能让方案更贴合你的库存。
       option:
-        pick: 使用此变体
-      title: 高扇出标签默认材料
+        pick: 使用此物品
+      title: 选择标签默认材料
     tag_default:
       explanation: 该配方支持多种同类材料，点击下方图标即可设为默认偏好。
       option:
@@ -118,28 +118,28 @@ cirrus:
         confirm_trusted: 允许此配方
       title: 确认非常规配方
   routing:
-    amplification_threshold: 循环放大超过允许阈值
+    amplification_threshold: 循环倍率超过允许上限
     budget:
-      exhausted: 路由预算已耗尽
-    capability_gate_rejected: 规划器能力门拒绝了请求：缺少 %s
-    cycle_amplification_blocked: 循环放大已被阻止
-    cycle_reentry_blocked: 循环重入已被阻止
-    global_loop_budget: 全局循环预算已耗尽
-    invalid_budget: 路由预算无效
-    loop_policy_unbounded_forbidden: 不允许无界循环路由
-    missing_target: 未选择路由目标
-    no_feasible_output_route: 无法找到可生产请求输出的可行路径
-    no_output_producer: 没有配方可以生产请求的输出
+      exhausted: 规划搜索已达上限
+    capability_gate_rejected: 当前规划模式不支持此操作（缺少 %s）
+    cycle_amplification_blocked: 已阻止异常倍增循环
+    cycle_reentry_blocked: 已阻止重复进入循环配方
+    global_loop_budget: 循环展开次数已达上限
+    invalid_budget: 规划上限设置无效
+    loop_policy_unbounded_forbidden: 不允许无限制展开循环配方
+    missing_target: 未选择目标物品
+    no_feasible_output_route: 无法找到能制作目标物品的可行路线
+    no_output_producer: 没有配方可以制作目标物品
     no_source: 没有来源可以为 %2$s 提供 %1$s（需要 %3$s）
-    probabilistic_input: 某个候选配方因概率型输入被排除
-    probabilistic_output: 某个候选配方因概率型输出被排除
-    recipe_loop_budget: 配方循环预算已耗尽
-    scc_loop_budget: 循环组预算已耗尽
+    probabilistic_input: 某个备选配方因概率输入被排除
+    probabilistic_output: 某个备选配方因概率输出被排除
+    recipe_loop_budget: 配方循环次数已达上限
+    scc_loop_budget: 循环配方组展开次数已达上限
     target_filtered_out: 目标配方被当前规则排除了
-    target_mode_mismatch: 路由目标模式与规划器不匹配
-    target_not_in_graph: 目标配方不在当前路由图中
-    target_recipe_not_in_graph: 目标配方不在当前路由图中
-    unknown_rule_profile: 未知的路由规则配置
+    target_mode_mismatch: 目标模式与当前规划器不匹配
+    target_not_in_graph: 目标配方不在当前配方库中
+    target_recipe_not_in_graph: 目标配方不在当前配方库中
+    unknown_rule_profile: 未知的规划规则配置
     unsatisfied_input: '%2$s 仍然缺少输入 %1$s（还差 %3$s）'
   strategy:
     alternative: 备选方案

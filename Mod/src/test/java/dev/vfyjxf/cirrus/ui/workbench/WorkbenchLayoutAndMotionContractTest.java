@@ -33,6 +33,7 @@ import dev.vfyjxf.cirrus.planning.adapter.OfflineContentTypes;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
+import dev.vfyjxf.cirrus.ui.widget.NumberInputCalculatorPopup;
 import dev.vfyjxf.cirrus.ui.widget.NumberInputWidget;
 import dev.vfyjxf.cirrus.ui.widget.common.CirrusChoiceBoxWidget;
 import dev.vfyjxf.cirrus.ui.widget.common.CirrusSectionWidget;
@@ -58,9 +59,11 @@ import dev.vfyjxf.cirrus.ui.workbench.state.WorkbenchUiSnapshot;
 import dev.vfyjxf.cloudlib.api.math.FloatPos;
 import dev.vfyjxf.cloudlib.api.math.Rect;
 import dev.vfyjxf.cloudlib.api.ui.base.CompositeWidget;
+import dev.vfyjxf.cloudlib.api.ui.base.CoordinateSpace;
 import dev.vfyjxf.cloudlib.api.ui.base.Scene;
 import dev.vfyjxf.cloudlib.api.ui.base.SceneContext;
 import dev.vfyjxf.cloudlib.api.ui.base.SceneHost;
+import dev.vfyjxf.cloudlib.api.ui.base.SceneLayer;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import dev.vfyjxf.cloudlib.api.util.Namespace;
@@ -310,6 +313,24 @@ class WorkbenchLayoutAndMotionContractTest {
             assertTrue(
                 popup.zIndex() < shell.tooltipOverlay().zIndex(),
                 "dropdown zIndex must remain below the workbench tooltip overlay"
+            );
+            assertEquals(
+                SceneLayer.floating,
+                shell.tooltipOverlay().sceneLayer(),
+                "tooltip overlay must render on SceneLayer.floating so floating dropdowns cannot cover tooltips"
+            );
+            assertEquals(
+                CoordinateSpace.scene,
+                shell.tooltipOverlay().coordinateSpace(),
+                "tooltip overlay must use scene coordinate space on the floating layer"
+            );
+            assertTrue(
+                shell.tooltipOverlay().zIndex() > CirrusChoiceBoxWidget.popupZIndex(),
+                "tooltip overlay zIndex must exceed CirrusChoiceBoxWidget dropdown popups"
+            );
+            assertTrue(
+                shell.tooltipOverlay().zIndex() > NumberInputCalculatorPopup.popupZIndex(),
+                "tooltip overlay zIndex must exceed NumberInputCalculatorPopup"
             );
             Rect chipBounds = topDock.presetSlotRect();
             assertTrue(popup.posY() > topDock.posY() + chipBounds.y(), "dropdown must open below the preset chip");

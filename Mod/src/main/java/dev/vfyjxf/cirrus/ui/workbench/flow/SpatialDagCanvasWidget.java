@@ -92,6 +92,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -202,6 +203,9 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
     private long camAnimClockOffsetNanos;
     private DagSelectionMath.TraceSets traceSets = new DagSelectionMath.TraceSets(Set.of(), Set.of(), Set.of());
     private String traceFocus = "";
+    private @Nullable String lockedTraceStepId;
+    private @Nullable DagEdgeRoute lockedTraceEdge;
+    private BooleanSupplier shiftHeldSupplier = SpatialDagCanvasWidget::isShiftModifierDown;
     private final OreUiMotion.SmoothValue previewAnchorX = new OreUiMotion.SmoothValue();
     private final OreUiMotion.SmoothValue previewAnchorY = new OreUiMotion.SmoothValue();
     private final OreUiMotion.SmoothValue lodDetailSmoother = new OreUiMotion.SmoothValue();
@@ -478,6 +482,77 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
 
     public @Nullable DagEdgeRoute hoveredEdge() {
         return hoveredEdge;
+    }
+
+    void setShiftHeldSupplier(BooleanSupplier supplier) {
+        this.shiftHeldSupplier = Objects.requireNonNull(supplier, "supplier");
+    }
+
+    @Nullable
+    String lockedTraceStepId() {
+        return lockedTraceStepId;
+    }
+
+    @Nullable
+    DagEdgeRoute lockedTraceEdge() {
+        return lockedTraceEdge;
+    }
+
+    void toggleLockedTraceStep(String stepId) {
+        if (Objects.equals(lockedTraceStepId, stepId)) {
+            lockedTraceStepId = null;
+        } else {
+            lockedTraceStepId = stepId;
+            lockedTraceEdge = null;
+        }
+        traceFocus = "";
+    }
+
+    void toggleLockedTraceEdge(DagEdgeRoute edge) {
+        if (lockedTraceEdge != null && sameEdge(lockedTraceEdge, edge)) {
+            lockedTraceEdge = null;
+        } else {
+            lockedTraceEdge = edge;
+            lockedTraceStepId = null;
+        }
+        traceFocus = "";
+    }
+
+    void clearLockedTrace() {
+        if (lockedTraceStepId != null || lockedTraceEdge != null) {
+            lockedTraceStepId = null;
+            lockedTraceEdge = null;
+            traceFocus = "";
+        }
+    }
+
+    @Nullable
+    String effectiveHoveredStepIdForHighlight() {
+        return shiftHeldSupplier.getAsBoolean() ? hoveredStepId : null;
+    }
+
+    @Nullable
+    DagEdgeRoute effectiveHoveredEdgeForHighlight() {
+        return shiftHeldSupplier.getAsBoolean() ? hoveredEdge : null;
+    }
+
+    @Nullable
+    DagEdgeRoute activeHighlightedEdge() {
+        String hoverStep = effectiveHoveredStepIdForHighlight();
+        DagEdgeRoute hoverEdge = effectiveHoveredEdgeForHighlight();
+        if (hoverEdge != null && hoverEdge.kind().isCycleInternal() && cycleParentOf(hoverStep) == null) {
+            return hoverEdge;
+        }
+        if (hoverStep != null) {
+            return null;
+        }
+        if (hoverEdge != null) {
+            return hoverEdge;
+        }
+        if (lockedTraceStepId != null) {
+            return null;
+        }
+        return lockedTraceEdge;
     }
 
     //endregion
@@ -931,6 +1006,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         spatialIndex = DagSpatialIndex.build(nextLayout, edgeStyle, layoutMode, cachedChannelRatios, cachedOrthogonalRoutes);
         lastAppliedOffsets = snapshot.manualNodeOffsets();
         layoutSignature = signatureOf(snapshot);
+        pruneLockedTrace(nextLayout);
         lastCheckedSnapshot = snapshot;
         lastCheckedGraph = graph;
         layoutDirty = false;
@@ -1723,6 +1799,24 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                     DagSelectionMath
                             .marqueeSelect(press[0], press[1], release[0], release[1], dagLayoutInternal().nodes())
                 );
+            } else if (mode == DagDragState.Mode.marquee) {
+                DagNodeBox clickedNode = nodeAtLocal(local.x, local.y);
+                if (clickedNode != null) {
+                    toggleLockedTraceStep(clickedNode.stepId());
+                    if (lockedTraceStepId != null) {
+                        applySelection(Set.of(lockedTraceStepId));
+                    }
+                    CirrusUiSound.playClickSound();
+                } else {
+                    DagEdgeRoute clickedEdge = activeSpatialIndex(dagLayoutInternal())
+                            .edgeAt(local.x, local.y, viewport, DagHitTester.edgeTolerancePx);
+                    if (clickedEdge != null) {
+                        toggleLockedTraceEdge(clickedEdge);
+                        CirrusUiSound.playClickSound();
+                    } else {
+                        clearLockedTrace();
+                    }
+                }
             } else if (mode == DagDragState.Mode.nodeDrag && wasDragging) {
                 if (dropOnQuickDrop(input.mouseX(), input.mouseY())) {
                     previewOffsets = Map.of();
@@ -1735,12 +1829,13 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                 }
             } else if (mode == DagDragState.Mode.panning && !wasDragging) {
                 if (hoveredEdge != null) {
-                    String targetId = (isShiftDownSafe(input) || selectedStepIds.contains(hoveredEdge.toStepId()))
+                    String targetId = selectedStepIds.contains(hoveredEdge.toStepId())
                             ? hoveredEdge.fromStepId()
                             : hoveredEdge.toStepId();
                     applySelection(Set.of(targetId));
                     focusStep(targetId);
                 } else {
+                    clearLockedTrace();
                     applySelection(Set.of());
                 }
             }
@@ -2190,6 +2285,11 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                 previewOffsets = Map.of();
                 guides = List.of();
                 layoutDirty = true;
+                context.consume();
+                return EventDispatch.consumed;
+            }
+            if (lockedTraceStepId != null || lockedTraceEdge != null) {
+                clearLockedTrace();
                 context.consume();
                 return EventDispatch.consumed;
             }
@@ -2652,10 +2752,10 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
             );
         }
         int labelRight = reviewX > banner.x() + 56 ? reviewX - 5 : skipX - 5;
-        String text = count == 1 ? "1 branch choice" : count + " branch choices";
+        Component bannerText = Component.translatable("cirrus.ui.workbench.flow.branch_choices_count", count);
         ChromeText.drawFitted(
             canvas,
-            Component.literal(text),
+            bannerText,
             banner.x() + 16,
             ChromeText.centeredY(banner.y(), banner.height(), canvas),
             Math.max(16, labelRight - (banner.x() + 16)),
@@ -2802,8 +2902,9 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         boolean searchActive = !searchHighlightStepIds.isEmpty();
         String focusId = activeTraceFocusId();
         String focusLoopParent = cycleParentOf(focusId);
-        boolean hoverInternalEdge = hoveredEdge != null && hoveredEdge.kind().isCycleInternal();
-        boolean tracingActive = !searchActive && (focusId != null || hoveredEdge != null);
+        DagEdgeRoute highlightedEdge = activeHighlightedEdge();
+        boolean hoverInternalEdge = highlightedEdge != null && highlightedEdge.kind().isCycleInternal();
+        boolean tracingActive = !searchActive && (focusId != null || highlightedEdge != null);
         DagSelectionMath.TraceSets trace = traceSets(result);
         Map<DagEdgeRoute, Float> channelRatios = edgeStyle == DagEdgeStyle.orthogonal ? cachedChannelRatios : Map.of();
         boolean curved = edgeStyle == DagEdgeStyle.curved;
@@ -2893,7 +2994,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                 pts = resolveFallbackPoints(route, edgeStyle, layoutMode, ratio);
                 activePoly = null;
             }
-            boolean hovered = hoveredEdge != null && sameEdge(hoveredEdge, edge);
+            boolean hovered = highlightedEdge != null && sameEdge(highlightedEdge, edge);
             boolean upstream;
             boolean downstream;
             boolean insideFocusedLoop = false;
@@ -2917,12 +3018,9 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                     insideFocusedLoop = focusId != null && focusId.equals(edgeLoopParent);
                 }
             } else {
-                upstream = tracingActive
-                        && trace.upstream().contains(edge.fromStepId())
-                        && trace.upstream().contains(edge.toStepId());
-                downstream = tracingActive
-                        && trace.downstream().contains(edge.fromStepId())
-                        && trace.downstream().contains(edge.toStepId());
+                String outerFocus = focusLoopParent != null ? focusLoopParent : focusId;
+                upstream = isUpstreamTracedEdge(tracingActive, trace, outerFocus, edge);
+                downstream = isDownstreamTracedEdge(tracingActive, trace, outerFocus, edge);
             }
             boolean highlighted = hovered || upstream || downstream || insideFocusedLoop;
             boolean dimmed = (tracingActive && !highlighted) || (searchActive && !hovered);
@@ -3146,7 +3244,9 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
     ) {
         boolean searchActive = !searchHighlightStepIds.isEmpty();
         String focusId = activeTraceFocusId();
-        boolean tracingActive = !searchActive && (focusId != null || hoveredEdge != null);
+        String highlightedStepId = effectiveHoveredStepIdForHighlight();
+        DagEdgeRoute highlightedEdge = activeHighlightedEdge();
+        boolean tracingActive = !searchActive && (focusId != null || highlightedEdge != null);
         DagSelectionMath.TraceSets trace = traceSets(result);
         float margin = 12.0f;
         cardRenderBatch.clear();
@@ -3163,11 +3263,13 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                 StepNodeCardRenderer.StepVisuals data = visuals
                         .getOrDefault(node.stepId(), StepNodeCardRenderer.StepVisuals.empty());
                 boolean innerFocused = (focusId != null && focusId.startsWith(node.stepId() + "/"))
-                        || (hoveredEdge != null
-                                && hoveredEdge.kind().isCycleInternal()
-                                && (node.stepId().equals(cycleParentOf(hoveredEdge.fromStepId()))
-                                        || node.stepId().equals(cycleParentOf(hoveredEdge.toStepId()))));
-                boolean hovered = Objects.equals(hoveredStepId, node.stepId()) || innerFocused;
+                        || (highlightedEdge != null
+                                && highlightedEdge.kind().isCycleInternal()
+                                && (node.stepId().equals(cycleParentOf(highlightedEdge.fromStepId()))
+                                        || node.stepId().equals(cycleParentOf(highlightedEdge.toStepId()))));
+                boolean hovered = Objects.equals(highlightedStepId, node.stepId())
+                        || Objects.equals(focusId, node.stepId())
+                        || innerFocused;
                 boolean selected = selectedStepIds.contains(node.stepId());
                 boolean searchMatched = searchActive && searchHighlightStepIds.contains(node.stepId());
                 boolean traced = tracingActive
@@ -3210,7 +3312,9 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
     ) {
         boolean searchActive = !searchHighlightStepIds.isEmpty();
         String focusId = activeTraceFocusId();
-        boolean tracingActive = !searchActive && (focusId != null || hoveredEdge != null);
+        String highlightedStepId = effectiveHoveredStepIdForHighlight();
+        DagEdgeRoute highlightedEdge = activeHighlightedEdge();
+        boolean tracingActive = !searchActive && (focusId != null || highlightedEdge != null);
         DagSelectionMath.TraceSets trace = traceSets(result);
         WorkbenchThemeMode activeTheme = resolvedThemeMode();
         float margin = 6.0f;
@@ -3242,15 +3346,16 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                 DagNodeBox box = visibleCards.get(i);
                 StepNodeCardRenderer.StepVisuals data = visuals
                         .getOrDefault(box.stepId(), StepNodeCardRenderer.StepVisuals.empty());
-                boolean hovered = Objects.equals(hoveredStepId, box.stepId());
+                boolean hovered = Objects.equals(highlightedStepId, box.stepId())
+                        || Objects.equals(focusId, box.stepId());
                 boolean selected = selectedStepIds.contains(box.stepId());
                 boolean searchMatched = searchActive && searchHighlightStepIds.contains(box.stepId());
                 boolean traced = tracingActive
                         && (trace.upstream().contains(box.stepId())
                                 || trace.downstream().contains(box.stepId())
-                                || (hoveredEdge != null
-                                        && (hoveredEdge.fromStepId().equals(box.stepId())
-                                                || hoveredEdge.toStepId().equals(box.stepId()))));
+                                || (highlightedEdge != null
+                                        && (highlightedEdge.fromStepId().equals(box.stepId())
+                                                || highlightedEdge.toStepId().equals(box.stepId()))));
                 boolean previewed = previewStepIds != null && previewStepIds.contains(box.stepId());
                 boolean dimmed = (tracingActive && !hovered && !selected && !traced && !previewed)
                         || (searchActive && !searchMatched && !hovered && !selected);
@@ -3310,12 +3415,13 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                 if (box.expandedLoop()) {
                     String focusLoopParent = cycleParentOf(focusId);
                     boolean focusingInnerOfThisLoop = focusId != null && box.stepId().equals(focusLoopParent);
-                    boolean hoveringInternalEdgeOfThisLoop = hoveredEdge != null
-                            && hoveredEdge.kind().isCycleInternal()
-                            && (box.stepId().equals(cycleParentOf(hoveredEdge.fromStepId()))
-                                    || box.stepId().equals(cycleParentOf(hoveredEdge.toStepId())));
+                    boolean hoveringInternalEdgeOfThisLoop = highlightedEdge != null
+                            && highlightedEdge.kind().isCycleInternal()
+                            && (box.stepId().equals(cycleParentOf(highlightedEdge.fromStepId()))
+                                    || box.stepId().equals(cycleParentOf(highlightedEdge.toStepId())));
                     boolean outerDimmed = tracingActive
-                            && !Objects.equals(hoveredStepId, box.stepId())
+                            && !Objects.equals(highlightedStepId, box.stepId())
+                            && !Objects.equals(focusId, box.stepId())
                             && !selectedStepIds.contains(box.stepId())
                             && !trace.upstream().contains(box.stepId())
                             && !trace.downstream().contains(box.stepId())
@@ -3327,7 +3433,8 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                         if (!nodeIntersectsViewport(innerBox, visX0, visY0, visX1, visY1, margin, bottomExtra)) {
                             continue;
                         }
-                        boolean innerHovered = Objects.equals(hoveredStepId, innerBox.stepId());
+                        boolean innerHovered = Objects.equals(highlightedStepId, innerBox.stepId())
+                                || Objects.equals(focusId, innerBox.stepId());
                         boolean innerSelected = selectedStepIds.contains(innerBox.stepId());
                         boolean innerUpstream = false;
                         boolean innerDownstream = false;
@@ -3336,9 +3443,9 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                             innerUpstream = trace.upstream().contains(innerBox.stepId());
                             innerDownstream = trace.downstream().contains(innerBox.stepId());
                             innerDimmed = !innerHovered && !innerSelected && !innerUpstream && !innerDownstream;
-                        } else if (hoveringInternalEdgeOfThisLoop && hoveredEdge != null) {
-                            innerUpstream = hoveredEdge.fromStepId().equals(innerBox.stepId());
-                            innerDownstream = hoveredEdge.toStepId().equals(innerBox.stepId());
+                        } else if (hoveringInternalEdgeOfThisLoop && highlightedEdge != null) {
+                            innerUpstream = highlightedEdge.fromStepId().equals(innerBox.stepId());
+                            innerDownstream = highlightedEdge.toStepId().equals(innerBox.stepId());
                             innerDimmed = !innerHovered && !innerSelected && !innerUpstream && !innerDownstream;
                         } else {
                             innerDimmed = outerDimmed && !innerHovered && !innerSelected;
@@ -5134,6 +5241,34 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         return dagHost == null ? CirrusPalette.obsidianBlueprint : dagHost.palette();
     }
 
+    static boolean isUpstreamTracedEdge(
+        boolean tracingActive,
+        DagSelectionMath.TraceSets trace,
+        @Nullable String outerFocusId,
+        DagEdgeRoute edge
+    ) {
+        if (!tracingActive) {
+            return false;
+        }
+        return trace.upstream().contains(edge.fromStepId())
+                && (trace.upstream().contains(edge.toStepId())
+                        || (outerFocusId != null && outerFocusId.equals(edge.toStepId())));
+    }
+
+    static boolean isDownstreamTracedEdge(
+        boolean tracingActive,
+        DagSelectionMath.TraceSets trace,
+        @Nullable String outerFocusId,
+        DagEdgeRoute edge
+    ) {
+        if (!tracingActive) {
+            return false;
+        }
+        return (trace.downstream().contains(edge.fromStepId())
+                || (outerFocusId != null && outerFocusId.equals(edge.fromStepId())))
+                && trace.downstream().contains(edge.toStepId());
+    }
+
     private static @Nullable String cycleParentOf(@Nullable String stepId) {
         if (stepId == null) {
             return null;
@@ -5142,24 +5277,49 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         return slash > 0 ? stepId.substring(0, slash) : null;
     }
 
-    private @Nullable String activeTraceFocusId() {
+    @Nullable
+    String activeTraceFocusId() {
+        String highlightedStepId = effectiveHoveredStepIdForHighlight();
+        DagEdgeRoute highlightedEdge = effectiveHoveredEdgeForHighlight();
         // When hovering an internal cycle edge inside an expanded loop, the enclosing loop box also
         // contains the pointer; let the specific internal edge own the trace focus instead of the whole loop.
-        if (hoveredEdge != null
-                && hoveredEdge.kind().isCycleInternal()
-                && cycleParentOf(hoveredStepId) == null) {
+        if (highlightedEdge != null
+                && highlightedEdge.kind().isCycleInternal()
+                && cycleParentOf(highlightedStepId) == null) {
             return null;
         }
-        if (hoveredStepId != null) {
-            return hoveredStepId;
+        if (highlightedStepId != null) {
+            return highlightedStepId;
         }
-        if (hoveredEdge != null) {
+        if (highlightedEdge != null) {
             return null;
         }
-        if (!selectedStepIds.isEmpty()) {
-            return selectedStepIds.iterator().next();
+        if (lockedTraceStepId != null) {
+            return lockedTraceStepId;
         }
         return null;
+    }
+
+    private void pruneLockedTrace(PlanDagLayoutResult result) {
+        if (lockedTraceStepId != null && !stepIdsOf(result).contains(lockedTraceStepId)) {
+            lockedTraceStepId = null;
+            traceFocus = "";
+        }
+        if (lockedTraceEdge != null) {
+            DagEdgeRoute matched = null;
+            for (DagEdgeRoute edge : result.edges()) {
+                if (sameEdge(lockedTraceEdge, edge)) {
+                    matched = edge;
+                    break;
+                }
+            }
+            if (matched != null) {
+                lockedTraceEdge = matched;
+            } else {
+                lockedTraceEdge = null;
+                traceFocus = "";
+            }
+        }
     }
 
     static DagSelectionMath.TraceSets computeCycleAwareTraceSets(
@@ -5251,11 +5411,12 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
             }
             return traceSets;
         }
-        if (hoveredEdge != null) {
-            String key = "edge|" + hoveredEdge.fromStepId() + "->" + hoveredEdge.toStepId() + "|" + hoveredEdge.kind()
-                    + "|" + layoutSignature;
+        DagEdgeRoute highlightedEdge = activeHighlightedEdge();
+        if (highlightedEdge != null) {
+            String key = "edge|" + highlightedEdge.fromStepId() + "->" + highlightedEdge.toStepId() + "|"
+                    + highlightedEdge.kind() + "|" + layoutSignature;
             if (!key.equals(traceFocus)) {
-                traceSets = computeCycleAwareTraceSets(null, hoveredEdge, result.edges(), stepIdsOf(result));
+                traceSets = computeCycleAwareTraceSets(null, highlightedEdge, result.edges(), stepIdsOf(result));
                 traceFocus = key;
             }
             return traceSets;

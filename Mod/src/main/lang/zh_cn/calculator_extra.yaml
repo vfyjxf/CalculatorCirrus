@@ -22,3 +22,13 @@ cirrus.ui.calculator.database.pipeline.no_edits: 无改动
 cirrus.ui.calculator.database.pipeline.prepare: 准备阶段
 cirrus.ui.calculator.database.pipeline.runnable: 可执行
 cirrus.ui.calculator.database.pipeline.skipped: 已跳过
+cirrus.ui.calculator.database.index_failed: 配方库索引构建失败：%s
+cirrus.ui.calculator.database.phase.building_active: 构建当前数据库
+cirrus.ui.calculator.database.phase.building_catalog: 构建系统目录
+cirrus.ui.calculator.database.phase.building_search: 构建搜索索引
+cirrus.ui.calculator.database.phase.collecting: 收集配方
+cirrus.ui.calculator.database.phase.deduping: 配方去重
+cirrus.ui.calculator.database.phase.done: 完成
+cirrus.ui.calculator.database.phase.queued: 排队中
+cirrus.ui.calculator.database.phase.resolving: 解析配方
+cirrus.ui.calculator.database.phase.resolving_saved: 解析已保存配方

@@ -118,7 +118,7 @@ public class ExecutionOverlayRoot extends CompositeWidget<Widget> {
         createdTooltipLayer.setSceneLayer(SceneLayer.floating);
         createdTooltipLayer.setCoordinateSpace(CoordinateSpace.scene);
         createdTooltipLayer.useStyle(
-            UIStyle.of(positionAbsolute(), inset(0), sizeOf(sceneWidth, sceneHeight), UIStyles.zIndex(1000))
+            UIStyle.of(positionAbsolute(), inset(0), sizeOf(sceneWidth, sceneHeight), UIStyles.zIndex(10000))
         );
         createdTooltipLayer.setInteractive(false);
 

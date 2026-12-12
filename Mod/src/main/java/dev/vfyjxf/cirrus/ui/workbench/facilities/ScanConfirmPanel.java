@@ -12,6 +12,7 @@ import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
 import dev.vfyjxf.cirrus.ui.widget.common.CirrusButtonWidget;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellContext;
+import dev.vfyjxf.cirrus.ui.workbench.production.ProductionAnalyticsPanelWidget;
 import dev.vfyjxf.cloudlib.api.ui.base.Widget;
 import dev.vfyjxf.cloudlib.api.ui.base.WidgetGroup;
 import net.minecraft.client.Minecraft;
@@ -45,11 +46,15 @@ public final class ScanConfirmPanel extends FacilitiesAndRulesWorkspace.Panel {
         refresh();
     }
 
+    private static Component scanTr(String suffix, Object... args) {
+        return Component.translatable("cirrus.ui.workbench.facilities.scan." + suffix, args);
+    }
+
     public void runLiveScan() {
         ProductionRuntimeHost rt = ProductionRuntimeHost.shared();
         AnalyzedProductionModel model = rt.currentModel();
         if (model == null) {
-            host().toast(Component.literal("Production model not compiled yet."));
+            host().toast(scanTr("not_ready"));
             return;
         }
         Player player = safeClientPlayer();
@@ -70,12 +75,12 @@ public final class ScanConfirmPanel extends FacilitiesAndRulesWorkspace.Panel {
     public void applySelected() {
         ScanCandidateBatch batch = currentBatch;
         if (batch == null || selectedIds.isEmpty()) {
-            host().toast(Component.literal("No scan candidates selected."));
+            host().toast(scanTr("none_selected"));
             return;
         }
         ProductionBeliefStore store = ProductionRuntimeHost.shared().sharedBeliefStore();
         int applied = extractor.applySelectedCandidates(store, batch, selectedIds);
-        host().toast(Component.literal("Applied " + applied + " confirmed production belief(s)."));
+        host().toast(scanTr("applied", applied));
         if (applied > 0) {
             WorkbenchShellContext shell = CirrusUiTheme.shellContext(this);
             if (shell != null) {
@@ -94,13 +99,13 @@ public final class ScanConfirmPanel extends FacilitiesAndRulesWorkspace.Panel {
         controls.useStyle(flexRow(), alignItemsCenter(), gap(6));
 
         CirrusButtonWidget scanBtn = new CirrusButtonWidget(132, 18)
-                .label(Component.literal("Scan World & Storage"))
+                .label(scanTr("scan_button"))
                 .onPress(this::runLiveScan);
         scanBtn.useStyle(flexShrink(0));
         controls.addWidget(scanBtn);
 
-        CirrusButtonWidget applyBtn = new CirrusButtonWidget(112, 18)
-                .label(Component.literal("Apply Checked (" + selectedIds.size() + ")"))
+        CirrusButtonWidget applyBtn = new CirrusButtonWidget(124, 18)
+                .label(scanTr("apply_selected", selectedIds.size()))
                 .onPress(this::applySelected);
         applyBtn.useStyle(flexShrink(0));
         controls.addWidget(applyBtn);
@@ -109,24 +114,19 @@ public final class ScanConfirmPanel extends FacilitiesAndRulesWorkspace.Panel {
 
         ScanCandidateBatch batch = currentBatch;
         if (batch == null) {
-            content().addWidget(
-                muted(
-                    Component.literal(
-                        "Click 'Scan World & Storage' to detect nearby machines, inventory/ME stocks, and optional wormhole systems."
-                    )
-                )
-            );
+            content().addWidget(muted(scanTr("empty_hint")));
             return;
         }
 
         content().addWidget(
             row(
-                value(Component.literal("Scan Candidates")),
+                value(scanTr("candidates_title")),
                 muted(
-                    Component.literal(
-                        batch.facilityCandidateCount() + " fac · "
-                                + batch.wormholeCandidateCount() + " wh · "
-                                + batch.stockCandidateCount() + " stock"
+                    scanTr(
+                        "summary",
+                        batch.facilityCandidateCount(),
+                        batch.wormholeCandidateCount(),
+                        batch.stockCandidateCount()
                     )
                 )
             )
@@ -140,21 +140,26 @@ public final class ScanConfirmPanel extends FacilitiesAndRulesWorkspace.Panel {
             content().addWidget(candidateCard(candidate));
             shown++;
             if (shown >= 60) {
-                content().addWidget(muted(Component.literal("Showing top 60 candidates — use search to filter.")));
+                content().addWidget(muted(scanTr("truncated")));
                 break;
             }
         }
         if (shown == 0) {
-            content().addWidget(muted(Component.literal("Everything scanned is already confirmed in your belief ledger.")));
+            content().addWidget(muted(scanTr("all_saved")));
         }
     }
 
     private Widget candidateCard(ScanCandidate candidate) {
         PanelCard card = card();
         String id = candidate.candidateId();
+        Component title = Component.empty()
+                .append("[")
+                .append(ProductionAnalyticsPanelWidget.entryKindLabel(candidate.suggestedKind()))
+                .append("] ")
+                .append(Component.literal(candidate.displayTitle()));
         card.addWidget(
             row(
-                value(Component.literal("[" + candidate.suggestedKind().name() + "] " + candidate.displayTitle())),
+                value(title),
                 toggle(
                     () -> selectedIds.contains(id),
                     checked -> {

@@ -1410,7 +1410,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
             boolean cardHover = card.contains(mouseX, mouseY);
             OreUiPaint.raisedCard(canvas, card.x(), card.y(), card.width(), card.height(), palette, cardHover, false);
             String machine = recipe.machineRequirement().compatibleMachines().isEmpty()
-                    ? "Hand Craft"
+                    ? Component.translatable("cirrus.ui.workbench.assistant.hand_crafting").getString()
                     : StepNodeCardRenderer
                             .machineNameOf(recipe.machineRequirement().compatibleMachines().get(0), null).getString();
             Component pinText = Component.translatable("cirrus.ui.workbench.common.pin");
@@ -1587,21 +1587,32 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
             rightReserve += escW + 6;
         } else if (width >= 400) {
             // Spacious quick-filter chips in Spotlight Search Mode
-            String[][] modes = {{"All", ""}, {"#Step", "#"}, {"@Mod", "@"}, {">Cmd", ">"}, {"!Rule", "!"}};
+            String[] modeKeys = {
+                    "cirrus.ui.workbench.palette.chip_all",
+                    "cirrus.ui.workbench.palette.chip_step",
+                    "cirrus.ui.workbench.palette.chip_mod",
+                    "cirrus.ui.workbench.palette.chip_cmd",
+                    "cirrus.ui.workbench.palette.chip_rule"
+            };
+            String[] modePrefixes = {"", "#", "@", ">", "!"};
+            Component[] modeLabels = new Component[modeKeys.length];
+            for (int i = 0; i < modeKeys.length; i++) {
+                modeLabels[i] = Component.translatable(modeKeys[i]);
+            }
             int rx = width - pad;
-            Rect[] rects = new Rect[modes.length];
+            Rect[] rects = new Rect[modeKeys.length];
             int chipH = 16;
             int chipY = (headerHeight - chipH) / 2;
-            for (int i = modes.length - 1; i >= 0; i--) {
-                int cw = ChromeText.width(canvas, Component.literal(modes[i][0])) + 10;
+            for (int i = modeKeys.length - 1; i >= 0; i--) {
+                int cw = ChromeText.width(canvas, modeLabels[i]) + 10;
                 rx -= cw;
                 rects[i] = new Rect(rx, chipY, cw, chipH);
                 rx -= 4;
             }
             rightReserve = width - rx + 6;
-            for (int i = 0; i < modes.length; i++) {
+            for (int i = 0; i < modeKeys.length; i++) {
                 Rect r = rects[i];
-                String prefix = modes[i][1];
+                String prefix = modePrefixes[i];
                 boolean active = prefix.isEmpty()
                         ? (query.isEmpty() || "#@>!".indexOf(query.charAt(0)) < 0)
                         : query.startsWith(prefix);
@@ -1624,7 +1635,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
                 }
                 ChromeText.draw(
                     canvas,
-                    Component.literal(modes[i][0]),
+                    modeLabels[i],
                     r.x() + 5,
                     ChromeText.centeredButtonY(r.y(), r.height(), canvas),
                     active ? OreUiPaint.selectedSolidTextColor(palette) : OreUiPaint.buttonTextColor(palette, hover)
@@ -1668,7 +1679,7 @@ public class CommandPaletteOverlayWidget extends Widget implements OreUiTooltipP
         canvas.fill(1, y, width - 2, 1, OreUiPaint.cardDivider(palette));
         int textY = ChromeText.centeredY(y, footerHeight, canvas);
         Component leftHint = isQuickHubMode()
-                ? Component.literal("Click controls above or type to search items, steps, and commands")
+                ? Component.translatable("cirrus.ui.workbench.palette.hub_footer_hint")
                 : footerHint();
         Component rightHint = footerRightHint();
         int rightWidth = ChromeText.width(canvas, rightHint);

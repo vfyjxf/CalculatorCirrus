@@ -6,7 +6,7 @@ cirrus:
     cost_override: Custom Cost Source
     natural: World Gather
     player_base: Player Base Supply
-    player_free: Free Base Source
+    player_free: Free Material
     rare_natural: Rare World Gather
     spi: Estimated Source
     unknown: External Source
@@ -16,40 +16,40 @@ cirrus:
     too_many_rules_to_localize: Too many active rules (>16) to pinpoint the conflict automatically. Check or clear your temporary rules.
   planning:
     conflict:
-      allow_build_channels: Building new machines or catalysts is currently disabled. Allow building channels or mark them owned.
-      channel_bootstrap_cycle: Required machines or catalysts form a bootstrap cycle. Mark one facility as already owned to break the loop.
+      allow_build_channels: Building new machines or tools is turned off. Allow building them or mark ones you already own.
+      channel_bootstrap_cycle: Required machines depend on each other in a loop. Mark one as owned to break the cycle.
     pause:
       closeChannelRoutes: Competing routes have similar total cost
-      cutRoundsExceeded: Route search hit cut round limit
-      softTimeLimitExceeded: Route search hit time budget
-      unreachableSourceBlocker: Missing root resource or facility in recipe graph
+      cutRoundsExceeded: Search hit its iteration limit
+      softTimeLimitExceeded: Search hit the time limit
+      unreachableSourceBlocker: Missing base material or machine
     prompt:
       close_routes:
-        desc: Multiple routes have close total cost when including new facility setup. Pick the route you prefer.
+        desc: Multiple routes have similar total cost including new machines. Pick the route you prefer.
         title: Choose a production route
       early_stop:
-        desc: Search paused at the configured cut or time limit. Pick a branch to continue immediately.
+        desc: Search hit its limit. Pick an option below to continue.
         title: Pick a route to continue
       facility_readiness:
-        desc: This route requires building several new facilities. Confirm if you already own them in your base.
-        title: Confirm required facilities
+        desc: This route needs several new machines. Confirm any you already have in your base.
+        title: Confirm required machines
       option:
-        already_own_facilities: I Already Own These Facilities
+        already_own_facilities: I Already Own These Machines
         direct_supply: Supply Directly
-        exotic_shortcut: Use Shortcut / Opt-In System
+        exotic_shortcut: Allow Shortcut Recipes
         ignore_blocker: Ignore / Keep Blocked
-        mark_facility_available: I Own / Can Build This Facility
-        mark_world_obtainable: Mark Obtainable in World
+        mark_facility_available: I Own / Can Build This Machine
+        mark_world_obtainable: Mark as Gatherable
         recommended_route: Use Recommended Route
       source_boundary:
-        desc: An alternative route uses a direct source, mob drop, or high-time shortcut (such as bee breeding). Choose how to obtain it.
+        desc: You can craft this normally, or get it via drops or slow methods (like bee breeding). Pick how to obtain it.
         title: Choose source or shortcut
       unreachable_facility:
-        desc: The recipe graph has no crafting starting point for this required facility (or facilities interlock). Confirm if you already have or can build it in-world.
-        title: Confirm missing facility
+        desc: Can't find how to craft this machine (or prerequisites loop). Confirm if you already have or can build it in-world.
+        title: Confirm missing machine
       unreachable_resource:
-        desc: No crafting starting point exists in the recipe graph for this root resource or closed loop. Mark it obtainable in-world to remember it for this save.
-        title: Confirm missing root source
+        desc: No recipe crafts this item. If you can gather, mine, or loot it, mark it gatherable for this save.
+        title: Confirm missing material source
   prompt:
     expensive_leaf:
       explanation: Acquiring this raw resource dominates plan cost. Adjust how easy it is for you.
@@ -101,10 +101,10 @@ cirrus:
         ban_system: Ban Entire System
       title: Heavy or Cyclic Recipe
     tag_choice:
-      explanation: This tag accepts many variants. Pin a preferred member for cleaner routing.
+      explanation: This tag has many matching items. Pick a preferred one for cleaner plans.
       option:
-        pick: Use Variant
-      title: High-Fanout Tag Variant
+        pick: Use Item
+      title: Default Material for Tag
     tag_default:
       explanation: This recipe accepts many similar items. Click the one you want Cirrus to prefer.
       option:
@@ -118,28 +118,28 @@ cirrus:
         confirm_trusted: Allow This Recipe
       title: Confirm unusual recipe
   routing:
-    amplification_threshold: Cycle amplification exceeds the allowed threshold
+    amplification_threshold: Recipe loop multiplier exceeded the limit
     budget:
-      exhausted: Routing budget exhausted
-    capability_gate_rejected: 'Planner capability gate rejected the request: missing %s'
-    cycle_amplification_blocked: Cyclic amplification was blocked
-    cycle_reentry_blocked: Cycle re-entry was blocked
-    global_loop_budget: Global loop budget exhausted
-    invalid_budget: Routing budget is invalid
-    loop_policy_unbounded_forbidden: Unbounded loop routing is not allowed
-    missing_target: No routing target is selected
-    no_feasible_output_route: No feasible route can produce the requested output
-    no_output_producer: No recipe can produce the requested output
+      exhausted: Planning search limit reached
+    capability_gate_rejected: 'Current planner mode does not support this (missing %s)'
+    cycle_amplification_blocked: Unusual recipe loop multiplier was blocked
+    cycle_reentry_blocked: Repeated recipe loop was blocked
+    global_loop_budget: Loop expansion limit reached
+    invalid_budget: Planning search limit is invalid
+    loop_policy_unbounded_forbidden: Unlimited recipe loops are not allowed
+    missing_target: No target item selected
+    no_feasible_output_route: No feasible route can craft the requested output
+    no_output_producer: No recipe can craft the requested output
     no_source: No source can provide %1$s for %2$s (%3$s needed)
-    probabilistic_input: A producer was rejected because it has probabilistic inputs
-    probabilistic_output: A producer was rejected because it has probabilistic outputs
-    recipe_loop_budget: Recipe loop budget exhausted
-    scc_loop_budget: Cycle group loop budget exhausted
+    probabilistic_input: A recipe option was skipped because it has chance inputs
+    probabilistic_output: A recipe option was skipped because it has chance outputs
+    recipe_loop_budget: Recipe loop limit reached
+    scc_loop_budget: Recipe loop group limit reached
     target_filtered_out: Target recipe is hidden by current rules
-    target_mode_mismatch: Routing target mode does not match the planner
-    target_not_in_graph: Target recipe is not available in the routing graph
-    target_recipe_not_in_graph: Target recipe is not available in the routing graph
-    unknown_rule_profile: Unknown routing rule profile
+    target_mode_mismatch: Target mode does not match the planner
+    target_not_in_graph: Target recipe is not in the current recipe index
+    target_recipe_not_in_graph: Target recipe is not in the current recipe index
+    unknown_rule_profile: Unknown planning rule profile
     unsatisfied_input: Input %1$s for %2$s is still short by %3$s
   strategy:
     alternative: Alternative

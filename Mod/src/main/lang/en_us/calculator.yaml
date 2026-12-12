@@ -2,14 +2,14 @@ cirrus:
   ui:
     calc:
       action:
-        deepen: Deepen
-        deepen.desc: Re-run the router with a larger budget to resolve the remaining pending inputs.
-        execution_path: Set execution path
-        execution_path.desc: Send the already calculated path to the executor without routing again.
+        deepen: Search Deeper
+        deepen.desc: Expand search limit to resolve remaining missing inputs.
+        execution_path: Send to Auto-Crafter
+        execution_path.desc: Send this plan straight to the auto-crafter without replanning.
         home: Return to full recipe tree
         materials: Show or hide materials
         settings: Calculator settings
-        settings.desc: Open calculator rules, stock sensitivity, and planning settings.
+        settings.desc: Open rules, stock bias, and planning settings.
         tree_expand: Expand the full recipe tree
       amount: Target amount
       amount.desc: Use the mouse wheel or keyboard to adjust the requested count.
@@ -42,8 +42,8 @@ cirrus:
       target_slot.desc: This is the item the calculator will plan for.
       target_slot.empty: No target item is selected.
       tree:
-        candidate: Candidate
-        candidates: Candidates
+        candidate: Option
+        candidates: Options
         category: Category
         chance:
           short: Rate
@@ -55,7 +55,7 @@ cirrus:
         current: Current
         duration_line: Time %s
         expand: Expand
-        machine_candidates: Machine candidates
+        machine_candidates: Machines
         machine_count: '%s machines'
         material:
           byproduct: Byproduct / extra
@@ -102,7 +102,7 @@ cirrus:
           clear.desc: Remove every explicitly saved recipe currently shown on this system page
           select: Add shown
           select.desc: Add every recipe currently shown on this system page
-        candidates: Candidates
+        candidates: Variants
         candidates.original: Original
         candidates.projected: After Rules
         contents:
@@ -171,10 +171,10 @@ cirrus:
           all_changes: All changes
           base: Original
           blocked: Blocked
-          changes: '%s transforms'
-          decorator_chain: 'Decorators:'
+          changes: '%s changes'
+          decorator_chain: 'Rule Chain:'
           output: After Rules
-          pass_through: Pass-through
+          pass_through: Unchanged
           title: Recipe Rules
         plugin:
           builtin: Built-in Rules
@@ -200,8 +200,8 @@ cirrus:
         refresh: Refresh
         results: Results
         screening:
-          advisory: 'Screened: deprioritized in planning'
-          excluded: 'Screened out: excluded from planning'
+          advisory: 'Flagged: lower priority in planning'
+          excluded: 'Filtered out: skipped in planning'
         search: Search recipes
         search.desc: Filter recipes with text or search expressions
         search.predicate.byproduct.desc: Filters by byproducts or secondary outputs.
@@ -218,13 +218,13 @@ cirrus:
         search.predicate.in.desc: Filters by recipe inputs.
         search.predicate.level.desc: Filters by recipe level.
         search.predicate.machine.desc: Filters by machine name.
-        search.predicate.mod.desc: Filters by mod namespace.
+        search.predicate.mod.desc: Filters by mod ID.
         search.predicate.name.desc: Filters by display name.
         search.predicate.not.desc: Excludes matching recipes.
         search.predicate.or.desc: Matches either side of the expression.
         search.predicate.out.desc: Filters by recipe outputs.
-        search.predicate.plan.desc: Filters by routing plan metadata.
-        search.predicate.profile.desc: Filters by routing profile metadata.
+        search.predicate.plan.desc: Filters by plan tags.
+        search.predicate.profile.desc: Filters by rule profile.
         search.predicate.quote.desc: Starts a quoted phrase.
         search.predicate.system.desc: Filters by recipe system or recipe type.
         search.predicate.tag.desc: Filters by item or fluid tag text.
@@ -328,7 +328,7 @@ cirrus:
           scale_minus: Decrease Batch Multiplier
           scale_plus: Increase Batch Multiplier
           scale_reset: Batch Multiplier (×%s)
-          send_exec: Send to Executioner
+          send_exec: Send to Auto-Crafter
           send_exec_desc: Send this plan straight to the Auto-Crafter
           stations_auto: Auto
           stations_build: Build ×%s
@@ -382,7 +382,7 @@ cirrus:
         disabled: 'Off'
         effect:
           penalty: Penalty %s
-          reject: Reject candidate
+          reject: Block recipe
           reward: Reward %s
           stock: Stock weight %s
         empty: No rule selected
@@ -392,7 +392,7 @@ cirrus:
           amount: Amount
           collection: Set
           editable: Editable
-          hard_amp: Hard Amp
+          hard_amp: Max Multiplier
           id: ID
           material: Material
           name: Name
@@ -402,11 +402,11 @@ cirrus:
           rollback: Backtrack Limit
           scope: Applies To
           score_key: Score
-          shortlist: Shortlist
-          soft_amp: Soft Amp
+          shortlist: Max Options
+          soft_amp: Soft Limit
           source_tag: Tag
           strength: Weight
-          tie_eps: Tie
+          tie_eps: Tie Margin
           type: Type
           unresolved: Missing
           when: When
@@ -448,7 +448,7 @@ cirrus:
         source_filter: Source Filter
         stock_rule: Stock %s
         then: THEN
-        title: Routing Rules
+        title: Planning Rules
       settings:
         calculator_rule: Calculator rule
         calculator_rule.active: Active rule
@@ -466,23 +466,23 @@ cirrus:
         database_auto_refresh: Refresh database on open
         database_auto_refresh.desc: Refresh the active recipe database when the calculator screen opens.
         execution_planner_mode: Execution planner
-        execution_planner_mode.desc: Planner used by execution routing when calculator path sharing is disabled.
+        execution_planner_mode.desc: Planner algorithm used for auto-crafting when calculator path sharing is disabled.
         execution_use_calculator_path: Use calculator path
-        execution_use_calculator_path.desc: Execution routing uses the calculator's active database, rule, planner, and stock-bias settings.
+        execution_use_calculator_path.desc: Auto-crafting uses the calculator's active database, rule, planner, and stock-bias settings.
         inventory_sensitivity: Stock bias
         inventory_sensitivity.balanced: Balanced
-        inventory_sensitivity.desc: Controls how strongly existing inventory affects candidate selection.
+        inventory_sensitivity.desc: Controls how strongly existing items influence recipe choice.
         inventory_sensitivity.high: High
         inventory_sensitivity.low: Low
         jei_target_auto_close: Close JEI after target selection
         jei_target_auto_close.desc: Close the JEI recipe screen after sending a recipe into the calculator.
         options: 'Options: %s'
         planner_mode: Planner
-        planner_mode.assured_bounded: Bounded
-        planner_mode.assured_proven: Proven
+        planner_mode.assured_bounded: Fast Verified
+        planner_mode.assured_proven: Strict Verified
         planner_mode.auto: Auto
         planner_mode.cost_aware: Cost-Aware
-        planner_mode.desc: Selects the routing planner used by calculator path expansion.
+        planner_mode.desc: Selects the planning algorithm used when expanding crafting paths.
         planner_mode.standard: Standard
         projection_uses_global_database: Use global database for recipe rules
         projection_uses_global_database.desc: Use your saved database settings when inspecting recipe rules. Turn off to inspect only the current recipe.
@@ -490,10 +490,10 @@ cirrus:
         read_other_worlds: Read other save rules
         read_other_worlds.desc: Allow rule selection to include rule files saved by other worlds.
         recipe_screening: Recipe screening
-        recipe_screening.desc: Filter junk, duplicate and pseudo recipes (archaeology, loot-in-disguise, machine recycling) out of planning and mark them in the database browser.
+        recipe_screening.desc: Filter junk, duplicate, and non-crafting recipes (archaeology, loot tables, recycling) and flag them in the browser.
         stock_policy: When inventory changes
         stock_policy.consume: Consume
-        stock_policy.desc: Controls how stock consumed by the live world is treated when plans are rebuilt.
+        stock_policy.desc: Controls how already-used items are handled when recalculating a plan.
         stock_policy.preserve: Preserve
         switch:
           'off': 'Off'

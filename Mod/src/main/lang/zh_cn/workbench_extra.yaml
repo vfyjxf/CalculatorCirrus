@@ -16,22 +16,22 @@ cirrus:
         input:
           durability_cost: 工具耐久消耗
           durability_to_energy: 电动工具耐久转电量
-          fluid_container_return_fold: 流体容器返还折叠
-          fluid_container_unpack: 流体容器拆包
-          non_consumed_catalyst: 不消耗催化剂规范化
+          fluid_container_return_fold: 流体容器返还合并
+          fluid_container_unpack: 流体容器拆解
+          non_consumed_catalyst: 标记不消耗催化剂
           powered_tool_cost: 电力工具能耗
-          powered_tool_to_energy: 电力工具转能量输入
+          powered_tool_to_energy: 电力工具转电力消耗
           unbreakable_tool_reduction: 无法破坏与耐久附魔减耗
         output:
           component_inheritance: 组件继承与升级变更
           guaranteed: 保底产物过滤
         recipe:
-          chance_normalization: 批量概率规范化
-          heuristic_discovery: 启发式候选发掘
+          chance_normalization: 批量概率换算
+          heuristic_discovery: 自动识别特殊槽位
           machine_overclock: 机器超频与能耗倍率
           parallel_batch_scaling: 并行批量缩放
           tool_repair: 工具修补
-          user_rule_overrides: 用户物品与槽位覆写
+          user_rule_overrides: 自定义物品与槽位规则
   system:
     minecraft:
       anvil: 铁砧
@@ -57,7 +57,7 @@ cirrus:
         component_inheritance: 组件继承规则
         durability_cost: 耐久消耗
         fe_per_durability: 耐久折算 FE
-        heuristic_candidates: 启发式候选
+        heuristic_candidates: 自动识别提示
         tool_energy_capacity: 工具电量上限
         tool_energy_cost: 工具电量消耗
         tool_repair: 工具修补规则
@@ -72,18 +72,18 @@ cirrus:
       badge_tag: 标签
       bind_global: 全局默认
       bind_global_active: ✓ 全局默认
-      bind_global_tip: 将此投影变体设为全局默认，供规划 DAG 使用
+      bind_global_tip: 将此规则预设设为全局默认，供合成规划使用
       bind_recipe: 本配方默认
       bind_recipe_active: ✓ 本配方默认
-      bind_recipe_tip: 为当前配方指定此投影变体作为规划默认（再点一次清除）
+      bind_recipe_tip: 为当前配方指定此规则预设作为默认（再点一次清除）
       bind_system: 本系统默认
       bind_system_active: ✓ 本系统默认
-      bind_system_tip: 为当前配方系统的全部配方指定此投影变体作为默认（再点一次清除）
+      bind_system_tip: 为当前配方系统的全部配方指定此规则预设作为默认（再点一次清除）
       catalyst_suffix: （不消耗）
       changes_plus: '+%s 处改动'
       data_updated: '数据更新：%s'
       data_updated_generic: 组件数据已更新
-      discovery_title: 启发式发掘与槽位规则
+      discovery_title: 自动识别与槽位规则
       dur_unit: 耐久
       durability_label: 耐久
       durability_per_craft: '每次 -%s 耐久'
@@ -93,11 +93,11 @@ cirrus:
       fluid_container: 流体容器
       guard_failed: 条件未满足
       heuristic:
-        conf_high: 高置信
-        conf_high_long: 高置信度候选
+        conf_high: 高准确
+        conf_high_long: 推荐采用
         conf_medium: 待确认
         conf_medium_long: 需手动确认
-        dismiss_tip: 忽略此槽位的启发式提示
+        dismiss_tip: 忽略此槽位的识别提示
         kind:
           catalyst: 疑似催化剂
           chanceNormalization: 疑似批量概率配方
@@ -114,21 +114,21 @@ cirrus:
           fluidContainer: 流体容器
           poweredTool: 电力工具
           toolRepair: 工具修补
-        pipeline_footer: 可在右侧“启发式发掘与槽位规则”面板确认或忽略
+        pipeline_footer: 可在右侧「自动识别与槽位规则」面板确认或忽略
         reason:
           component_upgrade: 输入与产出为不同的可损毁装备物品
           damageable_tool: 单个可损毁工具输入且未出现在产物中
-          fluid_container: 输入包含可拆包的流体容器（FluidHandler）
+          fluid_container: 输入物品是可倒出流体的容器
           fluid_pair: 满流体容器输入与空容器返还产出成对出现
-          powered_tool: 输入物品具备 Forge 能量存储（IEnergyStorage）
-          powered_variant_tool: 耐久工具的电动变体（同时支持耐久与 FE 能量）
+          powered_tool: 输入物品支持 FE 电力存储
+          powered_variant_tool: 耐久工具的电动变体（同时支持耐久与 FE 电力）
           probabilistic_slots: 配方包含非 100% 概率的产物或输入槽位
           self_remainder_tool: 该工具合成后会以剩余物品形式返还自身
           tool_repair: 输入与产出为同一可损毁工具且包含额外材料槽位
         scope_content: 按物品复用（全局生效）
         scope_recipe: 仅当前配方 / 槽位
       kind_tag: 标签
-      kind_variants: 候选
+      kind_variants: 可选项
       kv_active_effects: 生效规则数
       kv_after: 变更后
       kv_before: 变更前
@@ -146,31 +146,31 @@ cirrus:
       no_edits: 无改动
       none_value: （无）
       opt:
-        auto_apply_heuristics: 自动采纳高置信度启发式候选
-        auto_apply_heuristics.desc: 在 prepare 阶段自动将高置信度的工具与流体容器候选转为标准规则
-        auto_fold_fluid_containers: 自动折叠流体容器返还
-        auto_fold_fluid_containers.desc: 自动将成对的满流体容器输入与空容器产出折叠为流体输入与容器催化剂
-        chance_max_scale: 概率均值化最大批量倍率
-        chance_max_scale.desc: 均值化概率槽位时允许放大配方的最大整数倍率上限
-        chance_min_batch: 概率规范化最小批量阈值
-        chance_min_batch.desc: 仅当合成批量达到该阈值时才启用批量概率删除/均值化
+        auto_apply_heuristics: 自动应用高准确识别
+        auto_apply_heuristics.desc: 加载配方时，自动将准确识别出的工具与流体容器转为常规规则
+        auto_fold_fluid_containers: 自动合并流体容器返还
+        auto_fold_fluid_containers.desc: 自动将成对的满流体容器输入与空容器产出合并为流体输入与不消耗容器
+        chance_max_scale: 批量概率最大放大倍率
+        chance_max_scale.desc: 按期望换算概率槽位时，允许放大配方的最大整数倍率上限
+        chance_min_batch: 启用批量概率的最小批数
+        chance_min_batch.desc: 仅当合成批数达到该阈值时，才启用批量概率忽略或期望换算
         chance_min_percent: 概率保留最低阈值（%）
-        chance_min_percent.desc: 均值化模式下低于此概率的极低概率副产物将被直接删除而非放大批量
+        chance_min_percent.desc: 期望换算模式下，低于此概率的极低概率副产物将直接忽略而不放大批量
         chance_mode: 批量概率处理模式
-        chance_mode.desc: 对大批量合成中的概率槽位进行删除或按期望均值化（关闭 / 删除 / 均值化）
-        chance_mode.average: 均值化（期望值）
+        chance_mode.desc: 对大批量合成中的概率槽位选择忽略或按期望值换算（关闭 / 忽略 / 期望值）
+        chance_mode.average: 期望值换算
         chance_mode.off: 关闭
-        chance_mode.strip: 删除概率槽位
+        chance_mode.strip: 忽略概率槽位
         convert_powered_durability: 电动变体工具自动耐久转电量
-        convert_powered_durability.desc: 当消耗耐久的工具具备 IEnergyStorage 时，自动将耐久消耗折算为 FE 电量消耗
+        convert_powered_durability.desc: 当消耗耐久的工具同时支持 FE 电力时，自动按电量计算消耗
         energy_multiplier: 机器能耗倍率（%）
-        energy_multiplier.desc: 按百分比缩放配方的 FE 能量消耗
+        energy_multiplier.desc: 按百分比缩放配方的 FE 电力消耗
         fe_per_durability: 每点耐久折算 FE
-        fe_per_durability.desc: 电动工具作为普通耐久工具变体时，每 1 点耐久对应的 FE 消耗量
+        fe_per_durability.desc: 电动工具替代普通耐久工具时，每 1 点耐久对应的 FE 消耗量
         parallel_batch: 并行批量倍率
         parallel_batch.desc: 模拟多槽并行处理：同步缩放输入、产出与能耗，保持单次耗时不变
-        powered_tool_mode: 电力工具建模方式
-        powered_tool_mode.desc: 保留为工具内置电量消耗，或在管线中拆解为不消耗工具催化剂 + FE 能量输入
+        powered_tool_mode: 电力工具计算方式
+        powered_tool_mode.desc: 按工具自身电量消耗计算，或拆分为不消耗工具 + FE 电力输入
         powered_tool_mode.tool_charge: 工具内置电量
         powered_tool_mode.unpack_to_energy: 拆解为催化剂 + FE
         repair_auto_scale_material: 自动按损毁度缩放修补材料
@@ -214,22 +214,22 @@ cirrus:
         unit_dur: 耐久
         unit_dur_tip: 每次合成消耗的耐久点数
         unit_fe: FE
-        unit_fe_tip: 每次合成消耗的 Forge Energy (FE)
+        unit_fe_tip: 每次合成消耗的 FE 电量
         unit_pct: '%'
         unit_pct_tip: 每份修补材料恢复的耐久百分比（1-100%）
       scope_global: 全局
       scope_recipe: 本配方
       scope_system: 本系统
       profile_default_name: 默认方案
-      profile_delete_tip: 删除此投影变体
-      profile_new_name: 变体 #%s
+      profile_delete_tip: 删除此规则预设
+      profile_new_name: 预设 #%s
       profile_save: 保存
-      profile_save_as: 存为变体
-      profile_save_as_tip: 将当前的插件开关与参数保存为一个新的投影变体
+      profile_save_as: 存为预设
+      profile_save_as_tip: 将当前的规则开关与参数保存为新的规则预设
       profile_save_dirty: 保存*
-      profile_save_tip: 保存对当前投影变体的修改并自动重新编译规划图
-      profile_select_tip: 切换已保存的投影配置变体
-      profiles_title: 投影变体配置
+      profile_save_tip: 保存对当前预设的修改并自动刷新配方库
+      profile_select_tip: 切换已保存的规则预设
+      profiles_title: 规则预设
       recipe_target: 配方
       removed_value: （已移除）
       side_in: 输入
@@ -238,12 +238,12 @@ cirrus:
       stage_finalize_desc: 筛选与定型
       stage_guard_summary: '%1$s 条规则 · %2$s 条拦截'
       stage_prepare: 准备
-      stage_prepare_desc: 拆包与归一化
+      stage_prepare_desc: 拆解与整理
       stage_summary: '%1$s 条规则 · %2$s 处变更'
-      stage_transform: 变换
+      stage_transform: 调整
       stage_transform_desc: 修改槽位与数量
       stage_validate: 校验
-      stage_validate_desc: 守卫与可执行性检查
+      stage_validate_desc: 条件与可用性检查
       status_added: 新增
       status_adjusted: 调整
       status_moved: 移动
@@ -385,7 +385,7 @@ cirrus:
           fit_desc: 自动缩放居中，一眼看全整个流程。
           fit_title: 适配画面
           flow_badge: 视图 [1]
-          flow_desc: 直观查看每一步怎么连起来合成。
+          flow_desc: 直观查看每一步的合成关联；按住 Shift 悬停或点击节点/连线可高亮上下游路径。
           flow_title: 合成流程图
           key1: 快捷键：1
           key2: 快捷键：2
@@ -456,9 +456,10 @@ cirrus:
         recenter_desc: 把镜头居中到当前选中的步骤。
         recenter_title: 居中当前步骤
         tab_flow: 流程
+        tip_edge_footer: 点击跳到对应步骤 · Shift 悬停/点击高亮上下游路径
         tip_machine_footer: 按住 [Shift] 固定 · 点击设为同类别默认机器 · Alt+点击仅修改此步骤
         tip_stage_footer: 点阶段聚焦 · 点物品跳到对应步骤
-        tip_step_footer: 点击查看详情 · 拖动移位 · 右键更多操作
+        tip_step_footer: 点击查看详情 · Shift 悬停/点击高亮路径 · 右键更多操作
         track_badge: 定位
         track_desc: 显示当前画面在整个流程图里的位置。
         track_footer: 点击或拖动滑条快速平移
@@ -494,8 +495,6 @@ cirrus:
         layout_list: 列表
         list_badge: 列表
         locate_footer: 点击在流程图中定位该步骤
-        layout_grid: 网格
-        layout_list: 列表
         sort_amount: 数量
         sort_asc: 升序
         sort_covered: 已备齐
@@ -694,3 +693,79 @@ cirrus.ui.workbench.flow.sub.advisory_title: 配方提示
 cirrus.ui.workbench.flow.sub.context_title: 工艺条件
 cirrus.ui.workbench.topbar.demands: 目标
 cirrus.ui.workbench.topbar.zen_short: 专注
+cirrus.ui.workbench.assistant.badge_active: 当前
+cirrus.ui.workbench.assistant.btn_add_basket: + 加入列表
+cirrus.ui.workbench.assistant.btn_add_short: + 添加
+cirrus.ui.workbench.assistant.btn_plan_use: 选用配方
+cirrus.ui.workbench.assistant.btn_set_target: 设为目标
+cirrus.ui.workbench.assistant.filter_all: 全部
+cirrus.ui.workbench.assistant.filter_hand: 手搓/免机器
+cirrus.ui.workbench.assistant.filter_low_inputs: ≤2 原料
+cirrus.ui.workbench.assistant.filter_machine: 需机器
+cirrus.ui.workbench.assistant.hand_crafting: 手工合成
+cirrus.ui.workbench.assistant.io_summary: '%s 入 · %s 出'
+cirrus.ui.workbench.assistant.search_catalog_placeholder: 搜索全部物品或 @模组...
+cirrus.ui.workbench.assistant.search_recipe_placeholder: 输入原料、机器或模组筛选...
+cirrus.ui.workbench.assistant.sort_balanced: 均衡
+cirrus.ui.workbench.assistant.sort_fast_work: 省人工
+cirrus.ui.workbench.assistant.sort_fewest_inputs: 少原料
+cirrus.ui.workbench.assistant.sort_low_wait: 少等待
+cirrus.ui.workbench.checklist.check_all: 全部勾选
+cirrus.ui.workbench.checklist.filter_all: 全部
+cirrus.ui.workbench.checklist.filter_auto: 自动
+cirrus.ui.workbench.checklist.filter_button: 筛选：%s
+cirrus.ui.workbench.checklist.filter_done: 已完成
+cirrus.ui.workbench.checklist.filter_manual: 手动
+cirrus.ui.workbench.checklist.filter_remaining: 未完成
+cirrus.ui.workbench.checklist.reset: 重置
+cirrus.ui.workbench.copilot.drag_badge: 拖动
+cirrus.ui.workbench.copilot.drag_item_tip: 把这个物品拖到上方的「免费」或「禁用」区即可新建规则。
+cirrus.ui.workbench.database.suggest.folder: 分类 · %s 项
+cirrus.ui.workbench.database.suggest.machine_multi: 机器 · %s 个系统
+cirrus.ui.workbench.database.suggest.machine_single: 机器 · %s
+cirrus.ui.workbench.database.suggest.mod: 模组 · %s
+cirrus.ui.workbench.database.suggest.prefix_default: 分类筛选前缀
+cirrus.ui.workbench.database.suggest.prefix_dir: 按分类目录路径筛选
+cirrus.ui.workbench.database.suggest.prefix_machine: 按机器名称筛选系统
+cirrus.ui.workbench.database.suggest.prefix_mod: 按模组 ID 筛选
+cirrus.ui.workbench.database.suggest.prefix_tag: 按标签筛选
+cirrus.ui.workbench.database.suggest.tag: 标签 · %s
+cirrus.ui.workbench.flow.branch_choices_count: '%s 处待确认分支'
+cirrus.ui.workbench.flow.edge.critical_path: 关键路径
+cirrus.ui.workbench.flow.edge.flow_share: 流向占比
+cirrus.ui.workbench.flow.edge.kind_auto_line: 自动产线
+cirrus.ui.workbench.flow.edge.kind_catalyst: 催化剂
+cirrus.ui.workbench.flow.edge.kind_cycle_feed: 循环投入
+cirrus.ui.workbench.flow.edge.kind_cycle_flow: 循环流向
+cirrus.ui.workbench.flow.edge.kind_cycle_out: 循环产出
+cirrus.ui.workbench.flow.edge.kind_machine: 机器
+cirrus.ui.workbench.flow.edge.kind_material: 材料
+cirrus.ui.workbench.flow.edge.kind_return_loop: 循环回流
+cirrus.ui.workbench.flow.edge.per_round: 每轮
+cirrus.ui.workbench.flow.edge.total: 总计
+cirrus.ui.workbench.inspector.click_run_extension: 点击执行扩展操作
+cirrus.ui.workbench.inspector.extensions: 扩展操作
+cirrus.ui.workbench.ledger.badge_missing: 缺 %s
+cirrus.ui.workbench.ledger.badge_ready: 已备齐
+cirrus.ui.workbench.ledger.stock_progress: 备料进度
+cirrus.ui.workbench.palette.chip_all: 全部
+cirrus.ui.workbench.palette.chip_cmd: '>命令'
+cirrus.ui.workbench.palette.chip_mod: '@模组'
+cirrus.ui.workbench.palette.chip_rule: '!规则'
+cirrus.ui.workbench.palette.chip_step: '#步骤'
+cirrus.ui.workbench.palette.hub_footer_hint: 点击上方按钮，或直接输入搜索物品、步骤和命令
+cirrus.ui.workbench.plans.badge_active: 当前方案
+cirrus.ui.workbench.plans.badge_option: 备选方案
+cirrus.ui.workbench.plans.pill_equip: 建机 %s
+cirrus.ui.workbench.plans.summary_line: '%s 步 · %s 采集 · %s 建机'
+cirrus.ui.workbench.plans.surplus_count: '%s 项'
+cirrus.ui.workbench.timeline.action_ban_item: 彻底禁用
+cirrus.ui.workbench.timeline.action_ban_machine: 禁用机器
+cirrus.ui.workbench.timeline.action_ban_recipe: 禁用配方
+cirrus.ui.workbench.timeline.action_cost_override: 自定义成本
+cirrus.ui.workbench.timeline.action_generic: 规则
+cirrus.ui.workbench.timeline.action_item_rule: 物品规则
+cirrus.ui.workbench.timeline.action_own_machine: 已有机器
+cirrus.ui.workbench.timeline.action_pin_recipe: 固定配方
+cirrus.ui.workbench.timeline.action_treat_free: 视为免费
+cirrus.ui.workbench.tooltip.more_items: 另有 %s 项

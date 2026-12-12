@@ -2,14 +2,14 @@ cirrus:
   ui:
     calc:
       action:
-        deepen: 继续推演
-        deepen.desc: 用更大的预算重新推演，尝试解析剩余待定输入。
-        execution_path: 设置执行器路径
-        execution_path.desc: 把当前已计算的路径交给执行器，不重新计算。
+        deepen: 深度规划
+        deepen.desc: 扩大搜索范围，尝试补全剩余缺失材料。
+        execution_path: 发送至执行器
+        execution_path.desc: 直接把当前计划交给执行器，无需重算。
         home: 返回完整配方树
         materials: 显示或隐藏材料清单
         settings: 计算器设置
-        settings.desc: 打开规则、库存敏感和路径计算设置。
+        settings.desc: 打开规则、库存偏好和规划设置。
         tree_expand: 展开整棵配方树
       amount: 目标数量
       amount.desc: 用鼠标滚轮或键盘调整请求数量。
@@ -36,14 +36,14 @@ cirrus:
         source: 基础材料来源
         step: 执行 %s
         title: 里程碑
-      pending_banner: '%s 个输入暂无来源（其中 %s 个可继续推演）'
+      pending_banner: '%s 项材料暂无来源（其中 %s 项可继续搜索）'
       recalculate: 重新计算
       target_slot: 目标配方产物
       target_slot.desc: 计算器会围绕这个物品生成计划。
       target_slot.empty: 还没有选择目标物品。
       tree:
-        candidate: 候选
-        candidates: 候选
+        candidate: 可选配方
+        candidates: 可选配方
         category: 分类
         chance:
           short: 率
@@ -55,7 +55,7 @@ cirrus:
         current: 当前
         duration_line: 耗时 %s
         expand: 展开
-        machine_candidates: 机器候选
+        machine_candidates: 可用机器
         machine_count: '%s 台机器'
         material:
           byproduct: 副产物 / 多余
@@ -102,7 +102,7 @@ cirrus:
           clear.desc: 移除当前系统页面里显示的所有单独保存配方
           select: 添加当前
           select.desc: 添加当前系统页面里显示的所有配方
-        candidates: 候选
+        candidates: 可选材料
         candidates.original: 原始
         candidates.projected: 解析后
         contents:
@@ -141,7 +141,7 @@ cirrus:
           output: 输出
           output_changes: '%s 条输出变化'
           phase: 步骤
-          phase.content_transformer: 内容变换
+          phase.content_transformer: 物品处理
           phase.projection_transformer: 规则解析
           phase.resolve_effect: 解析效果
           removed: '移除 %s #%s'
@@ -171,10 +171,10 @@ cirrus:
           all_changes: 全部变更
           base: 原始配方
           blocked: 已拦截
-          changes: '%s 项变换'
-          decorator_chain: 装饰器链：
+          changes: '%s 处修改'
+          decorator_chain: 生效规则：
           output: 解析结果
-          pass_through: 直通
+          pass_through: 无修改
           title: 配方处理流程
         plugin:
           builtin: 内置规则
@@ -200,38 +200,38 @@ cirrus:
         refresh: 刷新
         results: 结果
         screening:
-          advisory: 已筛选：规划时降权
-          excluded: 已筛选：规划时排除
+          advisory: 已标记：规划时降低优先级
+          excluded: 已过滤：不参与规划
         search: 搜索配方
         search.desc: 用文本或搜索表达式筛选配方
         search.predicate.byproduct.desc: 按副产物或次要输出筛选。
         search.predicate.cat.desc: 按催化剂筛选。
         search.predicate.chance.desc: 按输出概率筛选。
-        search.predicate.compare.desc: 比较时间、能量、概率、tier 或等级等数值字段。
+        search.predicate.compare.desc: 比较时间、能耗、概率或等级等数值字段。
         search.predicate.context.desc: 按规则环境筛选。
         search.predicate.db.desc: 按数据库名称筛选。
-        search.predicate.energy.desc: 按能量消耗筛选。
+        search.predicate.energy.desc: 按能耗筛选。
         search.predicate.exact.desc: 要求精确匹配。
         search.predicate.group.desc: 对搜索条件分组。
         search.predicate.has.desc: 匹配任意输入、输出、催化剂或副产物。
-        search.predicate.id.desc: 按配方或注册表 id 筛选。
+        search.predicate.id.desc: 按配方 ID 筛选。
         search.predicate.in.desc: 按配方输入筛选。
         search.predicate.level.desc: 按配方等级筛选。
         search.predicate.machine.desc: 按机器名称筛选。
-        search.predicate.mod.desc: 按模组命名空间筛选。
+        search.predicate.mod.desc: 按模组 ID 筛选。
         search.predicate.name.desc: 按显示名称筛选。
         search.predicate.not.desc: 排除匹配的配方。
         search.predicate.or.desc: 匹配表达式任意一侧。
         search.predicate.out.desc: 按配方输出筛选。
-        search.predicate.plan.desc: 按路径规划元数据筛选。
-        search.predicate.profile.desc: 按路径配置元数据筛选。
+        search.predicate.plan.desc: 按规划标签筛选。
+        search.predicate.profile.desc: 按规则配置筛选。
         search.predicate.quote.desc: 开始输入带空格的短语。
         search.predicate.system.desc: 按配方系统或配方类型筛选。
-        search.predicate.tag.desc: 按物品或流体标签文本筛选。
+        search.predicate.tag.desc: 按物品或流体标签筛选。
         search.predicate.text.desc: 搜索配方通用文本。
-        search.predicate.tier.desc: 按配方 tier 筛选。
+        search.predicate.tier.desc: 按配方等级筛选。
         search.predicate.time.desc: 按处理时间筛选。
-        search.predicate.tooltip.desc: 按 tooltip 文本筛选。
+        search.predicate.tooltip.desc: 按物品提示文本筛选。
         search.predicate.wildcard.desc: 使用通配符匹配。
         select: 当前数据库
         select.desc: 从 JEI 添加的配方会保存到这个数据库
@@ -382,7 +382,7 @@ cirrus:
         disabled: 关
         effect:
           penalty: 扣分 %s
-          reject: 拒绝候选
+          reject: 排除配方
           reward: 加分 %s
           stock: 库存权重 %s
         empty: 未选择规则
@@ -392,7 +392,7 @@ cirrus:
           amount: 数值
           collection: 集合
           editable: 可编辑
-          hard_amp: 硬放大
+          hard_amp: 倍率上限
           id: ID
           material: 材料
           name: 名称
@@ -402,11 +402,11 @@ cirrus:
           rollback: 回溯步数
           scope: 范围
           score_key: 分值
-          shortlist: 候选数
-          soft_amp: 软放大
+          shortlist: 备选数
+          soft_amp: 常规倍率
           source_tag: 标签
           strength: 权重
-          tie_eps: 近似平局
+          tie_eps: 平局容差
           type: 类型
           unresolved: 缺失项
           when: 条件
@@ -417,7 +417,7 @@ cirrus:
           stock: 库存不足时降低优先级
         if: 若
         material_picker: 选择材料
-        material_picker.results: 材料候选
+        material_picker.results: 可选材料
         material_picker.search.placeholder: 搜索 JEI 材料
         material_picker.selected: 已选 %s
         material_picker.visible: 显示 %s
@@ -448,7 +448,7 @@ cirrus:
         source_filter: 来源过滤
         stock_rule: 库存 %s
         then: 则
-        title: 路由规则
+        title: 规划规则
       settings:
         calculator_rule: 计算规则
         calculator_rule.active: 当前规则
@@ -466,23 +466,23 @@ cirrus:
         database_auto_refresh: 打开时刷新数据库
         database_auto_refresh.desc: 打开计算器界面时刷新当前配方数据库。
         execution_planner_mode: 执行规划器
-        execution_planner_mode.desc: 关闭共用计算器路径后，执行器路径计算使用的规划器。
+        execution_planner_mode.desc: 关闭共用计算器路径后，自动执行使用的规划算法。
         execution_use_calculator_path: 使用计算器路径
-        execution_use_calculator_path.desc: 执行器路径计算使用计算器当前数据库、规则、规划器和库存偏好设置。
+        execution_use_calculator_path.desc: 自动执行沿用计算器当前的数据库、规则、规划器和库存偏好设置。
         inventory_sensitivity: 库存偏好
         inventory_sensitivity.balanced: 平衡
-        inventory_sensitivity.desc: 控制已有库存对候选配方选择的影响强度。
+        inventory_sensitivity.desc: 控制背包已有物品对配方选择的影响程度。
         inventory_sensitivity.high: 高
         inventory_sensitivity.low: 低
         jei_target_auto_close: 选择目标后关闭 JEI
         jei_target_auto_close.desc: 把 JEI 配方送入计算器后自动关闭 JEI 配方界面。
         options: 选项：%s
-        planner_mode: 规划器
-        planner_mode.assured_bounded: 有界
-        planner_mode.assured_proven: 证明
+        planner_mode: 规划算法
+        planner_mode.assured_bounded: 限时精确
+        planner_mode.assured_proven: 严格验证
         planner_mode.auto: 自动
-        planner_mode.cost_aware: 成本感知
-        planner_mode.desc: 选择计算器路径展开时使用的路由规划器。
+        planner_mode.cost_aware: 省料优先
+        planner_mode.desc: 选择计算器展开配方路径时使用的规划算法。
         planner_mode.standard: 标准
         projection_uses_global_database: 规则解析使用全局数据库
         projection_uses_global_database.desc: 从计算器查看规则详情时沿用已保存的数据库设置；关闭后只看当前配方。
@@ -490,10 +490,10 @@ cirrus:
         read_other_worlds: 读取其他存档规则
         read_other_worlds.desc: 允许规则选择读取其他存档保存的规则文件。
         recipe_screening: 配方筛选
-        recipe_screening.desc: 将垃圾、重复与伪配方（考古、战利品伪装、机器回收等）排除出规划，并在数据库浏览中打标。
+        recipe_screening.desc: 自动过滤无用、重复或非合成配方（如考古、战利品、拆解回收），并在配方库中标注。
         stock_policy: 库存变动处理
         stock_policy.consume: 消耗
-        stock_policy.desc: 控制计划重建时如何处理真实世界中已经消耗的库存。
+        stock_policy.desc: 重算计划时，如何处理游戏内已消耗的库存。
         stock_policy.preserve: 保留
         switch:
           'off': 关

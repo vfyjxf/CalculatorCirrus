@@ -538,13 +538,20 @@ public class LeftPlanDockWidget extends WidgetGroup<Widget> {
             Component title = Component.translatable(plan.strategyLabelKey());
             OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(title)
                     .badge(
-                        isCurrent ? "ACTIVE PLAN" : "CANDIDATE",
+                        Component.translatable(
+                            isCurrent
+                                    ? "cirrus.ui.workbench.plans.badge_active"
+                                    : "cirrus.ui.workbench.plans.badge_option"
+                        ),
                         isCurrent ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.accent
                     )
                     .subtitle(
-                        plan.steps().size() + " steps \u00b7 "
-                                + plan.preparation().toAcquireFromWorld().entries().size() + " gather \u00b7 "
-                                + plan.preparation().machinesToProvision().size() + " build"
+                        Component.translatable(
+                            "cirrus.ui.workbench.plans.summary_line",
+                            plan.steps().size(),
+                            plan.preparation().toAcquireFromWorld().entries().size(),
+                            plan.preparation().machinesToProvision().size()
+                        )
                     );
             CostVector cost = plan.totalCost();
             List<OreUiRichTooltip.Pill> pills = new ArrayList<>();
@@ -557,8 +564,13 @@ public class LeftPlanDockWidget extends WidgetGroup<Widget> {
                 );
             }
             pills.add(
-                OreUiRichTooltip.Pill
-                        .of("Equip " + CoPilotPaint.decimal(cost.machineSetupCapital(), 1), OreUiRichTooltip.Tone.costK)
+                OreUiRichTooltip.Pill.of(
+                    Component.translatable(
+                        "cirrus.ui.workbench.plans.pill_equip",
+                        CoPilotPaint.decimal(cost.machineSetupCapital(), 1)
+                    ),
+                    OreUiRichTooltip.Tone.costK
+                )
             );
             builder.pills(pills);
             if (!isCurrent && active != null) {
@@ -582,7 +594,10 @@ public class LeftPlanDockWidget extends WidgetGroup<Widget> {
             if (!plan.surplusByproducts().isEmpty()) {
                 builder.keyValue(
                     Component.translatable("cirrus.ui.workbench.ledger.surplus_outputs"),
-                    Component.literal(plan.surplusByproducts().size() + " items"),
+                    Component.translatable(
+                        "cirrus.ui.workbench.plans.surplus_count",
+                        plan.surplusByproducts().size()
+                    ),
                     OreUiRichTooltip.Tone.costS
                 );
             }

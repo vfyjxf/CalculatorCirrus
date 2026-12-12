@@ -10132,7 +10132,10 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
                 explicitEntries.size(),
                 cause
             );
-            indexProgressStatusText = "Recipe database index build failed: " + cause.getClass().getSimpleName();
+            indexProgressStatusText = Component.translatable(
+                "cirrus.ui.calculator.database.index_failed",
+                cause.getClass().getSimpleName()
+            ).getString();
             indexProgressStatusLabel = CirrusText.muted(Component.literal(indexProgressStatusText));
             results.addWidget(indexProgressStatusLabel);
             return;
@@ -11512,17 +11515,18 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
         }
 
         private String text() {
-            String label = switch (phase) {
-                case queued -> "queued";
-                case resolvingExplicit -> "resolving saved recipes";
-                case buildingCatalog -> "building system catalog";
-                case buildingActive -> "building active database";
-                case collecting -> "collecting recipes";
-                case resolvingRecords -> "resolving recipes";
-                case dedupingRecords -> "deduping recipes";
-                case buildingSearchIndex -> "building search index";
-                case done -> "done";
+            String phaseKey = switch (phase) {
+                case queued -> "cirrus.ui.calculator.database.phase.queued";
+                case resolvingExplicit -> "cirrus.ui.calculator.database.phase.resolving_saved";
+                case buildingCatalog -> "cirrus.ui.calculator.database.phase.building_catalog";
+                case buildingActive -> "cirrus.ui.calculator.database.phase.building_active";
+                case collecting -> "cirrus.ui.calculator.database.phase.collecting";
+                case resolvingRecords -> "cirrus.ui.calculator.database.phase.resolving";
+                case dedupingRecords -> "cirrus.ui.calculator.database.phase.deduping";
+                case buildingSearchIndex -> "cirrus.ui.calculator.database.phase.building_search";
+                case done -> "cirrus.ui.calculator.database.phase.done";
             };
+            String label = Component.translatable(phaseKey).getString();
             int currentTotal = total;
             if (currentTotal > 0) {
                 return CirrusLangs.Calculator.Database.indexing.component().getString() + " - " + label + " "

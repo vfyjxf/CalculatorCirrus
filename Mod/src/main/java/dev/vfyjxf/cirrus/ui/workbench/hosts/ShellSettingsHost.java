@@ -11,7 +11,6 @@ import dev.vfyjxf.cirrus.planning.graph.purify.PurifiedRecipeGraph;
 import dev.vfyjxf.cirrus.planning.world.WorldPlanningProfile;
 import dev.vfyjxf.cirrus.planning.world.WorldPlanningProfileStore;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
-import dev.vfyjxf.cirrus.ui.workbench.settings.ProgressionPreset;
 import dev.vfyjxf.cirrus.ui.workbench.settings.SettingsHost;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagEdgeStyle;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagLayoutMode;
@@ -237,14 +236,6 @@ public final class ShellSettingsHost implements SettingsHost {
 
     public void defaultPersistWorld(boolean enabled) {
         ExecutionOverlayClientConfig.setWorkbenchDefaultPersistWorld(enabled);
-    }
-
-    public ProgressionPreset progressionPreset() {
-        return ExecutionOverlayClientConfig.workbenchProgressionPreset();
-    }
-
-    public void progressionPreset(ProgressionPreset preset) {
-        ExecutionOverlayClientConfig.setWorkbenchProgressionPreset(preset);
     }
 
     public boolean gridSnap() {

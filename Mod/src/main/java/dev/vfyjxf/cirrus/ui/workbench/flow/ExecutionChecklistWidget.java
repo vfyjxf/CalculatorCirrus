@@ -767,13 +767,14 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
     }
 
     private String filterLabel(StepFilter f) {
-        return switch (f) {
-            case all -> "All";
-            case remaining -> "Remaining";
-            case done -> "Done";
-            case autoOnly -> "Auto";
-            case manualOnly -> "Manual";
+        String key = switch (f) {
+            case all -> "cirrus.ui.workbench.checklist.filter_all";
+            case remaining -> "cirrus.ui.workbench.checklist.filter_remaining";
+            case done -> "cirrus.ui.workbench.checklist.filter_done";
+            case autoOnly -> "cirrus.ui.workbench.checklist.filter_auto";
+            case manualOnly -> "cirrus.ui.workbench.checklist.filter_manual";
         };
+        return Component.translatable(key).getString();
     }
 
     private void renderHeader(
@@ -790,7 +791,8 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
         int btnY = 3;
         int rx = width - contentPadding;
 
-        String filterTxt = "Filter: " + filterLabel(filter);
+        String filterTxt = Component.translatable("cirrus.ui.workbench.checklist.filter_button", filterLabel(filter))
+                .getString();
         int filterW = font == null ? 68 : Math.min(104, Math.max(48, font.width(filterTxt) + 18));
         int filterX = Math.max(contentPadding + 40, rx - filterW);
         boolean filterHov = ChromeText.hit(mouseX, mouseY, filterX, btnY, filterW, btnH);
@@ -875,20 +877,33 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
 
         y += 42;
         int halfW = (innerW - 4) / 2;
-        drawPopupBtn(canvas, palette, font, popupX + pad, y, halfW, 16, "Check All", false, mouseX, mouseY, () -> {
-            for (Line line : lines) {
-                if (line.step() != null) {
-                    checkedStepIds.add(line.step().stepId());
+        drawPopupBtn(
+            canvas,
+            palette,
+            font,
+            popupX + pad,
+            y,
+            halfW,
+            16,
+            Component.translatable("cirrus.ui.workbench.checklist.check_all").getString(),
+            false,
+            mouseX,
+            mouseY,
+            () -> {
+                for (Line line : lines) {
+                    if (line.step() != null) {
+                        checkedStepIds.add(line.step().stepId());
+                    }
                 }
+                if (cachedPlan != null) {
+                    CirrusPlanBookmarkStore.saveCheckedSteps(
+                        CirrusPlanBookmarkStore.planKeyOf(cachedPlan, host.snapshot().targets()),
+                        checkedStepIds
+                    );
+                }
+                filterMenuOpen = false;
             }
-            if (cachedPlan != null) {
-                CirrusPlanBookmarkStore.saveCheckedSteps(
-                    CirrusPlanBookmarkStore.planKeyOf(cachedPlan, host.snapshot().targets()),
-                    checkedStepIds
-                );
-            }
-            filterMenuOpen = false;
-        });
+        );
         drawPopupBtn(
             canvas,
             palette,
@@ -897,7 +912,7 @@ public class ExecutionChecklistWidget extends CompositeWidget<Widget> implements
             y,
             innerW - halfW - 4,
             16,
-            "Reset",
+            Component.translatable("cirrus.ui.workbench.checklist.reset").getString(),
             false,
             mouseX,
             mouseY,

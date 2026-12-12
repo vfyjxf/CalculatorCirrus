@@ -1175,9 +1175,12 @@ public class RightCoPilotDockWidget extends WidgetGroup<Widget> {
                 return null;
             }
             return OreUiRichTooltip.builder(CoPilotPaint.resourceName(res)).icon(res)
-                    .badge("DRAG", OreUiRichTooltip.Tone.accent)
+                    .badge(
+                        Component.translatable("cirrus.ui.workbench.copilot.drag_badge"),
+                        OreUiRichTooltip.Tone.accent
+                    )
                     .text(
-                        "Drag this single item onto Free or Ban zone above to create a rule.",
+                        Component.translatable("cirrus.ui.workbench.copilot.drag_item_tip"),
                         OreUiRichTooltip.Tone.secondary
                     ).build();
         }

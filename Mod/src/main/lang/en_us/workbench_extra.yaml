@@ -16,8 +16,8 @@ cirrus:
         input:
           durability_cost: Durability Cost
           durability_to_energy: Powered Durability Variant
-          fluid_container_return_fold: Fluid Container Return Fold
-          fluid_container_unpack: Fluid Container Unpack
+          fluid_container_return_fold: Merge Returned Fluid Containers
+          fluid_container_unpack: Unpack Fluid Container
           non_consumed_catalyst: Non-Consumed Catalyst
           powered_tool_cost: Powered Tool Energy Cost
           powered_tool_to_energy: Powered Tool to Energy
@@ -26,12 +26,12 @@ cirrus:
           component_inheritance: Component Inheritance & Upgrade
           guaranteed: Guaranteed Output
         recipe:
-          chance_normalization: Bulk Chance Normalization
-          heuristic_discovery: Heuristic Candidate Discovery
+          chance_normalization: Bulk Chance Averaging
+          heuristic_discovery: Auto-Detect Special Slots
           machine_overclock: Machine Overclock
           parallel_batch_scaling: Parallel Batch Scaling
           tool_repair: Tool Repair
-          user_rule_overrides: User Content & Slot Overrides
+          user_rule_overrides: Custom Item & Slot Rules
   system:
     minecraft:
       anvil: Anvil
@@ -72,18 +72,18 @@ cirrus:
       badge_tag: TAG
       bind_global: Global Default
       bind_global_active: ✓ Global Default
-      bind_global_tip: Use this projection variant as the global default for DAG planning
+      bind_global_tip: Use this rule preset as the global default for planning
       bind_recipe: Recipe Default
       bind_recipe_active: ✓ Recipe Default
-      bind_recipe_tip: Use this projection variant by default for this recipe in DAG planning (click again to clear)
+      bind_recipe_tip: Use this rule preset by default for this recipe (click again to clear)
       bind_system: System Default
       bind_system_active: ✓ System Default
-      bind_system_tip: Use this projection variant by default for all recipes in this system (click again to clear)
+      bind_system_tip: Use this rule preset by default for all recipes in this system (click again to clear)
       catalyst_suffix: (catalyst)
       changes_plus: '+%s changes'
       data_updated: 'data updated: %s'
       data_updated_generic: data updated
-      discovery_title: Discovery & Slot Rules
+      discovery_title: Auto-Detection & Slot Rules
       dur_unit: dur
       durability_label: Durability
       durability_per_craft: '-%s / craft'
@@ -91,21 +91,21 @@ cirrus:
       edits_one: 1 edit
       empty_value: (empty)
       fluid_container: Fluid Container
-      guard_failed: Guard failed
+      guard_failed: Condition not met
       heuristic:
         conf_high: HIGH
-        conf_high_long: High Confidence
+        conf_high_long: Recommended
         conf_medium: REVIEW
         conf_medium_long: Needs Review
         dismiss_tip: Dismiss this hint for this slot
         kind:
-          catalyst: Catalyst Candidate
-          chanceNormalization: Bulk Chance Candidate
-          componentInheritance: Component Upgrade Candidate
-          durabilityTool: Durability Tool Candidate
-          fluidContainer: Fluid Container Candidate
-          poweredTool: Powered Tool Candidate
-          toolRepair: Tool Repair Candidate
+          catalyst: Possible Catalyst
+          chanceNormalization: Possible Bulk Chance
+          componentInheritance: Possible Component Upgrade
+          durabilityTool: Possible Durability Tool
+          fluidContainer: Possible Fluid Container
+          poweredTool: Possible Powered Tool
+          toolRepair: Possible Tool Repair
         kind_short:
           catalyst: Catalyst
           chanceNormalization: Bulk Chance
@@ -118,9 +118,9 @@ cirrus:
         reason:
           component_upgrade: Input and output are different damageable equipment items
           damageable_tool: Single damageable tool input not appearing in outputs
-          fluid_container: Input holds an unpackable fluid via NeoForge FluidHandler
+          fluid_container: Input is a container that can pour fluid
           fluid_pair: Filled fluid container input paired with matching empty container output
-          powered_tool: Input exposes Forge Energy storage (IEnergyStorage)
+          powered_tool: Input stores FE power
           powered_variant_tool: Electric variant of a damageable tool (supports both durability and FE)
           probabilistic_slots: Recipe contains probabilistic (<100%) outputs or inputs
           self_remainder_tool: Tool returns itself as a crafting remainder after use
@@ -146,31 +146,31 @@ cirrus:
       no_edits: No edits
       none_value: (none)
       opt:
-        auto_apply_heuristics: Auto-Apply High-Confidence Heuristics
-        auto_apply_heuristics.desc: Automatically promote high-confidence heuristic tools and fluid containers in the prepare stage
-        auto_fold_fluid_containers: Auto-Fold Fluid Container Returns
-        auto_fold_fluid_containers.desc: Automatically fold paired filled-container inputs and empty-container outputs into fluid + container catalyst
+        auto_apply_heuristics: Auto-Apply High-Confidence Detection
+        auto_apply_heuristics.desc: Automatically apply reliably detected tool and fluid container rules during recipe prep
+        auto_fold_fluid_containers: Auto-Merge Fluid Container Returns
+        auto_fold_fluid_containers.desc: Automatically merge paired filled-container inputs and empty-container outputs into fluid + reusable container
         chance_max_scale: Max Chance Batch Scale
-        chance_max_scale.desc: Maximum integer batch multiplier used when averaging probabilistic slots
-        chance_min_batch: Min Batch Size for Chance Normalization
-        chance_min_batch.desc: Minimum craft batch count required before probabilistic normalization activates
+        chance_max_scale.desc: Maximum integer batch multiplier used when averaging chance slots
+        chance_min_batch: Min Batch Size for Bulk Chance
+        chance_min_batch.desc: Minimum craft batch count required before bulk chance handling activates
         chance_min_percent: Min Chance Cutoff (%)
-        chance_min_percent.desc: Drops rarer than this percentage are stripped instead of averaged in bulk mode
+        chance_min_percent.desc: Drops rarer than this percentage are skipped instead of averaged in bulk mode
         chance_mode: Bulk Chance
-        chance_mode.desc: Handle probabilistic outputs/inputs for large batches (Off, Strip, or Expected Average)
+        chance_mode.desc: Handle chance outputs/inputs for large batches (Off, Skip, or Expected Average)
         chance_mode.average: Average
         chance_mode.off: 'Off'
-        chance_mode.strip: Strip
+        chance_mode.strip: Skip
         convert_powered_durability: Convert Powered Durability Variants to FE
-        convert_powered_durability.desc: Automatically convert durability-consuming tools that expose IEnergyStorage into Forge Energy cost
+        convert_powered_durability.desc: Automatically convert durability tools that support FE power into FE energy cost
         energy_multiplier: Machine Energy Multiplier (%)
-        energy_multiplier.desc: Scales recipe Forge Energy (FE) consumption by this percentage
+        energy_multiplier.desc: Scales recipe FE power consumption by this percentage
         fe_per_durability: FE per Durability Point
-        fe_per_durability.desc: Forge Energy consumed per 1 point of durability when an electric tool replaces a durability tool
+        fe_per_durability.desc: FE power consumed per 1 point of durability when an electric tool replaces a durability tool
         parallel_batch: Parallel Batch Factor
         parallel_batch.desc: Scales consumed inputs, outputs, and energy for parallel machine batches while keeping time fixed
-        powered_tool_mode: Powered Tool Representation
-        powered_tool_mode.desc: Keep electric tools as tool-charge slots or unpack them into catalyst + FE input
+        powered_tool_mode: Powered Tool Mode
+        powered_tool_mode.desc: Keep electric tools as tool-charge slots or unpack them into reusable tool + FE input
         powered_tool_mode.tool_charge: Tool Internal Charge
         powered_tool_mode.unpack_to_energy: Unpack to Catalyst + FE
         repair_auto_scale_material: Auto-Scale Repair Material
@@ -221,29 +221,29 @@ cirrus:
       scope_recipe: Recipe
       scope_system: System
       profile_default_name: Default
-      profile_delete_tip: Delete this projection variant
-      profile_new_name: 'Variant #%s'
+      profile_delete_tip: Delete this rule preset
+      profile_new_name: 'Preset #%s'
       profile_save: Save
       profile_save_as: Save As
-      profile_save_as_tip: Save current plugin toggles and parameters as a new projection variant
+      profile_save_as_tip: Save current rule toggles and settings as a new preset
       profile_save_dirty: Save*
-      profile_save_tip: Save changes to this projection variant and recompile the planning DAG
-      profile_select_tip: Switch between saved projection variants
-      profiles_title: Projection Variant
+      profile_save_tip: Save changes to this preset and refresh the recipe index
+      profile_select_tip: Switch between saved rule presets
+      profiles_title: Rule Preset
       recipe_target: Recipe
       removed_value: (removed)
       side_in: IN
       side_out: OUT
       stage_finalize: Finalize
       stage_finalize_desc: Filter & finalize
-      stage_guard_summary: '%1$s effects · %2$s guard'
+      stage_guard_summary: '%1$s rules · %2$s blocked'
       stage_prepare: Prepare
-      stage_prepare_desc: Unpack & normalize
-      stage_summary: '%1$s effects · %2$s changes'
-      stage_transform: Transform
+      stage_prepare_desc: Unpack & clean up
+      stage_summary: '%1$s rules · %2$s changes'
+      stage_transform: Adjust
       stage_transform_desc: Modify slots & amounts
       stage_validate: Validate
-      stage_validate_desc: Guards & runnability
+      stage_validate_desc: Checks & usability
       status_added: ADDED
       status_adjusted: ADJUSTED
       status_moved: MOVED
@@ -385,7 +385,7 @@ cirrus:
           fit_desc: Zoom and center to show the whole flow.
           fit_title: Fit to Screen
           flow_badge: VIEW [1]
-          flow_desc: Interactive step-by-step crafting flow chart.
+          flow_desc: Interactive step-by-step crafting flow. Hold Shift and hover or click any node or line to highlight its connected path.
           flow_title: Crafting Flow
           key1: 'Shortcut: 1'
           key2: 'Shortcut: 2'
@@ -456,9 +456,10 @@ cirrus:
         recenter_desc: Center the view on the selected step.
         recenter_title: Center Selected Step
         tab_flow: Flow
+        tip_edge_footer: Click to jump to step · Shift hover/click to highlight connected path
         tip_machine_footer: Hold [Shift] to pin · Click to set system default · Alt+Click for this step only
         tip_stage_footer: Click stage to focus · Click an item to jump to its step
-        tip_step_footer: Click to inspect · Drag to move · Right-click for actions
+        tip_step_footer: Click to inspect · Shift hover/click to highlight path · Right-click for actions
         track_badge: NAV
         track_desc: Shows where your current view sits across the whole flow.
         track_footer: Click or drag along the bar to pan
@@ -494,8 +495,6 @@ cirrus:
         layout_list: List
         list_badge: LIST
         locate_footer: Click to locate this step on the flow chart
-        layout_grid: Grid
-        layout_list: List
         sort_amount: Amount
         sort_asc: Asc
         sort_covered: Covered
@@ -503,7 +502,7 @@ cirrus:
         sort_heading: Sort
         sort_id: ID
         sort_missing: Missing
-        sort_name: Name By
+        sort_name: Name
         steps_count: '%s steps'
         used_in: Used In
         view_options_desc: Switch between list or grid view and change sort order.
@@ -608,20 +607,20 @@ cirrus:
         undo_title: Undo
 cirrus.ui.workbench.assistant.active: Active
 cirrus.ui.workbench.assistant.ban: Ban
-cirrus.ui.workbench.assistant.baseline: Baseline / Neutral
-cirrus.ui.workbench.assistant.formula: Recipe Formula
+cirrus.ui.workbench.assistant.baseline: Default / Balanced
+cirrus.ui.workbench.assistant.formula: Recipe Details
 cirrus.ui.workbench.assistant.guided_title: Guided Decision
 cirrus.ui.workbench.assistant.need_mach: Need Machine
 cirrus.ui.workbench.assistant.no_items: No items match
 cirrus.ui.workbench.assistant.no_recipes: No matching recipes under current filter.
-cirrus.ui.workbench.assistant.pin_use: Pin Use
+cirrus.ui.workbench.assistant.pin_use: Pin Recipe
 cirrus.ui.workbench.assistant.select_left: Select an item on the left
 cirrus.ui.workbench.assistant.sort: 'Sort:'
 cirrus.ui.workbench.assistant.title: Recipe Assistant
 cirrus.ui.workbench.basket.primary_recipe: Primary Recipe
 cirrus.ui.workbench.checklist.readiness: Ready
 cirrus.ui.workbench.common.compare_ellipsis: Compare...
-cirrus.ui.workbench.common.formula: Formula
+cirrus.ui.workbench.common.formula: Recipe
 cirrus.ui.workbench.common.pin: Pin
 cirrus.ui.workbench.copilot.drag_hint: Drag a card or item here
 cirrus.ui.workbench.copilot.no_plan_items: No active plan items
@@ -684,13 +683,89 @@ cirrus.ui.workbench.flow.sub.per_batch: Per Batch
 cirrus.ui.workbench.flow.sub.batches: Batches
 cirrus.ui.workbench.flow.sub.flow_title: Recipe Flow
 cirrus.ui.workbench.flow.sub.convert_title: Conversion Flow
-cirrus.ui.workbench.flow.sub.cycle_title: Cycle Mass Balance
+cirrus.ui.workbench.flow.sub.cycle_title: Loop Net Flow
 cirrus.ui.workbench.flow.sub.catalysts: Catalysts
 cirrus.ui.workbench.flow.sub.time_title: Step Duration
 cirrus.ui.workbench.flow.sub.time_total: Total Time
 cirrus.ui.workbench.flow.sub.time_active: Active Work
 cirrus.ui.workbench.flow.sub.time_wait: Machine Wait
-cirrus.ui.workbench.flow.sub.advisory_title: Recipe Advisory
-cirrus.ui.workbench.flow.sub.context_title: Process Context
+cirrus.ui.workbench.flow.sub.advisory_title: Recipe Notes
+cirrus.ui.workbench.flow.sub.context_title: Conditions
 cirrus.ui.workbench.topbar.demands: Targets
 cirrus.ui.workbench.topbar.zen_short: Focus
+cirrus.ui.workbench.assistant.badge_active: ACTIVE
+cirrus.ui.workbench.assistant.btn_add_basket: + Basket
+cirrus.ui.workbench.assistant.btn_add_short: +Add
+cirrus.ui.workbench.assistant.btn_plan_use: Plan Use
+cirrus.ui.workbench.assistant.btn_set_target: Set Target
+cirrus.ui.workbench.assistant.filter_all: All
+cirrus.ui.workbench.assistant.filter_hand: Hand / Free
+cirrus.ui.workbench.assistant.filter_low_inputs: <=2 Inputs
+cirrus.ui.workbench.assistant.filter_machine: Machine
+cirrus.ui.workbench.assistant.hand_crafting: Hand Crafting
+cirrus.ui.workbench.assistant.io_summary: '%s in · %s out'
+cirrus.ui.workbench.assistant.search_catalog_placeholder: Search all items or @mod...
+cirrus.ui.workbench.assistant.search_recipe_placeholder: Filter by ingredient, machine, or mod...
+cirrus.ui.workbench.assistant.sort_balanced: Balanced
+cirrus.ui.workbench.assistant.sort_fast_work: Fast Work
+cirrus.ui.workbench.assistant.sort_fewest_inputs: Min Inputs
+cirrus.ui.workbench.assistant.sort_low_wait: Low Wait
+cirrus.ui.workbench.checklist.check_all: Check All
+cirrus.ui.workbench.checklist.filter_all: All
+cirrus.ui.workbench.checklist.filter_auto: Auto
+cirrus.ui.workbench.checklist.filter_button: 'Filter: %s'
+cirrus.ui.workbench.checklist.filter_done: Done
+cirrus.ui.workbench.checklist.filter_manual: Manual
+cirrus.ui.workbench.checklist.filter_remaining: Remaining
+cirrus.ui.workbench.checklist.reset: Reset
+cirrus.ui.workbench.copilot.drag_badge: DRAG
+cirrus.ui.workbench.copilot.drag_item_tip: Drag this item onto the Free or Ban zone above to create a rule.
+cirrus.ui.workbench.database.suggest.folder: 'Folder · %s items'
+cirrus.ui.workbench.database.suggest.machine_multi: 'Machine · %s systems'
+cirrus.ui.workbench.database.suggest.machine_single: 'Machine · %s'
+cirrus.ui.workbench.database.suggest.mod: 'Mod · %s'
+cirrus.ui.workbench.database.suggest.prefix_default: Category filter prefix
+cirrus.ui.workbench.database.suggest.prefix_dir: Filter by category folder path
+cirrus.ui.workbench.database.suggest.prefix_machine: Filter systems by machine name
+cirrus.ui.workbench.database.suggest.prefix_mod: Filter by mod ID
+cirrus.ui.workbench.database.suggest.prefix_tag: Filter by tag
+cirrus.ui.workbench.database.suggest.tag: 'Tag · %s'
+cirrus.ui.workbench.flow.branch_choices_count: '%s branch choices'
+cirrus.ui.workbench.flow.edge.critical_path: Critical Path
+cirrus.ui.workbench.flow.edge.flow_share: Flow Share
+cirrus.ui.workbench.flow.edge.kind_auto_line: AUTO LINE
+cirrus.ui.workbench.flow.edge.kind_catalyst: CATALYST
+cirrus.ui.workbench.flow.edge.kind_cycle_feed: CYCLE FEED
+cirrus.ui.workbench.flow.edge.kind_cycle_flow: CYCLE FLOW
+cirrus.ui.workbench.flow.edge.kind_cycle_out: CYCLE OUT
+cirrus.ui.workbench.flow.edge.kind_machine: MACHINE
+cirrus.ui.workbench.flow.edge.kind_material: MATERIAL
+cirrus.ui.workbench.flow.edge.kind_return_loop: RETURN LOOP
+cirrus.ui.workbench.flow.edge.per_round: Per Round
+cirrus.ui.workbench.flow.edge.total: Total
+cirrus.ui.workbench.inspector.click_run_extension: Click to run extension action
+cirrus.ui.workbench.inspector.extensions: Extensions
+cirrus.ui.workbench.ledger.badge_missing: MISSING %s
+cirrus.ui.workbench.ledger.badge_ready: READY
+cirrus.ui.workbench.ledger.stock_progress: Stock Progress
+cirrus.ui.workbench.palette.chip_all: All
+cirrus.ui.workbench.palette.chip_cmd: '>Cmd'
+cirrus.ui.workbench.palette.chip_mod: '@Mod'
+cirrus.ui.workbench.palette.chip_rule: '!Rule'
+cirrus.ui.workbench.palette.chip_step: '#Step'
+cirrus.ui.workbench.palette.hub_footer_hint: Click controls above or type to search items, steps, and commands
+cirrus.ui.workbench.plans.badge_active: ACTIVE PLAN
+cirrus.ui.workbench.plans.badge_option: OPTION
+cirrus.ui.workbench.plans.pill_equip: Equip %s
+cirrus.ui.workbench.plans.summary_line: '%s steps · %s gather · %s build'
+cirrus.ui.workbench.plans.surplus_count: '%s items'
+cirrus.ui.workbench.timeline.action_ban_item: Always Ban
+cirrus.ui.workbench.timeline.action_ban_machine: Ban Machine
+cirrus.ui.workbench.timeline.action_ban_recipe: Ban Recipe
+cirrus.ui.workbench.timeline.action_cost_override: Cost Override
+cirrus.ui.workbench.timeline.action_generic: Rule
+cirrus.ui.workbench.timeline.action_item_rule: Item Rule
+cirrus.ui.workbench.timeline.action_own_machine: Owned Machine
+cirrus.ui.workbench.timeline.action_pin_recipe: Pin Recipe
+cirrus.ui.workbench.timeline.action_treat_free: Treat as Free
+cirrus.ui.workbench.tooltip.more_items: '+%s more'

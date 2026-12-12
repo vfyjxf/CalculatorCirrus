@@ -229,31 +229,31 @@ cirrus:
         missing_field: 'Missing or invalid fields: %s'
         new_line: New Line
         new_rule: New Rule
-        no_graph: Planner graph is not published yet
+        no_graph: Recipe index is not loaded yet
         opt_in: Optional Recipe Types
         opt_in_hint: Disabled by default; unlock to include in planning
         parallel_slots: Slots %s
         pull_cost: Pull %s
         recipe_count: Recipes %s
         reload_modpack: Reload
-        reload_modpack_ok: Reloaded %s patches & %s modpack rules and rebuilt graph
+        reload_modpack_ok: Reloaded %s patches & %s pack rules and refreshed recipes
         rule_field:
           allow_build: Allow New Build
           banned_recipe: Banned Source Recipe
-          c: C · Complexity
-          free_base: Free Base Source
-          h: H · Human
-          k: K · Machines
+          c: Complexity
+          free_base: Free Material
+          h: Work
+          k: Machines
           machine: Machine
-          member: Preferred Member
+          member: Preferred Item
           mod: Mod
           'off': 'Off'
           'on': 'On'
           opt_in: Allow Optional Type
-          p: P · Passive
+          p: Wait
           recipe: Recipe
-          resource: Resource
-          s: S · Materials
+          resource: Item
+          s: Materials
           scope: Applies To
           strength: Strength
           system: System
@@ -263,9 +263,9 @@ cirrus:
           cost: Custom Cost
           cycle: Cycle Break
           machine: Machine
-          mod: Mod Namespace
+          mod: Mod
           recipe: Recipe
-          resource: Resource
+          resource: Item
           system: Recipe System
           tag: Tag Default
         rule_search: Search rules
@@ -275,12 +275,23 @@ cirrus:
           machine: Apply [%s] to machine [%s] (allow new build = %s)
           mod: Apply [%s] to the whole mod [%s]
           recipe: Apply [%s] to recipe [%s]
-          resource: Apply [%s] to resource [%s] (free base source = %s)
+          resource: Apply [%s] to item [%s] (treat as free = %s)
           system: Apply [%s] to [%s] (allow optional = %s)
           tag: When tag [%s] is used, prefer [%s] with [%s]
         rule_type: Rule Type
-        rules: Guidance Rules
+        rules: Planning Rules
         save_rule: Save Rule
+        scan:
+          all_saved: Everything scanned is already saved.
+          applied: Applied %s confirmed item(s).
+          apply_selected: Apply Selected (%s)
+          candidates_title: Found Items
+          empty_hint: Click 'Scan World & Storage' to detect nearby machines, inventory/storage items, and cross-mod converters.
+          none_selected: No items selected.
+          not_ready: Recipe index is not loaded yet.
+          scan_button: Scan World & Storage
+          summary: '%s machines · %s converters · %s stock'
+          truncated: Showing top 60 items — use search to filter.
         scan_confirm: Scan & Confirm
         scope:
           default: Modpack Default
@@ -293,10 +304,10 @@ cirrus:
         sentence_prefix: When
         speed_multiplier: Speed ×%s
         strength:
-          hard_ban: Hard Ban
-          hard_pin: Hard Pin
-          soft_penalize: Soft Penalize
-          soft_prefer: Soft Prefer
+          hard_ban: Always Ban
+          hard_pin: Always Use
+          soft_penalize: Avoid
+          soft_prefer: Prefer
         strength_any: Any Strength
         throughput: '%s/min'
         type_any: Any Type
@@ -370,17 +381,17 @@ cirrus:
           player_prepared: Player Prepared
           reversible_pack: Pack / Unpack
           setup_line: Build Automated Line
-          working_seed: Seed
-          cycle_self_amp: Self-Amp
-          cycle_regen: Regen Loop
-          cycle_coupled: Coupled Loops
+          working_seed: Loop Seed
+          cycle_self_amp: Self-Growing
+          cycle_regen: Self-Loop
+          cycle_coupled: Linked Loops
           cycle_recycle: Recycle Loop
           cycle_steps_rounds: '×%s · %s steps'
           cycle_per_round: '%s/round'
           cycle_seed_growth: '×%s → +%s/r'
           cycle_seed_conserved: '×%s recycled'
-          cycle_expand_hint: 'Click [+] or double-click to open cycle subgraph'
-          cycle_collapse_hint: 'Click [-] or double-click to collapse subgraph'
+          cycle_expand_hint: 'Click [+] or double-click to open loop details'
+          cycle_collapse_hint: 'Click [-] or double-click to collapse loop details'
           cycle_expand_pin_hint: 'Hold [Shift] to pin & scroll · Click [+] or double-click to open'
           cycle_collapse_pin_hint: 'Hold [Shift] to pin & scroll · Click [-] or double-click to collapse'
           equiv_any_tag: 'Any %s'
@@ -389,21 +400,21 @@ cirrus:
           equiv_pill_mixable: 'Any · %s'
           equiv_pill_uniform: 'Same · %s'
           equiv_pill_family: 'Family · %s'
-          equiv_tip_section: 'Equivalent Materials'
-          equiv_tip_mixable: 'Mixable across batches (%s proven)'
-          equiv_tip_uniform: 'Same type per batch (%s proven)'
+          equiv_tip_section: 'Interchangeable Materials'
+          equiv_tip_mixable: 'Can mix across batches (%s items)'
+          equiv_tip_uniform: 'Must match per batch (%s items)'
           equiv_tip_tag_exact: 'Exact tag %s'
           equiv_tip_tag_partial: 'Tag %s (%s/%s valid)'
-          cycle_focus_hint: 'Zoom & fit this cycle subgraph'
+          cycle_focus_hint: 'Zoom & fit this loop'
           cycle_feed_heading: 'Feed In (Net Consumed)'
-          cycle_seed_heading: 'Working Seed / Circulating Carriers'
+          cycle_seed_heading: 'Loop Seed / Reused Items'
           cycle_output_heading: 'Net Output'
           cycle_pipeline_heading: 'Single-Iteration Flow (%s steps)'
-          cycle_return_arc: 'Return Carrier'
-          cycle_bay_feed_desc: 'Consumed external inputs imported into this cycle subgraph'
-          cycle_bay_catalyst_desc: 'Non-consumed catalysts and working seeds retained inside the loop'
-          cycle_bay_output_desc: 'Net products and byproducts exported from this cycle subgraph'
-          cycle_return_bus_desc: 'Internal carriers looped back to earlier steps each round'
+          cycle_return_arc: 'Looped Back'
+          cycle_bay_feed_desc: 'Consumed external inputs fed into this loop'
+          cycle_bay_catalyst_desc: 'Non-consumed tools and seeds reused inside the loop'
+          cycle_bay_output_desc: 'Net products and byproducts produced by this loop'
+          cycle_return_bus_desc: 'Internal items looped back to earlier steps each round'
           cycle_port_seed: SEED
           cycle_port_feed: IN
           cycle_port_out: OUT
@@ -434,7 +445,7 @@ cirrus:
         stock_coverage: Stock Ready
         stock_reserved: Stock & Reserved
         surplus: Surplus Byproducts
-        what_if_stock: What-If Stock
+        what_if_stock: Test Stock
       mode:
         database: Database
         facilities: Facilities
@@ -448,12 +459,12 @@ cirrus:
           recent_target: Recent Target
           set_target: Set as Target
         cmd:
-          action_deepen: Deepen Plan
-          action_deepen.keywords: deepen, refine, budget, relax
+          action_deepen: Search Deeper
+          action_deepen.keywords: deepen, refine, budget, relax, search
           action_export_json: Export Plan JSON
           action_export_json.keywords: export, json, clipboard
-          action_recompile: Recompile Recipe Graph
-          action_recompile.keywords: recompile, compile, reload, graph
+          action_recompile: Reload Recipes
+          action_recompile.keywords: recompile, compile, reload, graph, recipes
           history_redo: Redo Decision
           history_redo.keywords: redo, history
           history_undo: Undo Last Decision
@@ -480,9 +491,9 @@ cirrus:
           theme_toggle.keywords: theme, dark, light
           view_checklist: Execution Checklist
           view_checklist.keywords: view, checklist, execution
-          view_dag: Spatial DAG View
+          view_dag: Flowchart View
           view_dag.keywords: view, dag, spatial, flowchart
-          view_ledger: Preparation Ledger
+          view_ledger: Materials List
           view_ledger.keywords: view, ledger, preparation, materials
           workspace_database: 'Workspace: Database'
           workspace_database.keywords: workspace, database
@@ -502,13 +513,13 @@ cirrus:
         hint_add_basket: Enter adds the target to the basket
         hint_command: Enter run command
         hint_esc_close: Esc close
-        hint_persist_world: Hold Shift to persist to the world save
+        hint_persist_world: Hold Shift to save to this world
         hint_prompt: Enter jump to decision
         hint_recent: Enter re-open recent target
         hint_resource: Enter plan target · Shift+Enter add to basket
         hint_step: Enter to jump to step
         hub:
-          action_deepen_sub: Relax search budget
+          action_deepen_sub: Expand search limit
           action_export_sub: Copy to clipboard
           action_focus_title: Focus Mode
           action_focus_sub: Hide side docks
@@ -569,55 +580,145 @@ cirrus:
         x_axis: X Axis
         y_axis: Y Axis
       settings:
+        analytics:
+          audit_analysis_time: Index Build Time
+          audit_equiv_groups: Equivalent Groups / Internal Swaps
+          audit_items_grouped: Items Grouped (Raw -> Merged)
+          audit_machine_skipped: Machine-Gated Pairs Skipped
+          audit_meta_flags: Time / Energy / Chance Data
+          audit_natural_sources: Natural Sources
+          audit_natural_value: '%s (%s)'
+          audit_pools_merged: Tag Pools Merged
+          audit_recipes_deduped: Recipes Deduped (Raw -> Active)
+          btn_clear_all: Clear All
+          btn_disable: Disable %s
+          btn_enable: Enable %s
+          btn_export_json: Export Stats JSON
+          btn_undo_latest: Undo Latest
+          conv_detected: Detected Converters
+          conv_entry: '%s outputs · %s mods'
+          conv_none: '0'
+          conv_off: '[OFF] %s'
+          conv_on: '[ON] %s'
+          entry_value: 'x%s (%s)'
+          kind_avoided_system: Avoided System
+          kind_banned_recipe: Blocked Recipe
+          kind_banned_resource: Blocked Item
+          kind_base_supply: Base Supply
+          kind_blocked_world_source: Blocked Source
+          kind_confirmed_world_source: Natural Source
+          kind_ecosystem_stance: Mod Stance
+          kind_enabled_converter: Enabled Converter
+          kind_owned_facility: Owned Machine
+          kind_owned_stock: Owned Stock
+          kind_pinned_recipe: Pinned Recipe
+          kind_preferred_resource: Preferred Item
+          kind_preferred_system: Preferred System
+          kind_world_domain_access: Dimension Access
+          flag_no: 'No'
+          flag_yes: 'Yes'
+          plan_balance_check: Material Balance Check
+          plan_balance_err: Error %s
+          plan_balance_ok: Passed
+          plan_decisions: Pending Choices
+          plan_empty_label: Latest Plan
+          plan_empty_value: No plan solved yet
+          plan_iterations: Search Rounds / Branches
+          plan_problem_size: Plan Size (Rules x Items)
+          plan_problem_size_value: '%s x %s (%s flags)'
+          plan_solve_time: Solve Time
+          plan_stage_times: Stages (Reach / Init / Tune / Final)
+          plan_status_mode: Status / Mode
+          plan_steady_machines: Machines Needed (No Time Data)
+          plan_steps_machines: Craft Steps / New Machines
+          prov_default: Pack Default
+          prov_manual: Manual
+          prov_scanned: Scanned
+          recipe_anomalies: Unusual Ratio Recipes
+          recipe_converters_gated: Gated Cross-Mod Shortcuts
+          recipe_core: Standard Recipes
+          recipe_excluded: Excluded Non-Craftable
+          recipe_generators: Generator Recipes
+          recipe_loops: Self-Growing Loops
+          recipe_natural_roots: Natural Base Materials
+          recipe_salvage: Inventory-Only Salvage
+          saved_active_count: Active Saved Entries
+          saved_empty_label: Saved Machines & Rules
+          saved_empty_value: Empty (0 entries)
+          state_complete: Complete
+          state_partial: Partial
+          tab_converters: Converters
+          tab_index: Index
+          tab_plan: Last Plan
+          tab_recipes: Recipes
+          tab_saved: Saved State
+          toast_cleared: Cleared all custom saved entries.
+          toast_conv_disabled: 'Disabled converter: %s'
+          toast_conv_enabled: 'Enabled converter: %s'
+          toast_undone: 'Removed entry: %s'
+          waiting_label: Recipe Engine
+          waiting_value: Waiting for recipe index…
         appearance: Appearance
-        compile_rate: Compile Rate
+        compile_rate: Usable Rate
         dag_edge_style: Default Line Style
+        dag_edge_style.desc: Default routing style for flowchart connection lines (orthogonal, straight, or curved).
         dag_layout: Default Chart Layout
+        dag_layout.desc: Default flowchart direction when opening a new planning tab (left-to-right, top-to-bottom, swimlane, etc.).
         database: Database
         default_preset: Default Objective
+        default_preset.desc: Default optimization goal for new plans, such as balanced, fewer steps, or saving materials.
         default_scope: Default Rule Saving
-        diagnostics: Debug & Stats
-        edge_dock_enabled: Show Magnetic Edge Dock
+        default_scope.desc: Where newly added planning rules are saved by default — for this session only, or persisted to the current world save.
+        diagnostics: Status & Stats
+        edge_dock_enabled: Show Quick-Launch Dock
+        edge_dock_enabled.desc: Show the compact quick-launch buttons in the bottom-left of inventories and crafting tables to open the calculator or toggle the auto-crafter.
         execution: Execution
-        execution_auto_peek_enabled: Auto-Open Execution Overlay on Active Plan
+        execution_auto_peek_enabled: Auto-Open Execution Overlay
+        execution_auto_peek_enabled.desc: Automatically open the execution overlay when opening a matching crafting container while an active plan exists.
+        export_profile: Export Profile
+        export_profile_failed: Failed to export world profile.
         export_stats: Export Stats
         export_stats_failed: 'Failed to export stats: %s'
         export_stats_ok: Stats saved to %s
         grid_snap: Grid Snap
-        hard_budget: Hard Budget (ms)
+        grid_snap.desc: Snap dragged flowchart nodes cleanly to an 8px alignment grid.
+        hard_budget: Max Time Limit (ms)
+        hard_budget.desc: Maximum time allowed for a single planning solve before stopping, preventing huge recipe graphs from stalling.
         keep_rate: Recipe Keep Rate
-        no_graph: Planner graph is not published yet
-        persist_world: Persist Feedback To World
+        no_graph: Recipe index is not loaded yet
         planner: Planner
-        production_analytics: Production Analytics
-        progression: Progression
-        progression.nether: Nether
-        progression.overworld: Overworld
-        progression.the_end: The End
-        recompile: Recompile Graph
-        recompile_done: Graph v%s · %s ms
+        production_analytics: Recipe & Plan Stats
+        recompile: Reload Recipes
+        recompile_done: Recipe Index v%s · %s ms
         recompile_running: Reloading recipes…
         reduced_motion: Reduced Motion
-        soft_budget: Soft Budget (ms)
+        reduced_motion.desc: Minimize panel slide-in transitions and animations for snappier, direct UI updates.
+        soft_budget: Soft Time Limit (ms)
+        soft_budget.desc: Target time budget for interactive planning; once reached, the planner returns the best solution found so far.
         stat:
           attach_epoch: Reload count
-          capture_failed: Recipes failed in capture
-          compiled: Compiled recipes
-          cycle_macros: Cycle macros
-          excluded_display: Excluded display systems
-          largest_scc: Largest SCC
-          published_version: Published version
-          reversible_edges: Pack/unpack links
-          systems_failed: Systems failed
-          systems_visited: Systems visited
-          total_raw: Raw recipes
-        system_health: System Health
+          capture_failed: Failed recipes
+          compiled: Usable recipes
+          cycle_macros: Collapsed recipe loops
+          excluded_display: Ignored display systems
+          largest_scc: Largest recipe loop
+          published_version: Recipe index version
+          reversible_edges: Pack/unpack recipes
+          systems_failed: Failed systems
+          systems_visited: Recipe systems scanned
+          total_raw: Total recipes found
+        system_health: Recipe Index Status
         theme: Theme
+        theme.desc: Switch between dark and light visual themes for the workbench, execution overlay, and tooltips.
         ui_scale_factor: UI Scale
+        ui_scale_factor.desc: Fine-tune the overall UI scale multiplier used in Auto or Fixed density modes.
         ui_scale_mode: UI Scale Mode
         ui_scale_mode.adaptive: Auto (Crisp)
+        ui_scale_mode.desc: 'How the workbench and overlay scale on screen: Auto (crisp & independent), Fixed Density, or follow Vanilla GUI Scale.'
         ui_scale_mode.fixed: Fixed Density
         ui_scale_mode.vanilla: Vanilla GUI Scale
+        world_profile: World Profile
+        world_profile.desc: Select which saved machine & planning profile is active in the current world.
       tab:
         basket_badge: '%s targets'
         close: Close Tab
@@ -632,8 +733,8 @@ cirrus:
       timeline:
         initial: Initial Plan
         jump_hint: Click a step to jump to that choice
-        promote_all_world: Promote All to World
-        promote_world: Promote to World
+        promote_all_world: Save All to World
+        promote_world: Save to World
         remove_rule: Remove Rule
         save_count_world: Save %s to World
       toast:

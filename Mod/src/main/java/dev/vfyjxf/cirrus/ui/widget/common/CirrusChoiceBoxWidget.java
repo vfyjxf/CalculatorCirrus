@@ -347,17 +347,7 @@ public class CirrusChoiceBoxWidget<T> extends Widget {
         if (tooltip != null) {
             return tooltip;
         }
-        if (options.isEmpty()) {
-            return super.hoverTooltip(mouseX, mouseY);
-        }
-        tooltip = Tooltip.create();
-        tooltip.add(selectedLabel(), Tooltip.title);
-        for (Option<T> option : options) {
-            if (!Objects.equals(value, option.value())) {
-                tooltip.add(Component.literal("- ").append(option.label()));
-            }
-        }
-        return tooltip;
+        return super.hoverTooltip(mouseX, mouseY);
     }
 
     @SuppressWarnings({"rawtypes", "unchecked"})
@@ -393,6 +383,7 @@ public class CirrusChoiceBoxWidget<T> extends Widget {
                     .scrollbarWidth(popupScrollbarWidth).minThumbSize(14).viewportInset(1, 0, 1, 0);
             this.scrollState.showScrollbar(true);
 
+            setInteractive(true);
             useStyle(
                 flexColumn(),
                 minWidth(0),
@@ -551,6 +542,9 @@ public class CirrusChoiceBoxWidget<T> extends Widget {
         @Override
         public @Nullable Tooltip hoverTooltip(int mouseX, int mouseY) {
             if (option == null) {
+                return null;
+            }
+            if (option.description() == null && context().font().width(option.label()) <= Math.max(0, width() - 8)) {
                 return null;
             }
             Tooltip tip = Tooltip.create().add(option.label(), Tooltip.title);

@@ -547,8 +547,12 @@ public final class JeiRecipePreviewWidget extends Widget implements OreUiTooltip
     public @Nullable OreUiRichTooltip richTooltipAt(double localX, double localY) {
         if (modeToggleRect != null && modeToggleRect.contains(localX, localY)) {
             return OreUiRichTooltip.builder(
-                nativeMode ? "Switch to OreUI recipe view" : "Switch to native JEI recipe canvas"
-            ).badge(nativeMode ? "OREUI" : "JEI", OreUiRichTooltip.Tone.accent).build();
+                Component.translatable(
+                    nativeMode
+                            ? "cirrus.ui.execution.jei_preview.switch_oreui"
+                            : "cirrus.ui.execution.jei_preview.switch_jei"
+                )
+            ).badge(nativeMode ? "OreUI" : "JEI", OreUiRichTooltip.Tone.accent).build();
         }
         if (nativeMode || !canRenderOreUi) {
             return null;

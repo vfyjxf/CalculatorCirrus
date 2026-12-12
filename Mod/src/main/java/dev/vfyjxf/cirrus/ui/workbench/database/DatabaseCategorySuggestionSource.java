@@ -77,9 +77,15 @@ public final class DatabaseCategorySuggestionSource implements SearchSuggestionS
                     continue;
                 }
                 String replacement = "machine:" + agg.displayName();
-                String desc = agg.systemCount() == 1
-                        ? "Machine · " + agg.firstSystemLabel()
-                        : "Machine · " + agg.systemCount() + " systems";
+                Component desc = agg.systemCount() == 1
+                        ? Component.translatable(
+                            "cirrus.ui.workbench.database.suggest.machine_single",
+                            agg.firstSystemLabel()
+                        )
+                        : Component.translatable(
+                            "cirrus.ui.workbench.database.suggest.machine_multi",
+                            agg.systemCount()
+                        );
                 candidates.add(
                     new Candidate(
                         new SearchSuggestion(
@@ -88,7 +94,7 @@ public final class DatabaseCategorySuggestionSource implements SearchSuggestionS
                             0,
                             replaceEnd,
                             agg.recipeCount(),
-                            Component.literal(desc)
+                            desc
                         ),
                         rank + (activePrefix.isEmpty() ? 1 : 0)
                     )
@@ -119,16 +125,16 @@ public final class DatabaseCategorySuggestionSource implements SearchSuggestionS
         }
         for (String prefix : prefixTokens) {
             if (prefix.startsWith(lower) && !prefix.equals(lower)) {
-                String desc = switch (prefix) {
-                    case "machine:" -> "Filter systems by machine name";
-                    case "dir:" -> "Filter by category folder path";
-                    case "mod:" -> "Filter by mod namespace";
-                    case "tag:" -> "Filter by technical tag";
-                    default -> "Category filter prefix";
+                String descKey = switch (prefix) {
+                    case "machine:" -> "cirrus.ui.workbench.database.suggest.prefix_machine";
+                    case "dir:" -> "cirrus.ui.workbench.database.suggest.prefix_dir";
+                    case "mod:" -> "cirrus.ui.workbench.database.suggest.prefix_mod";
+                    case "tag:" -> "cirrus.ui.workbench.database.suggest.prefix_tag";
+                    default -> "cirrus.ui.workbench.database.suggest.prefix_default";
                 };
                 out.add(
                     new Candidate(
-                        new SearchSuggestion(prefix, prefix, 0, replaceEnd, 0, Component.literal(desc)),
+                        new SearchSuggestion(prefix, prefix, 0, replaceEnd, 0, Component.translatable(descKey)),
                         0
                     )
                 );
@@ -244,7 +250,10 @@ public final class DatabaseCategorySuggestionSource implements SearchSuggestionS
         List<String> machines
     ) {
         return switch (node.kind()) {
-            case folder -> "Folder · " + node.children().size() + " items";
+            case folder -> Component.translatable(
+                "cirrus.ui.workbench.database.suggest.folder",
+                node.children().size()
+            ).getString();
             case system -> {
                 StringBuilder sb = new StringBuilder();
                 sb.append(parentPath.isEmpty() ? rawKey : parentPath);
@@ -256,8 +265,11 @@ public final class DatabaseCategorySuggestionSource implements SearchSuggestionS
                 }
                 yield sb.toString();
             }
-            case mod -> "Mod · " + node.namespace();
-            case tag -> parentPath.isEmpty() ? "Tag · " + rawKey : parentPath + " · " + rawKey;
+            case mod -> Component.translatable("cirrus.ui.workbench.database.suggest.mod", node.namespace())
+                    .getString();
+            case tag -> parentPath.isEmpty()
+                    ? Component.translatable("cirrus.ui.workbench.database.suggest.tag", rawKey).getString()
+                    : parentPath + " · " + rawKey;
         };
     }
 

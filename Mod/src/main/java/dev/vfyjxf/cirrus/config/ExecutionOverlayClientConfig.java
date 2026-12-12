@@ -4,7 +4,6 @@ import dev.vfyjxf.cirrus.CirrusConstants;
 import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.api.recipe.execution.ExecutionObservedStockPolicy;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
-import dev.vfyjxf.cirrus.ui.workbench.settings.ProgressionPreset;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagEdgeStyle;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagLayoutMode;
 import dev.vfyjxf.cloudlib.api.ui.base.UiDensityPolicy;
@@ -48,7 +47,6 @@ public final class ExecutionOverlayClientConfig {
     public static final int workbenchHardBudgetMsMin = 80;
     public static final int workbenchHardBudgetMsMax = 5000;
     public static final boolean workbenchDefaultPersistWorldDefault = false;
-    public static final ProgressionPreset workbenchProgressionPresetDefault = ProgressionPreset.overworld;
     public enum WorkbenchUiScaleMode {
         adaptive, fixed, vanilla
     }
@@ -67,7 +65,7 @@ public final class ExecutionOverlayClientConfig {
     public static final boolean workbenchLeftDockCollapsedDefault = true;
     public static final RightDockPreference workbenchRightDockPreferenceDefault = RightDockPreference.auto;
     public static final boolean workbenchLocatorRulerVisibleDefault = true;
-    public static final boolean workbenchUseLiveStockDefault = true;
+    public static final boolean workbenchUseLiveStockDefault = false;
 
     private static final ModConfigSpec.Builder builder = new ModConfigSpec.Builder();
 
@@ -92,7 +90,6 @@ public final class ExecutionOverlayClientConfig {
     private static final ModConfigSpec.IntValue workbenchSoftBudgetMsValue;
     private static final ModConfigSpec.IntValue workbenchHardBudgetMsValue;
     private static final ModConfigSpec.BooleanValue workbenchDefaultPersistWorldValue;
-    private static final ModConfigSpec.EnumValue<ProgressionPreset> workbenchProgressionPresetValue;
     private static final ModConfigSpec.BooleanValue workbenchGridSnapValue;
     private static final ModConfigSpec.EnumValue<WorkbenchUiScaleMode> workbenchUiScaleModeValue;
     private static final ModConfigSpec.DoubleValue workbenchUiScaleFactorValue;
@@ -127,7 +124,6 @@ public final class ExecutionOverlayClientConfig {
     private static volatile int workbenchSoftBudgetMs = workbenchSoftBudgetMsDefault;
     private static volatile int workbenchHardBudgetMs = workbenchHardBudgetMsDefault;
     private static volatile boolean workbenchDefaultPersistWorld = workbenchDefaultPersistWorldDefault;
-    private static volatile ProgressionPreset workbenchProgressionPreset = workbenchProgressionPresetDefault;
     private static volatile boolean workbenchGridSnap = workbenchGridSnapDefault;
     private static volatile WorkbenchUiScaleMode workbenchUiScaleMode = workbenchUiScaleModeDefault;
     private static volatile double workbenchUiScaleFactor = workbenchUiScaleFactorDefault;
@@ -224,9 +220,6 @@ public final class ExecutionOverlayClientConfig {
         workbenchDefaultPersistWorldValue = builder
                 .comment("Whether human feedback is persisted to the world save by default.")
                 .define("workbench_default_persist_world", workbenchDefaultPersistWorldDefault);
-        workbenchProgressionPresetValue = builder
-                .comment("Progression preset turned into the planning progression state.")
-                .defineEnum("workbench_progression_preset", workbenchProgressionPresetDefault);
         workbenchGridSnapValue = builder
                 .comment("Whether the DAG canvas snaps dragged nodes to the 8px grid by default.")
                 .define("workbench_grid_snap", workbenchGridSnapDefault);
@@ -499,16 +492,6 @@ public final class ExecutionOverlayClientConfig {
         workbenchDefaultPersistWorldValue.save();
     }
 
-    public static ProgressionPreset workbenchProgressionPreset() {
-        return workbenchProgressionPreset;
-    }
-
-    public static void setWorkbenchProgressionPreset(ProgressionPreset preset) {
-        workbenchProgressionPreset = preset == null ? workbenchProgressionPresetDefault : preset;
-        workbenchProgressionPresetValue.set(workbenchProgressionPreset);
-        workbenchProgressionPresetValue.save();
-    }
-
     public static boolean workbenchGridSnap() {
         return workbenchGridSnap;
     }
@@ -684,7 +667,6 @@ public final class ExecutionOverlayClientConfig {
         workbenchHardBudgetMs = Math
                 .max(workbenchHardBudgetMsMin, Math.min(workbenchHardBudgetMsMax, workbenchHardBudgetMsValue.get()));
         workbenchDefaultPersistWorld = workbenchDefaultPersistWorldValue.get();
-        workbenchProgressionPreset = workbenchProgressionPresetValue.get();
         workbenchGridSnap = workbenchGridSnapValue.get();
         workbenchUiScaleMode = workbenchUiScaleModeValue.get();
         workbenchUiScaleFactor = clampUiScaleFactor(workbenchUiScaleFactorValue.get());

@@ -217,16 +217,16 @@ class ChromeTopDockTest {
 
         boolean previousLiveStock = ExecutionOverlayClientConfig.workbenchUseLiveStock();
         try {
-            assertTrue(dock.liveStockToggle().toggled());
-            assertTrue(ctx.controller().state().useLiveStock());
-            assertTrue(dock.toggleLiveStock());
             assertFalse(dock.liveStockToggle().toggled());
             assertFalse(ctx.controller().state().useLiveStock());
-            assertFalse(ExecutionOverlayClientConfig.workbenchUseLiveStock());
             assertTrue(dock.toggleLiveStock());
             assertTrue(dock.liveStockToggle().toggled());
             assertTrue(ctx.controller().state().useLiveStock());
             assertTrue(ExecutionOverlayClientConfig.workbenchUseLiveStock());
+            assertTrue(dock.toggleLiveStock());
+            assertFalse(dock.liveStockToggle().toggled());
+            assertFalse(ctx.controller().state().useLiveStock());
+            assertFalse(ExecutionOverlayClientConfig.workbenchUseLiveStock());
         } finally {
             ExecutionOverlayClientConfig.setWorkbenchUseLiveStock(previousLiveStock);
         }

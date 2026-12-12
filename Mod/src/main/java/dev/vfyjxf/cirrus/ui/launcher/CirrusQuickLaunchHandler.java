@@ -178,7 +178,7 @@ public final class CirrusQuickLaunchHandler {
         }
         try {
             IJeiRuntime runtime = CirrusJeiPlugin.jeiRuntimeOrNull();
-            if (runtime != null && runtime.getIngredientListOverlay().hasKeyboardFocus()) {
+            if (runtime != null && runtime.getGuiRuntime().getIngredientListOverlay().hasKeyboardFocus()) {
                 return true;
             }
         } catch (RuntimeException | LinkageError ignored) {
@@ -366,22 +366,22 @@ public final class CirrusQuickLaunchHandler {
             if (runtime == null) {
                 return null;
             }
-            Optional<ITypedIngredient<?>> listHit = runtime.getIngredientListOverlay().getIngredientUnderMouse();
+            Optional<ITypedIngredient<?>> listHit = runtime.getGuiRuntime().getIngredientListOverlay().getIngredientUnderMouse();
             if (listHit.isPresent()) {
                 TargetDemand demand = toTargetDemand(listHit.get());
                 if (demand != null) {
                     return demand;
                 }
             }
-            Optional<ITypedIngredient<?>> bookmarkHit = runtime.getBookmarkOverlay().getIngredientUnderMouse();
+            Optional<ITypedIngredient<?>> bookmarkHit = runtime.getGuiRuntime().getBookmarkOverlay().getIngredientUnderMouse();
             if (bookmarkHit.isPresent()) {
                 TargetDemand demand = toTargetDemand(bookmarkHit.get());
                 if (demand != null) {
                     return demand;
                 }
             }
-            if (runtime.getRecipesGui().isOpen()) {
-                Optional<ItemStack> recipeItem = runtime.getRecipesGui().getIngredientUnderMouse(VanillaTypes.ITEM_STACK);
+            if (runtime.getGuiRuntime().getRecipesGui().isOpen()) {
+                Optional<ItemStack> recipeItem = runtime.getGuiRuntime().getRecipesGui().getIngredientUnderMouse(VanillaTypes.ITEM_STACK);
                 if (recipeItem.isPresent() && !recipeItem.get().isEmpty()) {
                     Optional<StackKey> key = StackKey.fromItemStack(recipeItem.get());
                     if (key.isPresent()) {

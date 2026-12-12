@@ -229,31 +229,31 @@ cirrus:
         missing_field: 缺少或非法字段：%s
         new_line: 新建产线
         new_rule: 新建规则
-        no_graph: 规划图尚未发布
+        no_graph: 配方库尚未加载完成
         opt_in: 可选配方类型
         opt_in_hint: 默认禁用，解锁后参与规划
         parallel_slots: 并行槽 %s
         pull_cost: 拉取耗时 %s
         recipe_count: 配方数 %s
         reload_modpack: 重载预设
-        reload_modpack_ok: 已重载 %s 条补丁与 %s 条整合包规则并触发重建
+        reload_modpack_ok: 已重载 %s 条补丁和 %s 条整合包规则，正在更新配方库
         rule_field:
           allow_build: 允许新建
           banned_recipe: 禁用来源配方
-          c: C · 复杂度
-          free_base: 免费基源
-          h: H · 人工
-          k: K · 建机
+          c: 复杂度
+          free_base: 免费材料
+          h: 人工
+          k: 建机
           machine: 机器
-          member: 首选成员
+          member: 首选物品
           mod: 模组
           'off': 关
           'on': 开
           opt_in: 解锁可选系统
-          p: P · 被动
+          p: 等待
           recipe: 配方
-          resource: 资源
-          s: S · 原料
+          resource: 物品
+          s: 原料
           scope: 生效范围
           strength: 强度
           system: 系统
@@ -263,24 +263,35 @@ cirrus:
           cost: 自定义成本
           cycle: 断环
           machine: 机器
-          mod: 模组命名空间
+          mod: 模组
           recipe: 配方
-          resource: 资源
+          resource: 物品
           system: 配方系统
           tag: 标签默认
         rule_search: 搜索规则
         rule_sentence:
-          cost: 将 [%1$s] 的单位成本设为：手操 %2$s / 等待 %3$s / 建机 %4$s / 原料 %5$s / 复杂度 %6$s
+          cost: 将 [%1$s] 的单位成本设为：人工 %2$s / 等待 %3$s / 建机 %4$s / 原料 %5$s / 复杂度 %6$s
           cycle: 当合成目标 [%1$s] 时，禁止使用来源配方 [%2$s]（断环）
           machine: 对机器 [%2$s] 执行 [%1$s]（允许新建 = %3$s）
           mod: 对整个模组 [%2$s] 执行 [%1$s]
           recipe: 对配方 [%2$s] 执行 [%1$s]
-          resource: 对资源 [%2$s] 执行 [%1$s]（免费基源 = %3$s）
+          resource: 对物品 [%2$s] 执行 [%1$s]（视为免费 = %3$s）
           system: 对配方系统 [%2$s] 执行 [%1$s]（解锁 = %3$s）
           tag: 使用标签 [%1$s] 时，以 [%3$s] 选用 [%2$s]
         rule_type: 规则类型
-        rules: 引导规则
+        rules: 规划规则
         save_rule: 保存规则
+        scan:
+          all_saved: 扫描到的项目均已保存。
+          applied: 已应用 %s 条确认记录。
+          apply_selected: 应用已勾选项 (%s)
+          candidates_title: 扫描结果
+          empty_hint: 点击「扫描附近与存储」，自动检测周边机器、背包/存储网络库存以及跨模组转换系统。
+          none_selected: 未勾选任何项目。
+          not_ready: 配方库尚未加载完成。
+          scan_button: 扫描附近与存储
+          summary: '%s 台机器 · %s 个转换系统 · %s 项库存'
+          truncated: 仅显示前 60 项，可用搜索框筛选。
         scan_confirm: 扫描与确认
         scope:
           default: 整合包默认
@@ -293,10 +304,10 @@ cirrus:
         sentence_prefix: 当
         speed_multiplier: 速度 ×%s
         strength:
-          hard_ban: 硬封禁
-          hard_pin: 硬钉选
-          soft_penalize: 软惩罚
-          soft_prefer: 软偏好
+          hard_ban: 彻底禁用
+          hard_pin: 强制使用
+          soft_penalize: 尽量避开
+          soft_prefer: 优先使用
         strength_any: 任意强度
         throughput: '%s/分'
         type_any: 任意类型
@@ -370,40 +381,40 @@ cirrus:
           player_prepared: 玩家预备
           reversible_pack: 可打包拆包
           setup_line: 搭建自动化产线
-          working_seed: 工作种子
-          cycle_self_amp: 自增殖
-          cycle_regen: 再生闭环
-          cycle_coupled: 耦合多环
+          working_seed: 循环底料
+          cycle_self_amp: 循环倍增
+          cycle_regen: 自循环
+          cycle_coupled: 联动循环
           cycle_recycle: 回用循环
           cycle_steps_rounds: '×%s 轮 · %s 步'
           cycle_per_round: '%s/轮'
-          cycle_seed_growth: '种子×%s → +%s/轮'
-          cycle_seed_conserved: '×%s 闭环回收'
-          cycle_expand_hint: '点击 [+] 或双击展开循环子图'
-          cycle_collapse_hint: '点击 [-] 或双击收起循环子图'
-          cycle_expand_pin_hint: '按住 [Shift] 固定并滚动流程 · 点击 [+] 或双击展开子图'
-          cycle_collapse_pin_hint: '按住 [Shift] 固定并滚动流程 · 点击 [-] 或双击收起子图'
+          cycle_seed_growth: '底料×%s → +%s/轮'
+          cycle_seed_conserved: '×%s 循环回收'
+          cycle_expand_hint: '点击 [+] 或双击展开循环详情'
+          cycle_collapse_hint: '点击 [-] 或双击收起循环详情'
+          cycle_expand_pin_hint: '按住 [Shift] 固定并滚动流程 · 点击 [+] 或双击展开详情'
+          cycle_collapse_pin_hint: '按住 [Shift] 固定并滚动流程 · 点击 [-] 或双击收起详情'
           equiv_any_tag: '任意 %s'
           equiv_any_tag_partial: '任意 %s（%s/%s）'
           equiv_any_named: '任意 %s 等 %s 种'
           equiv_pill_mixable: '任意·%s种'
           equiv_pill_uniform: '同种·%s种'
-          equiv_pill_family: '同构·%s'
-          equiv_tip_section: '等价可替换材料'
-          equiv_tip_mixable: '可跨批混用（已证明 %s 种）'
-          equiv_tip_uniform: '单批需同种（已证明 %s 种）'
+          equiv_pill_family: '同类·%s'
+          equiv_tip_section: '可替换材料'
+          equiv_tip_mixable: '可跨批混用（共 %s 种）'
+          equiv_tip_uniform: '单批需同种（共 %s 种）'
           equiv_tip_tag_exact: '完整标签 %s'
           equiv_tip_tag_partial: '标签 %s（%s/%s 可用）'
-          cycle_focus_hint: '缩放并居中聚焦此循环子图'
+          cycle_focus_hint: '缩放并居中查看此循环'
           cycle_feed_heading: '持续进料（净消耗）'
-          cycle_seed_heading: '工作种子 / 闭环载体'
+          cycle_seed_heading: '循环底料 / 复用物品'
           cycle_output_heading: '净产出与副产'
           cycle_pipeline_heading: '单轮内部流程（%s 步）'
-          cycle_return_arc: '回流载体'
-          cycle_bay_feed_desc: '从外部导入并在此循环子图中消耗的原料'
-          cycle_bay_catalyst_desc: '循环内部保留的不消耗催化剂与工作种子'
-          cycle_bay_output_desc: '从循环子图对外导出的净产物与副产物'
-          cycle_return_bus_desc: '每轮循环中回流至前置步骤的内部载体'
+          cycle_return_arc: '循环回流'
+          cycle_bay_feed_desc: '从外部投入并在该循环中消耗的原料'
+          cycle_bay_catalyst_desc: '循环内部保留的不消耗工具与底料'
+          cycle_bay_output_desc: '从该循环对外产出的净产物与副产物'
+          cycle_return_bus_desc: '每轮循环中回流到前置步骤的物品'
           cycle_port_seed: 种子
           cycle_port_feed: 进料
           cycle_port_out: 净出
@@ -434,7 +445,7 @@ cirrus:
         stock_coverage: 库存已备齐
         stock_reserved: 库存与保留
         surplus: 剩余副产物
-        what_if_stock: 库存推演
+        what_if_stock: 模拟库存
       mode:
         database: 数据库
         facilities: 设施
@@ -448,12 +459,12 @@ cirrus:
           recent_target: 最近目标
           set_target: 设为目标
         cmd:
-          action_deepen: 深化方案
-          action_deepen.keywords: 深化, 放宽, 搜索预算
+          action_deepen: 深度规划
+          action_deepen.keywords: 深度, 深化, 放宽, 扩大搜索
           action_export_json: 导出方案 JSON
           action_export_json.keywords: 导出, 导出json, 剪贴板
-          action_recompile: 重编译配方图
-          action_recompile.keywords: 重编译, 编译, 重载
+          action_recompile: 重载配方库
+          action_recompile.keywords: 重编译, 编译, 重载, 刷新
           history_redo: 重做决策
           history_redo.keywords: 重做, 历史
           history_undo: 撤销上次决策
@@ -480,10 +491,10 @@ cirrus:
           theme_toggle.keywords: 主题, 暗色, 亮色, 切换主题
           view_checklist: 执行检查清单
           view_checklist.keywords: 视图, 执行, 检查, 清单
-          view_dag: 空间流程图视图
+          view_dag: 流程图视图
           view_dag.keywords: 视图, 空间图, 流程图
-          view_ledger: 备料总账
-          view_ledger.keywords: 视图, 备料, 总账, 材料
+          view_ledger: 材料清单
+          view_ledger.keywords: 视图, 备料, 清单, 材料
           workspace_database: 工作区：数据库
           workspace_database.keywords: 工作区, 数据库
           workspace_facilities: 工作区：设施
@@ -502,13 +513,13 @@ cirrus:
         hint_add_basket: 回车将目标加入篮子
         hint_command: 回车执行命令
         hint_esc_close: Esc 关闭
-        hint_persist_world: 按住 Shift 持久化到世界存档
+        hint_persist_world: 按住 Shift 保存到世界存档
         hint_prompt: 回车跳转到决策
         hint_recent: 回车重开最近目标
         hint_resource: 回车设为目标 · Shift+回车加入篮子
         hint_step: 回车定位到该步骤
         hub:
-          action_deepen_sub: 放宽搜索预算
+          action_deepen_sub: 扩大搜索范围
           action_export_sub: 复制到剪贴板
           action_focus_title: 专注模式
           action_focus_sub: 隐藏两侧面板
@@ -556,11 +567,11 @@ cirrus:
         cards_mode: 卡片
         cert_invalid: 校验未通过
         cert_valid: 校验通过
-        compare_slot_hint: 拖入或右键候选方案卡以对比
-        compare_slot_same_plan_hint: 与当前方案相同，请选择其他候选方案
+        compare_slot_hint: 拖入或右键备选方案卡以对比
+        compare_slot_same_plan_hint: 与当前方案相同，请选择其他备选方案
         compare_slot_single_hint: 当前仅 1 个方案（暂无可对比方案）
         compare_slot_title: 方案对比
-        compare_slot_tooltip_body: 把上方的候选方案拖到这里，或直接右键点击它，就能和当前方案对比耗时、消耗与步骤差异。
+        compare_slot_tooltip_body: 把上方的备选方案拖到这里，或直接右键点击它，就能和当前方案对比耗时、消耗与步骤差异。
         compare_slot_tooltip_clear: 正在对比：%s · 左键点击清除对比
         compare_slot_tooltip_single: 当前目标只生成了 1 套方案。调整权重或规则产生多个备选方案后，就能在这里对比。
         diff_added: 新增
@@ -569,55 +580,145 @@ cirrus:
         x_axis: X 轴
         y_axis: Y 轴
       settings:
+        analytics:
+          audit_analysis_time: 索引分析耗时
+          audit_equiv_groups: 等价物品组 / 内部互转
+          audit_items_grouped: 物品归类（原始 → 合并后）
+          audit_machine_skipped: 跳过需机器校验的配对
+          audit_meta_flags: 耗时 / 耗能 / 概率数据
+          audit_natural_sources: 自然采集来源
+          audit_natural_value: '%s（%s）'
+          audit_pools_merged: 标签池合并
+          audit_recipes_deduped: 配方去重（原始 → 有效）
+          btn_clear_all: 清空全部
+          btn_disable: 停用 %s
+          btn_enable: 启用 %s
+          btn_export_json: 导出统计 JSON
+          btn_undo_latest: 撤销最近一条
+          conv_detected: 检测到的跨模组转换系统
+          conv_entry: '%s 种产出 · %s 个模组'
+          conv_none: 0 个
+          conv_off: '[已停用] %s'
+          conv_on: '[已启用] %s'
+          entry_value: 'x%s（%s）'
+          kind_avoided_system: 尽量避开系统
+          kind_banned_recipe: 禁用配方
+          kind_banned_resource: 禁用物品
+          kind_base_supply: 视作基础原料
+          kind_blocked_world_source: 禁用自然采集
+          kind_confirmed_world_source: 自然采集来源
+          kind_ecosystem_stance: 模组偏好
+          kind_enabled_converter: 已启用转换系统
+          kind_owned_facility: 已有机器
+          kind_owned_stock: 已有库存
+          kind_pinned_recipe: 指定配方
+          kind_preferred_resource: 优先使用物品
+          kind_preferred_system: 优先使用系统
+          kind_world_domain_access: 维度可达性
+          flag_no: 无
+          flag_yes: 有
+          plan_balance_check: 材料平衡检查
+          plan_balance_err: 误差 %s
+          plan_balance_ok: 通过
+          plan_decisions: 待确认选项
+          plan_empty_label: 最近一次规划
+          plan_empty_value: 尚未执行规划
+          plan_iterations: 计算轮次 / 分支数
+          plan_problem_size: 计算规模（规则 × 项目）
+          plan_problem_size_value: '%s × %s（%s 个开关）'
+          plan_solve_time: 计算耗时
+          plan_stage_times: 分阶段耗时（检索 / 粗算 / 优化 / 精算）
+          plan_status_mode: 状态 / 模式
+          plan_steady_machines: 并行机器数（缺耗时数据）
+          plan_steps_machines: 合成步骤 / 待建机器
+          prov_default: 默认
+          prov_manual: 手动确认
+          prov_scanned: 世界扫描
+          recipe_anomalies: 产出异常配方
+          recipe_converters_gated: 已拦截跨模组捷径
+          recipe_core: 常规合成配方
+          recipe_excluded: 已排除不可合成配方
+          recipe_generators: 无消耗产出配方
+          recipe_loops: 循环倍增配方
+          recipe_natural_roots: 可自然获取基础原料
+          recipe_salvage: 仅限已有库存拆解
+          saved_active_count: 当前生效记录数
+          saved_empty_label: 已保存的机器与规则
+          saved_empty_value: 暂无记录
+          state_complete: 完整
+          state_partial: 部分
+          tab_converters: 转换系统
+          tab_index: 配方索引
+          tab_plan: 最近规划
+          tab_recipes: 配方分类
+          tab_saved: 已记录状态
+          toast_cleared: 已清空所有自定义记录。
+          toast_conv_disabled: 已停用转换系统：%s
+          toast_conv_enabled: 已启用转换系统：%s
+          toast_undone: 已撤销记录：%s
+          waiting_label: 产线引擎
+          waiting_value: 等待配方库加载完成…
         appearance: 外观
-        compile_rate: 有效编译率
+        compile_rate: 可用配方占比
         dag_edge_style: 默认连线样式
+        dag_edge_style.desc: 流程图节点之间连线的默认走线方式（直角折线、直线或曲线）。
         dag_layout: 默认流程图布局
+        dag_layout.desc: 新建规划标签时默认采用的流程图排布方向（自左向右、自上而下、泳道分组等）。
         database: 数据库
         default_preset: 默认目标
+        default_preset.desc: 新建规划时默认使用的优化目标，例如均衡、减少步骤或节省材料。
         default_scope: 默认规则保存范围
-        diagnostics: 调试与统计
-        edge_dock_enabled: 显示界面边缘磁吸拉手
+        default_scope.desc: 新增或修改规划规则时的默认保存范围：仅本次会话有效，或写入当前世界存档长期生效。
+        diagnostics: 状态与统计
+        edge_dock_enabled: 显示界面快捷入口
+        edge_dock_enabled.desc: 在背包、工作台等容器界面左下角显示快捷按钮，方便一键打开计算器或展开执行器。
         execution: 执行
-        execution_auto_peek_enabled: 有活跃执行计划时自动展开执行器
+        execution_auto_peek_enabled: 有执行计划时自动展开执行器
+        execution_auto_peek_enabled.desc: 打开工作台等受支持的容器界面时，若存在未完成的执行计划，自动弹出自动合成执行器。
+        export_profile: 导出方案
+        export_profile_failed: 导出当前世界方案失败。
         export_stats: 导出统计
         export_stats_failed: 导出统计失败：%s
         export_stats_ok: 统计已保存到 %s
         grid_snap: 网格吸附
-        hard_budget: 硬预算（毫秒）
+        grid_snap.desc: 在流程图中手动拖动节点位置时，自动对齐到 8 像素网格。
+        hard_budget: 最长规划时限（毫秒）
+        hard_budget.desc: 单次规划允许消耗的最长计算时间上限，防止极复杂配方树长时间占用计算。
         keep_rate: 配方保留率
-        no_graph: 规划图尚未发布
-        persist_world: 反馈默认持久化到世界
+        no_graph: 配方库尚未加载完成
         planner: 规划
-        production_analytics: 产线分析与信念账本
-        progression: 进度
-        progression.nether: 下界
-        progression.overworld: 主世界
-        progression.the_end: 末地
-        recompile: 重编译图
-        recompile_done: 规划图 v%s · %s ms
-        recompile_running: 重新加载配方中…
+        production_analytics: 配方与规划统计
+        recompile: 重载配方库
+        recompile_done: 配方库 v%s · 耗时 %s ms
+        recompile_running: 正在重载配方…
         reduced_motion: 减弱动效
-        soft_budget: 软预算（毫秒）
+        reduced_motion.desc: 关闭或减弱面板滑入与过渡动画，让界面响应更直接干脆。
+        soft_budget: 常规规划时限（毫秒）
+        soft_budget.desc: 常规交互规划的建议计算时间；达到该时限后会优先返回当前已找到的最优方案。
         stat:
-          attach_epoch: 重载次数
-          capture_failed: 采集失败配方数
-          compiled: 已编译配方数
-          cycle_macros: 循环宏数量
-          excluded_display: 被排除的展示类系统
-          largest_scc: 最大强连通分量规模
-          published_version: 已发布版本
-          reversible_edges: 可逆打包配方
-          systems_failed: 失败系统数
-          systems_visited: 已扫描系统数
-          total_raw: 原始配方数
-        system_health: 系统健康度
+          attach_epoch: 重新加载次数
+          capture_failed: 解析失败配方数
+          compiled: 可用配方数
+          cycle_macros: 已折叠循环链
+          excluded_display: 已忽略展示类系统
+          largest_scc: 最大循环链规模
+          published_version: 配方库版本
+          reversible_edges: 压缩/解压互转配方
+          systems_failed: 加载失败系统数
+          systems_visited: 已扫描配方系统
+          total_raw: 读取配方总数
+        system_health: 配方库状态
         theme: 主题
+        theme.desc: 切换工作台、执行器与悬浮提示的深色或浅色外观主题。
         ui_scale_factor: 界面缩放倍率
+        ui_scale_factor.desc: 在自动或固定密度模式下，微调工作台与执行器界面的整体显示比例。
         ui_scale_mode: 界面缩放模式
         ui_scale_mode.adaptive: 自动（清晰独立）
+        ui_scale_mode.desc: 控制工作台与执行器的缩放方式：自动清晰独立、固定像素密度，或跟随 Minecraft 原版 GUI 缩放。
         ui_scale_mode.fixed: 固定像素密度
         ui_scale_mode.vanilla: 跟随原版缩放
+        world_profile: 世界配置方案
+        world_profile.desc: 切换当前世界使用的机器记录与规划方案配置集。
       tab:
         basket_badge: '%s 个目标'
         close: 关闭标签
@@ -632,8 +733,8 @@ cirrus:
       timeline:
         initial: 初始方案
         jump_hint: 点击记录跳回当时那一步
-        promote_all_world: 全部提升到世界
-        promote_world: 提升到世界
+        promote_all_world: 全部保存到存档
+        promote_world: 保存到存档
         remove_rule: 移除规则
         save_count_world: 保存 %s 条到存档
       toast:

@@ -1,13 +1,10 @@
 package dev.vfyjxf.cirrus.ui.workbench.settings;
 
-import dev.vfyjxf.cirrus.api.planning.context.ProgressionState;
 import dev.vfyjxf.cirrus.api.planning.cost.PlanningProfile;
 import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagLayoutMode;
 import org.junit.jupiter.api.Test;
-
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -40,9 +37,6 @@ class WorkbenchConfigDefaultsTest {
         assertFalse(ExecutionOverlayClientConfig.workbenchDefaultPersistWorldDefault);
         assertFalse(ExecutionOverlayClientConfig.workbenchDefaultPersistWorld());
 
-        assertEquals(ProgressionPreset.overworld, ExecutionOverlayClientConfig.workbenchProgressionPresetDefault);
-        assertEquals(ProgressionPreset.overworld, ExecutionOverlayClientConfig.workbenchProgressionPreset());
-
         assertTrue(ExecutionOverlayClientConfig.workbenchGridSnapDefault);
         assertTrue(ExecutionOverlayClientConfig.workbenchGridSnap());
     }
@@ -70,29 +64,6 @@ class WorkbenchConfigDefaultsTest {
             ExecutionOverlayClientConfig.workbenchHardBudgetMs()
                     <= ExecutionOverlayClientConfig.workbenchHardBudgetMsMax
         );
-    }
-
-    @Test
-    void progressionPresetsBuildRealProgressionStates() {
-        assertEquals(ProgressionState.overworldDefault, ProgressionPreset.overworld.toProgressionState());
-
-        ProgressionState nether = ProgressionPreset.nether.toProgressionState();
-        assertEquals(Set.of("minecraft:overworld", "minecraft:the_nether"), nether.accessibleDimensions());
-        assertEquals(Set.of("minecraft:nether"), nether.unlockedStages());
-
-        ProgressionState end = ProgressionPreset.theEnd.toProgressionState();
-        assertEquals(
-            Set.of("minecraft:overworld", "minecraft:the_nether", "minecraft:the_end"),
-            end.accessibleDimensions()
-        );
-        assertEquals(Set.of("minecraft:nether", "minecraft:the_end"), end.unlockedStages());
-
-        assertTrue(
-            nether.accessibleDimensions()
-                    .containsAll(ProgressionPreset.overworld.toProgressionState().accessibleDimensions())
-        );
-        assertTrue(end.accessibleDimensions().containsAll(nether.accessibleDimensions()));
-        assertEquals(ProgressionPreset.overworld, ProgressionPreset.defaultPreset());
     }
 
 }

@@ -21,6 +21,8 @@ import dev.vfyjxf.cloudlib.api.ui.base.WidgetPath;
 import dev.vfyjxf.cloudlib.api.ui.canvas.SceneCanvas;
 import dev.vfyjxf.cloudlib.api.ui.effect.UIEffects;
 import dev.vfyjxf.cloudlib.api.ui.scroll.ScrollState;
+import dev.vfyjxf.cloudlib.api.ui.tooltip.Tooltip;
+import dev.vfyjxf.cloudlib.api.ui.tooltip.TooltipEntry;
 import dev.vfyjxf.cloudlib.ui.widget.TextFieldWidget;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.screens.Screen;
@@ -28,7 +30,9 @@ import net.minecraft.network.chat.Component;
 import org.jspecify.annotations.Nullable;
 import org.lwjgl.glfw.GLFW;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
@@ -1104,6 +1108,16 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
         setInteractive(true);
     }
 
+    private void updatePinnedHitInterception(PinnedSession session, int mouseX, int mouseY) {
+        boolean capture = session.lockedBox.contains(mouseX, mouseY)
+                || session.editingNumber
+                || session.draggingSlider
+                || session.draggingScrollbar
+                || session.draggingConstraintScrollbar
+                || session.draggingHScrollbar;
+        setInteractive(capture);
+    }
+
     private void unpinInteractiveTooltip() {
         if (pinnedSession == null) {
             return;
@@ -1151,7 +1165,52 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
                 }
             }
         }
+        // Convert plain legacy CloudLib hover tooltips into styled OreUI tooltips so unstyled
+        // vanilla purple tooltips never appear alongside or instead of OreUI tooltips.
+        for (Widget cursor = hit; cursor != null; cursor = cursor.parent()) {
+            if (cursor == this) {
+                continue;
+            }
+            FloatPos local = cursor.sceneToLocal(sceneX, sceneY);
+            Tooltip legacy = cursor.hoverTooltip((int) local.x, (int) local.y);
+            if (legacy != null && legacy.notEmpty()) {
+                OreUiRichTooltip converted = fromPlainLegacyTooltip(legacy);
+                if (converted != null) {
+                    return converted;
+                }
+                return null;
+            }
+        }
         return null;
+    }
+
+    private static @Nullable OreUiRichTooltip fromPlainLegacyTooltip(Tooltip legacy) {
+        if (legacy.isEmpty() || legacy.hasInteractiveContent()) {
+            return null;
+        }
+        List<Component> lines = new ArrayList<>();
+        for (TooltipEntry entry : legacy.flatEntries()) {
+            Component line = switch (entry) {
+                case TooltipEntry.TextEntry(var text) -> text;
+                case TooltipEntry.DynamicEntry(var provider) -> provider.get();
+                case TooltipEntry.RichTextEntry(var rich) -> rich.isTextual() ? rich.toComponent() : null;
+                case TooltipEntry.ComponentEntry ignored -> null;
+            };
+            if (line == null) {
+                return null;
+            }
+            if (!line.getString().isEmpty()) {
+                lines.add(line);
+            }
+        }
+        if (lines.isEmpty()) {
+            return null;
+        }
+        OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(lines.getFirst());
+        for (int i = 1; i < lines.size(); i++) {
+            builder.text(lines.get(i), OreUiRichTooltip.Tone.secondary);
+        }
+        return builder.build();
     }
 
     @Override
@@ -1169,6 +1228,8 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
         CirrusPalette palette = paletteSupplier.get();
         PinnedSession session = pinnedSession;
         if (session != null) {
+            updatePinnedHitInterception(session, mouseX, mouseY);
+            suppressLegacySceneTooltip();
             renderPinnedSession(canvas, session, mouseX, mouseY, viewW, viewH, palette);
             return;
         }
@@ -1208,6 +1269,7 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
             smoothAnchorY.reset();
             return;
         }
+        suppressLegacySceneTooltip();
         boolean pinned = pinnedTooltip != null && !pinnedTooltip.isEmpty();
         boolean reduced = pinned || OreUiMotion.reducedMotion();
         String titleKey = tooltip.title().getString();
@@ -1233,6 +1295,12 @@ public class OreUiRichTooltipOverlayWidget extends WidgetGroup<Widget> {
                     .render(canvas, tooltip, renderAnchorX, renderAnchorY, viewW, effectiveViewH, palette);
         } finally {
             canvas.popTransform();
+        }
+    }
+
+    private void suppressLegacySceneTooltip() {
+        if (lifecycle().mounted()) {
+            scene().setHoverTooltip(Tooltip.create());
         }
     }
 

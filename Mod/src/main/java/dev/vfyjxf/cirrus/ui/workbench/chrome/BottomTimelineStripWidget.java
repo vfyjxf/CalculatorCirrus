@@ -363,20 +363,31 @@ public class BottomTimelineStripWidget extends Widget implements OreUiTooltipPro
             return "#" + PlanningTagKeys.format(tr.tag());
         }
         if (rule instanceof ResourceRule rr) {
-            return rr.strength() == RuleStrength.hardBan
-                    ? "Hard Ban"
-                    : rr.treatAsFreeBaseSource() ? "Treat as Free" : "Resource Rule";
+            String key = rr.strength() == RuleStrength.hardBan
+                    ? "cirrus.ui.workbench.timeline.action_ban_item"
+                    : rr.treatAsFreeBaseSource()
+                            ? "cirrus.ui.workbench.timeline.action_treat_free"
+                            : "cirrus.ui.workbench.timeline.action_item_rule";
+            return Component.translatable(key).getString();
         }
         if (rule instanceof MachineRule mr) {
-            return mr.strength() == RuleStrength.hardBan ? "Ban Machine" : "Owned Machine";
+            return Component.translatable(
+                mr.strength() == RuleStrength.hardBan
+                        ? "cirrus.ui.workbench.timeline.action_ban_machine"
+                        : "cirrus.ui.workbench.timeline.action_own_machine"
+            ).getString();
         }
         if (rule instanceof RecipeRule rec) {
-            return rec.strength() == RuleStrength.hardBan ? "Ban Recipe" : "Pin Recipe";
+            return Component.translatable(
+                rec.strength() == RuleStrength.hardBan
+                        ? "cirrus.ui.workbench.timeline.action_ban_recipe"
+                        : "cirrus.ui.workbench.timeline.action_pin_recipe"
+            ).getString();
         }
         if (rule instanceof CostOverrideRule) {
-            return "Cost Override";
+            return Component.translatable("cirrus.ui.workbench.timeline.action_cost_override").getString();
         }
-        return "Rule";
+        return Component.translatable("cirrus.ui.workbench.timeline.action_generic").getString();
     }
 
     private int promoteButtonWidth() {

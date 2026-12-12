@@ -4,7 +4,7 @@ cirrus:
   ui:
     content:
       active_badge: ACTIVE
-      alternatives.desc: 'Any of the following materials can satisfy this slot:'
+      alternatives.desc: 'Any of these materials can be used here:'
       alternatives.title: Interchangeable Ingredient
       candidates_label: Matching Ingredients
       chance.expected: Expected %s / craft
@@ -15,8 +15,8 @@ cirrus:
       custom_rule.desc: Custom ingredient rule provided by mod integration
       custom_rule.title: Custom Rule
       data_component.exact: Exact Components
-      data_component.exact_desc: 'Component signature must match exactly:'
-      data_component.exact_footer: Strict Exact · Missing or extra components fail
+      data_component.exact_desc: 'Item data must match exactly:'
+      data_component.exact_footer: Exact match · No missing or extra data
       data_component.filter: Component Filter
       data_component.filter_desc: 'Must include the following data components:'
       data_component.filter_footer: Additional extra components are allowed
@@ -26,7 +26,7 @@ cirrus:
       difference.excluded_hint: Red × marks excluded variants (cannot be used)
       difference.title: Excludes Variants
       durability.full_uses: Full Tool Uses
-      durability.reuse_footer: Non-destructive reuse · Retains tool after craft
+      durability.reuse_footer: Reusable · Tool is kept after crafting
       durability.single_cost: Cost / Craft
       durability.uses_value: '%s crafts'
       durability.whole_tool: Consumes whole tool
@@ -45,8 +45,8 @@ cirrus:
       fluid_container: Fluid Container
       fluid_container.desc: Any container holding the required fluid
       fluid_container.return_empty: Returns empty container after craft
-      intersection.desc: 'Must satisfy all of the following constraints:'
-      intersection.title: Must Satisfy All
+      intersection.desc: 'Must match all of the following conditions:'
+      intersection.title: Must Match All
       pin_inspect_footer: Hold [Shift] to pin tooltip and inspect
       pin_scroll_footer: Hold [Shift] to pin · Scroll to browse all entries
       tag.desc: 'Accepts any entry under this tag:'
@@ -66,8 +66,8 @@ cirrus:
         hint: Hold to browse recipes
       toast:
         execution_closed: Execution Overlay closed
-        execution_no_driver_closed: No execution driver here (Overlay set to Closed)
-        execution_no_driver_open: No execution driver here (Overlay set to Open)
+        execution_no_driver_closed: Auto-crafting isn't supported here (panel hidden)
+        execution_no_driver_open: Auto-crafting isn't supported here (panel shown)
         execution_opened: Execution Overlay opened
     summary:
       catalysts: Catalysts
@@ -78,7 +78,7 @@ cirrus:
       spec:
         energy: Energy
         time: Time
-      specs: Operational Specs
+      specs: Time & Energy
       title: Resource Summary
     value_type:
       ae: AE Energy

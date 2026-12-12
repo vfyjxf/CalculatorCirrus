@@ -891,7 +891,7 @@ public final class DagEdgeRenderer {
                 default -> "cirrus.ui.workbench.flow.node.cycle_per_round";
             };
             Component rowLabel = edge.kind() == DagEdgeRoute.EdgeKind.cycleTransfer
-                    ? Component.literal("Per Round")
+                    ? Component.translatable("cirrus.ui.workbench.flow.edge.per_round")
                     : Component.translatable(flowTitleKey);
             builder.keyValue(
                 rowLabel,
@@ -903,7 +903,7 @@ public final class DagEdgeRenderer {
             );
             if (edge.sourceTotalProduced() > edge.amountFlow()) {
                 builder.keyValue(
-                    Component.literal("Total"),
+                    Component.translatable("cirrus.ui.workbench.flow.edge.total"),
                     Component.literal(WorkbenchFormatters.formatResourceDetailed(edge.resource(), edge.sourceTotalProduced())),
                     OreUiRichTooltip.Tone.secondary
                 );
@@ -914,7 +914,12 @@ public final class DagEdgeRenderer {
                     : 1.0;
             String readout = WorkbenchFormatters.formatResourceAmount(edge.resource(), edge.amountFlow()) + " / "
                     + WorkbenchFormatters.formatResourceAmount(edge.resource(), Math.max(edge.amountFlow(), edge.sourceTotalProduced()));
-            builder.meter(Component.literal("Flow Share"), ratio, Component.literal(readout), edgeColor);
+            builder.meter(
+                Component.translatable("cirrus.ui.workbench.flow.edge.flow_share"),
+                ratio,
+                Component.literal(readout),
+                edgeColor
+            );
             if (WorkbenchFormatters.isFluid(edge.resource())) {
                 builder.keyValue(
                     Component.translatable("cirrus.ui.workbench.flow.sub.amount"),
@@ -935,9 +940,13 @@ public final class DagEdgeRenderer {
         );
         if (edge.criticalPath()) {
             builder.pills(
-                OreUiRichTooltip.Pill.colored(Component.literal("Critical Path"), palette.edgeCriticalPath())
+                OreUiRichTooltip.Pill.colored(
+                    Component.translatable("cirrus.ui.workbench.flow.edge.critical_path"),
+                    palette.edgeCriticalPath()
+                )
             );
         }
+        builder.footer(Component.translatable("cirrus.ui.workbench.flow.tip_edge_footer"));
         return builder.build();
     }
 
@@ -2658,14 +2667,14 @@ public final class DagEdgeRenderer {
 
     private static Component edgeKindLabel(DagEdgeRoute.EdgeKind kind) {
         return switch (kind) {
-            case material -> Component.literal("MATERIAL");
-            case catalyst -> Component.literal("CATALYST");
-            case machine -> Component.literal("MACHINE");
-            case autoLine -> Component.literal("AUTO LINE");
-            case loopBack -> Component.literal("RETURN LOOP");
-            case cycleFeed -> Component.literal("CYCLE FEED");
-            case cycleTransfer -> Component.literal("CYCLE FLOW");
-            case cycleOutput -> Component.literal("CYCLE OUT");
+            case material -> Component.translatable("cirrus.ui.workbench.flow.edge.kind_material");
+            case catalyst -> Component.translatable("cirrus.ui.workbench.flow.edge.kind_catalyst");
+            case machine -> Component.translatable("cirrus.ui.workbench.flow.edge.kind_machine");
+            case autoLine -> Component.translatable("cirrus.ui.workbench.flow.edge.kind_auto_line");
+            case loopBack -> Component.translatable("cirrus.ui.workbench.flow.edge.kind_return_loop");
+            case cycleFeed -> Component.translatable("cirrus.ui.workbench.flow.edge.kind_cycle_feed");
+            case cycleTransfer -> Component.translatable("cirrus.ui.workbench.flow.edge.kind_cycle_flow");
+            case cycleOutput -> Component.translatable("cirrus.ui.workbench.flow.edge.kind_cycle_out");
         };
     }
 
