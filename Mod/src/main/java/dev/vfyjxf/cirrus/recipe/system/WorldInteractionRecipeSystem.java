@@ -5,6 +5,7 @@ import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.RecipeContent;
+import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.machine.WorldInteractionMachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.projection.RecipeProjection;
@@ -31,6 +32,8 @@ import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.ConcretePowderBlock;
 import net.minecraft.world.level.block.WeatheringCopper;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.Fluids;
+import net.neoforged.neoforge.fluids.FluidStack;
 import net.neoforged.neoforge.registries.datamaps.builtin.NeoForgeDataMaps;
 import net.neoforged.neoforge.registries.datamaps.builtin.Oxidizable;
 import net.neoforged.neoforge.registries.datamaps.builtin.Strippable;
@@ -46,33 +49,40 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 /**
- * Native vanilla in-world interaction recipes covering data-driven local block and item conversions,
- * organized into focused categorized systems (log stripping, copper waxing, copper weathering,
- * concrete hardening, water &amp; mud conversion, and path flattening) each backed by a dedicated
- * {@link SpecialMachineEntry}.
+ * Native vanilla in-world interaction recipes organized by interaction mechanism and machine
+ * abstraction:
+ * <ul>
+ *     <li>{@link #waterInteraction()}: in-world water contact/filling (bottle filling, concrete
+ *         hardening) whose machine is the concrete fluid {@code minecraft:water}
+ *         ({@link dev.vfyjxf.cirrus.api.recipe.machine.StackMachineEntry}), which can itself be
+ *         sourced or produced (for example by pouring a {@code water_bucket}).</li>
+ *     <li>{@link #blockInteraction()}: composite right-click-on-block world interactions (log
+ *         stripping, path flattening, copper waxing/dewaxing/scraping, dirt-to-mud, and pouring
+ *         fluid buckets into the world), with tool durability modeled via
+ *         {@link DurabilityContent}.</li>
+ *     <li>{@link #environmentalAging()}: passive environmental exposure transformations (copper
+ *         oxidation aging).</li>
+ * </ul>
  */
 public final class WorldInteractionRecipeSystem
         extends
             BasicRecipeSystem<WorldInteractionRecipeSystem.VanillaWorldInteractionRecipe> {
 
     public static final Namespace systemId = Namespace.ofMc("world_interaction");
-    public static final Namespace strippingSystemId = Namespace.ofMc("world_interaction/stripping");
-    public static final Namespace copperWaxingSystemId = Namespace.ofMc("world_interaction/copper_waxing");
-    public static final Namespace copperWeatheringSystemId = Namespace.ofMc("world_interaction/copper_weathering");
-    public static final Namespace concreteHardeningSystemId = Namespace.ofMc("world_interaction/concrete_hardening");
-    public static final Namespace waterConversionSystemId = Namespace.ofMc("world_interaction/water_conversion");
-    public static final Namespace pathFlatteningSystemId = Namespace.ofMc("world_interaction/path_flattening");
+    public static final Namespace waterInteractionSystemId = Namespace.ofMc("world_interaction/water_interaction");
+    public static final Namespace blockInteractionSystemId = Namespace.ofMc("world_interaction/block_interaction");
+    public static final Namespace environmentalAgingSystemId = Namespace.ofMc("world_interaction/environmental_aging");
 
     public static final List<Namespace> categorizedSystemIds = List.of(
-        strippingSystemId,
-        copperWaxingSystemId,
-        copperWeatheringSystemId,
-        concreteHardeningSystemId,
-        waterConversionSystemId,
-        pathFlatteningSystemId
+        waterInteractionSystemId,
+        blockInteractionSystemId,
+        environmentalAgingSystemId
     );
+
+    private static final int bucketFluidMb = 1000;
 
     private static final RecipeScreeningHints dewaxHints = RecipeScreeningHints.builder()
             .discouraged()
@@ -101,104 +111,91 @@ public final class WorldInteractionRecipeSystem
     private static volatile @Nullable CachedSnapshot sharedFullSnapshot;
 
     private final EnumSet<Kind> includedKinds;
-    private final String machineTranslationKey;
-    private final String machineHintKey;
-    private final Item iconItem;
-    private volatile @Nullable WorldInteractionMachineEntry cachedMachine;
+    private final Supplier<MachineEntry> machineSupplier;
+    private volatile @Nullable MachineEntry cachedMachine;
     private volatile @Nullable CachedSnapshot cachedSlice;
 
     public WorldInteractionRecipeSystem() {
         this(
             systemId,
             EnumSet.allOf(Kind.class),
-            "cirrus.machine.world_interaction.general",
-            "cirrus.machine.world_interaction.general_hint",
-            Items.GRASS_BLOCK
+            () -> WorldInteractionMachineEntry.translatable(
+                systemId,
+                "cirrus.machine.world_interaction.general",
+                "cirrus.machine.world_interaction.general_hint",
+                new ItemStack(Items.GRASS_BLOCK)
+            )
         );
     }
 
     private WorldInteractionRecipeSystem(
         Namespace id,
         EnumSet<Kind> includedKinds,
-        String machineTranslationKey,
-        String machineHintKey,
-        Item iconItem
+        Supplier<MachineEntry> machineSupplier
     ) {
         super(id);
         this.includedKinds = EnumSet.copyOf(includedKinds);
-        this.machineTranslationKey = machineTranslationKey;
-        this.machineHintKey = machineHintKey;
-        this.iconItem = iconItem;
+        this.machineSupplier = Objects.requireNonNull(machineSupplier, "machineSupplier");
     }
 
-    public static WorldInteractionRecipeSystem stripping() {
+    /**
+     * In-world water medium interactions (filling water bottles, hardening concrete powder)
+     * backed by {@code minecraft:water} as a concrete fluid {@link MachineEntry}.
+     */
+    public static WorldInteractionRecipeSystem waterInteraction() {
         return new WorldInteractionRecipeSystem(
-            strippingSystemId,
-            EnumSet.of(Kind.stripping),
-            "cirrus.machine.world_interaction.stripping",
-            "cirrus.machine.world_interaction.stripping_hint",
-            Items.IRON_AXE
+            waterInteractionSystemId,
+            EnumSet.of(Kind.bottleWaterFill, Kind.concreteHardening),
+            () -> MachineEntry.fromContentStack(ContentStack.fromContent(Fluids.WATER, bucketFluidMb))
         );
     }
 
-    public static WorldInteractionRecipeSystem copperWaxing() {
+    /**
+     * Composite right-click-on-block world interactions (stripping logs, flattening paths,
+     * waxing/dewaxing/scraping copper, converting dirt to mud, and pouring fluid buckets).
+     */
+    public static WorldInteractionRecipeSystem blockInteraction() {
         return new WorldInteractionRecipeSystem(
-            copperWaxingSystemId,
-            EnumSet.of(Kind.waxing, Kind.dewaxing),
-            "cirrus.machine.world_interaction.copper_waxing",
-            "cirrus.machine.world_interaction.copper_waxing_hint",
-            Items.HONEYCOMB
+            blockInteractionSystemId,
+            EnumSet.of(
+                Kind.fluidPlacement,
+                Kind.stripping,
+                Kind.shovelFlattening,
+                Kind.waxing,
+                Kind.dewaxing,
+                Kind.scrapingOxidation,
+                Kind.dirtToMud
+            ),
+            () -> WorldInteractionMachineEntry.blockRightClick(
+                blockInteractionSystemId,
+                "cirrus.machine.world_interaction.block_interaction",
+                "cirrus.machine.world_interaction.block_interaction_hint",
+                new ItemStack(Items.GRASS_BLOCK)
+            )
         );
     }
 
-    public static WorldInteractionRecipeSystem copperWeathering() {
+    /**
+     * Passive environmental exposure transformations (copper oxidation aging).
+     */
+    public static WorldInteractionRecipeSystem environmentalAging() {
         return new WorldInteractionRecipeSystem(
-            copperWeatheringSystemId,
-            EnumSet.of(Kind.oxidationAging, Kind.scrapingOxidation),
-            "cirrus.machine.world_interaction.copper_weathering",
-            "cirrus.machine.world_interaction.copper_weathering_hint",
-            Items.OXIDIZED_COPPER
-        );
-    }
-
-    public static WorldInteractionRecipeSystem concreteHardening() {
-        return new WorldInteractionRecipeSystem(
-            concreteHardeningSystemId,
-            EnumSet.of(Kind.concreteHardening),
-            "cirrus.machine.world_interaction.concrete_hardening",
-            "cirrus.machine.world_interaction.concrete_hardening_hint",
-            Items.LIGHT_BLUE_CONCRETE
-        );
-    }
-
-    public static WorldInteractionRecipeSystem waterConversion() {
-        return new WorldInteractionRecipeSystem(
-            waterConversionSystemId,
-            EnumSet.of(Kind.bottleWaterFill, Kind.dirtToMud),
-            "cirrus.machine.world_interaction.water_conversion",
-            "cirrus.machine.world_interaction.water_conversion_hint",
-            Items.WATER_BUCKET
-        );
-    }
-
-    public static WorldInteractionRecipeSystem pathFlattening() {
-        return new WorldInteractionRecipeSystem(
-            pathFlatteningSystemId,
-            EnumSet.of(Kind.shovelFlattening),
-            "cirrus.machine.world_interaction.path_flattening",
-            "cirrus.machine.world_interaction.path_flattening_hint",
-            Items.IRON_SHOVEL
+            environmentalAgingSystemId,
+            EnumSet.of(Kind.oxidationAging),
+            () -> WorldInteractionMachineEntry.environmental(
+                environmentalAgingSystemId,
+                "cirrus.machine.world_interaction.environmental_aging",
+                "cirrus.machine.world_interaction.environmental_aging_hint",
+                new ItemStack(Items.OXIDIZED_COPPER)
+            )
         );
     }
 
     public static List<WorldInteractionRecipeSystem> categorizedSystems() {
         return List.of(
-            stripping(),
-            copperWaxing(),
-            copperWeathering(),
-            concreteHardening(),
-            waterConversion(),
-            pathFlattening()
+            waterInteraction(),
+            blockInteraction(),
+            environmentalAging()
         );
     }
 
@@ -208,14 +205,9 @@ public final class WorldInteractionRecipeSystem
 
     @Override
     public MachineEntry conventionMachine() {
-        WorldInteractionMachineEntry machine = cachedMachine;
+        MachineEntry machine = cachedMachine;
         if (machine == null) {
-            machine = WorldInteractionMachineEntry.translatable(
-                systemId(),
-                machineTranslationKey,
-                machineHintKey,
-                new ItemStack(iconItem)
-            );
+            machine = machineSupplier.get();
             cachedMachine = machine;
         }
         return machine;
@@ -316,13 +308,38 @@ public final class WorldInteractionRecipeSystem
         List<VanillaWorldInteractionRecipe> recipes = new ArrayList<>();
         Map<ResourceLocation, VanillaWorldInteractionRecipe> byId = new LinkedHashMap<>();
 
-        InputContent axeCatalyst = InputContent.fromItemTag(ItemTags.AXES, 1, 0.0f);
-        InputContent shovelCatalyst = InputContent.fromItemTag(ItemTags.SHOVELS, 1, 0.0f);
-        InputContent waterBucketCatalyst = InputContent.fromItemStack(new ItemStack(Items.WATER_BUCKET), 1, 0.0f);
+        InputContent axeDurabilityInput = DurabilityContent.from(InputContent.fromItemTag(ItemTags.AXES, 1), 1);
+        InputContent shovelDurabilityInput = DurabilityContent.from(InputContent.fromItemTag(ItemTags.SHOVELS, 1), 1);
         ItemStack waterBottleStack = PotionContents.createItemStack(Items.POTION, Potions.WATER);
         ContentStack<Item, ItemStack> waterBottleCs = ContentStack.fromStack(waterBottleStack);
 
-        // 1. Log/Wood Stripping (NeoForgeDataMaps.STRIPPABLES + AxeItem.STRIPPABLES)
+        // 1. In-World Fluid Placement: Water Bucket -> Water (1000mB) + Bucket, Lava Bucket -> Lava (1000mB) + Bucket
+        addIfValid(
+            recipes,
+            byId,
+            VanillaWorldAccess.vanillaId("world_interaction", "pour_water_bucket"),
+            Kind.fluidPlacement,
+            List.of(InputContent.fromItemStack(new ItemStack(Items.WATER_BUCKET), 1)),
+            List.of(
+                OutputContent.fromFluidStack(new FluidStack(Fluids.WATER, bucketFluidMb)),
+                OutputContent.fromItemStack(new ItemStack(Items.BUCKET))
+            ),
+            RecipeScreeningHints.empty()
+        );
+        addIfValid(
+            recipes,
+            byId,
+            VanillaWorldAccess.vanillaId("world_interaction", "pour_lava_bucket"),
+            Kind.fluidPlacement,
+            List.of(InputContent.fromItemStack(new ItemStack(Items.LAVA_BUCKET), 1)),
+            List.of(
+                OutputContent.fromFluidStack(new FluidStack(Fluids.LAVA, bucketFluidMb)),
+                OutputContent.fromItemStack(new ItemStack(Items.BUCKET))
+            ),
+            RecipeScreeningHints.empty()
+        );
+
+        // 2. Log/Wood Stripping (NeoForgeDataMaps.STRIPPABLES + AxeItem.STRIPPABLES), -1 axe durability
         Map<Block, Block> strippables = collectStrippables();
         for (Map.Entry<Block, Block> entry : strippables.entrySet()) {
             Item fromItem = entry.getKey().asItem();
@@ -335,13 +352,13 @@ public final class WorldInteractionRecipeSystem
                 byId,
                 VanillaWorldAccess.vanillaId("world_interaction/strip", itemPath(fromItem)),
                 Kind.stripping,
-                nonEmptyInputs(InputContent.fromItemStack(new ItemStack(fromItem), 1), axeCatalyst),
+                nonEmptyInputs(InputContent.fromItemStack(new ItemStack(fromItem), 1), axeDurabilityInput),
                 List.of(OutputContent.fromItemStack(new ItemStack(toItem))),
                 RecipeScreeningHints.empty()
             );
         }
 
-        // 2. Copper Waxing & Dewaxing (NeoForgeDataMaps.WAXABLES + HoneycombItem.WAXABLES)
+        // 3. Copper Waxing & Dewaxing (NeoForgeDataMaps.WAXABLES + HoneycombItem.WAXABLES)
         Map<Block, Block> waxables = collectWaxables();
         for (Map.Entry<Block, Block> entry : waxables.entrySet()) {
             Item fromItem = entry.getKey().asItem();
@@ -366,13 +383,13 @@ public final class WorldInteractionRecipeSystem
                 byId,
                 VanillaWorldAccess.vanillaId("world_interaction/dewax", itemPath(toItem)),
                 Kind.dewaxing,
-                nonEmptyInputs(InputContent.fromItemStack(new ItemStack(toItem), 1), axeCatalyst),
+                nonEmptyInputs(InputContent.fromItemStack(new ItemStack(toItem), 1), axeDurabilityInput),
                 List.of(OutputContent.fromItemStack(new ItemStack(fromItem))),
                 dewaxHints
             );
         }
 
-        // 3. Copper Oxidation Aging & Scraping (NeoForgeDataMaps.OXIDIZABLES + WeatheringCopper.NEXT_BY_BLOCK)
+        // 4. Copper Oxidation Aging (environmental) & Scraping (-1 axe durability)
         Map<Block, Block> oxidizables = collectOxidizables();
         for (Map.Entry<Block, Block> entry : oxidizables.entrySet()) {
             Item fromItem = entry.getKey().asItem();
@@ -394,13 +411,13 @@ public final class WorldInteractionRecipeSystem
                 byId,
                 VanillaWorldAccess.vanillaId("world_interaction/scrape", itemPath(toItem)),
                 Kind.scrapingOxidation,
-                nonEmptyInputs(InputContent.fromItemStack(new ItemStack(toItem), 1), axeCatalyst),
+                nonEmptyInputs(InputContent.fromItemStack(new ItemStack(toItem), 1), axeDurabilityInput),
                 List.of(OutputContent.fromItemStack(new ItemStack(fromItem))),
                 scrapeHints
             );
         }
 
-        // 4. Concrete Powder -> Concrete (water catalyst)
+        // 5. Concrete Powder -> Concrete (in-world Water machine, no bucket catalyst in inputs)
         BuiltInRegistries.BLOCK.holders().forEach((Holder.Reference<Block> holder) -> {
             if (holder.value() instanceof ConcretePowderBlock powder) {
                 Block concrete = ((ConcretePowderBlockAccessor) powder).cirrus$concrete();
@@ -414,26 +431,26 @@ public final class WorldInteractionRecipeSystem
                     byId,
                     VanillaWorldAccess.vanillaId("world_interaction/harden", itemPath(powderItem)),
                     Kind.concreteHardening,
-                    nonEmptyInputs(InputContent.fromItemStack(new ItemStack(powderItem), 1), waterBucketCatalyst),
+                    List.of(InputContent.fromItemStack(new ItemStack(powderItem), 1)),
                     List.of(OutputContent.fromItemStack(new ItemStack(concreteItem))),
                     RecipeScreeningHints.empty()
                 );
             }
         });
 
-        // 5. Glass Bottle + Water Bucket (catalyst) -> Water Bottle
+        // 6. Glass Bottle -> Water Bottle (in-world Water machine, no bucket catalyst in inputs)
         if (waterBottleCs.notEmpty()) {
             addIfValid(
                 recipes,
                 byId,
                 VanillaWorldAccess.vanillaId("world_interaction", "fill_water_bottle"),
                 Kind.bottleWaterFill,
-                nonEmptyInputs(InputContent.fromItemStack(new ItemStack(Items.GLASS_BOTTLE), 1), waterBucketCatalyst),
+                List.of(InputContent.fromItemStack(new ItemStack(Items.GLASS_BOTTLE), 1)),
                 List.of(OutputContent.fromStack(waterBottleCs, MatchStrategy.identityAndComponent)),
                 RecipeScreeningHints.empty()
             );
 
-            // 6. Dirt / Coarse Dirt / Rooted Dirt + Water Bottle -> Mud + Glass Bottle
+            // 7. Dirt / Coarse Dirt / Rooted Dirt + Water Bottle -> Mud + Glass Bottle (block right-click)
             InputContent waterBottleInput = InputContent
                     .fromStack(waterBottleCs, RecipeContent.MAX_CHANCE, MatchStrategy.identityAndComponent);
             for (Item dirt : List.of(Items.DIRT, Items.COARSE_DIRT, Items.ROOTED_DIRT)) {
@@ -452,7 +469,7 @@ public final class WorldInteractionRecipeSystem
             }
         }
 
-        // 7. Shovel Flattening (e.g. Grass/Dirt -> Dirt Path)
+        // 8. Shovel Path Flattening (e.g. Grass/Dirt -> Dirt Path), -1 shovel durability
         try {
             Map<Block, BlockState> flattenables = ShovelItemAccessor.cirrus$flattenables();
             for (Map.Entry<Block, BlockState> entry : flattenables.entrySet()) {
@@ -466,7 +483,7 @@ public final class WorldInteractionRecipeSystem
                     byId,
                     VanillaWorldAccess.vanillaId("world_interaction/flatten", itemPath(fromItem)),
                     Kind.shovelFlattening,
-                    nonEmptyInputs(InputContent.fromItemStack(new ItemStack(fromItem), 1), shovelCatalyst),
+                    nonEmptyInputs(InputContent.fromItemStack(new ItemStack(fromItem), 1), shovelDurabilityInput),
                     List.of(OutputContent.fromItemStack(new ItemStack(toItem))),
                     flattenHints
                 );
@@ -570,6 +587,7 @@ public final class WorldInteractionRecipeSystem
     }
 
     public enum Kind {
+        fluidPlacement,
         stripping,
         waxing,
         dewaxing,

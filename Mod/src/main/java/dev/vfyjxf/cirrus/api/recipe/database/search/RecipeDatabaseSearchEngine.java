@@ -851,6 +851,7 @@ public final class RecipeDatabaseSearchEngine {
             return List.of();
         }
         String needle = normalize(prefix);
+        boolean accelerated = SearchTexts.accelerated();
         TermIdMap tokenCounts = new TermIdMap(64);
         int scanCap = Math.min(recipeIds.length, 4096);
         for (SearchField field : targetFields) {
@@ -868,11 +869,16 @@ public final class RecipeDatabaseSearchEngine {
                 String[] frozen = dict.frozenValues();
                 for (int normId : normIds) {
                     String term = frozen != null ? frozen[normId] : dict.value(normId);
-                    if (term == null || term.indexOf(needle) < 0) {
+                    if (term == null || (accelerated ? term.indexOf(needle) < 0 : !SearchTexts.contains(term, needle))) {
+                        continue;
+                    }
+                    if (!accelerated && TokenDictionary.containsCjk(term)) {
+                        tokenCounts.addTo(term, 1);
                         continue;
                     }
                     for (String tok : SearchTexts.tokenize(term)) {
-                        if (tok.startsWith(needle) && (tok.length() >= 2 || TokenDictionary.isCjk(tok.charAt(0)))) {
+                        boolean matched = accelerated ? tok.startsWith(needle) : SearchTexts.contains(tok, needle);
+                        if (matched && (tok.length() >= 2 || TokenDictionary.isCjk(tok.charAt(0)))) {
                             tokenCounts.addTo(tok, 1);
                         }
                     }
@@ -3260,7 +3266,32 @@ public final class RecipeDatabaseSearchEngine {
             if (!indexed || prefix.isEmpty()) {
                 return List.of();
             }
-            return tokenDictionary().suggest(prefix, limit);
+            if (SearchTexts.accelerated()) {
+                return tokenDictionary().suggest(prefix, limit);
+            }
+            LinkedHashMap<String, Integer> merged = new LinkedHashMap<>();
+            for (int termId = 0; termId < terms.length; termId++) {
+                String term = terms[termId];
+                if (!TokenDictionary.containsCjk(term) || !SearchTexts.contains(term, prefix)) {
+                    continue;
+                }
+                int volume = postings.volume(termId);
+                if (volume > 0) {
+                    merged.merge(term, volume, Math::max);
+                }
+            }
+            for (SearchSuggestionValue tokenMatch : tokenDictionary().suggest(prefix, limit)) {
+                merged.merge(tokenMatch.value(), tokenMatch.count(), Math::max);
+            }
+            if (merged.isEmpty()) {
+                return List.of();
+            }
+            ArrayList<SearchSuggestionValue> matches = new ArrayList<>(merged.size());
+            for (Map.Entry<String, Integer> entry : merged.entrySet()) {
+                matches.add(new SearchSuggestionValue(entry.getKey(), entry.getValue()));
+            }
+            matches.sort(Comparator.comparingInt(SearchSuggestionValue::count).reversed().thenComparing(SearchSuggestionValue::value));
+            return matches.size() <= limit ? List.copyOf(matches) : List.copyOf(matches.subList(0, limit));
         }
 
         private static int documentPostingBudget(int documentCount) {
@@ -3285,6 +3316,15 @@ public final class RecipeDatabaseSearchEngine {
 
         private static boolean isCjk(char c) {
             return c >= 0x2E80 && c <= 0x9FFF || c >= 0x3400 && c <= 0x4DBF || c >= 0xF900 && c <= 0xFAFF;
+        }
+
+        private static boolean containsCjk(String value) {
+            for (int i = 0; i < value.length(); i++) {
+                if (isCjk(value.charAt(i))) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private static TokenDictionary build(String[] terms, EncodedPostings postings) {

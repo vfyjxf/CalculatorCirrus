@@ -228,7 +228,9 @@ public class InternalPlugin implements CirrusPlugin, ModPlugin {
         register.registerSystemTagEntry(RecipeSystemTags.handOperable, AnvilRecipeSystem.systemId);
         register.registerSystemTagEntry(RecipeSystemTags.handOperable, GrindstoneRecipeSystem.systemId);
         for (Namespace worldSystemId : WorldInteractionRecipeSystem.categorizedSystemIds) {
-            register.registerSystemTagEntry(RecipeSystemTags.handOperable, worldSystemId);
+            if (!WorldInteractionRecipeSystem.waterInteractionSystemId.equals(worldSystemId)) {
+                register.registerSystemTagEntry(RecipeSystemTags.handOperable, worldSystemId);
+            }
             register.registerSystemTagEntry(RecipeSystemTags.worldInteraction, worldSystemId);
         }
 

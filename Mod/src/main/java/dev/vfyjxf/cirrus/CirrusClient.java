@@ -10,6 +10,7 @@ import dev.vfyjxf.cirrus.content.ClientContentRegistryBuilder;
 import dev.vfyjxf.cirrus.content.ContentApiImpl;
 import dev.vfyjxf.cirrus.content.ui.ContentPresentationRegistryBuilder;
 import dev.vfyjxf.cirrus.event.EventListeners;
+import dev.vfyjxf.cirrus.internal.integration.jech.JechIntegration;
 import dev.vfyjxf.cirrus.internal.integration.jei.JeiFallbackRecipeSystemPlugin;
 import dev.vfyjxf.cirrus.internal.integration.jei.JeiIntegration;
 import dev.vfyjxf.cirrus.internal.integration.jei.PlanFlowRecipeCategory;
@@ -52,6 +53,7 @@ public final class CirrusClient extends Cirrus {
 
     public CirrusClient(ModContainer modContainer, IEventBus modBus) {
         super(modBus);
+        JechIntegration.install();
         ExecutionOverlayClientConfig.register(modContainer);
         registerLifecycleDriver(modBus);
         clientPlugins = PluginLoader.loadAndDispatcher(
@@ -66,6 +68,7 @@ public final class CirrusClient extends Cirrus {
     }
 
     private void registerJeiBookmarkOverlayButtons() {
+        CirrusEdgeDockOverlay.installStencilLease();
         EventListeners.register(ScreenEvent.Render.Post.class, EventPriority.LOW, CirrusEdgeDockOverlay::render);
         EventListeners.register(
             ScreenEvent.MouseButtonPressed.Pre.class,

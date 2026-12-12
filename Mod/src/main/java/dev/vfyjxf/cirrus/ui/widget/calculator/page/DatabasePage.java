@@ -74,6 +74,7 @@ import dev.vfyjxf.cirrus.api.search.SearchField;
 import dev.vfyjxf.cirrus.api.search.SearchOperator;
 import dev.vfyjxf.cirrus.api.search.SearchParseException;
 import dev.vfyjxf.cirrus.api.search.SearchTerm;
+import dev.vfyjxf.cirrus.api.search.SearchTexts;
 import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
 import dev.vfyjxf.cirrus.planning.bridge.CirrusContentBridge;
 import dev.vfyjxf.cirrus.recipe.execution.ExecutionTargetRecipeState;
@@ -11610,7 +11611,7 @@ public final class DatabasePage extends CirrusScrollablePageWidget {
             ArrayList<SearchSuggestion> out = new ArrayList<>(Math.min(max, candidates.size()));
             for (String candidate : candidates) {
                 String lower = candidate.toLowerCase(Locale.ROOT);
-                if (!prefix.isEmpty() && !lower.contains(prefix)) {
+                if (!prefix.isEmpty() && !SearchTexts.contains(lower, prefix)) {
                     continue;
                 }
                 out.add(new SearchSuggestion(candidate, candidate, start, end));

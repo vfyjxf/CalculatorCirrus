@@ -14,45 +14,79 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * {@link MachineEntry} representing a specific in-world interaction target, scene, or tool-on-target
- * operation (such as interacting with a water body, stripping logs with an axe, waxing copper with
- * honeycomb, or custom mod-specific world interactions).
+ * {@link MachineEntry} representing a composite in-world interaction mechanism that is not backed
+ * by a single physical machine block or fluid medium (such as right-clicking blocks in-world with
+ * tools/items, passive environmental aging, or custom mod rituals).
+ *
+ * <p>Interactions whose actual workstation/medium IS a physical block or fluid (for example,
+ * filling bottles or hardening concrete in {@code minecraft:water}) should use a concrete
+ * {@link StackMachineEntry} / {@link ItemMachineEntry} instead so the planner resolves and
+ * provisions that medium normally.
  *
  * <p>{@link #toItemStack()} and {@link #contentKey()} intentionally remain empty so facility
- * registries and planner provisioning never mistake the visual icon item for a craftable physical
+ * registries and planner provisioning never mistake the visual icon stack for a craftable physical
  * machine block.
  */
 public final class WorldInteractionMachineEntry implements MachineEntry {
 
+    /**
+     * High-level interaction mechanism represented by a {@link WorldInteractionMachineEntry}.
+     */
+    public enum InteractionKind {
+        /** Right-clicking a block or surface in-world with a tool, item, or container. */
+        blockRightClick,
+        /** Passive environmental transformation over time or world exposure. */
+        environmental,
+        /** Custom mod-defined in-world scene, ritual, or interaction. */
+        custom
+    }
+
     private final Namespace id;
+    private final InteractionKind interactionKind;
     private final Component displayName;
     private final @Nullable Component interactionHint;
-    private final ItemStack icon;
+    private final @Nullable ContentStack<?, ?> iconStack;
     private final MachineConstraint constraint;
     private final boolean requiresProvisioning;
 
     private WorldInteractionMachineEntry(
         Namespace id,
+        InteractionKind interactionKind,
         Component displayName,
         @Nullable Component interactionHint,
-        @Nullable ItemStack icon,
+        @Nullable ContentStack<?, ?> iconStack,
         MachineConstraint constraint,
         boolean requiresProvisioning
     ) {
         this.id = Checks.checkNotNull(id, "id");
+        this.interactionKind = Checks.checkNotNull(interactionKind, "interactionKind");
         this.displayName = Checks.checkNotNull(displayName, "displayName");
         this.interactionHint = interactionHint;
-        this.icon = (icon == null || icon.isEmpty()) ? ItemStack.EMPTY : icon.copyWithCount(1);
+        this.iconStack = normalizeIcon(iconStack);
         this.constraint = Checks.checkNotNull(constraint, "constraint");
         this.requiresProvisioning = requiresProvisioning;
     }
 
+    private static @Nullable ContentStack<?, ?> normalizeIcon(@Nullable ContentStack<?, ?> stack) {
+        if (stack == null || stack.isEmpty()) {
+            return null;
+        }
+        ContentStack<?, ?> normalized = stack.normalize();
+        return normalized.isEmpty() ? null : normalized;
+    }
+
+    private static @Nullable ContentStack<?, ?> fromItemIcon(@Nullable ItemStack icon) {
+        if (icon == null || icon.isEmpty()) {
+            return null;
+        }
+        return normalizeIcon(ContentStack.fromStack(icon.copyWithCount(1)));
+    }
+
     /**
-     * Creates a world-interaction entry representing a specific scene or environmental target
-     * (for example, a water source, campfire area, or ritual spot).
+     * Creates a world-interaction entry representing a custom scene or composite interaction.
      */
     public static WorldInteractionMachineEntry of(Namespace id, Component displayName, @Nullable ItemStack icon) {
-        return new WorldInteractionMachineEntry(id, displayName, null, icon, MachineConstraint.empty, false);
+        return of(id, InteractionKind.custom, displayName, null, fromItemIcon(icon), MachineConstraint.empty, false);
     }
 
     public static WorldInteractionMachineEntry of(
@@ -61,7 +95,15 @@ public final class WorldInteractionMachineEntry implements MachineEntry {
         @Nullable Component interactionHint,
         @Nullable ItemStack icon
     ) {
-        return new WorldInteractionMachineEntry(id, displayName, interactionHint, icon, MachineConstraint.empty, false);
+        return of(
+            id,
+            InteractionKind.custom,
+            displayName,
+            interactionHint,
+            fromItemIcon(icon),
+            MachineConstraint.empty,
+            false
+        );
     }
 
     public static WorldInteractionMachineEntry of(
@@ -72,18 +114,63 @@ public final class WorldInteractionMachineEntry implements MachineEntry {
         MachineConstraint constraint,
         boolean requiresProvisioning
     ) {
-        return new WorldInteractionMachineEntry(
+        return of(
             id,
+            InteractionKind.custom,
             displayName,
             interactionHint,
-            icon,
+            fromItemIcon(icon),
+            constraint,
+            requiresProvisioning
+        );
+    }
+
+    public static WorldInteractionMachineEntry of(
+        Namespace id,
+        InteractionKind interactionKind,
+        Component displayName,
+        @Nullable Component interactionHint,
+        @Nullable ContentStack<?, ?> iconStack,
+        MachineConstraint constraint,
+        boolean requiresProvisioning
+    ) {
+        return new WorldInteractionMachineEntry(
+            id,
+            interactionKind,
+            displayName,
+            interactionHint,
+            iconStack,
             constraint,
             requiresProvisioning
         );
     }
 
     /**
-     * Convenience factory for "use X to interact with Y" in-world interactions
+     * Convenience factory for composite right-click-on-block world interactions.
+     */
+    public static WorldInteractionMachineEntry blockRightClick(
+        Namespace id,
+        String titleKey,
+        @Nullable String hintKey,
+        @Nullable ItemStack icon
+    ) {
+        return translatable(id, InteractionKind.blockRightClick, titleKey, hintKey, fromItemIcon(icon));
+    }
+
+    /**
+     * Convenience factory for passive environmental / aging world interactions.
+     */
+    public static WorldInteractionMachineEntry environmental(
+        Namespace id,
+        String titleKey,
+        @Nullable String hintKey,
+        @Nullable ItemStack icon
+    ) {
+        return translatable(id, InteractionKind.environmental, titleKey, hintKey, fromItemIcon(icon));
+    }
+
+    /**
+     * Convenience factory for "use X to interact with Y" in-world right-click interactions
      * (e.g., using an axe on logs, honeycomb on copper, or a shovel on dirt).
      */
     public static WorldInteractionMachineEntry interactWith(
@@ -100,7 +187,15 @@ public final class WorldInteractionMachineEntry implements MachineEntry {
             actorLabel,
             targetLabel
         );
-        return of(id, displayName, hint, actorIcon);
+        return of(
+            id,
+            InteractionKind.blockRightClick,
+            displayName,
+            hint,
+            fromItemIcon(actorIcon),
+            MachineConstraint.empty,
+            false
+        );
     }
 
     public static WorldInteractionMachineEntry translatable(
@@ -109,13 +204,35 @@ public final class WorldInteractionMachineEntry implements MachineEntry {
         @Nullable String hintKey,
         @Nullable ItemStack icon
     ) {
+        return translatable(id, InteractionKind.custom, titleKey, hintKey, fromItemIcon(icon));
+    }
+
+    public static WorldInteractionMachineEntry translatable(
+        Namespace id,
+        InteractionKind interactionKind,
+        String titleKey,
+        @Nullable String hintKey,
+        @Nullable ContentStack<?, ?> iconStack
+    ) {
         Checks.checkNotNull(titleKey, "titleKey");
         Component hint = hintKey == null || hintKey.isBlank() ? null : Component.translatable(hintKey);
-        return of(id, Component.translatable(titleKey), hint, icon);
+        return of(
+            id,
+            interactionKind,
+            Component.translatable(titleKey),
+            hint,
+            iconStack,
+            MachineConstraint.empty,
+            false
+        );
     }
 
     public Namespace id() {
         return id;
+    }
+
+    public InteractionKind interactionKind() {
+        return interactionKind;
     }
 
     public Component displayName() {
@@ -124,28 +241,33 @@ public final class WorldInteractionMachineEntry implements MachineEntry {
 
     /**
      * Optional localized description of how this in-world interaction is performed
-     * (for example, "Use an axe on logs in-world").
+     * (for example, "Right-click a block in-world with a tool, item, or container").
      */
     public Optional<Component> interactionHint() {
         return Optional.ofNullable(interactionHint);
     }
 
     /**
-     * Returns a defensive copy of the visual icon stack (or {@link ItemStack#EMPTY} if none).
+     * Returns a defensive copy of the visual item icon stack, or {@link ItemStack#EMPTY} if no
+     * item icon is configured.
      */
     public ItemStack icon() {
-        return icon.isEmpty() ? ItemStack.EMPTY : icon.copy();
+        if (iconStack == null || iconStack.isEmpty() || !iconStack.isItem()) {
+            return ItemStack.EMPTY;
+        }
+        ItemStack item = iconStack.<Item, ItemStack>cast().value();
+        return item.isEmpty() ? ItemStack.EMPTY : item.copy();
     }
 
     /**
-     * Returns the visual icon wrapped as a normalized {@link ContentStack} for UI rendering.
+     * Returns the visual icon as a normalized {@link ContentStack} (item, fluid, or modded stack)
+     * for UI rendering.
      */
-    public Optional<ContentStack<Item, ItemStack>> iconStack() {
-        if (icon.isEmpty()) {
+    public Optional<ContentStack<?, ?>> iconStack() {
+        if (iconStack == null || iconStack.isEmpty()) {
             return Optional.empty();
         }
-        ContentStack<Item, ItemStack> stack = ContentStack.fromStack(icon.copy()).normalize();
-        return stack.isEmpty() ? Optional.empty() : Optional.of(stack);
+        return Optional.of(iconStack.copy());
     }
 
     /**

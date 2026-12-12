@@ -245,6 +245,11 @@ dependencies {
     compileOnly("mezz.jei:jei-${minecraft_version}-common-api:${jei_version}")
     compileOnly("mezz.jei:jei-${minecraft_version}-neoforge-api:${jei_version}")
 
+    def jechDep = "curse.maven:just-enough-characters-250702:${jech_curse_file}"
+    compileOnly jechDep
+    localRuntime jechDep
+    testImplementation jechDep
+
 //    compileOnly 'com.google.auto.service:auto-service:1.1.1'
 //    annotationProcessor 'com.google.auto.service:auto-service:1.1.1'
 

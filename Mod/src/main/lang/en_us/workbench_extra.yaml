@@ -1,21 +1,15 @@
 cirrus:
   machine:
     world_interaction:
-      concrete_hardening: Concrete Hardening
-      concrete_hardening_hint: Bring concrete powder into contact with water in-world
-      copper_waxing: Copper Waxing
-      copper_waxing_hint: Use honeycomb to wax copper or an axe to scrape wax off
-      copper_weathering: Copper Weathering
-      copper_weathering_hint: Wait for copper to oxidize in-world or scrape oxidation with an axe
+      block_interaction: Block Interaction
+      block_interaction_hint: Right-click blocks or pour fluids in-world (tools consume durability)
+      environmental_aging: Environmental Aging
+      environmental_aging_hint: Passive transformation over time in the world
       general: World Interaction
       general_hint: Perform this conversion directly in the world
       interact_with: Use %1$s on %2$s in-world
-      path_flattening: Path Flattening
-      path_flattening_hint: Right-click dirt or grass blocks with a shovel in-world
-      stripping: Log Stripping
-      stripping_hint: Right-click logs or wood blocks with an axe in-world
-      water_conversion: Water & Mud
-      water_conversion_hint: Fill bottles from a water source or use a water bottle on dirt
+      water_interaction: Water Interaction
+      water_interaction_hint: Bring items or blocks into contact with water in-world
   projection:
     effect:
       calculator_cirrus:
@@ -53,12 +47,9 @@ cirrus:
       smoking: Smoking
       stonecutting: Stonecutting
       world_interaction:
-        concrete_hardening: Concrete Hardening
-        copper_waxing: Copper Waxing
-        copper_weathering: Copper Weathering
-        path_flattening: Path Flattening
-        stripping: Log Stripping
-        water_conversion: Water & Mud
+        block_interaction: Block Interaction
+        environmental_aging: Environmental Aging
+        water_interaction: Water Interaction
   ui:
     projection:
       attr:

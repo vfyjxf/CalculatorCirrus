@@ -49,13 +49,18 @@ public class ExecutionOverlay {
                     hasActivePlan(),
                     activePlanVersion()
                 );
-                Rect2i bounds = ExecutionOverlayLayout.panelBounds(context);
+                Rect2i bounds = ExecutionOverlayOpenState.open()
+                        ? ExecutionOverlayLayout.panelBounds(context)
+                        : new Rect2i(0, 0, 0, 0);
                 return new ExecutionOverlayRoot(handle, bounds, context.width(), context.height());
             }, (widget, context) -> widget.exclusionBounds())
             .withDensityPolicy(ExecutionOverlayClientConfig::workbenchUiDensityPolicy)
             .withScreenExclusionSensing(
                 ScreenExclusionQuery.builder()
-                        .screenFilter(AbstractContainerScreen.class::isInstance)
+                        .screenFilter(
+                            screen -> screen instanceof AbstractContainerScreen<?>
+                                    && ExecutionOverlayOpenState.open()
+                        )
                         .cellSize(4)
                         .cadence(CaptureCadence.reactive)
                         .includeKnownBounds(false)

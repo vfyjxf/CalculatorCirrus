@@ -612,6 +612,24 @@ class ExecutionCockpitModelAndControlTest {
     }
 
     @Test
+    void overlayRootMountsZeroChildrenWhenInitiallyClosedAndLazilyMountsOnOpen() {
+        ExecutionOverlayOpenState.setOpen(false);
+        ExecutionOverlayRoot root = new ExecutionOverlayRoot(handle(), new Rect2i(0, 0, 0, 0), 1280, 720);
+        assertFalse(root.isContentMounted(), "closed overlay root must defer MainPanel construction");
+        assertTrue(root.children().isEmpty(), "closed overlay root must have zero child widgets");
+        assertFalse(root.visible());
+        assertFalse(root.tickable());
+        assertTrue(root.exclusionBounds().isEmpty());
+
+        ExecutionOverlayOpenState.setOpen(true);
+        assertTrue(root.isContentMounted(), "opening overlay must lazily mount MainPanel and auxiliary layers");
+        assertEquals(3, root.children().size());
+        assertTrue(root.visible());
+        assertTrue(root.tickable());
+        assertNotNull(root.panel());
+    }
+
+    @Test
     void traceLayerRendersBelowTooltipLayerOnFloatingLayerAndStaysNonInteractive() {
         ExecutionOverlayOpenState.setOpen(true);
         ExecutionOverlayRoot root = new ExecutionOverlayRoot(handle(), new Rect2i(6, 6, 260, 600), 1280, 720);

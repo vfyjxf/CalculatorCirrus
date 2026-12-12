@@ -6,6 +6,7 @@ import dev.vfyjxf.cirrus.api.search.SearchExpression;
 import dev.vfyjxf.cirrus.api.search.SearchField;
 import dev.vfyjxf.cirrus.api.search.SearchParseException;
 import dev.vfyjxf.cirrus.api.search.SearchSuggestionValue;
+import dev.vfyjxf.cirrus.api.search.SearchTexts;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
@@ -124,14 +125,14 @@ public final class RecipeDatabaseSuggestionSource implements SearchSuggestionSou
             if (isContentField(field) && isNumericTextCandidate(value)) {
                 continue;
             }
-            if (valuePrefix.isEmpty() || value.toLowerCase(Locale.ROOT).contains(valuePrefix)) {
+            if (valuePrefix.isEmpty() || SearchTexts.contains(value.toLowerCase(Locale.ROOT), valuePrefix)) {
                 out.add(new SearchSuggestion(fieldPrefix + value, fieldPrefix + value, token.start(), token.end()));
                 if (out.size() >= limit) {
                     return;
                 }
             }
         }
-        if (valuePrefix.length() >= 2) {
+        if (valuePrefix.length() >= 2 || !valuePrefix.isEmpty() && !SearchTexts.accelerated() && out.size() < limit) {
             List<SearchSuggestionValue> tokenMatches = filteredIds == null
                     ? index.tokenSuggestions(field, valuePrefix, limit)
                     : index.tokenSuggestionsForIds(List.of(field), filteredIds, valuePrefix, limit);
@@ -174,7 +175,7 @@ public final class RecipeDatabaseSuggestionSource implements SearchSuggestionSou
                 ? index.textCandidates(field, limit)
                 : index.textCandidatesForIds(field, filteredIds, limit);
         for (String value : candidates) {
-            if (valuePrefix.isEmpty() || value.toLowerCase(Locale.ROOT).contains(valuePrefix)) {
+            if (valuePrefix.isEmpty() || SearchTexts.contains(value.toLowerCase(Locale.ROOT), valuePrefix)) {
                 out.add(new SearchSuggestion(prefix + value, prefix + value, token.start(), token.end()));
             }
         }
@@ -196,13 +197,13 @@ public final class RecipeDatabaseSuggestionSource implements SearchSuggestionSou
                 if (isContentField(field) && isNumericTextCandidate(value)) {
                     continue;
                 }
-                if (value.toLowerCase(Locale.ROOT).contains(valuePrefix)) {
+                if (SearchTexts.contains(value.toLowerCase(Locale.ROOT), valuePrefix)) {
                     String replacement = token.leading() + value;
                     out.add(new SearchSuggestion(replacement, replacement, token.start(), token.end()));
                 }
             }
         }
-        if (valuePrefix.length() >= 2) {
+        if (valuePrefix.length() >= 2 || !valuePrefix.isEmpty() && !SearchTexts.accelerated() && out.size() < limit) {
             List<SearchSuggestionValue> tokenMatches = filteredIds == null
                     ? index.tokenSuggestions(valuePrefix, limit)
                     : index.tokenSuggestionsForIds(filteredIds, valuePrefix, limit);

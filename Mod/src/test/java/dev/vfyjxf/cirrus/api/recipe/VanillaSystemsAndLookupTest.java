@@ -2,12 +2,15 @@ package dev.vfyjxf.cirrus.api.recipe;
 
 import dev.vfyjxf.cirrus.api.content.MatchStrategy;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.recipe.content.InputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.OutputContent;
 import dev.vfyjxf.cirrus.api.recipe.content.StackContent;
 import dev.vfyjxf.cirrus.api.recipe.content.ValueContent;
+import dev.vfyjxf.cirrus.api.recipe.content.complex.DurabilityContent;
 import dev.vfyjxf.cirrus.api.recipe.content.constraint.RecipeConstraint;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.api.recipe.machine.StackMachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.machine.WorldInteractionMachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.projection.ComponentInheritanceSpec;
 import dev.vfyjxf.cirrus.api.recipe.projection.ProjectionKeys;
@@ -65,6 +68,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 
 import java.util.List;
+import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -94,17 +98,31 @@ class VanillaSystemsAndLookupTest {
             assertTrue(api.hasSystem(worldSystemId), "Missing categorized world interaction system: " + worldSystemId);
             assertTrue(api.getSystemTags(worldSystemId).contains(RecipeSystemTags.vanilla));
             assertTrue(api.getSystemTags(worldSystemId).contains(RecipeSystemTags.worldInteraction));
-            assertTrue(api.getSystemTags(worldSystemId).contains(RecipeSystemTags.handOperable));
             assertTrue(api.getSystemTags(worldSystemId).contains(RecipeSystemTags.folderMinecraftWorldInteraction));
-            assertTrue(
-                api.getMachines(worldSystemId, false).anySatisfy(
-                    m -> m instanceof WorldInteractionMachineEntry special
-                            && !special.icon().isEmpty()
-                            && special.toItemStack().isEmpty()
-                            && special.contentKey().isEmpty()
-                ),
-                "Categorized world interaction system should register a WorldInteractionMachineEntry with icon: " + worldSystemId
-            );
+            if (WorldInteractionRecipeSystem.waterInteractionSystemId.equals(worldSystemId)) {
+                assertFalse(
+                    api.getSystemTags(worldSystemId).contains(RecipeSystemTags.handOperable),
+                    "water_interaction must not be handOperable because Water itself requires sourcing"
+                );
+                assertTrue(
+                    api.getMachines(worldSystemId, false).anySatisfy(
+                        m -> m instanceof StackMachineEntry stackMachine
+                                && stackMachine.contentKey().equals(Optional.of(StackKey.ofFluid(Fluids.WATER)))
+                    ),
+                    "water_interaction should register Fluids.WATER StackMachineEntry"
+                );
+            } else {
+                assertTrue(api.getSystemTags(worldSystemId).contains(RecipeSystemTags.handOperable));
+                assertTrue(
+                    api.getMachines(worldSystemId, false).anySatisfy(
+                        m -> m instanceof WorldInteractionMachineEntry special
+                                && !special.icon().isEmpty()
+                                && special.toItemStack().isEmpty()
+                                && special.contentKey().isEmpty()
+                    ),
+                    "Categorized world interaction system should register a WorldInteractionMachineEntry with icon: " + worldSystemId
+                );
+            }
         }
 
         assertTrue(api.getSystemTags(FuelRecipeSystem.systemId).contains(RecipeSystemTags.displayOnly));
@@ -371,63 +389,101 @@ class VanillaSystemsAndLookupTest {
                     .anyMatch()
         );
 
-        WorldInteractionRecipeSystem stripping = (WorldInteractionRecipeSystem) api
-                .getSystem(WorldInteractionRecipeSystem.strippingSystemId);
-        assertTrue(
-            stripping.createLookup()
-                    .withInput(ContentStack.fromContent(Items.OAK_LOG), MatchStrategy.identity)
-                    .withOutput(ContentStack.fromContent(Items.STRIPPED_OAK_LOG), MatchStrategy.identity)
-                    .anyMatch(),
-            "Stripping oak log should be discovered"
+        WorldInteractionRecipeSystem waterInteraction = (WorldInteractionRecipeSystem) api
+                .getSystem(WorldInteractionRecipeSystem.waterInteractionSystemId);
+        assertTrue(waterInteraction.conventionMachine() instanceof StackMachineEntry);
+        assertEquals(
+            Optional.of(StackKey.ofFluid(Fluids.WATER)),
+            waterInteraction.conventionMachine().contentKey()
         );
-        assertTrue(stripping.conventionMachine() instanceof WorldInteractionMachineEntry);
-
-        WorldInteractionRecipeSystem copperWaxing = (WorldInteractionRecipeSystem) api
-                .getSystem(WorldInteractionRecipeSystem.copperWaxingSystemId);
-        assertFalse(copperWaxing.allRecipes().isEmpty(), "Copper waxing/dewaxing recipes should be discovered");
-
-        WorldInteractionRecipeSystem copperWeathering = (WorldInteractionRecipeSystem) api
-                .getSystem(WorldInteractionRecipeSystem.copperWeatheringSystemId);
-        assertFalse(copperWeathering.allRecipes().isEmpty(), "Copper oxidation/scraping recipes should be discovered");
-
-        WorldInteractionRecipeSystem concrete = (WorldInteractionRecipeSystem) api
-                .getSystem(WorldInteractionRecipeSystem.concreteHardeningSystemId);
-        assertTrue(
-            concrete.createLookup()
-                    .withInput(ContentStack.fromContent(Items.WHITE_CONCRETE_POWDER), MatchStrategy.identity)
-                    .withOutput(ContentStack.fromContent(Items.WHITE_CONCRETE), MatchStrategy.identity)
-                    .anyMatch(),
-            "Concrete hardening should be discovered"
+        WorldInteractionRecipeSystem.VanillaWorldInteractionRecipe concreteRecipe = waterInteraction.createLookup()
+                .withInput(ContentStack.fromContent(Items.WHITE_CONCRETE_POWDER), MatchStrategy.identity)
+                .withOutput(ContentStack.fromContent(Items.WHITE_CONCRETE), MatchStrategy.identity)
+                .first();
+        assertNotNull(concreteRecipe, "Concrete hardening should be discovered under water_interaction");
+        assertFalse(
+            concreteRecipe.inputs().stream().anyMatch(
+                in -> in instanceof StackContent<?, ?> sc && sc.isItem() && sc.<Item, ItemStack>cast().content().value().is(Items.WATER_BUCKET)
+            ),
+            "Concrete hardening must rely on the Water machine rather than a Water Bucket catalyst input"
         );
+        ItemStack waterBottle = PotionContents.createItemStack(Items.POTION, Potions.WATER);
+        WorldInteractionRecipeSystem.VanillaWorldInteractionRecipe bottleRecipe = waterInteraction.createLookup()
+                .withInput(ContentStack.fromContent(Items.GLASS_BOTTLE), MatchStrategy.identity)
+                .withOutput(ContentStack.fromStack(waterBottle), MatchStrategy.identityAndComponent)
+                .first();
+        assertNotNull(bottleRecipe, "Water bottle filling should be discovered under water_interaction");
+        assertEquals(1, bottleRecipe.inputs().size(), "Water bottle filling only consumes Glass Bottle (Water is the machine)");
 
-        WorldInteractionRecipeSystem water = (WorldInteractionRecipeSystem) api
-                .getSystem(WorldInteractionRecipeSystem.waterConversionSystemId);
+        WorldInteractionRecipeSystem blockInteraction = (WorldInteractionRecipeSystem) api
+                .getSystem(WorldInteractionRecipeSystem.blockInteractionSystemId);
+        assertTrue(blockInteraction.conventionMachine() instanceof WorldInteractionMachineEntry);
+        WorldInteractionRecipeSystem.VanillaWorldInteractionRecipe stripRecipe = blockInteraction.createLookup()
+                .withInput(ContentStack.fromContent(Items.OAK_LOG), MatchStrategy.identity)
+                .withOutput(ContentStack.fromContent(Items.STRIPPED_OAK_LOG), MatchStrategy.identity)
+                .first();
+        assertNotNull(stripRecipe, "Stripping oak log should be discovered under block_interaction");
         assertTrue(
-            water.createLookup()
+            stripRecipe.inputs().stream().anyMatch(in -> in instanceof DurabilityContent d && d.durabilityCost() == 1),
+            "Log stripping must consume 1 durability on an axe"
+        );
+        WorldInteractionRecipeSystem.VanillaWorldInteractionRecipe flattenRecipe = blockInteraction.allRecipes()
+                .detect(r -> r.kind() == WorldInteractionRecipeSystem.Kind.shovelFlattening);
+        assertNotNull(flattenRecipe, "Shovel path flattening should be discovered under block_interaction");
+        assertTrue(
+            flattenRecipe.inputs().stream().anyMatch(in -> in instanceof DurabilityContent d && d.durabilityCost() == 1),
+            "Shovel flattening must consume 1 durability on a shovel"
+        );
+        WorldInteractionRecipeSystem.VanillaWorldInteractionRecipe pourWater = blockInteraction.createLookup()
+                .withInput(ContentStack.fromContent(Items.WATER_BUCKET), MatchStrategy.identity)
+                .withOutput(ContentStack.fromContent(Fluids.WATER, 1000), MatchStrategy.identity)
+                .first();
+        assertNotNull(pourWater, "Pouring Water Bucket into Fluids.WATER + Bucket should be discovered");
+        assertTrue(
+            pourWater.outputs().stream().anyMatch(
+                out -> out instanceof StackContent<?, ?> sc && sc.isItem() && sc.<Item, ItemStack>cast().content().value().is(Items.BUCKET)
+            )
+        );
+        assertTrue(
+            blockInteraction.createLookup()
                     .withInput(ContentStack.fromContent(Items.DIRT), MatchStrategy.identity)
                     .withOutput(ContentStack.fromContent(Items.MUD), MatchStrategy.identity)
                     .anyMatch(),
-            "Dirt to mud conversion should be discovered"
+            "Dirt to mud conversion should be discovered under block_interaction"
         );
-        ItemStack waterBottle = PotionContents.createItemStack(Items.POTION, Potions.WATER);
         assertTrue(
-            water.createLookup()
-                    .withInput(ContentStack.fromContent(Items.GLASS_BOTTLE), MatchStrategy.identity)
-                    .withOutput(ContentStack.fromStack(waterBottle), MatchStrategy.identityAndComponent)
-                    .anyMatch(),
-            "Water bottle filling should be discovered"
+            blockInteraction.allRecipes().anySatisfy(r -> r.kind() == WorldInteractionRecipeSystem.Kind.waxing),
+            "Copper waxing should be discovered under block_interaction"
+        );
+        WorldInteractionRecipeSystem.VanillaWorldInteractionRecipe dewaxRecipe = blockInteraction.allRecipes()
+                .detect(r -> r.kind() == WorldInteractionRecipeSystem.Kind.dewaxing);
+        assertNotNull(dewaxRecipe, "Copper dewaxing should be discovered under block_interaction");
+        assertTrue(
+            dewaxRecipe.inputs().stream().anyMatch(in -> in instanceof DurabilityContent d && d.durabilityCost() == 1)
+        );
+        WorldInteractionRecipeSystem.VanillaWorldInteractionRecipe scrapeRecipe = blockInteraction.allRecipes()
+                .detect(r -> r.kind() == WorldInteractionRecipeSystem.Kind.scrapingOxidation);
+        assertNotNull(scrapeRecipe, "Copper oxidation scraping should be discovered under block_interaction");
+        assertTrue(
+            scrapeRecipe.inputs().stream().anyMatch(in -> in instanceof DurabilityContent d && d.durabilityCost() == 1)
         );
 
-        WorldInteractionRecipeSystem flattening = (WorldInteractionRecipeSystem) api
-                .getSystem(WorldInteractionRecipeSystem.pathFlatteningSystemId);
-        assertFalse(flattening.allRecipes().isEmpty(), "Shovel path flattening recipes should be discovered");
+        WorldInteractionRecipeSystem aging = (WorldInteractionRecipeSystem) api
+                .getSystem(WorldInteractionRecipeSystem.environmentalAgingSystemId);
+        assertTrue(aging.conventionMachine() instanceof WorldInteractionMachineEntry);
+        assertFalse(aging.allRecipes().isEmpty(), "Copper oxidation aging should be discovered under environmental_aging");
+        assertTrue(aging.allRecipes().allSatisfy(r -> r.kind() == WorldInteractionRecipeSystem.Kind.oxidationAging));
 
         // Ensure categories partition recipes cleanly with no overlap
         int categorizedTotal = 0;
         for (Namespace id : WorldInteractionRecipeSystem.categorizedSystemIds) {
             WorldInteractionRecipeSystem sys = (WorldInteractionRecipeSystem) api.getSystem(id);
             MachineEntry machine = sys.conventionMachine();
-            assertTrue(machine instanceof WorldInteractionMachineEntry);
+            if (WorldInteractionRecipeSystem.waterInteractionSystemId.equals(id)) {
+                assertTrue(machine instanceof StackMachineEntry);
+            } else {
+                assertTrue(machine instanceof WorldInteractionMachineEntry);
+            }
             categorizedTotal += sys.allRecipes().size();
         }
         assertEquals(new WorldInteractionRecipeSystem().allRecipes().size(), categorizedTotal);

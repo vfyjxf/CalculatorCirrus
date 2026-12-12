@@ -1,5 +1,6 @@
 package dev.vfyjxf.cirrus.ui.launcher;
 
+import com.mojang.blaze3d.systems.RenderSystem;
 import dev.vfyjxf.cirrus.config.ExecutionOverlayClientConfig;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
@@ -13,6 +14,7 @@ import dev.vfyjxf.cirrus.ui.execution.ExecutionOverlay;
 import dev.vfyjxf.cirrus.ui.execution.overlay.ExecutionOverlayOpenState;
 import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorInputKeyMappings;
 import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorScreen;
+import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiMotion;
 import dev.vfyjxf.cirrus.ui.workbench.paint.OreUiPaint;
 import dev.vfyjxf.cloudlib.api.ui.base.UiDensityPolicy;
 import dev.vfyjxf.cloudlib.api.ui.base.UiScaleScope;
@@ -152,23 +154,105 @@ public final class CirrusEdgeDockOverlay {
     private static boolean compactMenuOpen;
     private static boolean compactMenuPinned;
     private static @Nullable Screen lastRenderedScreen;
-    private static @Nullable Screen leasedScreen;
     private static @Nullable ScreenExclusionLease activeStencilLease;
+    private static @Nullable Screen cachedLayoutScreen;
+    private static long cachedLayoutStencilVersion = Long.MIN_VALUE;
+    private static int cachedLayoutLogicalW = -1;
+    private static int cachedLayoutLogicalH = -1;
+    private static int cachedLayoutVanillaW = -1;
+    private static int cachedLayoutVanillaH = -1;
+    private static int cachedLayoutGuiLeft = Integer.MIN_VALUE;
+    private static int cachedLayoutGuiTop = Integer.MIN_VALUE;
+    private static int cachedLayoutGuiW = -1;
+    private static int cachedLayoutGuiH = -1;
+    private static int cachedLayoutWidgetSig;
+    private static @Nullable DockLayout cachedLayout;
+    private static final DockMotionController motion = new DockMotionController();
+
+    public record Presentation(boolean visible, DockMode mode, Rect2i bounds, float alpha) {}
+
+    /**
+     * Delays initial dock visibility briefly until the first GPU stencil occupancy snapshot settles
+     * (with a bounded safety timeout when stencil is unavailable), then fades in at the settled anchor
+     * and smoothly glides on subsequent layout updates instead of teleporting.
+     */
+    public static final class DockMotionController {
+        public static final long initialSettleTimeoutMs = 180L;
+        public static final long fadeInDurationMs = 110L;
+        public static final float glideSpeed = 20f;
+        public static final float enterLiftPx = 3f;
+
+        private boolean opened;
+        private long openedAtNanos;
+        private boolean settled;
+        private long revealedAtNanos;
+        private final OreUiMotion.SmoothValue smoothX = new OreUiMotion.SmoothValue();
+        private final OreUiMotion.SmoothValue smoothY = new OreUiMotion.SmoothValue();
+        private @Nullable Presentation lastPresented;
+
+        public void reset() {
+            opened = false;
+            openedAtNanos = 0L;
+            settled = false;
+            revealedAtNanos = 0L;
+            smoothX.reset();
+            smoothY.reset();
+            lastPresented = null;
+        }
+
+        public Presentation step(DockLayout target, boolean hasStencilData, long nowNanos, boolean reducedMotion) {
+            if (!opened) {
+                opened = true;
+                openedAtNanos = nowNanos;
+            }
+            if (!settled) {
+                long waitedMs = Math.max(0L, (nowNanos - openedAtNanos) / 1_000_000L);
+                if (!hasStencilData && waitedMs < initialSettleTimeoutMs) {
+                    Presentation hidden = new Presentation(false, target.mode(), target.bounds(), 0f);
+                    lastPresented = hidden;
+                    return hidden;
+                }
+                settled = true;
+                revealedAtNanos = nowNanos;
+                smoothX.snap(target.bounds().getX(), nowNanos);
+                smoothY.snap(target.bounds().getY(), nowNanos);
+            }
+            long revealElapsedMs = Math.max(0L, (nowNanos - revealedAtNanos) / 1_000_000L);
+            float alpha = OreUiMotion.cubicOut(revealElapsedMs, fadeInDurationMs, reducedMotion);
+            float x = smoothX.update(target.bounds().getX(), glideSpeed, nowNanos, reducedMotion);
+            float y = smoothY.update(target.bounds().getY(), glideSpeed, nowNanos, reducedMotion);
+            int liftY = reducedMotion ? 0 : Math.round((1f - alpha) * enterLiftPx);
+            Rect2i presentedBounds = new Rect2i(
+                Math.round(x),
+                Math.round(y) + liftY,
+                target.bounds().getWidth(),
+                target.bounds().getHeight()
+            );
+            Presentation result = new Presentation(true, target.mode(), presentedBounds, alpha);
+            lastPresented = result;
+            return result;
+        }
+
+        public @Nullable Presentation lastPresented() {
+            return lastPresented;
+        }
+    }
 
     private CirrusEdgeDockOverlay() {}
 
     public static void render(ScreenEvent.Render.Post event) {
         Screen screen = event.getScreen();
+        if (!shouldShowOn(screen)) {
+            if (lastRenderedScreen != null) {
+                resetTransientState();
+            }
+            return;
+        }
         if (screen != lastRenderedScreen) {
             resetTransientState();
             lastRenderedScreen = screen;
         }
-        if (!shouldShowOn(screen)) {
-            releaseStencilLease();
-            resetTransientState();
-            return;
-        }
-        ensureStencilLease(screen);
+        installStencilLease();
         UiDensityPolicy policy = ExecutionOverlayClientConfig.workbenchUiDensityPolicy();
         UiViewportScale scale = UiViewportScale.resolveWindow(policy);
         int logicalW = scale.logicalWidth();
@@ -177,8 +261,19 @@ public final class CirrusEdgeDockOverlay {
             return;
         }
 
-        DockLayout layout = resolveDockLayout(screen, scale);
-        Rect2i dock = layout.bounds();
+        DockLayout targetLayout = resolveDockLayout(screen, scale);
+        boolean hasStencilData = latestStencilBitmap(screen) != null;
+        Presentation presentation = motion.step(
+            targetLayout,
+            hasStencilData,
+            System.nanoTime(),
+            OreUiMotion.reducedMotion()
+        );
+        if (!presentation.visible() || presentation.alpha() <= 0.01f) {
+            return;
+        }
+        Rect2i dock = presentation.bounds();
+        float alpha = presentation.alpha();
 
         double mouseX = scale.toLogicalX(event.getMouseX());
         double mouseY = scale.toLogicalY(event.getMouseY());
@@ -191,11 +286,11 @@ public final class CirrusEdgeDockOverlay {
 
         GuiGraphics graphics = event.getGuiGraphics();
 
-        if (layout.mode() == DockMode.expanded) {
+        if (presentation.mode() == DockMode.expanded) {
             compactMenuOpen = false;
             compactMenuPinned = false;
             triggerPressed = false;
-            renderExpandedDock(graphics, policy, dock, mouseX, mouseY, mode, textures, dark, execOpen);
+            renderExpandedDock(graphics, policy, dock, mouseX, mouseY, mode, textures, dark, execOpen, alpha);
             return;
         }
 
@@ -225,7 +320,8 @@ public final class CirrusEdgeDockOverlay {
             palette,
             textures,
             dark,
-            execOpen
+            execOpen,
+            alpha
         );
     }
 
@@ -238,7 +334,8 @@ public final class CirrusEdgeDockOverlay {
         WorkbenchThemeMode mode,
         CirrusThemeTextures textures,
         boolean dark,
-        boolean execOpen
+        boolean execOpen,
+        float alpha
     ) {
         Rect2i calcRect = calculatorButtonRect(dock);
         Rect2i execRect = executionButtonRect(dock);
@@ -247,44 +344,55 @@ public final class CirrusEdgeDockOverlay {
 
         ScreenRegionSensor.instance().runUnrecorded(graphics, () -> UiScaleScope.renderScaled(graphics, policy, activeScale -> {
             List<Component> pendingTooltip = null;
+            boolean fading = alpha < 0.999f;
             graphics.pose().pushPose();
             graphics.pose().translate(0f, 0f, 340f);
-
-            textures.dockIsland().render(graphics, dock.getX(), dock.getY(), dock.getWidth(), dock.getHeight());
-
-            ImageTexture calcIcon = resolveCalculatorIcon(calcHovered, calcPressed, mode);
-            ImageTexture execIcon = resolveExecutionIcon(execHovered, execPressed, execOpen, mode);
-
-            renderOreUiActionButton(
-                graphics,
-                calcRect,
-                textures,
-                dark,
-                calcHovered,
-                calcPressed,
-                false,
-                calcIcon,
-                14
-            );
-            renderOreUiActionButton(
-                graphics,
-                execRect,
-                textures,
-                dark,
-                execHovered,
-                execPressed,
-                execOpen,
-                execIcon,
-                14
-            );
-
-            if (calcHovered) {
-                pendingTooltip = calculatorTooltip();
-            } else if (execHovered) {
-                pendingTooltip = executionTooltip(execOpen);
+            if (fading) {
+                graphics.flush();
+                RenderSystem.enableBlend();
+                RenderSystem.setShaderColor(1f, 1f, 1f, alpha);
             }
+            try {
+                textures.dockIsland().render(graphics, dock.getX(), dock.getY(), dock.getWidth(), dock.getHeight());
 
-            graphics.pose().popPose();
+                ImageTexture calcIcon = resolveCalculatorIcon(calcHovered, calcPressed, mode);
+                ImageTexture execIcon = resolveExecutionIcon(execHovered, execPressed, execOpen, mode);
+
+                renderOreUiActionButton(
+                    graphics,
+                    calcRect,
+                    textures,
+                    dark,
+                    calcHovered,
+                    calcPressed,
+                    false,
+                    calcIcon,
+                    14
+                );
+                renderOreUiActionButton(
+                    graphics,
+                    execRect,
+                    textures,
+                    dark,
+                    execHovered,
+                    execPressed,
+                    execOpen,
+                    execIcon,
+                    14
+                );
+
+                if (calcHovered) {
+                    pendingTooltip = calculatorTooltip();
+                } else if (execHovered) {
+                    pendingTooltip = executionTooltip(execOpen);
+                }
+            } finally {
+                if (fading) {
+                    graphics.flush();
+                    RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
+                }
+                graphics.pose().popPose();
+            }
 
             renderTooltipIfPresent(graphics, pendingTooltip, mouseX, mouseY);
         }));
@@ -304,7 +412,8 @@ public final class CirrusEdgeDockOverlay {
         CirrusPalette palette,
         CirrusThemeTextures textures,
         boolean dark,
-        boolean execOpen
+        boolean execOpen,
+        float alpha
     ) {
         Rect2i triggerRect = compactTriggerButtonRect(dock);
         boolean triggerHovered = contains(triggerRect, mouseX, mouseY);
@@ -316,100 +425,111 @@ public final class CirrusEdgeDockOverlay {
 
         ScreenRegionSensor.instance().runUnrecorded(graphics, () -> UiScaleScope.renderScaled(graphics, policy, activeScale -> {
             List<Component> pendingTooltip = null;
+            boolean fading = alpha < 0.999f;
             graphics.pose().pushPose();
             graphics.pose().translate(0f, 0f, 340f);
-
-            // Compact single-button trigger island
-            textures.dockIsland().render(graphics, dock.getX(), dock.getY(), dock.getWidth(), dock.getHeight());
-
-            ImageTexture triggerIcon = resolveCalculatorIcon(triggerHovered || menuVisible, triggerPressed, mode);
-            renderOreUiActionButton(
-                graphics,
-                triggerRect,
-                textures,
-                dark,
-                triggerHovered || menuVisible,
-                triggerPressed,
-                compactMenuPinned,
-                triggerIcon,
-                13
-            );
-
-            // Tiny upward chevron indicator at top-center of trigger button
-            int caretColor = (triggerHovered || menuVisible)
-                    ? (dark ? 0xFFEAF2FF : 0xFF1D4E89)
-                    : (dark ? 0xFFB8C7DC : 0xFF4A596E);
-            int caretCx = triggerRect.getX() + triggerRect.getWidth() / 2;
-            int caretY = triggerRect.getY() + (triggerPressed || compactMenuPinned ? 3 : 2);
-            graphics.fill(caretCx, caretY, caretCx + 1, caretY + 1, caretColor);
-            graphics.fill(caretCx - 1, caretY + 1, caretCx + 2, caretY + 2, caretColor);
-
-            // Active execution overlay status pip in bottom-right corner of trigger button
-            if (execOpen) {
-                int pipX = triggerRect.getX() + triggerRect.getWidth() - 5;
-                int pipY = triggerRect.getY() + triggerRect.getHeight() - 5;
-                int border = dark ? 0xFF0E1A2B : 0xFF1A3A63;
-                int fill = 0xFF5BA0F5;
-                graphics.fill(pipX - 1, pipY - 1, pipX + 4, pipY + 4, border);
-                graphics.fill(pipX, pipY, pipX + 3, pipY + 3, fill);
-            }
-
-            // Hover-expanded floating OreUI menu holding both actions (rendered above ExecutionOverlay & JEI)
-            if (menuVisible) {
+            if (fading) {
                 graphics.flush();
-                graphics.pose().translate(0f, 0f, 80f);
-                // Soft drop shadow behind floating menu so it separates cleanly from container slots
-                graphics.fill(
-                    menuRect.getX() + 2,
-                    menuRect.getY() + 2,
-                    menuRect.getX() + menuRect.getWidth() + 2,
-                    menuRect.getY() + menuRect.getHeight() + 2,
-                    0x66000000
-                );
-                textures.dockIsland().render(
-                    graphics,
-                    menuRect.getX(),
-                    menuRect.getY(),
-                    menuRect.getWidth(),
-                    menuRect.getHeight()
-                );
-
-                ImageTexture calcIcon = resolveCalculatorIcon(calcHovered, calcPressed, mode);
-                ImageTexture execIcon = resolveExecutionIcon(execHovered, execPressed, execOpen, mode);
-
-                renderOreUiMenuActionRow(
-                    graphics,
-                    font,
-                    calcItemRect,
-                    textures,
-                    palette,
-                    dark,
-                    calcHovered,
-                    calcPressed,
-                    false,
-                    calcIcon,
-                    calcLabel
-                );
-                renderOreUiMenuActionRow(
-                    graphics,
-                    font,
-                    execItemRect,
-                    textures,
-                    palette,
-                    dark,
-                    execHovered,
-                    execPressed,
-                    execOpen,
-                    execIcon,
-                    execLabel
-                );
-
-                if (calcHovered) {
-                    pendingTooltip = calculatorMenuHintTooltip();
-                }
+                RenderSystem.enableBlend();
+                RenderSystem.setShaderColor(1f, 1f, 1f, alpha);
             }
+            try {
+                // Compact single-button trigger island
+                textures.dockIsland().render(graphics, dock.getX(), dock.getY(), dock.getWidth(), dock.getHeight());
 
-            graphics.pose().popPose();
+                ImageTexture triggerIcon = resolveCalculatorIcon(triggerHovered || menuVisible, triggerPressed, mode);
+                renderOreUiActionButton(
+                    graphics,
+                    triggerRect,
+                    textures,
+                    dark,
+                    triggerHovered || menuVisible,
+                    triggerPressed,
+                    compactMenuPinned,
+                    triggerIcon,
+                    13
+                );
+
+                // Tiny upward chevron indicator at top-center of trigger button
+                int caretColor = (triggerHovered || menuVisible)
+                        ? (dark ? 0xFFEAF2FF : 0xFF1D4E89)
+                        : (dark ? 0xFFB8C7DC : 0xFF4A596E);
+                int caretCx = triggerRect.getX() + triggerRect.getWidth() / 2;
+                int caretY = triggerRect.getY() + (triggerPressed || compactMenuPinned ? 3 : 2);
+                graphics.fill(caretCx, caretY, caretCx + 1, caretY + 1, caretColor);
+                graphics.fill(caretCx - 1, caretY + 1, caretCx + 2, caretY + 2, caretColor);
+
+                // Active execution overlay status pip in bottom-right corner of trigger button
+                if (execOpen) {
+                    int pipX = triggerRect.getX() + triggerRect.getWidth() - 5;
+                    int pipY = triggerRect.getY() + triggerRect.getHeight() - 5;
+                    int border = dark ? 0xFF0E1A2B : 0xFF1A3A63;
+                    int fill = 0xFF5BA0F5;
+                    graphics.fill(pipX - 1, pipY - 1, pipX + 4, pipY + 4, border);
+                    graphics.fill(pipX, pipY, pipX + 3, pipY + 3, fill);
+                }
+
+                // Hover-expanded floating OreUI menu holding both actions (rendered above ExecutionOverlay & JEI)
+                if (menuVisible) {
+                    graphics.flush();
+                    graphics.pose().translate(0f, 0f, 80f);
+                    // Soft drop shadow behind floating menu so it separates cleanly from container slots
+                    graphics.fill(
+                        menuRect.getX() + 2,
+                        menuRect.getY() + 2,
+                        menuRect.getX() + menuRect.getWidth() + 2,
+                        menuRect.getY() + menuRect.getHeight() + 2,
+                        0x66000000
+                    );
+                    textures.dockIsland().render(
+                        graphics,
+                        menuRect.getX(),
+                        menuRect.getY(),
+                        menuRect.getWidth(),
+                        menuRect.getHeight()
+                    );
+
+                    ImageTexture calcIcon = resolveCalculatorIcon(calcHovered, calcPressed, mode);
+                    ImageTexture execIcon = resolveExecutionIcon(execHovered, execPressed, execOpen, mode);
+
+                    renderOreUiMenuActionRow(
+                        graphics,
+                        font,
+                        calcItemRect,
+                        textures,
+                        palette,
+                        dark,
+                        calcHovered,
+                        calcPressed,
+                        false,
+                        calcIcon,
+                        calcLabel
+                    );
+                    renderOreUiMenuActionRow(
+                        graphics,
+                        font,
+                        execItemRect,
+                        textures,
+                        palette,
+                        dark,
+                        execHovered,
+                        execPressed,
+                        execOpen,
+                        execIcon,
+                        execLabel
+                    );
+
+                    if (calcHovered) {
+                        pendingTooltip = calculatorMenuHintTooltip();
+                    }
+                }
+            } finally {
+                if (fading) {
+                    graphics.flush();
+                    RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
+                }
+                graphics.pose().popPose();
+            }
 
             renderTooltipIfPresent(graphics, pendingTooltip, mouseX, mouseY);
         }));
@@ -419,13 +539,17 @@ public final class CirrusEdgeDockOverlay {
         if (event.getButton() != GLFW.GLFW_MOUSE_BUTTON_LEFT || !shouldShowOn(event.getScreen())) {
             return;
         }
+        Presentation presented = motion.lastPresented();
+        if (presented == null || !presented.visible()) {
+            return;
+        }
         UiViewportScale scale = currentScale();
-        DockLayout layout = resolveDockLayout(event.getScreen(), scale);
-        Rect2i dock = layout.bounds();
+        DockMode mode = presented.mode();
+        Rect2i dock = presented.bounds();
         double mouseX = scale.toLogicalX(event.getMouseX());
         double mouseY = scale.toLogicalY(event.getMouseY());
 
-        if (layout.mode() == DockMode.expanded) {
+        if (mode == DockMode.expanded) {
             if (contains(calculatorButtonRect(dock), mouseX, mouseY)) {
                 calcPressed = true;
                 execPressed = false;
@@ -498,13 +622,22 @@ public final class CirrusEdgeDockOverlay {
         if (!shouldShowOn(event.getScreen())) {
             return;
         }
+        Presentation presented = motion.lastPresented();
         UiViewportScale scale = currentScale();
-        DockLayout layout = resolveDockLayout(event.getScreen(), scale);
-        Rect2i dock = layout.bounds();
+        DockMode mode;
+        Rect2i dock;
+        if (presented != null && presented.visible()) {
+            mode = presented.mode();
+            dock = presented.bounds();
+        } else {
+            DockLayout layout = resolveDockLayout(event.getScreen(), scale);
+            mode = layout.mode();
+            dock = layout.bounds();
+        }
         double mouseX = scale.toLogicalX(event.getMouseX());
         double mouseY = scale.toLogicalY(event.getMouseY());
 
-        if (layout.mode() == DockMode.expanded) {
+        if (mode == DockMode.expanded) {
             if (wasCalc && contains(calculatorButtonRect(dock), mouseX, mouseY)) {
                 CirrusUiSound.playClickSound();
                 Minecraft.getInstance().setScreen(new CalculatorScreen());
@@ -534,9 +667,6 @@ public final class CirrusEdgeDockOverlay {
     }
 
     public static void onScreenClosing(ScreenEvent.Closing event) {
-        if (event.getScreen() == leasedScreen) {
-            releaseStencilLease();
-        }
         resetTransientState();
     }
 
@@ -561,11 +691,42 @@ public final class CirrusEdgeDockOverlay {
     public static DockLayout resolveDockLayout(Screen screen, UiViewportScale scale) {
         int logicalW = scale.logicalWidth();
         int logicalH = scale.logicalHeight();
+        int vanillaH = screen.height;
+        int vanillaW = screen.width;
+        int guiLeft = Integer.MIN_VALUE;
+        int guiTop = Integer.MIN_VALUE;
+        int guiW = -1;
+        int guiH = -1;
+        if (screen instanceof AbstractContainerScreen<?> container) {
+            guiLeft = container.getGuiLeft();
+            guiTop = container.getGuiTop();
+            guiW = container.getXSize();
+            guiH = container.getYSize();
+        }
+        ScreenOccupancySnapshot snapshot = ScreenRegionSensor.instance().latest(screen).orElse(null);
+        ScreenOccupancySnapshot stencilSnapshot = (snapshot != null && snapshot.hasStencilData()) ? snapshot : null;
+        long stencilVersion = stencilSnapshot != null ? stencilSnapshot.version() : -1L;
+        int widgetSig = computeBottomWidgetSignature(screen, vanillaH);
+
+        DockLayout cached = cachedLayout;
+        if (cached != null
+                && cachedLayoutScreen == screen
+                && cachedLayoutStencilVersion == stencilVersion
+                && cachedLayoutLogicalW == logicalW
+                && cachedLayoutLogicalH == logicalH
+                && cachedLayoutVanillaW == vanillaW
+                && cachedLayoutVanillaH == vanillaH
+                && cachedLayoutGuiLeft == guiLeft
+                && cachedLayoutGuiTop == guiTop
+                && cachedLayoutGuiW == guiW
+                && cachedLayoutGuiH == guiH
+                && cachedLayoutWidgetSig == widgetSig) {
+            return cached;
+        }
+
         List<Rect2i> bottomLeftWidgets = new ArrayList<>();
         List<Rect2i> bottomOtherWidgets = new ArrayList<>();
 
-        int vanillaH = screen.height;
-        int vanillaW = screen.width;
         for (GuiEventListener listener : screen.children()) {
             if (!(listener instanceof AbstractWidget widget) || !widget.visible) {
                 continue;
@@ -591,10 +752,11 @@ public final class CirrusEdgeDockOverlay {
         }
 
         Rect2i containerRect = resolveContainerRect(screen, scale);
-        OccupancyBitmap bitmap = latestStencilBitmap(screen);
+        OccupancyBitmap bitmap = stencilSnapshot != null ? stencilSnapshot.bitmap() : null;
 
+        DockLayout resolved;
         if (bitmap == null) {
-            return resolveDockLayout(
+            resolved = resolveDockLayout(
                 logicalW,
                 logicalH,
                 bottomLeftWidgets,
@@ -602,30 +764,68 @@ public final class CirrusEdgeDockOverlay {
                 List.of(),
                 containerRect
             );
+        } else {
+            // First compute target bottom-toolbar vertical band without container GUI bleed-in,
+            // then extract row-exact horizontal stencil obstacles strictly inside that vertical band.
+            List<Rect2i> alignmentStencil = extractToolbarAlignmentObstacles(bitmap, scale, containerRect);
+            int preferredX = computePreferredX(logicalW, bottomLeftWidgets, dockWidth);
+            int baseY = computeBaseY(logicalH, bottomLeftWidgets, dockHeight);
+            int alignedY = alignYToBottomToolbar(logicalH, baseY, preferredX, dockWidth, dockHeight, alignmentStencil);
+            List<Rect2i> rowExactStencil = extractBandObstacles(
+                bitmap,
+                scale,
+                alignedY - 2,
+                alignedY + dockHeight + 2,
+                bottomLeftWidgets
+            );
+            resolved = resolveDockLayout(
+                logicalW,
+                logicalH,
+                bottomLeftWidgets,
+                bottomOtherWidgets,
+                rowExactStencil,
+                alignmentStencil,
+                containerRect
+            );
         }
 
-        // First compute target bottom-toolbar vertical band without container GUI bleed-in,
-        // then extract row-exact horizontal stencil obstacles strictly inside that vertical band.
-        List<Rect2i> alignmentStencil = extractToolbarAlignmentObstacles(bitmap, scale, containerRect);
-        int preferredX = computePreferredX(logicalW, bottomLeftWidgets, dockWidth);
-        int baseY = computeBaseY(logicalH, bottomLeftWidgets, dockHeight);
-        int alignedY = alignYToBottomToolbar(logicalH, baseY, preferredX, dockWidth, dockHeight, alignmentStencil);
-        List<Rect2i> rowExactStencil = extractBandObstacles(
-            bitmap,
-            scale,
-            alignedY - 2,
-            alignedY + dockHeight + 2,
-            bottomLeftWidgets
-        );
-        return resolveDockLayout(
-            logicalW,
-            logicalH,
-            bottomLeftWidgets,
-            bottomOtherWidgets,
-            rowExactStencil,
-            alignmentStencil,
-            containerRect
-        );
+        cachedLayoutScreen = screen;
+        cachedLayoutStencilVersion = stencilVersion;
+        cachedLayoutLogicalW = logicalW;
+        cachedLayoutLogicalH = logicalH;
+        cachedLayoutVanillaW = vanillaW;
+        cachedLayoutVanillaH = vanillaH;
+        cachedLayoutGuiLeft = guiLeft;
+        cachedLayoutGuiTop = guiTop;
+        cachedLayoutGuiW = guiW;
+        cachedLayoutGuiH = guiH;
+        cachedLayoutWidgetSig = widgetSig;
+        cachedLayout = resolved;
+        return resolved;
+    }
+
+    private static int computeBottomWidgetSignature(Screen screen, int vanillaH) {
+        int sig = 1;
+        int cutoffY = vanillaH - bottomToolbarZoneVanillaPx;
+        for (GuiEventListener listener : screen.children()) {
+            if (!(listener instanceof AbstractWidget widget) || !widget.visible) {
+                continue;
+            }
+            int vw = widget.getWidth();
+            int vh = widget.getHeight();
+            if (vw <= 0 || vh <= 0) {
+                continue;
+            }
+            int vy = widget.getY();
+            if (vy + vh < cutoffY) {
+                continue;
+            }
+            sig = 31 * sig + widget.getX();
+            sig = 31 * sig + vy;
+            sig = 31 * sig + vw;
+            sig = 31 * sig + vh;
+        }
+        return sig;
     }
 
     public static Rect2i resolveDockRect(Screen screen, UiViewportScale scale) {
@@ -1079,39 +1279,27 @@ public final class CirrusEdgeDockOverlay {
         return toLogicalRect(container.getGuiLeft(), container.getGuiTop(), gw, gh, scale);
     }
 
-    private static void ensureStencilLease(Screen screen) {
-        if (activeStencilLease != null && activeStencilLease.isActive() && leasedScreen == screen) {
+    /**
+     * Installs one persistent stencil lease filtered to container screens where the edge dock is
+     * active. Avoids per-screen lease churn on GUI open/close and allows Frame 0 to capture
+     * immediately before the first {@code ScreenEvent.Render.Post}.
+     */
+    public static void installStencilLease() {
+        if (activeStencilLease != null && activeStencilLease.isActive()) {
             return;
         }
-        releaseStencilLease();
         ScreenExclusionQuery query = ScreenExclusionQuery.builder()
-                .screenFilter(s -> s == screen)
-                .cellSize(2)
+                .screenFilter(CirrusEdgeDockOverlay::shouldShowOn)
+                .cellSize(4)
                 .cadence(CaptureCadence.reactive)
                 .includeKnownBounds(false)
                 .includeTooltips(false)
                 .build();
-        leasedScreen = screen;
         activeStencilLease = ScreenRegionSensor.instance().acquire(query);
     }
 
-    private static void releaseStencilLease() {
-        ScreenExclusionLease lease = activeStencilLease;
-        activeStencilLease = null;
-        leasedScreen = null;
-        if (lease != null) {
-            lease.close();
-        }
-    }
-
     private static @Nullable OccupancyBitmap latestStencilBitmap(Screen screen) {
-        ScreenOccupancySnapshot snapshot;
-        ScreenExclusionLease lease = activeStencilLease;
-        if (lease != null && lease.isActive() && leasedScreen == screen) {
-            snapshot = lease.latest().orElse(null);
-        } else {
-            snapshot = ScreenRegionSensor.instance().latest(screen).orElse(null);
-        }
+        ScreenOccupancySnapshot snapshot = ScreenRegionSensor.instance().latest(screen).orElse(null);
         if (snapshot == null || !snapshot.hasStencilData()) {
             return null;
         }
@@ -1601,5 +1789,9 @@ public final class CirrusEdgeDockOverlay {
         compactMenuOpen = false;
         compactMenuPinned = false;
         lastRenderedScreen = null;
+        cachedLayoutScreen = null;
+        cachedLayoutStencilVersion = Long.MIN_VALUE;
+        cachedLayout = null;
+        motion.reset();
     }
 }

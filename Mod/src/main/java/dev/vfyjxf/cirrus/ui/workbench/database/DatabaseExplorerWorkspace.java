@@ -2,11 +2,13 @@ package dev.vfyjxf.cirrus.ui.workbench.database;
 
 import dev.vfyjxf.cirrus.api.content.render.ContentRenderBatch;
 import dev.vfyjxf.cirrus.api.content.value.ContentStack;
+import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.api.planning.model.TargetDemand;
 import dev.vfyjxf.cirrus.api.recipe.RecipeApi;
 import dev.vfyjxf.cirrus.api.recipe.database.DatabaseCategoryTree;
 import dev.vfyjxf.cirrus.api.recipe.machine.ItemMachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.machine.MachineEntry;
+import dev.vfyjxf.cirrus.api.recipe.machine.StackMachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.machine.WorldInteractionMachineEntry;
 import dev.vfyjxf.cirrus.api.recipe.system.RecipeSystem;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
@@ -113,7 +115,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
     private final Set<String> expandedFolders = new LinkedHashSet<>();
     private final Set<String> collapsedFolders = new LinkedHashSet<>();
     private record ResolvedMachineVisual(
-        ContentStack<Item, ItemStack> icon,
+        ContentStack<?, ?> icon,
         @Nullable Component displayNameOverride,
         @Nullable Component interactionHint
     ) {
@@ -124,7 +126,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
 
     private record CachedSystemMachines(
         List<ResolvedMachineVisual> visuals,
-        List<ContentStack<Item, ItemStack>> icons,
+        List<ContentStack<?, ?>> icons,
         List<String> labels
     ) {
         private static final CachedSystemMachines empty = new CachedSystemMachines(List.of(), List.of(), List.of());
@@ -357,7 +359,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
         return sidebar.searchField;
     }
 
-    List<ContentStack<Item, ItemStack>> machinesForNode(DatabaseCategoryTree.CategoryNode node) {
+    List<ContentStack<?, ?>> machinesForNode(DatabaseCategoryTree.CategoryNode node) {
         return cachedMachinesForNode(node).icons();
     }
 
@@ -391,7 +393,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
         if (resolved.isEmpty()) {
             bundle = CachedSystemMachines.empty;
         } else {
-            List<ContentStack<Item, ItemStack>> icons = new ArrayList<>(resolved.size());
+            List<ContentStack<?, ?>> icons = new ArrayList<>(resolved.size());
             List<String> labels = new ArrayList<>(resolved.size());
             for (ResolvedMachineVisual visual : resolved) {
                 icons.add(visual.icon());
@@ -406,7 +408,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
     }
 
     private static List<ResolvedMachineVisual> resolveMachineVisualsForSystem(Namespace systemId) {
-        List<ItemStack> uniqueStacks = new ArrayList<>();
+        List<ContentStack<?, ?>> uniqueStacks = new ArrayList<>();
         List<@Nullable Component> displayOverrides = new ArrayList<>();
         List<@Nullable Component> interactionHints = new ArrayList<>();
         try {
@@ -426,7 +428,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
         }
         List<ResolvedMachineVisual> out = new ArrayList<>(uniqueStacks.size());
         for (int i = 0; i < uniqueStacks.size(); i++) {
-            ContentStack<Item, ItemStack> cs = ContentStack.fromStack(uniqueStacks.get(i));
+            ContentStack<?, ?> cs = uniqueStacks.get(i);
             if (!cs.isEmpty()) {
                 out.add(new ResolvedMachineVisual(cs, displayOverrides.get(i), interactionHints.get(i)));
             }
@@ -435,7 +437,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
     }
 
     private static void appendMachineEntry(
-        List<ItemStack> out,
+        List<ContentStack<?, ?>> out,
         List<@Nullable Component> displayOverrides,
         List<@Nullable Component> interactionHints,
         @Nullable MachineEntry entry
@@ -443,26 +445,32 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
         if (entry == null || entry.isEmpty()) {
             return;
         }
-        ItemStack raw;
+        @Nullable
+        ContentStack<?, ?> visualStack = null;
         @Nullable
         Component displayOverride = null;
         @Nullable
         Component interactionHint = null;
         if (entry instanceof WorldInteractionMachineEntry worldEntry) {
-            raw = worldEntry.icon();
+            visualStack = worldEntry.iconStack().orElse(null);
             displayOverride = worldEntry.displayName();
             interactionHint = worldEntry.interactionHint().orElse(null);
+        } else if (entry instanceof StackMachineEntry stackEntry) {
+            visualStack = stackEntry.machineStack();
         } else if (entry instanceof ItemMachineEntry itemEntry) {
-            raw = itemEntry.machineStack().value();
+            visualStack = itemEntry.machineStack();
         } else {
-            raw = entry.toItemStack();
+            ItemStack raw = entry.toItemStack();
+            if (raw != null && !raw.isEmpty()) {
+                visualStack = ContentStack.fromStack(raw.copyWithCount(1));
+            }
         }
-        if (raw == null || raw.isEmpty()) {
+        if (visualStack == null || visualStack.isEmpty()) {
             return;
         }
-        ItemStack copy = raw.copyWithCount(1);
+        StackKey key = visualStack.key();
         for (int i = 0; i < out.size(); i++) {
-            if (ItemStack.isSameItemSameComponents(out.get(i), copy)) {
+            if (out.get(i).key().equals(key)) {
                 if (displayOverrides.get(i) == null && displayOverride != null) {
                     displayOverrides.set(i, displayOverride);
                 }
@@ -472,14 +480,14 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
                 return;
             }
         }
-        out.add(copy);
+        out.add(visualStack);
         displayOverrides.add(displayOverride);
         interactionHints.add(interactionHint);
     }
 
-    private static Component machineDisplayName(ContentStack<Item, ItemStack> stack) {
+    private static Component machineDisplayName(ContentStack<?, ?> stack) {
         try {
-            Component name = stack.value().getHoverName();
+            Component name = CoPilotPaint.stackName(stack, Component.literal(stack.toString()));
             if (name != null && !name.getString().isBlank()) {
                 return name;
             }
@@ -540,7 +548,13 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
             activeIndex,
             shiftHeld,
             totalRecipes,
-            onPickMachine == null ? null : visual -> onPickMachine.accept(visual.icon())
+            onPickMachine == null
+                    ? null
+                    : visual -> {
+                        if (visual.icon().isItem()) {
+                            onPickMachine.accept(visual.icon().cast());
+                        }
+                    }
         );
     }
 
@@ -590,8 +604,8 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
                 builder.footer(Component.translatable("cirrus.ui.workbench.database.filter_footer"));
             } else {
                 List<ResolvedMachineVisual> visualSnapshot = List.copyOf(machines);
-                List<ContentStack<Item, ItemStack>> iconSnapshot = visualSnapshot.stream()
-                        .map(ResolvedMachineVisual::icon)
+                List<ContentStack<?, ?>> iconSnapshot = visualSnapshot.stream()
+                        .<ContentStack<?, ?>>map(ResolvedMachineVisual::icon)
                         .toList();
                 OreUiRichTooltip.GridInteraction interaction = new OreUiRichTooltip.GridInteraction() {
                     @Override
@@ -642,16 +656,20 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
      * {@code Shift}-pinned JEI-style interactive tooltip grid.
      */
     public static OreUiRichTooltip buildMachineSlotTooltip(
-        ContentStack<Item, ItemStack> machine,
+        ContentStack<?, ?> machine,
         int index,
         int totalMachines,
         boolean activeInCycle,
         String systemLabel
     ) {
-        ItemStack stack = machine.value();
-        ResourceLocation itemId = null;
+        ResourceLocation contentId = null;
         try {
-            itemId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+            if (machine.isItem()) {
+                ItemStack stack = machine.<Item, ItemStack>cast().value();
+                contentId = BuiltInRegistries.ITEM.getKey(stack.getItem());
+            } else {
+                contentId = machine.key().location();
+            }
         } catch (RuntimeException ignored) {
             // Headless fallback
         }
@@ -661,9 +679,9 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
         OreUiRichTooltip.Builder builder = OreUiRichTooltip.builder(machineDisplayName(machine))
                 .icon(machine)
                 .badge(badge, activeInCycle ? OreUiRichTooltip.Tone.positive : OreUiRichTooltip.Tone.accent);
-        if (itemId != null) {
-            builder.subtitle(itemId.toString());
-            builder.keyValue(Component.translatable("cirrus.ui.workbench.database.mod_label"), Component.literal(itemId.getNamespace()), OreUiRichTooltip.Tone.secondary);
+        if (contentId != null) {
+            builder.subtitle(contentId.toString());
+            builder.keyValue(Component.translatable("cirrus.ui.workbench.database.mod_label"), Component.literal(contentId.getNamespace()), OreUiRichTooltip.Tone.secondary);
         }
         builder.keyValue(Component.translatable("cirrus.ui.workbench.database.system_label"), Component.literal(systemLabel), OreUiRichTooltip.Tone.accent);
         builder.footer(Component.translatable("cirrus.ui.workbench.database.filter_machine_footer"));
@@ -741,7 +759,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
         private @Nullable Rect allRecipesRect;
         private boolean syncingSearch;
 
-        private record MachineIconDraw(ContentStack<Item, ItemStack> stack, int x, int y, int size) {}
+        private record MachineIconDraw(ContentStack<?, ?> stack, int x, int y, int size) {}
 
         private record CategoryRowHit(
             Rect rect,
@@ -1348,7 +1366,7 @@ public final class DatabaseExplorerWorkspace extends WidgetGroup<Widget> {
                 drawFolderIcon(canvas, indentX + 13, rect.y() + (rect.height() - 7) / 2, flat.expanded(), selected ? p.focusRing() : accent);
                 labelX = indentX + 24;
             } else if (node.kind() == DatabaseCategoryTree.NodeKind.system) {
-                List<ContentStack<Item, ItemStack>> machines = machinesForNode(node);
+                List<ContentStack<?, ?>> machines = machinesForNode(node);
                 if (!machines.isEmpty()) {
                     int iconSize = 14;
                     int iconX = indentX + (flat.depth() > 0 ? 2 : 0);

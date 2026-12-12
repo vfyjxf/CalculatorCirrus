@@ -1,6 +1,7 @@
 package dev.vfyjxf.cirrus.ui.workbench.database;
 
 import dev.vfyjxf.cirrus.api.recipe.database.DatabaseCategoryTree;
+import dev.vfyjxf.cirrus.api.search.SearchTexts;
 import dev.vfyjxf.cirrus.ui.widget.calculator.search.SearchHighlightKind;
 import dev.vfyjxf.cirrus.ui.widget.calculator.search.SearchHighlightSegment;
 import dev.vfyjxf.cirrus.ui.widget.calculator.search.SearchSuggestion;
@@ -311,7 +312,7 @@ public final class DatabaseCategorySuggestionSource implements SearchSuggestionS
         }
         int idx = lower.indexOf(query);
         if (idx < 0) {
-            return -1;
+            return SearchTexts.contains(lower, query) ? 3 : -1;
         }
         char prev = lower.charAt(idx - 1);
         if (prev == ' ' || prev == '/' || prev == ':' || prev == '_' || prev == '-') {

@@ -1,21 +1,15 @@
 cirrus:
   machine:
     world_interaction:
-      concrete_hardening: 混凝土硬化
-      concrete_hardening_hint: 在世界中让混凝土粉末接触水源硬化
-      copper_waxing: 铜块涂蜡与除蜡
-      copper_waxing_hint: 在世界中用蜜脾为铜块涂蜡，或用斧子除蜡
-      copper_weathering: 铜块氧化与除锈
-      copper_weathering_hint: 在世界中等待铜块自然氧化，或用斧子刮除锈层
+      block_interaction: 方块交互
+      block_interaction_hint: 在世界中右键方块或倾倒流体（工具交互会消耗耐久）
+      environmental_aging: 环境演化
+      environmental_aging_hint: 在世界环境中随时间自然发生转化
       general: 世界交互
       general_hint: 在世界中直接交互完成转化
       interact_with: 在世界中使用 %1$s 与 %2$s 交互
-      path_flattening: 铲平土径
-      path_flattening_hint: 在世界中用锹右键泥土或草方块压成土径
-      stripping: 原木去皮
-      stripping_hint: 在世界中用斧子右键原木或木头去皮
-      water_conversion: 汲水与制泥
-      water_conversion_hint: 对水源右键装满水瓶，或用水瓶右键泥土制成泥巴
+      water_interaction: 水体交互
+      water_interaction_hint: 在世界中令物品或方块接触水完成转化
   projection:
     effect:
       calculator_cirrus:
@@ -53,12 +47,9 @@ cirrus:
       smoking: 烟熏炉
       stonecutting: 切石机
       world_interaction:
-        concrete_hardening: 混凝土硬化
-        copper_waxing: 铜块涂蜡与除蜡
-        copper_weathering: 铜块氧化与除锈
-        path_flattening: 铲平土径
-        stripping: 原木去皮
-        water_conversion: 汲水与制泥
+        block_interaction: 方块交互
+        environmental_aging: 环境演化
+        water_interaction: 水体交互
   ui:
     projection:
       attr:

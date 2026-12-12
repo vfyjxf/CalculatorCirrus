@@ -394,7 +394,72 @@ class CirrusQuickLaunchAndEdgeDockTest {
             assertFalse(ExecutionOverlayOpenState.open());
         } finally {
             ExecutionOverlayOpenState.resetDismissedState();
-            ExecutionOverlayOpenState.setOpen(true);
+            ExecutionOverlayOpenState.setOpen(false);
         }
+    }
+
+    @Test
+    void dockMotionControllerWaitsForInitialStencilThenFadesInAndGlidesSmoothly() {
+        var controller = new CirrusEdgeDockOverlay.DockMotionController();
+        var fallbackLayout = new CirrusEdgeDockOverlay.DockLayout(
+            CirrusEdgeDockOverlay.DockMode.expanded,
+            new Rect2i(6, 332, CirrusEdgeDockOverlay.dockWidth, CirrusEdgeDockOverlay.dockHeight)
+        );
+        var settledLayout = new CirrusEdgeDockOverlay.DockLayout(
+            CirrusEdgeDockOverlay.DockMode.expanded,
+            new Rect2i(74, 326, CirrusEdgeDockOverlay.dockWidth, CirrusEdgeDockOverlay.dockHeight)
+        );
+        long t0 = 1_000_000_000L;
+
+        // Frame 0 & 1 without stencil data: stay hidden so dock never flashes at wrong fallback spot.
+        var frame0 = controller.step(fallbackLayout, false, t0, false);
+        assertFalse(frame0.visible());
+        var frame1 = controller.step(fallbackLayout, false, t0 + 32_000_000L, false);
+        assertFalse(frame1.visible());
+
+        // Stencil arrives at 40ms: dock reveals directly at settled X=74 (no jump from X=6!) and fades in.
+        var reveal0 = controller.step(settledLayout, true, t0 + 40_000_000L, false);
+        assertTrue(reveal0.visible());
+        assertEquals(74, reveal0.bounds().getX());
+        assertEquals(0f, reveal0.alpha(), 0.001f);
+
+        var revealMid = controller.step(settledLayout, true, t0 + 95_000_000L, false);
+        assertTrue(revealMid.alpha() > 0.3f && revealMid.alpha() < 1f);
+
+        var revealFull = controller.step(settledLayout, true, t0 + 200_000_000L, false);
+        assertEquals(1f, revealFull.alpha(), 0.001f);
+        assertEquals(74, revealFull.bounds().getX());
+        assertEquals(326, revealFull.bounds().getY());
+
+        // Subsequent position change (e.g. JEI toggled): smoothly glides instead of teleporting in 1 frame.
+        var movedLayout = new CirrusEdgeDockOverlay.DockLayout(
+            CirrusEdgeDockOverlay.DockMode.expanded,
+            new Rect2i(140, 326, CirrusEdgeDockOverlay.dockWidth, CirrusEdgeDockOverlay.dockHeight)
+        );
+        var glideMid = controller.step(movedLayout, true, t0 + 230_000_000L, false);
+        assertTrue(
+            glideMid.bounds().getX() > 74 && glideMid.bounds().getX() < 140,
+            "dock must glide smoothly between 74 and 140, got " + glideMid.bounds().getX()
+        );
+
+        // After enough frames, converges cleanly to 140.
+        var glideEnd = glideMid;
+        for (int i = 1; i <= 20; i++) {
+            glideEnd = controller.step(movedLayout, true, t0 + 230_000_000L + i * 25_000_000L, false);
+        }
+        assertEquals(140, glideEnd.bounds().getX());
+
+        // Fallback safety: if GPU stencil never arrives, reveals after initialSettleTimeoutMs.
+        controller.reset();
+        assertFalse(controller.step(fallbackLayout, false, t0, false).visible());
+        var fallbackReveal = controller.step(
+            fallbackLayout,
+            false,
+            t0 + CirrusEdgeDockOverlay.DockMotionController.initialSettleTimeoutMs * 1_000_000L,
+            true
+        );
+        assertTrue(fallbackReveal.visible());
+        assertEquals(1f, fallbackReveal.alpha(), 0.001f);
+        assertEquals(6, fallbackReveal.bounds().getX());
     }
 }
