@@ -31,6 +31,7 @@ import dev.vfyjxf.cirrus.ui.CirrusThemeIcons;
 import dev.vfyjxf.cirrus.ui.CirrusUiSound;
 import dev.vfyjxf.cirrus.ui.CirrusUiTheme;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
+import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorInputKeyMappings;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellContext;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchShellWidget;
@@ -205,7 +206,7 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
     private String traceFocus = "";
     private @Nullable String lockedTraceStepId;
     private @Nullable DagEdgeRoute lockedTraceEdge;
-    private BooleanSupplier shiftHeldSupplier = SpatialDagCanvasWidget::isShiftModifierDown;
+    private BooleanSupplier highlightKeyHeldSupplier = CalculatorInputKeyMappings::isHighlightDagPathDown;
     private final OreUiMotion.SmoothValue previewAnchorX = new OreUiMotion.SmoothValue();
     private final OreUiMotion.SmoothValue previewAnchorY = new OreUiMotion.SmoothValue();
     private final OreUiMotion.SmoothValue lodDetailSmoother = new OreUiMotion.SmoothValue();
@@ -484,8 +485,8 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         return hoveredEdge;
     }
 
-    void setShiftHeldSupplier(BooleanSupplier supplier) {
-        this.shiftHeldSupplier = Objects.requireNonNull(supplier, "supplier");
+    void setHighlightKeyHeldSupplier(BooleanSupplier supplier) {
+        this.highlightKeyHeldSupplier = Objects.requireNonNull(supplier, "supplier");
     }
 
     @Nullable
@@ -528,12 +529,12 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
 
     @Nullable
     String effectiveHoveredStepIdForHighlight() {
-        return shiftHeldSupplier.getAsBoolean() ? hoveredStepId : null;
+        return highlightKeyHeldSupplier.getAsBoolean() ? hoveredStepId : null;
     }
 
     @Nullable
     DagEdgeRoute effectiveHoveredEdgeForHighlight() {
-        return shiftHeldSupplier.getAsBoolean() ? hoveredEdge : null;
+        return highlightKeyHeldSupplier.getAsBoolean() ? hoveredEdge : null;
     }
 
     @Nullable
@@ -1394,6 +1395,30 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
         }
         requestCanvasFocus();
         FloatPos local = sceneToLocal(input.mouseX(), input.mouseY());
+        boolean macControlRemappedClick = isMacOs()
+                && input.isRightClick()
+                && CalculatorInputKeyMappings.isHighlightDagPathControlBound();
+        if (highlightKeyHeldSupplier.getAsBoolean() && (input.isLeftClick() || macControlRemappedClick)) {
+            DagNodeBox clickedNode = nodeAtLocal(local.x, local.y);
+            if (clickedNode != null) {
+                toggleLockedTraceStep(clickedNode.stepId());
+                if (lockedTraceStepId != null) {
+                    applySelection(Set.of(lockedTraceStepId));
+                }
+                CirrusUiSound.playClickSound();
+            } else {
+                DagEdgeRoute clickedEdge = activeSpatialIndex(dagLayoutInternal())
+                        .edgeAt(local.x, local.y, viewport, DagHitTester.edgeTolerancePx);
+                if (clickedEdge != null) {
+                    toggleLockedTraceEdge(clickedEdge);
+                    CirrusUiSound.playClickSound();
+                } else {
+                    clearLockedTrace();
+                }
+            }
+            context.consume();
+            return EventDispatch.consumed;
+        }
         if (input.isRightClick()) {
             DagNodeBox node = nodeAtLocal(local.x, local.y);
             if (node != null) {
@@ -1799,24 +1824,6 @@ public class SpatialDagCanvasWidget extends CompositeWidget<Widget> implements O
                     DagSelectionMath
                             .marqueeSelect(press[0], press[1], release[0], release[1], dagLayoutInternal().nodes())
                 );
-            } else if (mode == DagDragState.Mode.marquee) {
-                DagNodeBox clickedNode = nodeAtLocal(local.x, local.y);
-                if (clickedNode != null) {
-                    toggleLockedTraceStep(clickedNode.stepId());
-                    if (lockedTraceStepId != null) {
-                        applySelection(Set.of(lockedTraceStepId));
-                    }
-                    CirrusUiSound.playClickSound();
-                } else {
-                    DagEdgeRoute clickedEdge = activeSpatialIndex(dagLayoutInternal())
-                            .edgeAt(local.x, local.y, viewport, DagHitTester.edgeTolerancePx);
-                    if (clickedEdge != null) {
-                        toggleLockedTraceEdge(clickedEdge);
-                        CirrusUiSound.playClickSound();
-                    } else {
-                        clearLockedTrace();
-                    }
-                }
             } else if (mode == DagDragState.Mode.nodeDrag && wasDragging) {
                 if (dropOnQuickDrop(input.mouseX(), input.mouseY())) {
                     previewOffsets = Map.of();

@@ -385,7 +385,7 @@ cirrus:
           fit_desc: Zoom and center to show the whole flow.
           fit_title: Fit to Screen
           flow_badge: VIEW [1]
-          flow_desc: Interactive step-by-step crafting flow. Hold Shift and hover or click any node or line to highlight its connected path.
+          flow_desc: Interactive step-by-step crafting flow. Hold %s and hover or click any node or line to highlight its connected path.
           flow_title: Crafting Flow
           key1: 'Shortcut: 1'
           key2: 'Shortcut: 2'
@@ -456,10 +456,10 @@ cirrus:
         recenter_desc: Center the view on the selected step.
         recenter_title: Center Selected Step
         tab_flow: Flow
-        tip_edge_footer: Click to jump to step · Shift hover/click to highlight connected path
+        tip_edge_footer: Click to jump to step · %s hover/click to highlight connected path
         tip_machine_footer: Hold [Shift] to pin · Click to set system default · Alt+Click for this step only
         tip_stage_footer: Click stage to focus · Click an item to jump to its step
-        tip_step_footer: Click to inspect · Shift hover/click to highlight path · Right-click for actions
+        tip_step_footer: Click to inspect · %s hover/click to highlight path · Right-click for actions
         track_badge: NAV
         track_desc: Shows where your current view sits across the whole flow.
         track_footer: Click or drag along the bar to pan

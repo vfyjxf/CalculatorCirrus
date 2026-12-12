@@ -385,7 +385,7 @@ cirrus:
           fit_desc: 自动缩放居中，一眼看全整个流程。
           fit_title: 适配画面
           flow_badge: 视图 [1]
-          flow_desc: 直观查看每一步的合成关联；按住 Shift 悬停或点击节点/连线可高亮上下游路径。
+          flow_desc: 直观查看每一步的合成关联；按住 %s 悬停或点击节点/连线可高亮上下游路径。
           flow_title: 合成流程图
           key1: 快捷键：1
           key2: 快捷键：2
@@ -456,10 +456,10 @@ cirrus:
         recenter_desc: 把镜头居中到当前选中的步骤。
         recenter_title: 居中当前步骤
         tab_flow: 流程
-        tip_edge_footer: 点击跳到对应步骤 · Shift 悬停/点击高亮上下游路径
+        tip_edge_footer: 点击跳到对应步骤 · %s 悬停/点击高亮上下游路径
         tip_machine_footer: 按住 [Shift] 固定 · 点击设为同类别默认机器 · Alt+点击仅修改此步骤
         tip_stage_footer: 点阶段聚焦 · 点物品跳到对应步骤
-        tip_step_footer: 点击查看详情 · Shift 悬停/点击高亮路径 · 右键更多操作
+        tip_step_footer: 点击查看详情 · %s 悬停/点击高亮路径 · 右键更多操作
         track_badge: 定位
         track_desc: 显示当前画面在整个流程图里的位置。
         track_footer: 点击或拖动滑条快速平移

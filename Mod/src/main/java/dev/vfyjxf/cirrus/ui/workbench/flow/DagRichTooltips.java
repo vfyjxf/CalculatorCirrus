@@ -31,6 +31,7 @@ import dev.vfyjxf.cirrus.content.ui.tooltip.ScrollableConstraintListTooltipCompo
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.CirrusTextures;
+import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorInputKeyMappings;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
 import dev.vfyjxf.cirrus.ui.workbench.copilot.CoPilotPaint;
 import dev.vfyjxf.cirrus.ui.workbench.layout.CycleChamberGeometry;
@@ -225,13 +226,14 @@ public final class DagRichTooltips {
             addedEquivGrid = appendInteractiveEquivalenceGrid(builder, outputEq, resolver, 10, 4);
         }
         builder.footer(
-            Component.translatable(
-                addedMachineGrid
-                        ? "cirrus.ui.workbench.flow.tip_machine_footer"
-                        : addedEquivGrid
-                                ? "cirrus.ui.workbench.recipe.pin_candidates_footer"
-                                : "cirrus.ui.workbench.flow.tip_step_footer"
-            )
+            addedMachineGrid
+                    ? Component.translatable("cirrus.ui.workbench.flow.tip_machine_footer")
+                    : addedEquivGrid
+                            ? Component.translatable("cirrus.ui.workbench.recipe.pin_candidates_footer")
+                            : Component.translatable(
+                                "cirrus.ui.workbench.flow.tip_step_footer",
+                                CalculatorInputKeyMappings.highlightDagPathDisplayName()
+                            )
         );
         return builder.build();
     }
@@ -1634,11 +1636,12 @@ public final class DagRichTooltips {
         }
         boolean addedGrid = appendCompatibleMachineGrid(builder, visuals, resolver, 10, 4, onPickMachine);
         builder.footer(
-            Component.translatable(
-                addedGrid
-                        ? "cirrus.ui.workbench.flow.tip_machine_footer"
-                        : "cirrus.ui.workbench.flow.tip_step_footer"
-            )
+            addedGrid
+                    ? Component.translatable("cirrus.ui.workbench.flow.tip_machine_footer")
+                    : Component.translatable(
+                        "cirrus.ui.workbench.flow.tip_step_footer",
+                        CalculatorInputKeyMappings.highlightDagPathDisplayName()
+                    )
         );
         return builder.build();
     }
@@ -1835,7 +1838,13 @@ public final class DagRichTooltips {
             case viewDag ->
                 OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.cap.flow_title"))
                         .badge(Component.translatable("cirrus.ui.workbench.flow.cap.flow_badge"), OreUiRichTooltip.Tone.accent)
-                        .text(Component.translatable("cirrus.ui.workbench.flow.cap.flow_desc"), OreUiRichTooltip.Tone.secondary)
+                        .text(
+                            Component.translatable(
+                                "cirrus.ui.workbench.flow.cap.flow_desc",
+                                CalculatorInputKeyMappings.highlightDagPathDisplayName()
+                            ),
+                            OreUiRichTooltip.Tone.secondary
+                        )
                         .footer(Component.translatable("cirrus.ui.workbench.flow.cap.key1")).build();
             case viewLedger ->
                 OreUiRichTooltip.builder(Component.translatable("cirrus.ui.workbench.flow.cap.ledger_title"))

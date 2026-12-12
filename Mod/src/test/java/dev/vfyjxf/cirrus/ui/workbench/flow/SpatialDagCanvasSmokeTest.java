@@ -12,6 +12,7 @@ import dev.vfyjxf.cirrus.api.planning.service.PlanningStatus;
 import dev.vfyjxf.cirrus.testutil.Reflect;
 import dev.vfyjxf.cirrus.ui.CirrusLangs;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
+import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorInputKeyMappings;
 import dev.vfyjxf.cirrus.ui.workbench.state.DagLayoutMode;
 import dev.vfyjxf.cirrus.ui.workbench.state.FlowViewMode;
 import dev.vfyjxf.cirrus.ui.workbench.state.WorkbenchPhase;
@@ -200,14 +201,14 @@ class SpatialDagCanvasSmokeTest {
     }
 
     @Test
-    void pathHighlightRespondsToShiftHoverAndShiftClickLockOnly() {
+    void pathHighlightRespondsToHighlightKeyHoverAndClickLockOnly() {
         SpatialDagFixtures.RecordingHost host = new SpatialDagFixtures.RecordingHost(
             SpatialDagFixtures.snapshot(SpatialDagFixtures.chainPlan(), DagLayoutMode.horizontalLr, Set.of())
         );
         SpatialDagCanvasWidget canvas = SpatialDagCanvasWidget.create().host(host).graph(SpatialDagFixtures.graph());
         var edge = canvas.dagLayout().edges().get(0);
-        AtomicBoolean shiftHeld = new AtomicBoolean(false);
-        canvas.setShiftHeldSupplier(shiftHeld::get);
+        AtomicBoolean highlightHeld = new AtomicBoolean(false);
+        canvas.setHighlightKeyHeldSupplier(highlightHeld::get);
         Reflect.set(canvas, "hoveredStepId", "c2");
         Reflect.set(canvas, "hoveredEdge", edge);
 
@@ -220,19 +221,19 @@ class SpatialDagCanvasSmokeTest {
         assertNull(canvas.activeTraceFocusId());
         assertNull(canvas.activeHighlightedEdge());
 
-        // Holding Shift + hover highlights hovered node & edge.
-        shiftHeld.set(true);
+        // Holding highlight key (default Ctrl) + hover highlights hovered node & edge.
+        highlightHeld.set(true);
         assertEquals("c2", canvas.effectiveHoveredStepIdForHighlight());
         assertSame(edge, canvas.effectiveHoveredEdgeForHighlight());
         assertEquals("c2", canvas.activeTraceFocusId());
 
-        // Releasing Shift clears live hover highlight.
-        shiftHeld.set(false);
+        // Releasing highlight key clears live hover highlight.
+        highlightHeld.set(false);
         assertNull(canvas.effectiveHoveredStepIdForHighlight());
         assertNull(canvas.effectiveHoveredEdgeForHighlight());
         assertNull(canvas.activeTraceFocusId());
 
-        // Shift+Click on a node locks its path highlight even after releasing Shift, and toggles off on repeat.
+        // Highlight key + Click on a node locks its path highlight even after releasing key, and toggles off on repeat.
         canvas.toggleLockedTraceStep("c2");
         assertEquals("c2", canvas.lockedTraceStepId());
         assertEquals("c2", canvas.activeTraceFocusId());
@@ -241,7 +242,7 @@ class SpatialDagCanvasSmokeTest {
         assertNull(canvas.lockedTraceStepId());
         assertNull(canvas.activeTraceFocusId());
 
-        // Shift+Click on an edge locks edge highlight until toggled or cleared.
+        // Highlight key + Click on an edge locks edge highlight until toggled or cleared.
         canvas.toggleLockedTraceEdge(edge);
         assertSame(edge, canvas.lockedTraceEdge());
         assertSame(edge, canvas.activeHighlightedEdge());
@@ -250,14 +251,15 @@ class SpatialDagCanvasSmokeTest {
         assertNull(canvas.lockedTraceEdge());
         assertNull(canvas.activeHighlightedEdge());
 
-        // Edge tooltip carries the Shift path-highlight footer hint.
+        // Default highlight keybinding displays Ctrl and edge tooltip carries the dynamic key hint.
+        assertEquals(Component.literal("Ctrl"), CalculatorInputKeyMappings.highlightDagPathDisplayName());
         var tip = DagEdgeRenderer.edgeTooltip(edge, null, CirrusPalette.obsidianBlueprint);
         assertTrue(
             tip.blocks().stream().anyMatch(
                 b -> b instanceof OreUiRichTooltip.Block.FooterHint f
                         && f.hint().toString().contains("cirrus.ui.workbench.flow.tip_edge_footer")
             ),
-            "edge tooltip must include Shift path-highlight footer hint"
+            "edge tooltip must include highlight key path-highlight footer hint"
         );
     }
 

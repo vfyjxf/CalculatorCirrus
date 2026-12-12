@@ -5,6 +5,7 @@ import dev.vfyjxf.cirrus.api.content.value.ContentStack;
 import dev.vfyjxf.cirrus.api.content.value.StackKey;
 import dev.vfyjxf.cirrus.ui.CirrusPalette;
 import dev.vfyjxf.cirrus.ui.WorkbenchThemeMode;
+import dev.vfyjxf.cirrus.ui.widget.calculator.CalculatorInputKeyMappings;
 import dev.vfyjxf.cirrus.ui.workbench.WorkbenchFormatters;
 import dev.vfyjxf.cirrus.ui.workbench.chrome.ChromeButtons;
 import dev.vfyjxf.cirrus.ui.workbench.layout.DagEdgeRoute;
@@ -946,7 +947,12 @@ public final class DagEdgeRenderer {
                 )
             );
         }
-        builder.footer(Component.translatable("cirrus.ui.workbench.flow.tip_edge_footer"));
+        builder.footer(
+            Component.translatable(
+                "cirrus.ui.workbench.flow.tip_edge_footer",
+                CalculatorInputKeyMappings.highlightDagPathDisplayName()
+            )
+        );
         return builder.build();
     }
 
